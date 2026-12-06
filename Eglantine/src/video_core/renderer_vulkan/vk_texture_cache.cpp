@@ -5497,20 +5497,20 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         const char* value = std::getenv("EDEN_PS5_TRANSCODE_LAYER_BATCH");
         return value == nullptr || value[0] != '0';
     }();
+    using namespace Common::Literals;
+    const auto bytes_of = [](const PendingTranscode& t) {
+        u64 bytes = 0;
+        for (u32 level = 0; level < t.levels; ++level) {
+            bytes += u64{(std::max)(t.width >> level, 1U)} * (std::max)(t.height >> level, 1U) * 4;
+        }
+        return bytes * t.layers;
+    };
+    static const u64 held_limit = [] {
+        const char* value = std::getenv("EDEN_PS5_TRANSCODE_PENDING_MIB");
+        return value != nullptr ? std::strtoull(value, nullptr, 10) << 20 : u64{64_MiB};
+    }();
     u32 batch = layers;
     {
-        using namespace Common::Literals;
-        const auto bytes_of = [](const PendingTranscode& t) {
-            u64 bytes = 0;
-            for (u32 level = 0; level < t.levels; ++level) {
-                bytes += u64{(std::max)(t.width >> level, 1U)} * (std::max)(t.height >> level, 1U) * 4;
-            }
-            return bytes * t.layers;
-        };
-        static const u64 held_limit = [] {
-            const char* value = std::getenv("EDEN_PS5_TRANSCODE_PENDING_MIB");
-            return value != nullptr ? std::strtoull(value, nullptr, 10) << 20 : u64{64_MiB};
-        }();
         PendingTranscode shape{};
         shape.width = width;
         shape.height = height;
@@ -5539,13 +5539,6 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         }
         if (recorded_bytes >= 32_MiB) {
             scheduler.Flush();
-        }
-        while (!pending_transcodes.empty() && held_bytes + decode_bytes > held_limit) {
-            { auto timer = Eden::Performance::VulkanTimer(8); scheduler.Wait(pending_transcodes.front().tick); }
-            while (!pending_transcodes.empty() && scheduler.IsFree(pending_transcodes.front().tick)) {
-                held_bytes -= bytes_of(pending_transcodes.front());
-                pending_transcodes.pop_front();
-            }
         }
     }
     const auto reusable = std::ranges::find_if(free_transcodes, [&](const PendingTranscode& t) {
@@ -5735,6 +5728,22 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     }
     pending.tick = scheduler.CurrentTick();
     pending_transcodes.push_back(std::move(pending));
+    // Bound the decode memory here, after this texture's decode is recorded: the wait used to
+    // run before it and finished the submission `map` belongs to, so the staging pool handed
+    // that buffer to the next upload before the decode read it (another texture's data; upstream
+    // 7aa72bccfe, Eglantine issue #905). The floor of one pending entry keeps the newest decode
+    // (this one) from ever being waited for on its own.
+    u64 in_flight = 0;
+    for (const PendingTranscode& held : pending_transcodes) {
+        in_flight += bytes_of(held);
+    }
+    while (pending_transcodes.size() > 1 && in_flight > held_limit) {
+        { auto timer = Eden::Performance::VulkanTimer(8); scheduler.Wait(pending_transcodes.front().tick); }
+        while (!pending_transcodes.empty() && scheduler.IsFree(pending_transcodes.front().tick)) {
+            in_flight -= bytes_of(pending_transcodes.front());
+            pending_transcodes.pop_front();
+        }
+    }
 }
 
 void TextureCacheRuntime::TransitionImageLayout(Image& image) {
