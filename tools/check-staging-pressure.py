@@ -16,13 +16,13 @@ code = r'''
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 #include "staging_buffers.h"
 struct StagingBufferPool {
     struct StagingBuffer {
         unsigned index;
-        bool deferred;
         std::uint64_t tick;
         std::span<std::byte> mapped_span{};
         unsigned log2_level = 24;
@@ -36,6 +36,11 @@ struct StagingBufferPool {
         std::uint64_t completed = 10;
         bool IsFree(std::uint64_t tick) const { return tick <= completed; }
     } scheduler;
+    // No arena clock here: the same path the shared pool takes.
+    std::unique_ptr<int> clock;
+    bool IsFree(std::uint64_t tick) const noexcept {
+        return clock == nullptr && scheduler.IsFree(tick);
+    }
     StagingBuffersCache device_local_cache, upload_cache, download_cache;
     void ReleaseCompleted();
 };
@@ -44,30 +49,23 @@ int main() {
     StagingBufferPool pool;
     for (auto* cache : {&pool.device_local_cache, &pool.upload_cache, &pool.download_cache}) {
         for (auto& level : *cache) {
-            // A deferred reference must survive even when its old tick is complete.
-            level.entries = {{1, false, 9}, {2, true, 1}, {3, false, 11}, {4, false, 10}};
-            level.iterate_index = 4;
+            // A deferred reference lives in the pool's own map, never in this list.
+            level.entries = {{1, 9}, {3, 11}, {4, 10}};
+            level.iterate_index = 3;
             level.delete_index = 3;
         }
     }
     pool.ReleaseCompleted();
     for (auto* cache : {&pool.device_local_cache, &pool.upload_cache, &pool.download_cache}) {
         for (auto& level : *cache) {
-            assert(level.entries.size() == 2);
-            assert(level.entries[0].index == 2 && level.entries[1].index == 3);
+            // Only the entry whose tick the GPU still holds stays.
+            assert(level.entries.size() == 1 && level.entries[0].index == 3);
             assert(level.iterate_index <= level.entries.size());
             assert(level.delete_index < level.entries.size());
         }
     }
     pool.ReleaseCompleted(); // repeated pressure cannot release outstanding work
     pool.scheduler.completed = 11;
-    pool.ReleaseCompleted();
-    for (auto* cache : {&pool.device_local_cache, &pool.upload_cache, &pool.download_cache}) {
-        for (auto& level : *cache) {
-            assert(level.entries.size() == 1 && level.entries[0].index == 2);
-            level.entries[0].deferred = false;
-        }
-    }
     pool.ReleaseCompleted();
     for (auto* cache : {&pool.device_local_cache, &pool.upload_cache, &pool.download_cache}) {
         for (auto& level : *cache) {
@@ -85,4 +83,4 @@ with tempfile.TemporaryDirectory(prefix='eglantine-staging-pressure-') as direct
                     '-fsanitize=address,undefined', '-I' + str(root / 'headless'),
                     str(source_path), '-o', str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=10)
-print('Staging pressure: PASS completed-only reclamation, deferred/in-flight references, cache cursors and repeated cleanup')
+print('Staging pressure: PASS completed-only reclamation, in-flight references, cache cursors and repeated cleanup')
