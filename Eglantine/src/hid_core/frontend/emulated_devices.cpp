@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -33,7 +32,7 @@ void EmulatedDevices::ReloadInput() {
     std::size_t key_index = 0;
     for (auto& mouse_device : mouse_button_devices) {
         Common::ParamPackage mouse_button_params = mouse_params;
-        mouse_button_params.Set("button", static_cast<int>(key_index));
+        mouse_button_params.Set("button", GetHostMouseButton(key_index));
         mouse_device = Common::Input::CreateInputDevice(mouse_button_params);
         key_index++;
     }

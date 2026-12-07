@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <ctime>
@@ -20,6 +19,7 @@
 #include "common/settings.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
+#include "core/frontend/applets/error.h"
 #include "core/hle/ipc.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -57,7 +57,7 @@ void SaveToFile(const json& json, const std::filesystem::path& filename) {
     file << std::setw(4) << json << std::endl;
 }
 
-json GetYuzuVersionData() {
+json GetLichiiVersionData() {
     return {
         {"scm_rev", std::string(Common::g_scm_rev)},
         {"scm_branch", std::string(Common::g_scm_branch)},
@@ -69,16 +69,18 @@ json GetYuzuVersionData() {
     };
 }
 
-json GetReportCommonData(u64 title_id, Result result, const std::string& timestamp,
+json GetReportCommonData(u64 title_id, std::optional<Result> result, const std::string& timestamp,
                          std::optional<u128> user_id = {}) {
     auto out = json{
         {"title_id", fmt::format("{:016X}", title_id)},
-        {"result_raw", fmt::format("{:08X}", result.raw)},
-        {"result_module", fmt::format("{:08X}", static_cast<u32>(result.GetModule()))},
-        {"result_description", fmt::format("{:08X}", result.GetDescription())},
         {"timestamp", timestamp},
     };
 
+    if (result) {
+        out["result_raw"] = fmt::format("{:08X}", result->raw);
+        out["result_module"] = fmt::format("{:08X}", static_cast<u32>(result->GetModule()));
+        out["result_description"] = fmt::format("{:08X}", result->GetDescription());
+    }
     if (user_id.has_value()) {
         out["user_id"] = fmt::format("{:016X}{:016X}", (*user_id)[1], (*user_id)[0]);
     }
@@ -118,7 +120,7 @@ json GetProcessorStateData(const std::string& architecture, u64 entry_point, u64
 json GetFullDataAuto(const std::string& timestamp, u64 title_id, Core::System& system) {
     json out;
 
-    out["yuzu_version"] = GetYuzuVersionData();
+    out["lichii_version"] = GetLichiiVersionData();
     out["report_common"] = GetReportCommonData(title_id, ResultSuccess, timestamp);
 
     return out;
@@ -167,7 +169,8 @@ json GetHLERequestContextData(Service::HLERequestContext& ctx, Core::Memory::Mem
 
 namespace Core {
 
-Reporter::Reporter(System& system_) : system(system_) {
+Reporter::Reporter(System& system_, FSAccessLogPolicy fs_access_log_policy_)
+    : system{system_}, fs_access_log_policy{fs_access_log_policy_} {
     ClearFSAccessLog();
 }
 
@@ -185,7 +188,7 @@ void Reporter::SaveCrashReport(u64 title_id, Result result, u64 set_flags, u64 e
     const auto timestamp = GetTimestamp();
     json out;
 
-    out["yuzu_version"] = GetYuzuVersionData();
+    out["lichii_version"] = GetLichiiVersionData();
     out["report_common"] = GetReportCommonData(title_id, result, timestamp);
 
     auto proc_out = GetProcessorStateData(arch, entry_point, sp, pc, pstate, registers, backtrace);
@@ -296,7 +299,7 @@ void Reporter::SavePlayReport(PlayReportType type, u64 title_id,
     const auto timestamp = GetTimestamp();
     json out;
 
-    out["yuzu_version"] = GetYuzuVersionData();
+    out["lichii_version"] = GetLichiiVersionData();
     out["report_common"] = GetReportCommonData(title_id, ResultSuccess, timestamp, user_id);
 
     auto data_out = json::array();
@@ -314,7 +317,7 @@ void Reporter::SavePlayReport(PlayReportType type, u64 title_id,
     SaveToFile(out, GetPath("play_report", title_id, timestamp));
 }
 
-void Reporter::SaveErrorReport(u64 title_id, Result result,
+void Reporter::SaveErrorReport(u64 title_id, const Frontend::ErrorCode& error,
                                const std::optional<std::string>& custom_text_main,
                                const std::optional<std::string>& custom_text_detail) const {
     if (!IsReportingEnabled()) {
@@ -324,8 +327,9 @@ void Reporter::SaveErrorReport(u64 title_id, Result result,
     const auto timestamp = GetTimestamp();
     json out;
 
-    out["yuzu_version"] = GetYuzuVersionData();
-    out["report_common"] = GetReportCommonData(title_id, result, timestamp);
+    out["lichii_version"] = GetLichiiVersionData();
+    out["report_common"] = GetReportCommonData(title_id, error.result, timestamp);
+    out["error_code"] = {{"category", error.category}, {"number", error.number}};
 
     out["error_custom_text"] = {
         {"main", custom_text_main.value_or("")},
@@ -336,6 +340,10 @@ void Reporter::SaveErrorReport(u64 title_id, Result result,
 }
 
 void Reporter::SaveFSAccessLog(std::string_view log_message) const {
+    if (fs_access_log_policy == FSAccessLogPolicy::Disabled) {
+        return;
+    }
+
     const auto access_log_path =
         Common::FS::GetEdenPath(Common::FS::EdenPath::SDMCDir) / "FsAccessLog.txt";
 
@@ -356,6 +364,10 @@ void Reporter::SaveUserReport() const {
 }
 
 void Reporter::ClearFSAccessLog() const {
+    if (fs_access_log_policy == FSAccessLogPolicy::Disabled) {
+        return;
+    }
+
     const auto access_log_path =
         Common::FS::GetEdenPath(Common::FS::EdenPath::SDMCDir) / "FsAccessLog.txt";
 

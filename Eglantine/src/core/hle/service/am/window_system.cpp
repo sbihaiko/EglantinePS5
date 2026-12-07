@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <utility>
@@ -382,7 +381,8 @@ void WindowSystem::PruneTerminatedAppletsLocked() {
     }
 
     // If the last applet has exited, exit the system.
-    if (m_applets.empty()) {
+    if (m_applets.empty() && !m_exit_sent) {
+        m_exit_sent = true;
         m_system.Exit();
     }
 }
@@ -398,7 +398,7 @@ bool WindowSystem::RestartAppletProcessLocked(Applet* applet) {
     applet->is_process_running = false;
     applet->is_completed = false;
 
-    applet->hid_registration.RegisterCurrentProcess();
+    applet->hid_registration.RegisterCurrentProcess(m_system);
 
     applet->lifecycle_manager.ResetForRelaunch();
     applet->is_activity_runnable = false;

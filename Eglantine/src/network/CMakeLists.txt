@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# SPDX-FileCopyrightText: 2022 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 add_library(network STATIC
@@ -13,6 +12,7 @@ add_library(network STATIC
     packet.h
     room.cpp
     room.h
+    room_enet.h
     room_member.cpp
     room_member.h
     verify_user.cpp

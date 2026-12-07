@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
 #include <array>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,8 +24,16 @@ namespace Core {
 class System;
 }
 
+namespace Kernel {
+class KEvent;
+}
+
 namespace Service {
 class ServerManager;
+}
+
+namespace Service::KernelHelpers {
+class ServiceContext;
 }
 
 namespace Network {
@@ -67,6 +75,21 @@ private:
     /// Counter behind a descriptor created by EventFd.
     struct EventFdState;
 
+    /// The eventfd a NoSfEventFd entry adds to when its client signals the entry's event.
+    struct NoSfEventFdLink;
+    /// One of the six entries a Switch 2 client creates three at a time (CreateNoSfEventFdPair)
+    /// for NoSfEventFd. The client gets the event's writable and readable sides; to trigger, it
+    /// signals the event and waits on it. The signal adds 1 to the linked eventfd first.
+    struct NoSfEventFdEntry {
+        Kernel::KEvent* event{};
+        std::shared_ptr<NoSfEventFdLink> link;
+    };
+    static constexpr s32 NO_SF_EVENT_FD_COUNT = 6;
+    static constexpr s32 NO_SF_EVENT_FD_PAIR_COUNT = 3;
+
+    /// Values the guest set for options the host does not take, by level and option name.
+    using StoredSockOpts = std::map<std::pair<u32, u32>, std::vector<u8>>;
+
     /// A descriptor is open while it has a socket that no duplicate closed, or an eventfd.
     struct FileDescriptor {
         /// Shared with the descriptor's duplicates; null for an eventfd.
@@ -76,12 +99,16 @@ private:
         /// File status flags of a socket. An eventfd keeps its own, shared by its duplicates.
         s32 flags = 0;
         bool is_connection_based = false;
+        /// The socket's domain, which decides whether IPPROTO_IPV6 options reach the host.
+        Domain domain = Domain::INET;
         /// Set once a duplicate sharing the socket was closed, which closed the socket.
         bool socket_closed = false;
         /// The socket's SO_RCVTIMEO and SO_SNDTIMEO in milliseconds, 0 for none: how long a
         /// deferred receive or send waits. Set on every duplicate sharing the socket.
         u32 receive_timeout = 0;
         u32 send_timeout = 0;
+        /// Read back by getsockopt. Shared with the duplicates, and replaced rather than changed.
+        std::shared_ptr<const StoredSockOpts> stored_options;
     };
 
     /// What a deferred Select, Poll, RecvMMsg, SendMMsg, Read or Write goes on with when retried.
@@ -181,6 +208,10 @@ private:
     void Close(HLERequestContext& ctx);
     void DuplicateSocket(HLERequestContext& ctx);
     void EventFd(HLERequestContext& ctx);
+    void NoSfEventFd(HLERequestContext& ctx);
+    void CreateNoSfEventFdPair(HLERequestContext& ctx);
+    void SendMMsgNoMem(HLERequestContext& ctx);
+    void RecvMMsgNoMem(HLERequestContext& ctx);
 
     template <typename Work>
     void ExecuteWork(HLERequestContext& ctx, Work work);
@@ -207,6 +238,10 @@ private:
     std::pair<s32, Errno> FcntlImpl(s32 fd, FcntlCmd cmd, s32 arg);
     Errno GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& optval);
     Errno SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8> optval);
+    /// Keeps optval as the value of an option the host does not take, for getsockopt to read back
+    /// on socket and its duplicates.
+    void StoreSockOpt(const std::shared_ptr<Network::SocketBase>& socket, u32 level,
+                      OptName optname, std::span<const u8> optval);
     Errno ShutdownImpl(s32 fd, s32 how);
     std::pair<s32, Errno> RecvImpl(s32 fd, u32 flags, std::vector<u8>& message);
     std::pair<s32, Errno> RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& message,
@@ -277,6 +312,12 @@ private:
     static inline std::mutex file_descriptors_mutex;
 
     std::shared_ptr<SelectNotifier> select_notifier;
+
+    /// NoSfEventFd entries by client process id and entry index, under no_sf_mutex.
+    std::map<std::pair<u64, s32>, NoSfEventFdEntry> no_sf_entries;
+    /// Owns the entries' events; created by the first CreateNoSfEventFdPair.
+    std::unique_ptr<KernelHelpers::ServiceContext> no_sf_context;
+    std::mutex no_sf_mutex;
 
     /// Callback to parse and handle a received wifi packet. Returns whether a socket took it.
     static bool OnProxyPacketReceived(const Network::ProxyPacket& packet);

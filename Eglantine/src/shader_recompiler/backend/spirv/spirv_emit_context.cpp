@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -21,6 +20,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/typeless_read_format.h"
 
 namespace Shader::Backend::SPIRV {
 namespace {
@@ -81,8 +81,95 @@ spv::ImageFormat GetImageFormat(ImageFormat format) {
     throw InvalidArgument("Invalid image format {}", format);
 }
 
+spv::ImageFormat GetReadFormat(TexturePixelFormat format) {
+    switch (format) {
+    case TexturePixelFormat::A8B8G8R8_UNORM:
+        return spv::ImageFormat::Rgba8;
+    case TexturePixelFormat::A8B8G8R8_SNORM:
+        return spv::ImageFormat::Rgba8Snorm;
+    case TexturePixelFormat::A8B8G8R8_UINT:
+        return spv::ImageFormat::Rgba8ui;
+    case TexturePixelFormat::A8B8G8R8_SINT:
+        return spv::ImageFormat::Rgba8i;
+    case TexturePixelFormat::A2B10G10R10_UNORM:
+        return spv::ImageFormat::Rgb10A2;
+    case TexturePixelFormat::A2B10G10R10_UINT:
+        return spv::ImageFormat::Rgb10a2ui;
+    case TexturePixelFormat::B10G11R11_FLOAT:
+        return spv::ImageFormat::R11fG11fB10f;
+    case TexturePixelFormat::R16G16B16A16_FLOAT:
+        return spv::ImageFormat::Rgba16f;
+    case TexturePixelFormat::R16G16B16A16_UNORM:
+        return spv::ImageFormat::Rgba16;
+    case TexturePixelFormat::R16G16B16A16_SNORM:
+        return spv::ImageFormat::Rgba16Snorm;
+    case TexturePixelFormat::R16G16B16A16_UINT:
+        return spv::ImageFormat::Rgba16ui;
+    case TexturePixelFormat::R16G16B16A16_SINT:
+        return spv::ImageFormat::Rgba16i;
+    case TexturePixelFormat::R32G32B32A32_FLOAT:
+        return spv::ImageFormat::Rgba32f;
+    case TexturePixelFormat::R32G32B32A32_UINT:
+        return spv::ImageFormat::Rgba32ui;
+    case TexturePixelFormat::R32G32B32A32_SINT:
+        return spv::ImageFormat::Rgba32i;
+    case TexturePixelFormat::R32G32_FLOAT:
+        return spv::ImageFormat::Rg32f;
+    case TexturePixelFormat::R32G32_UINT:
+        return spv::ImageFormat::Rg32ui;
+    case TexturePixelFormat::R32G32_SINT:
+        return spv::ImageFormat::Rg32i;
+    case TexturePixelFormat::R16G16_FLOAT:
+        return spv::ImageFormat::Rg16f;
+    case TexturePixelFormat::R16G16_UNORM:
+        return spv::ImageFormat::Rg16;
+    case TexturePixelFormat::R16G16_SNORM:
+        return spv::ImageFormat::Rg16Snorm;
+    case TexturePixelFormat::R16G16_UINT:
+        return spv::ImageFormat::Rg16ui;
+    case TexturePixelFormat::R16G16_SINT:
+        return spv::ImageFormat::Rg16i;
+    case TexturePixelFormat::R8G8_UNORM:
+        return spv::ImageFormat::Rg8;
+    case TexturePixelFormat::R8G8_SNORM:
+        return spv::ImageFormat::Rg8Snorm;
+    case TexturePixelFormat::R8G8_UINT:
+        return spv::ImageFormat::Rg8ui;
+    case TexturePixelFormat::R8G8_SINT:
+        return spv::ImageFormat::Rg8i;
+    case TexturePixelFormat::R32_FLOAT:
+        return spv::ImageFormat::R32f;
+    case TexturePixelFormat::R32_UINT:
+        return spv::ImageFormat::R32ui;
+    case TexturePixelFormat::R32_SINT:
+        return spv::ImageFormat::R32i;
+    case TexturePixelFormat::R16_FLOAT:
+        return spv::ImageFormat::R16f;
+    case TexturePixelFormat::R16_UNORM:
+        return spv::ImageFormat::R16;
+    case TexturePixelFormat::R16_SNORM:
+        return spv::ImageFormat::R16Snorm;
+    case TexturePixelFormat::R16_UINT:
+        return spv::ImageFormat::R16ui;
+    case TexturePixelFormat::R16_SINT:
+        return spv::ImageFormat::R16i;
+    case TexturePixelFormat::R8_UNORM:
+        return spv::ImageFormat::R8;
+    case TexturePixelFormat::R8_SNORM:
+        return spv::ImageFormat::R8Snorm;
+    case TexturePixelFormat::R8_UINT:
+        return spv::ImageFormat::R8ui;
+    case TexturePixelFormat::R8_SINT:
+        return spv::ImageFormat::R8i;
+    default:
+        break;
+    }
+    throw InvalidArgument("Invalid typeless read format {}", format);
+}
+
 Id ImageType(EmitContext& ctx, const ImageDescriptor& desc, Id sampled_type) {
-    const spv::ImageFormat format{GetImageFormat(desc.format)};
+    const spv::ImageFormat format{desc.read_format ? GetReadFormat(*desc.read_format)
+                                                   : GetImageFormat(desc.format)};
     switch (desc.type) {
     case TextureType::Color1D:
         return ctx.TypeImage(sampled_type, spv::Dim::Dim1D, false, false, false, 2, format);
@@ -405,7 +492,8 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
         ctx.TypePointer(spv::StorageClass::Function, ctx.U32[1]), spv::StorageClass::Function)};
     const Id word_pointer{is_struct ? ctx.OpAccessChain(element_pointer, base, zero, index)
                                     : ctx.OpAccessChain(element_pointer, base, index)};
-    ctx.OpStore(expected_var, ctx.OpLoad(ctx.U32[1], word_pointer));
+    ctx.OpStore(expected_var, is_shared ? ctx.LoadShared(ctx.U32[1], word_pointer)
+                                        : ctx.OpLoad(ctx.U32[1], word_pointer));
     ctx.OpBranch(loop_header);
     ctx.AddLabel(loop_header);
 
@@ -474,11 +562,12 @@ void VectorTypes::Define(Sirit::Module& sirit_ctx, Id base_type, std::string_vie
 }
 
 EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_info_,
-                         IR::Program& program, Bindings& bindings)
+                         IR::Program& program, Bindings& bindings, bool vulkan_memory_model_)
     : Sirit::Module(profile_.supported_spirv), profile{profile_}, runtime_info{runtime_info_},
       requires_coherent_global_memory{program.info.requires_coherent_global_memory},
       requires_coherent_image_memory{program.info.requires_coherent_image_memory},
-      stage{program.stage}, texture_rescaling_index{bindings.texture_scaling_index},
+      vulkan_memory_model{vulkan_memory_model_}, stage{program.stage},
+      texture_rescaling_index{bindings.texture_scaling_index},
       image_rescaling_index{bindings.image_scaling_index} {
     if (stage != Stage::Compute && stage != Stage::Task && stage != Stage::Mesh &&
         (program.info.uses_workgroup_id || program.info.uses_local_invocation_id)) {
@@ -498,17 +587,20 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     DefineLocalMemory(program);
     DefineSharedMemory(program);
     DefineSharedMemoryFunctions(program);
+    DefineBarrierVoteFunctions(program);
     DefineConstantBuffers(program.info, uniform_binding);
     DefineConstantBufferIndirectFunctions(program.info);
     DefineStorageBuffers(program.info, storage_binding);
     DefineTextureBuffers(program.info, texture_binding);
     DefineImageBuffers(program.info, image_binding);
-    DefineTextures(program.info, texture_binding, bindings.texture_scaling_index);
+    DefineTextures(program.info, texture_binding, bindings.separate_texture,
+                   bindings.texture_scaling_index);
     DefineImages(program.info, image_binding, bindings.image_scaling_index);
     DefineAttributeMemAccess(program.info);
     DefineWriteStorageCasLoopFunction(program.info);
     DefineGlobalMemoryFunctions(program);
     DefineMeshEmulationOutput();
+    DefineComputeMeshPrologue();
     DefineRescalingInput(program.info);
     DefineRenderArea(program.info);
 }
@@ -551,6 +643,37 @@ Id EmitContext::BitOffset16(const IR::Value& offset) {
         return Const(((offset.U32() / 2) % 2) * 16);
     }
     return OpBitwiseAnd(U32[1], OpShiftLeftLogical(U32[1], Def(offset), Const(3u)), Const(16u));
+}
+
+Id EmitContext::LoadShared(Id result_type, Id pointer) {
+    if (!vulkan_memory_model) {
+        return OpLoad(result_type, pointer);
+    }
+    const auto access{SharedMemoryAccess(spv::MemoryAccessMask::MakePointerVisible)};
+    return OpLoad(result_type, pointer, std::span<const Sirit::MemoryAccessLiteral>(access));
+}
+
+void EmitContext::StoreShared(Id pointer, Id object) {
+    if (!vulkan_memory_model) {
+        OpStore(pointer, object);
+        return;
+    }
+    const auto access{SharedMemoryAccess(spv::MemoryAccessMask::MakePointerAvailable)};
+    OpStore(pointer, object, std::span<const Sirit::MemoryAccessLiteral>(access));
+}
+
+std::array<Sirit::MemoryAccessLiteral, 2> EmitContext::SharedMemoryAccess(
+    spv::MemoryAccessMask availability) {
+    return {availability | spv::MemoryAccessMask::NonPrivatePointer,
+            Const(static_cast<u32>(spv::Scope::Workgroup)).value};
+}
+
+Id EmitContext::BarrierSemantics(spv::MemorySemanticsMask semantics) {
+    if (vulkan_memory_model) {
+        semantics = semantics | spv::MemorySemanticsMask::MakeAvailable |
+                    spv::MemorySemanticsMask::MakeVisible;
+    }
+    return Const(static_cast<u32>(semantics));
 }
 
 void EmitContext::DefineCommonTypes(const Info& info) {
@@ -690,7 +813,7 @@ void EmitContext::DefineSharedMemory(const IR::Program& program) {
         const Id bit_offset{OpBitwiseAnd(U32[1], shift_offset, Const(mask))};
         const Id count{Const(size)};
         const Id word_pointer{OpAccessChain(shared_u32, shared_memory_u32, word_offset)};
-        OpStore(expected_var, OpLoad(U32[1], word_pointer));
+        OpStore(expected_var, LoadShared(U32[1], word_pointer));
         OpBranch(loop_header);
 
         AddLabel(loop_header);
@@ -716,6 +839,88 @@ void EmitContext::DefineSharedMemory(const IR::Program& program) {
     }
     if (program.info.uses_int16) {
         shared_store_u16_func = make_function(16, 16);
+    }
+}
+
+Id EmitContext::GuestBarrierSemantics() {
+    auto semantics{spv::MemorySemanticsMask::AcquireRelease |
+                   spv::MemorySemanticsMask::WorkgroupMemory};
+    if (requires_coherent_global_memory) {
+        semantics = semantics | spv::MemorySemanticsMask::UniformMemory;
+    }
+    if (requires_coherent_image_memory) {
+        semantics = semantics | spv::MemorySemanticsMask::ImageMemory;
+    }
+    return BarrierSemantics(semantics);
+}
+
+Id EmitContext::BarrierVoteWord(Id offset) {
+    const Id index{OpShiftRightLogical(U32[1], offset, Const(2U))};
+    if (uses_explicit_workgroup_layout) {
+        return OpAccessChain(shared_u32, shared_memory_u32, u32_zero_value, index);
+    }
+    return OpAccessChain(shared_u32, shared_memory_u32, index);
+}
+
+void EmitContext::DefineBarrierVoteFunctions(const IR::Program& program) {
+    if (!program.info.uses_barrier_vote) {
+        return;
+    }
+    const Id workgroup{Const(static_cast<u32>(spv::Scope::Workgroup))};
+    const auto begin{[&](Id& func, size_t num_params) {
+        const std::vector<Id> types(num_params, U32[1]);
+        func = OpFunction(void_id, spv::FunctionControlMask::MaskNone,
+                          TypeFunction(void_id, std::span<const Id>(types)));
+        std::vector<Id> params;
+        for (size_t i = 0; i < num_params; ++i) {
+            params.push_back(OpFunctionParameter(U32[1]));
+        }
+        AddLabel();
+        return params;
+    }};
+    // True while the count of every vote so far is a multiple of the workgroup size: each branch
+    // went the same way for the whole workgroup.
+    const auto together{[&](Id offset, Id size) {
+        const Id count{OpAtomicLoad(U32[1], BarrierVoteWord(offset), workgroup, u32_zero_value)};
+        return OpIEqual(U1, OpUMod(U32[1], count, size), u32_zero_value);
+    }};
+    {
+        const auto args{begin(voted_barrier_func, 2)};
+        const Id cond{together(args[0], args[1])};
+        const Id wait_label{OpLabel()};
+        const Id order_label{OpLabel()};
+        const Id merge_label{OpLabel()};
+        OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(cond, wait_label, order_label);
+        AddLabel(wait_label);
+        OpControlBarrier(workgroup, workgroup, GuestBarrierSemantics());
+        OpBranch(merge_label);
+        AddLabel(order_label);
+        OpMemoryBarrier(workgroup, GuestBarrierSemantics());
+        OpBranch(merge_label);
+        AddLabel(merge_label);
+        OpReturn();
+        OpFunctionEnd();
+    }
+    {
+        // The first barrier keeps every invocation's read of the count before any vote's add, the
+        // second every add before the reads that follow.
+        const auto args{begin(barrier_vote_func, 3)};
+        const Id cond{together(args[0], args[1])};
+        const Id vote_label{OpLabel()};
+        const Id merge_label{OpLabel()};
+        const Id semantics{BarrierSemantics(spv::MemorySemanticsMask::AcquireRelease |
+                                            spv::MemorySemanticsMask::WorkgroupMemory)};
+        OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(cond, vote_label, merge_label);
+        AddLabel(vote_label);
+        OpControlBarrier(workgroup, workgroup, semantics);
+        OpAtomicIAdd(U32[1], BarrierVoteWord(args[0]), workgroup, u32_zero_value, args[2]);
+        OpControlBarrier(workgroup, workgroup, semantics);
+        OpBranch(merge_label);
+        AddLabel(merge_label);
+        OpReturn();
+        OpFunctionEnd();
     }
 }
 
@@ -982,8 +1187,24 @@ const EmitContext::GlobalMemoryFunctions& EmitContext::GlobalMemoryFunctionsOf(
 /// holding the address at run time.
 void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     const Info& info{program.info};
-    global_memory_functions.resize(program.global_memory_routes.size() + 1);
-    global_memory_route = program.global_memory_route;
+    // NVIDIA's Linux driver hangs the GPU (Xid 109) in the Ocarina programs of #619 when their
+    // accesses select among their own candidate buffers, and runs them when every access selects
+    // among all bound buffers. The candidate routes exist for ANV's compile time (#1756), and
+    // select_global_memory_buffer is on for the NVIDIA proprietary driver only.
+    if (!profile.select_global_memory_buffer || profile.route_single_candidates) {
+        global_memory_functions.resize(program.global_memory_routes.size() + 1);
+        if (!profile.select_global_memory_buffer) {
+            global_memory_route = program.global_memory_route;
+        } else {
+            for (const auto& [inst, route] : program.global_memory_route) {
+                if (program.global_memory_routes[route].size() == 1) {
+                    global_memory_route.emplace(inst, route);
+                }
+            }
+        }
+    } else {
+        global_memory_functions.resize(1);
+    }
     if (!info.uses_global_memory || !profile.support_int64) {
         return;
     }
@@ -992,14 +1213,34 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     GlobalMemoryFunctions* functions{};
     using DefPtr = Id StorageDefinitions::*;
     const Id zero{u32_zero_value};
-    // Routes the access with one branch per candidate buffer. Every branch merges back, so a helper
-    // only returns from its last block, with the access's value (or fallback when no buffer holds
-    // the address) carried by OpPhis. NVIDIA inlines the helpers at every access, and a return in
-    // each branch gave the Ocarina programs that hang its Linux driver hundreds of exits from
-    // nested selections (#619).
-    const auto define_body{[&](DefPtr ssbo_member, Id addr, Id element_pointer, u32 shift,
-                               Id result_type, Id fallback, auto&& callback) -> Id {
-        const Id header_label{AddLabel()};
+    // The buffer a routed access goes through can differ between invocations, so a pointer chosen
+    // per invocation and the element pointers derived from it are NonUniform.
+    const auto element{[&](Id pointer_type, Id ssbo, Id index) {
+        const Id pointer{OpAccessChain(pointer_type, ssbo, zero, index)};
+        if (non_uniform_ids.contains(ssbo.value)) {
+            Decorate(pointer, spv::Decoration::NonUniform);
+            non_uniform_ids.insert(pointer.value);
+        }
+        return pointer;
+    }};
+    // Load: no side effects. Write: stores and atomics. PerBuffer: the access needs a uniform
+    // buffer pointer (atomics that call a storage buffer CAS loop function).
+    enum class Routing { Load, Write, PerBuffer };
+    // Routes the access to the candidate buffer that holds the address. NVIDIA inlines the helpers
+    // at every access, and a chain of one selection per buffer hangs its Linux driver in the
+    // Ocarina programs of #619, with or without a return inside each branch. With
+    // select_global_memory_buffer, OpSelect picks the buffer (a variable pointer) and the element
+    // index, and one access goes through them: loads take no branch, and stores and atomics take
+    // one for an address no buffer holds. Otherwise the access takes one branch per candidate
+    // buffer, and every branch merges back so the helper returns once, from its last block.
+    // Finds the candidate buffer of `buffers` that holds addr: its descriptor index (~0U when none)
+    // and base
+    struct Route {
+        std::vector<u32> candidates;
+        Id route;
+        Id route_base;
+    };
+    const auto search{[&](Id addr) {
         const u64 ssbo_align_mask{~(profile.min_ssbo_alignment - 1U)};
         const auto base_address{[&](size_t index) {
             const auto& ssbo{info.storage_buffers_descriptors[index]};
@@ -1075,7 +1316,78 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
                 route_base = OpSelect(U64, holds[i], bases[i], route_base);
             }
         }
+        return Route{std::move(candidates), route, route_base};
+    }};
+    // With select_global_memory_buffer every access searches all bound buffers. NVIDIA compiles
+    // that search slowly at each inlined access (#1848: ~1.7 s per OoT compute pipeline), so the
+    // search is one function that is not inlined, and the accesses stay inlined. Task and mesh
+    // programs search inline: as calls, the first of two consecutive loads in Ocarina's tree task
+    // program returned 0 on NVIDIA, so every tree cell drew its 256-record cap (upstream #907).
+    // Pascal and older search inline in every stage (has_broken_global_memory_search_call).
+    Id search_function{};
+    bool selects_all_buffers{};
+    const auto define_body{[&](DefPtr ssbo_member, Id addr, const StorageTypeDefinition& type_def,
+                               u32 shift, Id result_type, Id fallback,
+                               [[maybe_unused]] Routing routing, auto&& callback) -> Id {
+        const Id header_label{AddLabel()};
+        const bool select{selects_all_buffers};
+        Route found_route;
+        if (select && ValidId(search_function)) {
+            for (const u32 index : buffers) {
+                if (info.native_global_bounds ||
+                    UsesNvnStorageDescriptor(info, info.storage_buffers_descriptors[index])) {
+                    found_route.candidates.push_back(index);
+                }
+            }
+            const Id result{OpFunctionCall(U32[3], search_function, addr)};
+            found_route.route = OpCompositeExtract(U32[1], result, 0U);
+            found_route.route_base =
+                OpBitcast(U64, OpVectorShuffle(U32[2], result, result, 1U, 2U));
+        } else {
+            found_route = search(addr);
+        }
+        const auto& [candidates, route, route_base] = found_route;
         const bool has_value{result_type.value != void_id.value};
+        if (select) {
+            if (candidates.empty()) {
+                return fallback;
+            }
+            // Dispatch through a single OpSwitch instead of OpSelect on variable storage buffer
+            // pointers. Declaring VariablePointersStorageBuffer hangs NVIDIA's driver on large
+            // compute shaders, even without variable pointer instructions.
+            const Id offset{OpUConvert(U32[1], OpISub(U64, addr, route_base))};
+            const Id ssbo_index{OpShiftRightLogical(U32[1], offset, Const(shift))};
+            const Id merge_label{OpLabel()};
+            std::vector<Sirit::Literal> literals;
+            std::vector<Id> labels;
+            literals.reserve(candidates.size());
+            labels.reserve(candidates.size());
+            for (const u32 candidate : candidates) {
+                literals.push_back(Sirit::Literal{candidate});
+                labels.push_back(OpLabel());
+            }
+            OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
+            OpSwitch(route, merge_label, literals, labels);
+            std::vector<Id> phi_operands;
+            if (has_value) {
+                phi_operands.reserve((candidates.size() + 1) * 2);
+                phi_operands.push_back(fallback);
+                phi_operands.push_back(header_label);
+            }
+            for (size_t i = 0; i < candidates.size(); ++i) {
+                AddLabel(labels[i]);
+                const Id ssbo_id{ssbos[candidates[i]].*ssbo_member};
+                const Id result{
+                    callback(element(type_def.element, ssbo_id, ssbo_index), ssbo_id, ssbo_index)};
+                OpBranch(merge_label);
+                if (has_value) {
+                    phi_operands.push_back(result);
+                    phi_operands.push_back(labels[i]);
+                }
+            }
+            AddLabel(merge_label);
+            return has_value ? OpPhi(result_type, std::span<const Id>(phi_operands)) : Id{};
+        }
         Id value{fallback};
         Id predecessor{header_label};
         for (size_t i = 0; i < candidates.size(); ++i) {
@@ -1088,8 +1400,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             const Id ssbo_id{ssbos[candidates[i]].*ssbo_member};
             const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, route_base))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
-            const Id result{callback(OpAccessChain(element_pointer, ssbo_id, zero, ssbo_index),
-                                     ssbo_id, ssbo_index)};
+            const Id result{
+                callback(element(type_def.element, ssbo_id, ssbo_index), ssbo_id, ssbo_index)};
             OpBranch(merge_label);
             AddLabel(merge_label);
             if (has_value) {
@@ -1099,7 +1411,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         }
         return value;
     }};
-    const auto define_load{[&](DefPtr ssbo_member, Id element_pointer, Id type, u32 shift) {
+    const auto define_load{[&](DefPtr ssbo_member, const StorageTypeDefinition& type_def, Id type,
+                               u32 shift) {
         const Id function_type{TypeFunction(type, U64)};
         const Id func_id{OpFunction(type, spv::FunctionControlMask::MaskNone, function_type)};
         const Id addr{OpFunctionParameter(U64)};
@@ -1122,26 +1435,28 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         if (shift > 2 && profile.min_ssbo_alignment < (1U << shift)) {
             const u32 count = 1U << (shift - 2);
             OpReturnValue(define_body(
-                &StorageDefinitions::U32, addr, storage_types.U32.element, 2, type,
-                ConstantNull(type), [&](Id, Id ssbo_id, Id word_index) {
+                &StorageDefinitions::U32, addr, storage_types.U32, 2, type, ConstantNull(type),
+                Routing::Load, [&](Id, Id ssbo_id, Id word_index) {
                     std::array<Id, 4> words;
                     for (u32 i = 0; i < count; ++i) {
                         const Id index{i == 0 ? word_index : OpIAdd(U32[1], word_index, Const(i))};
-                        words[i] = OpLoad(
-                            U32[1], OpAccessChain(storage_types.U32.element, ssbo_id, zero, index));
+                        words[i] =
+                            OpLoad(U32[1], element(storage_types.U32.element, ssbo_id, index));
                     }
                     return OpCompositeConstruct(type, std::span{words}.first(count));
                 }));
             OpFunctionEnd();
             return func_id;
         }
-        OpReturnValue(
-            define_body(ssbo_member, addr, element_pointer, shift, type, ConstantNull(type),
-                        [&](Id ssbo_pointer, Id, Id) { return OpLoad(type, ssbo_pointer); }));
+        OpReturnValue(define_body(ssbo_member, addr, type_def, shift, type, ConstantNull(type),
+                                  Routing::Load, [&](Id ssbo_pointer, Id, Id) {
+                                      return OpLoad(type, ssbo_pointer);
+                                  }));
         OpFunctionEnd();
         return func_id;
     }};
-    const auto define_write{[&](DefPtr ssbo_member, Id element_pointer, Id type, u32 shift) {
+    const auto define_write{[&](DefPtr ssbo_member, const StorageTypeDefinition& type_def, Id type,
+                                u32 shift) {
         const Id function_type{TypeFunction(void_id, U64, type)};
         const Id func_id{OpFunction(void_id, spv::FunctionControlMask::MaskNone, function_type)};
         const Id addr{OpFunctionParameter(U64)};
@@ -1160,13 +1475,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         }
         if (shift > 2 && profile.min_ssbo_alignment < (1U << shift)) {
             const u32 count = 1U << (shift - 2);
-            define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, void_id, Id{},
-                        [&](Id, Id ssbo_id, Id word_index) {
+            define_body(&StorageDefinitions::U32, addr, storage_types.U32, 2, void_id, Id{},
+                        Routing::Write, [&](Id, Id ssbo_id, Id word_index) {
                             for (u32 i = 0; i < count; ++i) {
                                 const Id index{i == 0 ? word_index
                                                       : OpIAdd(U32[1], word_index, Const(i))};
-                                OpStore(OpAccessChain(storage_types.U32.element, ssbo_id, zero,
-                                                      index),
+                                OpStore(element(storage_types.U32.element, ssbo_id, index),
                                         OpCompositeExtract(U32[1], data, i));
                             }
                             return Id{};
@@ -1175,7 +1489,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             OpFunctionEnd();
             return func_id;
         }
-        define_body(ssbo_member, addr, element_pointer, shift, void_id, Id{},
+        define_body(ssbo_member, addr, type_def, shift, void_id, Id{}, Routing::Write,
                     [&](Id ssbo_pointer, Id, Id) {
                         OpStore(ssbo_pointer, data);
                         return Id{};
@@ -1186,10 +1500,9 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     }};
     const auto define{
         [&](DefPtr ssbo_member, const StorageTypeDefinition& type_def, Id type, size_t size) {
-            const Id element_type{type_def.element};
             const u32 shift{static_cast<u32>(std::countr_zero(size))};
-            const Id load_func{define_load(ssbo_member, element_type, type, shift)};
-            const Id write_func{define_write(ssbo_member, element_type, type, shift)};
+            const Id load_func{define_load(ssbo_member, type_def, type, shift)};
+            const Id write_func{define_write(ssbo_member, type_def, type, shift)};
             return std::make_pair(load_func, write_func);
         }};
     // Atomics the storage buffer pass could not track: the same routing, with the operation on
@@ -1254,9 +1567,10 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
                                     TypeFunction(type, U64, type))};
         const Id addr{OpFunctionParameter(U64)};
         const Id value{OpFunctionParameter(type)};
+        const bool calls_cas_loop{kind == Inc || kind == Dec || kind == AddF32};
         OpReturnValue(define_body(
-            &StorageDefinitions::U32, addr, storage_types.U32.element, 2, type, ConstantNull(type),
-            [&](Id pointer, Id ssbo, Id word) {
+            &StorageDefinitions::U32, addr, storage_types.U32, 2, type, ConstantNull(type),
+            calls_cas_loop ? Routing::PerBuffer : Routing::Write, [&](Id pointer, Id ssbo, Id word) {
                 const auto atomic = [&](Id (Sirit::Module::*op)(Id, Id, Id, Id, Id)) {
                     return (this->*op)(U32[1], pointer, scope, zero, value);
                 };
@@ -1300,8 +1614,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         const Id comparator{OpFunctionParameter(U32[1])};
         const Id value{OpFunctionParameter(U32[1])};
         // No buffer matched: report success so a guest CAS retry loop cannot spin forever.
-        OpReturnValue(define_body(&StorageDefinitions::U32, address, storage_types.U32.element, 2,
-                                  U32[1], comparator, [&](Id pointer, Id, Id) {
+        OpReturnValue(define_body(&StorageDefinitions::U32, address, storage_types.U32, 2, U32[1],
+                                  comparator, Routing::Write, [&](Id pointer, Id, Id) {
                                       return OpAtomicCompareExchange(U32[1], pointer, scope,
                                                                      u32_zero_value, u32_zero_value,
                                                                      value, comparator);
@@ -1318,6 +1632,10 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     for (size_t route = 0; route < global_memory_functions.size(); ++route) {
         buffers = route == 0 ? std::span<const u32>{every_buffer}
                              : std::span<const u32>{program.global_memory_routes[route - 1]};
+        selects_all_buffers = profile.select_global_memory_buffer && route == 0;
+        if (profile.select_global_memory_buffer && route != 0 && buffers.size() != 1) {
+            continue;
+        }
         functions = &global_memory_functions[route];
         const Uses& use{uses[route]};
         // Every access through all buffers gets its functions; the 64 and 128-bit ones read and
@@ -1325,6 +1643,19 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         const bool all{route == 0};
         const bool words{!profile.support_descriptor_aliasing &&
                          (use.accesses[1] || use.accesses[2])};
+        if (selects_all_buffers && !profile.has_broken_global_memory_search_call &&
+            stage != Stage::Task && stage != Stage::Mesh) {
+            search_function = OpFunction(U32[3], spv::FunctionControlMask::DontInline,
+                                         TypeFunction(U32[3], U64));
+            const Id addr{OpFunctionParameter(U64)};
+            AddLabel();
+            const Route found{search(addr)};
+            const Id base_words{OpBitcast(U32[2], found.route_base)};
+            OpReturnValue(OpCompositeConstruct(U32[3], found.route,
+                                               OpCompositeExtract(U32[1], base_words, 0U),
+                                               OpCompositeExtract(U32[1], base_words, 1U)));
+            OpFunctionEnd();
+        }
         if (all || use.accesses[0] || words) {
             std::tie(functions->load_u32, functions->write_u32) =
                 define(&StorageDefinitions::U32, storage_types.U32, U32[1], sizeof(u32));
@@ -1352,6 +1683,14 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
 }
 
 void EmitContext::DefineRescalingInput(const Info& info) {
+    if (UsesMeshPushConstants()) {
+        DefineRescalingInputPushConstant(info.uses_render_area &&
+                                        profile.unified_descriptor_binding);
+        if (info.uses_rescaling_uniform && !profile.unified_descriptor_binding) {
+            DefineRescalingInputUniformConstant();
+        }
+        return;
+    }
     if (!info.uses_rescaling_uniform) {
         return;
     }
@@ -1362,8 +1701,8 @@ void EmitContext::DefineRescalingInput(const Info& info) {
     }
 }
 
-void EmitContext::DefineRescalingInputPushConstant() {
-    boost::container::static_vector<Id, 3> members{};
+void EmitContext::DefineRescalingInputPushConstant(bool mesh_render_area) {
+    boost::container::static_vector<Id, 5> members{};
     u32 member_index{0};
 
     rescaling_textures_type = TypeArray(U32[1], Const(4u));
@@ -1379,6 +1718,14 @@ void EmitContext::DefineRescalingInputPushConstant() {
     if (stage != Stage::Compute) {
         members.push_back(F32[1]);
         rescaling_downfactor_member_index = member_index++;
+    }
+    if (mesh_render_area) {
+        members.push_back(F32[4]);
+        render_are_member_index = member_index++;
+    }
+    if (UsesMeshPushConstants()) {
+        members.push_back(U32[1]);
+        mesh_base_member_index = member_index++;
     }
     const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
     Decorate(push_constant_struct, spv::Decoration::Block);
@@ -1398,9 +1745,22 @@ void EmitContext::DefineRescalingInputPushConstant() {
                        static_cast<u32>(offsetof(RescalingLayout, down_factor)));
         MemberName(push_constant_struct, rescaling_downfactor_member_index, "down_factor");
     }
+    if (mesh_render_area) {
+        MemberDecorate(push_constant_struct, render_are_member_index, spv::Decoration::Offset,
+                       MESH_EMULATION_RENDER_AREA_OFFSET);
+        MemberName(push_constant_struct, render_are_member_index, "render_area");
+    }
+    if (UsesMeshPushConstants()) {
+        MemberDecorate(push_constant_struct, mesh_base_member_index, spv::Decoration::Offset,
+                       MESH_EMULATION_BASE_OFFSET);
+        MemberName(push_constant_struct, mesh_base_member_index, "mesh_base");
+    }
     const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
     rescaling_push_constants = AddGlobalVariable(pointer_type, spv::StorageClass::PushConstant);
     Name(rescaling_push_constants, "rescaling_push_constants");
+    if (mesh_render_area) {
+        render_area_push_constant = rescaling_push_constants;
+    }
 
     if (profile.supported_spirv >= 0x00010400) {
         interfaces.push_back(rescaling_push_constants);
@@ -1419,7 +1779,7 @@ void EmitContext::DefineRescalingInputUniformConstant() {
 }
 
 void EmitContext::DefineRenderArea(const Info& info) {
-    if (!info.uses_render_area) {
+    if (!info.uses_render_area || UsesMeshPushConstants()) {
         return;
     }
 
@@ -1707,16 +2067,21 @@ void EmitContext::DefineImageBuffers(const Info& info, u32& binding) {
     }
 }
 
-void EmitContext::DefineTextures(const Info& info, u32& binding, u32& scaling_index) {
+void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_binding,
+                                 u32& scaling_index) {
     textures.reserve(info.texture_descriptors.size());
+    const bool graphics_stage{stage != Stage::Compute && stage != Stage::Task &&
+                              stage != Stage::Mesh};
     for (const TextureDescriptor& desc : info.texture_descriptors) {
         const Id image_type{ImageType(*this, desc)};
         const Id sampled_type{TypeSampledImage(image_type)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, sampled_type)};
         const Id desc_type{DescType(*this, sampled_type, pointer_type, desc.count)};
         const Id id{AddGlobalVariable(desc_type, spv::StorageClass::UniformConstant)};
-        Decorate(id, spv::Decoration::Binding, binding);
-        Decorate(id, spv::Decoration::DescriptorSet, 0U);
+        const bool separate{profile.separate_texture_arrays && graphics_stage &&
+                            IsSeparateTextureArray(desc)};
+        Decorate(id, spv::Decoration::Binding, separate ? separate_binding++ : binding);
+        Decorate(id, spv::Decoration::DescriptorSet, separate ? 1U : 0U);
         Name(id, NameOf(stage, desc, "tex"));
         textures.push_back({
             .id = id,
@@ -1730,7 +2095,9 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& scaling_in
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(id);
         }
-        ++binding;
+        if (!separate) {
+            ++binding;
+        }
         ++scaling_index;
     }
     if (info.uses_atomic_image_u32) {
@@ -1743,6 +2110,9 @@ void EmitContext::DefineImages(const Info& info, u32& binding, u32& scaling_inde
     for (const ImageDescriptor& desc : info.image_descriptors) {
         const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
         const Id image_type{ImageType(*this, desc, sampled_type)};
+        if (desc.read_format && IsExtendedStorageFormat(*desc.read_format)) {
+            AddCapability(spv::Capability::StorageImageExtendedFormats);
+        }
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
         const Id id{AddGlobalVariable(pointer_type, spv::StorageClass::UniformConstant)};
         Decorate(id, spv::Decoration::Binding, binding);
@@ -1757,6 +2127,7 @@ void EmitContext::DefineImages(const Info& info, u32& binding, u32& scaling_inde
             .pointer_type = pointer_type,
             .count = desc.count,
             .is_integer = desc.is_integer,
+            .has_read_format = desc.read_format.has_value(),
         });
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(id);
@@ -1825,7 +2196,13 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         fswzadd_lut_b =
             ConstantComposite(F32[4], f32_minus_one, f32_minus_one, f32_one, f32_minus_one);
     }
-    if (loads[IR::Attribute::PrimitiveId]) {
+    if (loads[IR::Attribute::PrimitiveId] && stage == Stage::Fragment &&
+        runtime_info.primitive_id_location != ~0U) {
+        // Mesh emulation: the mesh program's PrimitiveId, from the vertex shader.
+        primitive_id = DefineInput(*this, U32[1], false);
+        Decorate(primitive_id, spv::Decoration::Location, runtime_info.primitive_id_location);
+        Decorate(primitive_id, spv::Decoration::Flat);
+    } else if (loads[IR::Attribute::PrimitiveId]) {
         primitive_id = DefineInput(*this, U32[1], false, spv::BuiltIn::PrimitiveId);
         if (stage == Stage::Fragment) {
             // A fragment PrimitiveId input requires Geometry (geometryShader is a required feature).
@@ -1843,8 +2220,11 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         std::ranges::any_of(info.interpolation, [](Interpolation mode) {
             return mode == Interpolation::NoPerspective;
         })};
+    const bool quantized_frag_depth{stage == Stage::Fragment && info.stores_frag_depth &&
+                                    runtime_info.quantize_frag_depth_d24};
     if (loads.AnyComponent(IR::Attribute::PositionX) ||
-        info.passthrough.AnyComponent(IR::Attribute::PositionX) || noperspective_as_smooth) {
+        info.passthrough.AnyComponent(IR::Attribute::PositionX) || noperspective_as_smooth ||
+        quantized_frag_depth) {
         const bool is_fragment{stage == Stage::Fragment};
         if (!is_fragment && profile.has_broken_spirv_position_input) {
             need_input_position_indirect = true;
@@ -1937,6 +2317,10 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         }
         const bool is_integer = input_type == AttributeType::SignedInt ||
                                 input_type == AttributeType::UnsignedInt;
+        if (runtime_info.per_primitive_generics.test(index) && runtime_info.per_primitive_flat) {
+            Decorate(id, spv::Decoration::Flat);
+            continue;
+        }
         if (runtime_info.per_primitive_generics.test(index)) {
             // Written per primitive by a mesh program: constant over the primitive.
             AddExtension("SPV_EXT_mesh_shader");
@@ -2027,10 +2411,10 @@ void EmitContext::DefineMesh(const IR::Program& program) {
         return; // the output buffer: DefineMeshEmulationOutput, after the storage buffers
     }
     if (profile.has_broken_mesh_user_sgprs) {
-        // RADV gives a mesh shader user SGPRs only for the grid size and the draw index. Without
-        // them, binding the shader keeps the last vertex shader's draw index state, and the next
-        // mesh draw writes a SET_SH_REG packet that declares more registers than it holds: the
-        // command processor then hangs. MeshEpilogue reads this variable.
+        // On GFX11+, RADV gives a mesh shader user SGPRs only for the grid size and the draw
+        // index. Without them, binding the shader keeps the last vertex shader's draw index
+        // state, and the next mesh draw writes a SET_SH_REG packet that declares more registers
+        // than it holds: the command processor then hangs. MeshEpilogue reads this variable.
         mesh_num_workgroups = DefineVariable(*this, U32[3], spv::BuiltIn::NumWorkgroups,
                                              spv::StorageClass::Input);
     }
@@ -2044,6 +2428,10 @@ void EmitContext::DefineMesh(const IR::Program& program) {
         : primitive_vertices == 2 ? spv::BuiltIn::PrimitiveLineIndicesEXT
                                   : spv::BuiltIn::PrimitiveTriangleIndicesEXT,
         spv::StorageClass::Output);
+    mesh_cull_primitive =
+        DefineVariable(*this, TypeArray(U1, primitive_count), spv::BuiltIn::CullPrimitiveEXT,
+                       spv::StorageClass::Output);
+    Decorate(mesh_cull_primitive, spv::Decoration::PerPrimitiveEXT);
     std::array<Id, IR::NUM_GENERICS> generics[2]{};
     Id& point_size{mesh_point_size};
     Id primitive_layer{}, primitive_viewport{}, primitive_id_output{};
@@ -2165,6 +2553,7 @@ void EmitContext::DefineMeshEmulationOutput() {
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(mesh_group_index);
         }
+        DefineMeshTaskLookup();
     }
 }
 

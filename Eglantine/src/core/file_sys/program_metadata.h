@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
 #include <array>
+#include <optional>
 #include <vector>
 
 #include "common/bit_field.h"
@@ -61,6 +61,7 @@ public:
     /// Gets a default ProgramMetadata configuration, should only be used for homebrew formats where
     /// we do not have an NPDM file
     static ProgramMetadata GetDefault();
+    static std::optional<u64> ReadSwitch2ProgramId(const VirtualDir& exefs);
 
     Loader::ResultStatus Load(VirtualFile file);
     Loader::ResultStatus Reload(VirtualFile file);

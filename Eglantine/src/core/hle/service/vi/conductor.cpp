@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -117,7 +116,7 @@ s64 Conductor::GetNextTicks() const {
     const auto& settings = Settings::values;
     auto speed_scale = 1.f;
     if (settings.use_multi_core.GetValue()) {
-        if (settings.use_speed_limit.GetValue()) {
+        if (Settings::SpeedLimitEnabled()) {
             // Scales the speed based on speed_limit setting on MC. SC is handled by
             // SpeedLimiter::DoSpeedLimiting.
             speed_scale = 100.f / Settings::SpeedLimit();
@@ -128,7 +127,9 @@ s64 Conductor::GetNextTicks() const {
     }
 
     // Adjust by speed limit determined during composition.
-    speed_scale /= m_compose_speed_scale;
+    if (!Settings::OnlineSpeedLocked()) {
+        speed_scale /= m_compose_speed_scale;
+    }
 
     if (m_system.GetNVDECActive() && settings.use_video_framerate.GetValue()) {
         // Run at intended presentation rate during video playback.
@@ -146,13 +147,15 @@ s64 Conductor::GetFramePeriodNs() const {
     f32 speed_scale = 1.f;
     bool unlocked = false;
     if (settings.use_multi_core.GetValue()) {
-        if (settings.use_speed_limit.GetValue()) {
+        if (Settings::SpeedLimitEnabled()) {
             speed_scale = 100.f / Settings::SpeedLimit();
         } else {
             unlocked = true;
         }
     }
-    speed_scale /= m_compose_speed_scale;
+    if (!Settings::OnlineSpeedLocked()) {
+        speed_scale /= m_compose_speed_scale;
+    }
 
     const f32 effective_fps = 60.f / static_cast<f32>(m_swap_interval);
     s64 period = static_cast<s64>(speed_scale * (1000000000.f / effective_fps));

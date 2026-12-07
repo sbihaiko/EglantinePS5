@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/core.h"
@@ -22,15 +21,21 @@ Host1x::Host1x(Core::System& system_)
 Host1x::~Host1x() = default;
 
 void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
+    if (!ValidFd(fd)) {
+        // nvdrv's fds only grow, so a session that opens enough channels gets one past the
+        // devices: that channel has no device, and its lists are dropped.
+        LOG_ERROR(HW_GPU, "No host1x device for fd {} past the {} devices", fd, devices.size());
+        return;
+    }
     switch (type) {
     case ChannelType::NvDec:
-#ifdef YUZU_LEGACY
+#ifdef LICHII_LEGACY
         std::call_once(nvdec_first_init, []() {std::this_thread::sleep_for(std::chrono::milliseconds{500});}); // HACK: For Astroneer
 #endif
         devices[fd].emplace<Tegra::Host1x::Nvdec>(*this, fd, syncpt);
         break;
     case ChannelType::VIC:
-#ifdef YUZU_LEGACY
+#ifdef LICHII_LEGACY
         std::call_once(vic_first_init, []() {std::this_thread::sleep_for(std::chrono::milliseconds{500});}); // HACK: For Astroneer
 #endif
         devices[fd].emplace<Tegra::Host1x::Vic>(*this, fd, syncpt);
@@ -42,6 +47,9 @@ void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
 }
 
 void Host1x::StopDevice(s32 fd, ChannelType type) {
+    if (!ValidFd(fd)) {
+        return;
+    }
     devices[fd].emplace<std::monostate>();
 }
 

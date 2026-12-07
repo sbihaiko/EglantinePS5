@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdlib>
@@ -358,7 +357,7 @@ void KScheduler::SwitchThread(KernelCore& kernel, KThread* next_thread) {
     }
     m_last_context_switch_time = cur_tick;
     SchedTrace::Add(1, u8(m_core_id), u32(cur_thread->GetThreadId()), u32(next_thread->GetThreadId()));
-    if (Nx2ThreadStats::g_enabled()) {
+    if (Nx2ThreadStats::g_enabled) {
         Nx2ThreadStats::OnSwitch(cur_thread, next_thread, cur_tick, tick_diff);
     }
 
@@ -447,7 +446,7 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
             // The next thread is nullptr!
 
             // Switch to the idle thread. Note: HOS treats idling as a special case for
-            // performance. This is not *required* for yuzu's purposes, and for singlecore
+            // performance. This is not *required* for Lichii's purposes, and for singlecore
             // compatibility, we can just move the logic that would go here into the execution
             // of the idle thread. If we ever remove singlecore, we should implement this
             // accurately to HOS.
@@ -542,7 +541,7 @@ void KScheduler::OnThreadStateChanged(KernelCore& kernel, KThread* thread, Threa
             SchedTrace::Add(2, u8(kernel.CurrentPhysicalCoreIndex()), waker ? u32(waker->GetThreadId()) : 0,
                             u32(thread->GetThreadId()));
         }
-        if (Nx2ThreadStats::g_enabled()) {
+        if (Nx2ThreadStats::g_enabled) {
             Nx2ThreadStats::OnStateChanged(
                 thread, kernel.System().CoreTiming().GetClockTicks(),
                 (old_state & ThreadState::Mask) == ThreadState::Waiting,

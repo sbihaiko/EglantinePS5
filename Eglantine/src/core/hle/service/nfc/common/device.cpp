@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/hle/service/glue/time/static.h"
@@ -10,6 +9,8 @@
 #pragma warning(push)
 #pragma warning(disable : 4701) // Potentially uninitialized local variable 'result' used
 #endif
+
+#include <algorithm>
 
 #include <boost/crc.hpp>
 
@@ -314,12 +315,17 @@ Result NfcDevice::ReadMifare(std::span<const MifareReadBlockParameter> parameter
         return ResultInvalidTagType;
     }
 
-    if (parameters.size() == 0) {
+    Common::Input::MifareRequest request{};
+    Common::Input::MifareRequest out_data{};
+
+    // The count comes from the size of the guest's input buffer; a request holds at most 16
+    // commands. read_block_data is sized from the same count, and checked as well in case a
+    // caller ever sizes it apart.
+    if (parameters.size() == 0 || parameters.size() > request.data.size() ||
+        read_block_data.size() > out_data.data.size()) {
         return ResultInvalidArgument;
     }
 
-    Common::Input::MifareRequest request{};
-    Common::Input::MifareRequest out_data{};
     const auto unknown = parameters[0].sector_key.unknown;
     for (std::size_t i = 0; i < parameters.size(); i++) {
         if (unknown != parameters[i].sector_key.unknown) {
@@ -369,7 +375,11 @@ Result NfcDevice::WriteMifare(std::span<const MifareWriteBlockParameter> paramet
         return ResultInvalidTagType;
     }
 
-    if (parameters.size() == 0) {
+    Common::Input::MifareRequest request{};
+
+    // The count comes from the size of the guest's input buffer; a request holds at most 16
+    // commands.
+    if (parameters.size() == 0 || parameters.size() > request.data.size()) {
         return ResultInvalidArgument;
     }
 
@@ -380,7 +390,6 @@ Result NfcDevice::WriteMifare(std::span<const MifareWriteBlockParameter> paramet
         }
     }
 
-    Common::Input::MifareRequest request{};
     for (std::size_t i = 0; i < parameters.size(); i++) {
         if (parameters[i].sector_key.command == MifareCmd::None) {
             continue;
@@ -1264,11 +1273,11 @@ Result NfcDevice::BreakTag(NFP::BreakType break_type) {
 Result NfcDevice::HasBackup(const UniqueSerialNumber& uid, std::size_t uuid_size) const {
     ASSERT_MSG(uuid_size < sizeof(UniqueSerialNumber), "Invalid UUID size");
     constexpr auto backup_dir = "backup";
-    const auto yuzu_amiibo_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::AmiiboDir);
+    const auto lichii_amiibo_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::AmiiboDir);
     const auto file_name =
         fmt::format("{0:02x}.bin", fmt::join(uid.begin(), uid.begin() + uuid_size, ""));
 
-    if (!Common::FS::Exists(yuzu_amiibo_dir / backup_dir / file_name)) {
+    if (!Common::FS::Exists(lichii_amiibo_dir / backup_dir / file_name)) {
         return ResultUnableToAccessBackupFile;
     }
 
@@ -1285,11 +1294,11 @@ Result NfcDevice::ReadBackupData(const UniqueSerialNumber& uid, std::size_t uuid
                                  std::span<u8> data) const {
     ASSERT_MSG(uuid_size < sizeof(UniqueSerialNumber), "Invalid UUID size");
     constexpr auto backup_dir = "backup";
-    const auto yuzu_amiibo_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::AmiiboDir);
+    const auto lichii_amiibo_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::AmiiboDir);
     const auto file_name =
         fmt::format("{0:02x}.bin", fmt::join(uid.begin(), uid.begin() + uuid_size, ""));
 
-    const Common::FS::IOFile keys_file{yuzu_amiibo_dir / backup_dir / file_name,
+    const Common::FS::IOFile keys_file{lichii_amiibo_dir / backup_dir / file_name,
                                        Common::FS::FileAccessMode::Read,
                                        Common::FS::FileType::BinaryFile};
 
@@ -1316,21 +1325,21 @@ Result NfcDevice::WriteBackupData(const UniqueSerialNumber& uid, std::size_t uui
                                   std::span<const u8> data) {
     ASSERT_MSG(uuid_size < sizeof(UniqueSerialNumber), "Invalid UUID size");
     constexpr auto backup_dir = "backup";
-    const auto yuzu_amiibo_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::AmiiboDir);
+    const auto lichii_amiibo_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::AmiiboDir);
     const auto file_name =
         fmt::format("{0:02x}.bin", fmt::join(uid.begin(), uid.begin() + uuid_size, ""));
 
     if (HasBackup(uid, uuid_size).IsError()) {
-        if (!Common::FS::CreateDir(yuzu_amiibo_dir / backup_dir)) {
+        if (!Common::FS::CreateDir(lichii_amiibo_dir / backup_dir)) {
             return ResultBackupPathAlreadyExist;
         }
 
-        if (!Common::FS::NewFile(yuzu_amiibo_dir / backup_dir / file_name)) {
+        if (!Common::FS::NewFile(lichii_amiibo_dir / backup_dir / file_name)) {
             return ResultBackupPathAlreadyExist;
         }
     }
 
-    const Common::FS::IOFile keys_file{yuzu_amiibo_dir / backup_dir / file_name,
+    const Common::FS::IOFile keys_file{lichii_amiibo_dir / backup_dir / file_name,
                                        Common::FS::FileAccessMode::ReadWrite,
                                        Common::FS::FileType::BinaryFile};
 
@@ -1381,9 +1390,16 @@ NFP::AmiiboName NfcDevice::GetAmiiboName(const NFP::AmiiboSettings& settings) co
         settings_amiibo_name[i] = static_cast<u16>(settings.amiibo_name[i]);
     }
 
-    // Convert from utf16 to utf8
-    const auto amiibo_name_utf8 = Common::UTF16ToUTF8(settings_amiibo_name.data());
-    memcpy(amiibo_name.data(), amiibo_name_utf8.data(), amiibo_name_utf8.size());
+    // Convert from utf16 to utf8. A name of the field's full length has no NUL.
+    const auto name_end =
+        std::find(settings_amiibo_name.begin(), settings_amiibo_name.end(), u'\0');
+    const auto amiibo_name_utf8 = Common::UTF16ToUTF8(std::u16string_view(
+        settings_amiibo_name.data(),
+        static_cast<std::size_t>(name_end - settings_amiibo_name.begin())));
+    // At most 3 bytes per UTF-16 unit, so it fits and leaves the terminator: the bound only
+    // guards the copy.
+    memcpy(amiibo_name.data(), amiibo_name_utf8.data(),
+           (std::min)(amiibo_name_utf8.size(), amiibo_name.size() - 1));
 
     return amiibo_name;
 }
@@ -1392,10 +1408,18 @@ void NfcDevice::SetAmiiboName(NFP::AmiiboSettings& settings,
                               const NFP::AmiiboName& amiibo_name) const {
     std::array<char16_t, NFP::amiibo_name_length> settings_amiibo_name{};
 
-    // Convert from utf8 to utf16
-    const auto amiibo_name_utf16 = Common::UTF8ToUTF16(amiibo_name.data());
-    memcpy(settings_amiibo_name.data(), amiibo_name_utf16.data(),
-           amiibo_name_utf16.size() * sizeof(char16_t));
+    // Convert from utf8 to utf16. The name comes from the guest: it may fill its field with no
+    // NUL, and may hold more characters than the tag stores, which are cut.
+    const auto name_end = std::find(amiibo_name.begin(), amiibo_name.end(), '\0');
+    const auto amiibo_name_utf16 = Common::UTF8ToUTF16(std::string_view(
+        amiibo_name.data(), static_cast<std::size_t>(name_end - amiibo_name.begin())));
+    std::size_t units = (std::min)(amiibo_name_utf16.size(), settings_amiibo_name.size());
+    // A cut between the two halves of a surrogate pair would store half a character.
+    if (units < amiibo_name_utf16.size() && units != 0 && amiibo_name_utf16[units - 1] >= 0xD800 &&
+        amiibo_name_utf16[units - 1] <= 0xDBFF) {
+        --units;
+    }
+    memcpy(settings_amiibo_name.data(), amiibo_name_utf16.data(), units * sizeof(char16_t));
 
     // Convert from little endian to big endian
     for (std::size_t i = 0; i < NFP::amiibo_name_length; i++) {

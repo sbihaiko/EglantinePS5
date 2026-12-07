@@ -108,6 +108,12 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16);
         operand(32);
         break;
+    case 0x38d: // ATOMS.CAS: result in Rd, address in Ra, compare in Rb, new value in Rc.
+        operand(16);
+        operand(24);
+        operand(32);
+        operand(64);
+        break;
     case 0xb6c:
     case 0xf6c: // TXD: results in Rd/Rd+1 and the second pair, coordinates in Ra (Ra+2 is the layer
                 // of ARRAY_2D), gradients in Rb..Rb+3.
@@ -142,7 +148,7 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16);
         break;
     case 0x59f:
-        operand(24, 2);
+        operand(24, input.Bits(61, 3) == 1 ? 1 : input.Bits(61, 3) == 5 ? 3 : 2);
         operand(32);
         break;
     case 0x98e:
@@ -183,6 +189,7 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         break;
     case 0x419:
     case 0x819:
+    case 0xc19: // SHF with a uniform shift amount: Rd and the low and high words are registers
         operand(16);
         operand(24);
         operand(64);

@@ -59,7 +59,6 @@ inline bool ReadOn() {
     return value != nullptr && value[0] != '\0' ? value[0] != '0' : DefaultOn;
 }
 inline bool g_on = ReadOn();
-
 /// Called by VideoCore::CreateGPU: static initialization runs before the frontend loads
 /// nx2_switches.txt, so a switch set only there takes effect from that point on.
 inline void ReadSwitch() {

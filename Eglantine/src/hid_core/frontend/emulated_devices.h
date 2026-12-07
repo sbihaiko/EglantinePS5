@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -75,6 +74,19 @@ struct InterfaceUpdateCallback {
     std::function<void(DeviceTriggerType)> on_change;
 };
 
+/// The mouse engine's button number for a NativeMouseButton: the host numbers the side buttons
+/// back (3) then forward (4), the other way round from NativeMouseButton.
+constexpr int GetHostMouseButton(std::size_t native_button) {
+    switch (native_button) {
+    case Settings::NativeMouseButton::Forward:
+        return 4;
+    case Settings::NativeMouseButton::Back:
+        return 3;
+    default:
+        return static_cast<int>(native_button);
+    }
+}
+
 class EmulatedDevices {
 public:
     /**
@@ -84,8 +96,8 @@ public:
     explicit EmulatedDevices();
     ~EmulatedDevices();
 
-    YUZU_NON_COPYABLE(EmulatedDevices);
-    YUZU_NON_MOVEABLE(EmulatedDevices);
+    LICHII_NON_COPYABLE(EmulatedDevices);
+    LICHII_NON_MOVEABLE(EmulatedDevices);
 
     /// Removes all callbacks created from input devices
     void UnloadInput();

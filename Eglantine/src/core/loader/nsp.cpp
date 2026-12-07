@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <vector>
@@ -13,6 +12,7 @@
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/program_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/file_sys/submission_package.h"
@@ -105,12 +105,6 @@ AppLoader_NSP::LoadResult AppLoader_NSP::Load(Kernel::KProcess& process, Core::S
         return {ResultStatus::ErrorAlreadyLoaded, {}};
     }
 
-    const auto title_id = nsp->GetProgramTitleID();
-
-    if (!nsp->IsExtractedType() && title_id == 0) {
-        return {ResultStatus::ErrorNSPMissingProgramNCA, {}};
-    }
-
     const auto nsp_status = nsp->GetStatus();
     if (nsp_status != ResultStatus::Success) {
         return {nsp_status, {}};
@@ -119,6 +113,12 @@ AppLoader_NSP::LoadResult AppLoader_NSP::Load(Kernel::KProcess& process, Core::S
     const auto nsp_program_status = nsp->GetProgramStatus();
     if (nsp_program_status != ResultStatus::Success) {
         return {nsp_program_status, {}};
+    }
+
+    const auto title_id = nsp->GetProgramTitleID();
+
+    if (!nsp->IsExtractedType() && title_id == 0) {
+        return {ResultStatus::ErrorNSPMissingProgramNCA, {}};
     }
 
     if (!nsp->IsExtractedType() &&
@@ -204,8 +204,7 @@ ResultStatus AppLoader_NSP::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
         return ResultStatus::ErrorNoPackedUpdate;
     }
 
-    const auto read = nsp->GetNCAFile(FileSys::GetUpdateTitleID(nsp->GetProgramTitleID()),
-                                      FileSys::ContentRecordType::Program);
+    const auto read = nsp->GetPackedUpdateFile(nsp->GetProgramTitleID());
 
     if (read == nullptr) {
         return ResultStatus::ErrorNoPackedUpdate;
@@ -229,8 +228,20 @@ ResultStatus AppLoader_NSP::ReadProgramId(u64& out_program_id) {
 }
 
 ResultStatus AppLoader_NSP::ReadProgramIds(std::vector<u64>& out_program_ids) {
-    out_program_ids = nsp->GetProgramTitleIDs();
+    out_program_ids = nsp->GetApplicationProgramTitleIDs();
     return ResultStatus::Success;
+}
+
+bool AppLoader_NSP::BootsInstalledUpdate() const {
+    // An extracted NSP loads its own ExeFS without the installed update.
+    return !nsp->IsExtractedType();
+}
+
+std::optional<u64> AppLoader_NSP::ReadSwitch2ProgramId(u64 program_id) const {
+    if (file->GetName().ends_with(".xcz")) {
+        return AppLoader::ReadSwitch2ProgramId(program_id);
+    }
+    return FileSys::ProgramMetadata::ReadSwitch2ProgramId(nsp->GetProgramExeFS());
 }
 
 ResultStatus AppLoader_NSP::ReadIcon(std::vector<u8>& buffer) {
@@ -239,6 +250,20 @@ ResultStatus AppLoader_NSP::ReadIcon(std::vector<u8>& buffer) {
     }
 
     buffer = icon_file->ReadAllBytes();
+    return ResultStatus::Success;
+}
+
+ResultStatus AppLoader_NSP::ReadOriginalIcon(std::vector<u8>& buffer) const {
+    const auto control =
+        nsp->GetNCA(FileSys::GetBaseTitleID(nsp->GetProgramTitleID()), FileSys::ContentRecordType::Control);
+    if (control == nullptr || control->GetStatus() != ResultStatus::Success) {
+        return ResultStatus::ErrorNoControl;
+    }
+    const auto [nacp, icon] = FileSys::PatchManager::ParseControlRomFS(control->GetRomFS());
+    if (icon == nullptr) {
+        return ResultStatus::ErrorNoIcon;
+    }
+    buffer = icon->ReadAllBytes();
     return ResultStatus::Success;
 }
 
@@ -290,6 +315,14 @@ ResultStatus AppLoader_NSP::ReadNSOModules(Modules& modules) {
         return ResultStatus::ErrorNSPMissingProgramNCA;
     }
     return secondary_loader->ReadNSOModules(modules);
+}
+
+ResultStatus AppLoader_NSP::ReadMainBuildId(Core::System& system,
+                                            std::array<u8, 0x20>& build_id) {
+    if (secondary_loader == nullptr) {
+        return ResultStatus::ErrorNSPMissingProgramNCA;
+    }
+    return secondary_loader->ReadMainBuildId(system, build_id);
 }
 
 } // namespace Loader

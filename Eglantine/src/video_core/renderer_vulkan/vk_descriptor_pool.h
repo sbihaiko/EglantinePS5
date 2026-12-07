@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+
+#include <memory>
 
 #include <map>
 #include <mutex>
@@ -36,6 +37,7 @@ struct DescriptorBankInfo {
     u32 sampled_images{};  ///< Number of sampled image descriptors (without a sampler)
     u32 samplers{};        ///< Number of sampler descriptors
     s32 score{};           ///< Number of descriptors in total
+    bool update_after_bind{}; ///< Pools for layouts made for update-after-bind pools
 };
 
 class DescriptorAllocator final : public ResourcePool {
@@ -75,6 +77,7 @@ class PipelineLayoutCache {
 public:
     struct Entry {
         vk::DescriptorSetLayout set;
+        vk::DescriptorSetLayout separate_set; ///< Set 1: large texture arrays, when any
         vk::PipelineLayout pipeline;
     };
 
@@ -125,16 +128,23 @@ public:
     DescriptorPool& operator=(const DescriptorPool&) = delete;
     DescriptorPool(const DescriptorPool&) = delete;
 
-    DescriptorAllocator Allocator(const Device& device, Scheduler& scheduler, VkDescriptorSetLayout layout, std::span<const Shader::Info> infos);
-    DescriptorAllocator Allocator(const Device& device, Scheduler& scheduler, VkDescriptorSetLayout layout, const Shader::Info& info);
+    DescriptorAllocator Allocator(const Device& device, Scheduler& scheduler, VkDescriptorSetLayout layout, std::span<const Shader::Info> infos, bool update_after_bind);
+    DescriptorAllocator Allocator(const Device& device, Scheduler& scheduler, VkDescriptorSetLayout layout, const Shader::Info& info, bool update_after_bind);
     DescriptorAllocator Allocator(const Device& device, Scheduler& scheduler, VkDescriptorSetLayout layout, const DescriptorBankInfo& info);
 
     PipelineLayoutCache& LayoutCache() noexcept {
         return layout_cache;
     }
 
+    /// The graphics pipelines' set 1 cache (vk_graphics_pipeline.cpp), made on first use and
+    /// destroyed with the pool, before the device.
+    std::shared_ptr<void>& SeparateSets() noexcept {
+        return separate_sets;
+    }
+
 private:
     PipelineLayoutCache layout_cache;
+    std::shared_ptr<void> separate_sets;
     DescriptorBank& Bank(const Device& device, const DescriptorBankInfo& reqs);
     std::shared_mutex banks_mutex;
     std::vector<DescriptorBankInfo> bank_infos;

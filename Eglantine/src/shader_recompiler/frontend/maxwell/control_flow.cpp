@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -329,6 +328,10 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
         return AnalyzeEXIT(block, function_id, pc, inst);
     case Opcode::PRET:
         throw NotImplementedException("PRET flow analysis");
+    case Opcode::LDL:
+    case Opcode::STL:
+        has_local_memory_accesses = true;
+        break;
     case Opcode::CAL:
     case Opcode::JCAL: {
         const bool is_absolute{IsAbsoluteJump(opcode)};

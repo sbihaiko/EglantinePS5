@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -242,6 +241,9 @@ struct TextureDescriptor {
     /// Whether the shader indexes the descriptor: an array, whose count the descriptor limits set
     /// (LimitSampledTextureArrays). It stays one when they cut it to a single element.
     bool is_descriptor_array{};
+    /// Whether the constant buffer word above reaches the handle only as the address of a load:
+    /// a pointer, never a texture handle, which binds no texture (see HandleIsStoragePointer)
+    bool handle_is_pointer_word{};
 
     auto operator<=>(const TextureDescriptor&) const = default;
 };
@@ -261,6 +263,9 @@ struct ImageDescriptor {
     /// Index in Info::handle_programs when the handle is computed at draw time (read from a
     /// storage buffer), ~0 when it is the constant buffer word.
     u32 handle_program{~0U};
+    /// Format a typeless read declares, and its storage view takes, on hosts without formatless
+    /// storage image reads (see TypelessReadFormat)
+    std::optional<TexturePixelFormat> read_format{};
 
     auto operator<=>(const ImageDescriptor&) const = default;
 };
@@ -323,6 +328,9 @@ struct Info {
     bool stores_tess_level_inner{};
 
     bool stores_indexed_attributes{};
+    /// The vertex shader stores one value to position z and w, putting every vertex on viewport
+    /// 0's far plane (z / w = 1), the usual way to draw a sky
+    bool position_on_far_plane{};
 
     bool stores_global_memory{};
     bool uses_local_memory{};
@@ -341,6 +349,14 @@ struct Info {
     bool uses_sparse_residency{};
     bool uses_demote_to_helper_invocation{};
     bool uses_subgroup_vote{};
+    /// Set when a barrier in divergent control flow lost its execution barrier, see
+    /// ConditionalBarrierPass.
+    bool demoted_conditional_barrier{};
+    /// Set when WarpSharedOrderPass ordered a shared load after stores with no barrier between: the
+    /// program relies on its guest warp running in step.
+    bool orders_warp_shared_memory{};
+    /// Set when ConditionalBarrierPass made barriers wait only while the workgroup's branches agree
+    bool uses_barrier_vote{};
     bool uses_subgroup_mask{};
     bool uses_fswzadd{};
     bool uses_derivatives{};
@@ -364,6 +380,10 @@ struct Info {
     bool uses_global_memory{};
     bool requires_coherent_global_memory{};
     bool requires_coherent_image_memory{};
+    /// A texture descriptor's handle word is a pointer the program doesn't bind as a storage
+    /// buffer: the capture saw that pointer null or unmapped, and a capture with it mapped
+    /// translates differently (a handle table instead of the word)
+    bool binds_unmapped_pointer_word{};
     /// Set by the SPIR-V backend when HMMA runs on cooperative matrices, which need full subgroups
     bool uses_cooperative_matrix{};
     /// The program has TensorMulAdd (HMMA): the PS5 NIR backend sizes shared memory views by it.
@@ -410,6 +430,27 @@ u32 NumDescriptors(const Descriptors& descriptors) {
     u32 num{};
     for (const auto& desc : descriptors) {
         num += desc.count;
+    }
+    return num;
+}
+
+/// Vulkan graphics programs (Profile::separate_texture_arrays) keep sampled texture arrays of
+/// this size in descriptor set 1, numbered from 0 in program order across the stages, apart from
+/// every other binding in set 0. A large array is usually a title's whole texture table, the same
+/// for many draws (Kirby Air Riders binds four 1,024-element tables to most draws): its set is
+/// written once and bound again instead of being written into every draw's set.
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MIN = 64;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MAX = 4096;
+
+[[nodiscard]] inline bool IsSeparateTextureArray(const TextureDescriptor& desc) noexcept {
+    return desc.count >= SEPARATE_TEXTURE_ARRAY_MIN && desc.count <= SEPARATE_TEXTURE_ARRAY_MAX;
+}
+
+/// Texture elements a program keeps in set 1 (zero when it keeps none there).
+[[nodiscard]] inline u32 NumSeparateTextureElements(const Info& info) noexcept {
+    u32 num{};
+    for (const auto& desc : info.texture_descriptors) {
+        num += IsSeparateTextureArray(desc) ? desc.count : 0;
     }
     return num;
 }

@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -15,6 +14,8 @@ struct Bindings {
     u32 image{};
     u32 texture_scaling_index{};
     u32 image_scaling_index{};
+    /// Bindings in descriptor set 1 (Profile::separate_texture_arrays).
+    u32 separate_texture{};
 };
 
 } // namespace Shader::Backend

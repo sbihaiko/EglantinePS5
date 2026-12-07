@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/assert.h"
@@ -43,7 +42,7 @@ void DefaultControllerApplet::ReconfigureControllers(ReconfigureCallback callbac
         const auto style = controller->GetNpadStyleIndex();
         keep_connected[index] =
             (style == NpadStyleIndex::Fullkey && parameters.allow_pro_controller) ||
-            (style == NpadStyleIndex::JoyconDual && parameters.allow_dual_joycons) ||
+            (style == NpadStyleIndex::JoyconDual && parameters.AllowsJoyDual()) ||
             (style == NpadStyleIndex::JoyconLeft && parameters.allow_left_joycon) ||
             (style == NpadStyleIndex::JoyconRight && parameters.allow_right_joycon) ||
             (style == NpadStyleIndex::Handheld && parameters.enable_single_mode && parameters.allow_handheld && !Settings::IsDockedMode()) ||
@@ -69,7 +68,7 @@ void DefaultControllerApplet::ReconfigureControllers(ReconfigureCallback callbac
         if (parameters.allow_pro_controller) {
             controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::Fullkey);
             controller->Connect(true);
-        } else if (parameters.allow_dual_joycons) {
+        } else if (parameters.AllowsJoyDual()) {
             controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconDual);
             controller->Connect(true);
         } else if (parameters.allow_left_joycon && parameters.allow_right_joycon) {

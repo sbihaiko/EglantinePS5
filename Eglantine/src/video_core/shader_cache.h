@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -11,6 +10,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include "video_core/page_filter.h"
 #include "common/container/unordered_map.h"
@@ -47,9 +47,23 @@ struct ShaderInfo {
     std::shared_ptr<const LoweredNativeCode> lowered_native;
 };
 
+/// A program of the current draw or dispatch, read back from GPU memory for a frame dump.
+struct CapturedProgram {
+    /// Maxwell program slot, or 6 for compute
+    u32 slot{};
+    u64 unique_hash{};
+    /// NativeProgramKey of a native program, 0 for a guest Maxwell program
+    u64 native_key{};
+    GPUVAddr address{};
+    /// The 128-byte header of a native graphics program, empty otherwise (a Maxwell program's
+    /// header is the start of its code)
+    std::vector<u8> header;
+    std::vector<u8> code;
+};
+
 class ShaderCache : public VideoCommon::ChannelSetupCaches<VideoCommon::ChannelInfo> {
-    static constexpr u64 YUZU_PAGEBITS = 14;
-    static constexpr u64 YUZU_PAGESIZE = u64(1) << YUZU_PAGEBITS;
+    static constexpr u64 LICHII_PAGEBITS = 14;
+    static constexpr u64 LICHII_PAGESIZE = u64(1) << LICHII_PAGEBITS;
 
     static constexpr size_t NUM_PROGRAMS = 6;
 
@@ -66,6 +80,8 @@ class ShaderCache : public VideoCommon::ChannelSetupCaches<VideoCommon::ChannelI
     };
 
 public:
+    ~ShaderCache() override;
+
     /// Device pages this cache ever registered objects on (InnerInvalidation skips the rest).
     VideoCommon::PageFilter page_filter;
 
@@ -90,6 +106,13 @@ public:
     /// Runs on the thread that owns the cache, between frames.
     void RefreshDebugRejections(bool unrejected);
 
+    /// The programs of the current draw, for the stages with a hash in unique_hashes (the
+    /// pipeline's, after RefreshStages). On the thread that owns the cache, for frame dumps.
+    [[nodiscard]] std::vector<CapturedProgram> CaptureGraphicsPrograms(
+        const std::array<u64, NUM_PROGRAMS>& unique_hashes) const;
+    /// The program of the dispatch about to run, or nothing when it is not cached.
+    [[nodiscard]] std::optional<CapturedProgram> CaptureComputeProgram() const;
+
 protected:
     struct GraphicsEnvironments {
         std::array<GraphicsEnvironment, NUM_PROGRAMS> envs;
@@ -110,6 +133,14 @@ protected:
     /// @brief Returns information about the current compute shader
     /// @return Pointer to a valid shader, nullptr on error
     const ShaderInfo* ComputeShader();
+
+    /// EDEN_NX2_RENDER_UNLEND_DISPATCH, on the back: the current compute shader when it is known
+    /// already (nothing translated); nullptr otherwise.
+    [[nodiscard]] const ShaderInfo* KnownComputeShader() const;
+    /// ComputeShader's checks for a shader KnownComputeShader found: false, having done nothing,
+    /// when a game hook acts on it (the lent dispatch runs it); else the trap guards, which throw
+    /// as ComputeShader's do, and the network bypass's bookkeeping.
+    [[nodiscard]] bool KnownComputeShaderChecks(const ShaderInfo* shader);
 
     /// @brief Collect the current graphics environments
     void GetGraphicsEnvironments(GraphicsEnvironments& result,
@@ -167,12 +198,9 @@ private:
     /// @brief Create a new shader entry and register it
     const ShaderInfo* MakeShaderInfo(GenericEnvironment& env, VAddr cpu_addr);
 
-    /// Rethrows the error a native program at this address was rejected with, if any.
-    void RethrowIfRejected(VAddr addr);
-    /// Whether a native program at this address was rejected.
-    bool IsRejected(VAddr addr);
-    /// Remembers the exception being handled as this address's rejection.
-    void RememberRejection(VAddr addr);
+    std::exception_ptr LookupRejection(VAddr addr, GPUVAddr gpu_addr, u64 map_serial);
+    void RememberRejection(VAddr addr, GPUVAddr gpu_addr, u64 map_serial);
+    void ClearRejections();
     /// Hash of the state task and mesh programs are translated with.
     u64 MeshStateHash() const;
 
@@ -186,13 +214,30 @@ private:
     std::vector<std::unique_ptr<ShaderInfo>> storage;
     std::vector<Entry*> marked_for_removal;
 
-    /// Native programs the lowering rejected, by address, so each draw or dispatch rethrows the
-    /// first error instead of lowering again; dropped when guest memory there is written.
+    struct Rejection {
+        std::exception_ptr error;
+        VAddr first_page;
+        std::optional<VAddr> second_page;
+        GPUVAddr gpu_addr;
+        size_t address_space;
+        u64 map_serial;
+    };
+    struct RejectionPage {
+        size_t refs;
+        bool cpu_watched;
+    };
+    void UnwatchRejection(const Rejection& rejection);
+
     std::mutex rejected_mutex;
-    ::Common::unordered_map<u64, std::exception_ptr> rejected_native;
-    /// Bounds of every address ever rejected (never shrinks): a quick test for invalidations.
+    ::Common::unordered_map<u64, Rejection> rejected_native;
+    ::Common::unordered_map<VAddr, RejectionPage> rejected_page_refs;
+    /// Bounds of the device pages watched so far, with an exclusive upper bound.
     std::atomic<VAddr> rejected_lowest{~VAddr{}};
     std::atomic<VAddr> rejected_highest{};
+    /// Removals of a shader or its rejection invalidate the last stage lookup.
+    std::atomic<u64> removal_serial{};
+    u64 seen_removal_serial{};
+    u64 seen_map_serial{};
 };
 
 } // namespace VideoCommon

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -12,12 +11,14 @@
 #include <cstddef>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include "common/container/unordered_map.h"
 #include <vector>
@@ -32,8 +33,10 @@
 #include "shader_recompiler/profile.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/bounded_store.h"
 #include "video_core/renderer_vulkan/async_draw_policy.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
+#include "video_core/renderer_vulkan/mesh_vertex_input.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -82,6 +85,40 @@ static_assert(std::has_unique_object_representations_v<ComputePipelineCacheKey>)
 static_assert(std::is_trivially_copyable_v<ComputePipelineCacheKey>);
 static_assert(std::is_trivially_constructible_v<ComputePipelineCacheKey>);
 
+/// The layout of a compute pipeline whose translation does not depend on local memory.
+inline constexpr u32 AnyLocalMemory = ~0U;
+
+/// A compute pipeline in memory: the recorded key and the local memory its translation addresses,
+/// the total and native compute's high allocation (see LocalMemoryHighSize), or AnyLocalMemory for
+/// both. Records hold only the key, so their layout stays as it is.
+struct ComputePipelineLookupKey {
+    ComputePipelineCacheKey key;
+    u32 local_memory_size;
+    u32 local_memory_high_size;
+
+    size_t Hash() const noexcept;
+
+    /// The driver binary slot for this translated key, keeping legacy slots for shared layouts.
+    [[nodiscard]] u64 DriverBinaryKey() const noexcept;
+
+    bool operator==(const ComputePipelineLookupKey& rhs) const noexcept;
+};
+static_assert(std::has_unique_object_representations_v<ComputePipelineLookupKey>);
+static_assert(std::is_trivially_copyable_v<ComputePipelineLookupKey>);
+
+[[nodiscard]] constexpr ComputePipelineLookupKey AnyLayoutKey(const ComputePipelineCacheKey& key) {
+    return {key, AnyLocalMemory, AnyLocalMemory};
+}
+
+[[nodiscard]] constexpr ComputePipelineLookupKey TranslatedComputeKey(
+    const ComputePipelineLookupKey& lookup, bool depends_on_local_memory_layout) {
+    return depends_on_local_memory_layout ? lookup : AnyLayoutKey(lookup.key);
+}
+
+/// The layout recorded with a pipeline. Older records can lack the native high allocation.
+[[nodiscard]] ComputePipelineLookupKey RecordLookupKey(const ComputePipelineCacheKey& key,
+                                                       const VideoCommon::FileEnvironment& env);
+
 } // namespace Vulkan
 
 namespace std {
@@ -93,9 +130,64 @@ struct hash<Vulkan::ComputePipelineCacheKey> {
     }
 };
 
+template <>
+struct hash<Vulkan::ComputePipelineLookupKey> {
+    size_t operator()(const Vulkan::ComputePipelineLookupKey& k) const noexcept {
+        return k.Hash();
+    }
+};
+
 } // namespace std
 
 namespace Vulkan {
+
+/// The pipeline translated for this layout, else one that serves every layout.
+template <typename Map>
+[[nodiscard]] auto FindComputePipeline(Map& cache, const ComputePipelineLookupKey& lookup) {
+    const auto it{cache.find(lookup)};
+    return it != cache.end() ? it : cache.find(AnyLayoutKey(lookup.key));
+}
+
+/// Whether a pipeline stored under `stored` serves a dispatch looking up `lookup`.
+[[nodiscard]] inline bool ServesLookup(const ComputePipelineLookupKey& stored,
+                                       const ComputePipelineLookupKey& lookup) {
+    return stored == lookup || stored == AnyLayoutKey(lookup.key);
+}
+
+/// Replaces the entry at `it` with its rebuild and returns where the rebuild is now. A rebuild
+/// that depends on a layout uses the layout it was translated for, which need not be the layout
+/// of the dispatch that finds it built. `retire` takes the pipelines replaced.
+template <typename Map, typename Retire>
+typename Map::iterator PublishComputeRebuild(Map& cache, typename Map::iterator it,
+                                             typename Map::mapped_type&& rebuilt, Retire&& retire) {
+    if (it->second.pipeline) {
+        retire(std::move(it->second.pipeline));
+    }
+    rebuilt.rebuilds = it->second.rebuilds + 1;
+    rebuilt.used = it->second.used;
+    if (rebuilt.depends_on_local_memory_layout && it->first == AnyLayoutKey(it->first.key)) {
+        const ComputePipelineLookupKey layout{rebuilt.dispatch_key};
+        cache.erase(it);
+        bool inserted{};
+        std::tie(it, inserted) = cache.try_emplace(layout);
+        if (!inserted && it->second.pipeline) {
+            retire(std::move(it->second.pipeline));
+        }
+    }
+    it->second = std::move(rebuilt);
+    return it;
+}
+
+/// Caches a boot-built compute entry only when the driver accepted its pipeline, leaving a
+/// rejected layout uncached so a live dispatch can translate from live state.
+template <typename Map>
+bool CacheBuiltComputePipeline(Map& cache, const ComputePipelineLookupKey& lookup,
+                               typename Map::mapped_type&& entry) {
+    if (!entry.pipeline || !entry.pipeline->IsBound()) {
+        return false;
+    }
+    return cache.emplace(lookup, std::move(entry)).second;
+}
 
 class ComputePipeline;
 class DescriptorPool;
@@ -115,6 +207,9 @@ struct ComputePipelineCacheEntry {
     std::vector<std::pair<u32, u32>> null_pointer_slots;
     /// Constant buffer slots bound as storage buffer pointers (see MappedStoragePointerKeys)
     std::vector<u64> mapped_pointers;
+    bool depends_on_local_memory_layout{};
+    /// The layout of the dispatch it was translated for, when translated from the game
+    ComputePipelineLookupKey dispatch_key{};
     u32 rebuilds{};
     /// Whether a dispatch looked it up yet (kept only with EDEN_NX2_STUTTER_TRACE)
     bool used{};
@@ -136,11 +231,39 @@ public:
                            TextureCache& texture_cache, VideoCore::ShaderNotify& shader_notify_);
     ~PipelineCache();
 
-    [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline();
+    /// key_unchanged: no register the key reads changed since this cache's last lookup, which
+    /// the caller made (EDEN_NX2_RENDER_UNLEND_FAST_DELTA).
+    [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline(bool key_unchanged = false);
+    [[nodiscard]] u64 GraphicsLookups() const noexcept {
+        return graphics_lookups;
+    }
+    /// Whether the last lookup kept the current pipeline without refreshing the key.
+    [[nodiscard]] bool LastLookupKept() const noexcept {
+        return last_lookup_kept;
+    }
+
+    [[nodiscard]] const DynamicFeatures& Features() const noexcept {
+        return dynamic_features;
+    }
 
     void TickFrame();
 
     [[nodiscard]] ComputePipeline* CurrentComputePipeline(u64& native_key);
+    /// EDEN_NX2_RENDER_UNLEND_DISPATCH, on the back: CurrentComputePipeline when it is a plain
+    /// hit (the shader known, its entry built, no rebuild pending or due, no game hook acting);
+    /// nullptr, having created or retired nothing, otherwise. A retire stamps GPURender's tick,
+    /// which posted dispatches it has not recorded yet would outlive.
+    [[nodiscard]] ComputePipeline* UnlentComputePipeline(u64& native_key);
+
+    /// Whether a Switch 2 dispatch whose compute pipeline is still building is skipped instead
+    /// of waiting for the build, as native_async_draws decides for draws. Skipping leaves the
+    /// dispatch's outputs as they are, which costs a frame of its work only when shaders wrote
+    /// them before (a pass the game runs every frame); otherwise they would keep a clear value
+    /// or whatever the guest left there, so those dispatches wait. A Bounded wait takes from the
+    /// draws' budget.
+    /// @param outputs_hold_gpu_data Every buffer byte the dispatch writes holds GPU writes, and
+    ///                              every image level it writes holds storage writes.
+    [[nodiscard]] bool SkipUnbuiltDispatch(ComputePipeline& pipeline, bool outputs_hold_gpu_data);
 
     /// Whether a Switch 2 dispatch whose compute pipeline is still building is skipped instead
     /// of waiting for the build, as native_async_draws decides for draws. Skipping leaves the
@@ -158,6 +281,8 @@ public:
 private:
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
+    [[nodiscard]] bool SkipPendingMeshDraw() const;
+
     /// Returns `pipeline` when it is built or its draw must wait for it, nullptr when the draw
     /// may be skipped while it builds (asynchronous shaders, CanDiscardPendingDraw).
     [[nodiscard]] GraphicsPipeline* BuiltPipeline(GraphicsPipeline* pipeline) noexcept;
@@ -170,9 +295,12 @@ private:
     void LogBoundedWaits();
 
     /// With `keep_pointers`, the slots an evicted pipeline of this key bound stay storage buffer
-    /// pointers whatever they hold now.
+    /// pointers whatever they hold now. `evicted`: a pipeline of this key was evicted.
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(
-        const VideoCommon::EvictedPointerSlots::Slots* keep_pointers = nullptr);
+        const VideoCommon::EvictedPointerSlots::Slots* keep_pointers, bool evicted);
+
+    /// Builds the current key's pipeline again from what an evicted one kept, without translating
+    std::unique_ptr<GraphicsPipeline> RebuildGraphicsPipeline(KeptGraphicsStages kept);
 
     /// Logs a kept pointer slot (an index of keep_pointers) that this translation would otherwise
     /// have classified as no pointer: null, unmapped, or out of range right now.
@@ -202,6 +330,9 @@ private:
     void ReturnPools(std::shared_ptr<ShaderPools> pools);
 
     [[nodiscard]] bool StaleNullPointerSlot(const ComputePipelineCacheEntry& entry) const;
+    /// The lookup key of the current dispatch's pipeline.
+    [[nodiscard]] ComputePipelineLookupKey DispatchLookupKey(
+        const ComputePipelineCacheKey& key) const;
 
     /// Translates the current compute program, binding the pointers in keep_pointers whatever
     /// their slots hold now (see GenericEnvironment::KeepStoragePointers)
@@ -211,13 +342,14 @@ private:
 
     /// Builds the pipeline as CreateGraphicsPipeline does. With `emit_pools`, which `pools` must
     /// be, the SPIR-V is emitted by the CPU stage of the pipeline's job, which takes the pools and
-    /// the program.
+    /// the program. A shared-layout boot probe defers layout-dependent programs after flow analysis.
     ComputePipelineCacheEntry CreateComputePipeline(ShaderPools& pools,
-                                                     const ComputePipelineCacheKey& key,
+                                                     const ComputePipelineLookupKey& lookup,
                                                      Shader::Environment& env,
                                                      PipelineStatistics* statistics,
                                                      bool build_in_parallel,
-                                                     std::shared_ptr<ShaderPools> emit_pools = nullptr);
+                                                     std::shared_ptr<ShaderPools> emit_pools = nullptr,
+                                                     bool defer_local_memory = false);
 
     /// Where CreateGraphicsPipeline and CreateComputePipeline build; `cpu_bytes` estimates the
     /// IR a deferred emission holds
@@ -228,12 +360,13 @@ private:
     [[nodiscard]] bool KeyFitsDevice(const GraphicsPipelineCacheKey& key) const;
 
     /// The boot load of the v2 cache (LoadDiskResources): `log` read, its records built as jobs
-    /// of shader_jobs
-    void LoadPipelinesV2(u64 title_id, std::shared_ptr<const VideoCommon::ShaderCacheV2::LogFile> log,
+    /// of shader_jobs. Without `build_at_boot` it builds, prebuilds and lowers again nothing.
+    void LoadPipelinesV2(u64 title_id,
+                         std::shared_ptr<const VideoCommon::ShaderCacheV2::LogFile> log,
                          std::stop_token stop_loading,
                          const VideoCore::DiskResourceLoadCallback& callback,
                          std::chrono::steady_clock::time_point load_begin, bool precache,
-                         std::unordered_set<u64> precached_pipelines);
+                         bool build_at_boot);
 
     /// Reads a v2 graphics record and translates its pipeline, left for Build(). Null when it
     /// doesn't translate, `incomplete` when the record lacks a value the translation reads.
@@ -246,37 +379,40 @@ private:
     /// Cancels the v2 prebuild and waits for its running stages
     void StopBackgroundJobs();
 
-    void SerializeVulkanPipelineCache(const std::filesystem::path& filename,
-                                      const vk::PipelineCache& pipeline_cache, u32 cache_version);
+    /// Returns true when the file was written and replaced the previous one. `whole`, if given,
+    /// says whether what was written holds all of the cache: false after a build overtook the
+    /// read (VK_INCOMPLETE) and the smaller cache the driver returned was written instead.
+    bool SerializeVulkanPipelineCache(const std::filesystem::path& filename,
+                                      const vk::PipelineCache& pipeline_cache, u32 cache_version,
+                                      bool* whole = nullptr);
 
+    /// Sets vulkan_pipeline_cache_restored when the file's contents were read back.
     vk::PipelineCache LoadVulkanPipelineCache(const std::filesystem::path& filename,
                                               u32 expected_cache_version);
 
     void QueueVulkanPipelineCacheFlush();
 
     /// Queues one write of the driver pipeline cache file on the serialization thread, with no
-    /// throttle. For the end of a precache: its builds never reach the timed flush, which counts
-    /// only pipelines built during play.
-    void QueueVulkanPipelineCacheSave();
+    /// throttle, or writes it now where reading the cache during a build crashes. For the end of
+    /// a precache: its builds never reach the timed flush, which counts only pipelines built
+    /// during play. `after_save` runs once the file was written, never when the write failed.
+    void QueueVulkanPipelineCacheSave(std::function<void()> after_save = {});
 
-    /// One build of the shader precache: a pipeline built and destroyed
+    /// One build of the shader precache: a compute pipeline built and destroyed
     struct PrecacheJob {
-        u64 graphics_hash{}; ///< The cached graphics pipeline it builds, 0 for a compute program
         /// Translates the pipeline and returns its build, which is true when it built (the job's
         /// CPU and driver stages)
         Common::UniqueFunction<Common::UniqueFunction<bool>> translate;
         u64 cpu_bytes{};
     };
 
-    /// Shader precache before the game starts (precache_shaders), on every CPU thread: the cached
-    /// graphics pipelines this boot skipped (`jobs`; `precached` holds those built by earlier
-    /// precaches) and the compute programs of the title's precache file (made from the game files,
-    /// missing reads guessed) are built, then thrown away. They only fill the driver's shader
-    /// cache, so a later build of the same pipeline finds the driver's work done. Reports progress
-    /// through `callback` and returns when it is done, skipped from the loading screen or the load
-    /// is stopped.
-    void PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
-                         std::unordered_set<u64> precached, std::stop_token stop_loading,
+    /// Shader precache before the game starts (precache_shaders), on every CPU thread: the compute
+    /// programs of the title's precache file (made from the game files, missing reads guessed) are
+    /// built, then thrown away. They only fill the driver's shader cache, so a later build of the
+    /// same pipeline finds the driver's work done. The cached graphics pipelines the boot skipped
+    /// are the background prebuild's. Reports progress through `callback` and returns when it is
+    /// done, skipped from the loading screen or the load is stopped.
+    void PrecacheShaders(u64 title_id, std::stop_token stop_loading,
                          const VideoCore::DiskResourceLoadCallback& callback);
 
     const Device& device;
@@ -290,15 +426,28 @@ private:
     VideoCore::ShaderNotify& shader_notify;
     bool use_asynchronous_shaders{};
     bool use_vulkan_pipeline_cache{};
+    /// Whether this boot's Vulkan pipeline cache started from the saved file, not empty
+    bool vulkan_pipeline_cache_restored{};
+    std::unique_ptr<Common::ThreadWorker> fragment_library_workers;
     /// The pipelines' builds, the prebuild and the precache. Declared before the pipelines, whose
     /// builds it runs.
     std::optional<VideoCommon::ShaderJobScheduler> shader_jobs;
     /// IR of the pipelines whose job emits their SPIR-V
     QueuedIrBudget queued_ir{VideoCommon::DefaultShaderJobBudget()};
     std::optional<ScheduledPrebuild<GraphicsPipelineCacheKey, GraphicsPipeline>> scheduled_prebuild;
+    /// When the boot load that started the background prebuild began, until the prebuild is done
+    std::optional<std::chrono::steady_clock::time_point> prebuild_load_begin;
 
     GraphicsPipelineCacheKey graphics_key{};
     GraphicsPipeline* current_pipeline{};
+    /// Native mesh draws' vertex input, lent by the first key of each pipeline
+    MeshVertexInputs<GraphicsPipelineCacheKey> mesh_vertex_inputs;
+    /// mesh_vertex_inputs holds the mesh pipelines the boot load built
+    bool mesh_vertex_inputs_seeded{};
+    /// graphics_key holds vertex input another key lent it instead of the registers'
+    bool vertex_input_lent{};
+    u64 graphics_lookups{};
+    bool last_lookup_kept{};
 
     /// Destroys graphics pipelines unused for a while, once the GPU is done with them.
     void EvictUnusedPipelines();
@@ -309,9 +458,14 @@ private:
     s64 native_wait_used_us{}; ///< Budget spent since the last 10 s log line.
     std::deque<std::pair<u64, std::unique_ptr<GraphicsPipeline>>> evicted_pipelines; ///< (tick, pipeline)
     std::unordered_set<u64> used_and_evicted; ///< Key hashes of pipelines used this session, evicted since
+    std::unordered_set<u64> evicted_hashes;   ///< Key hashes of evicted pipelines not created again
     VideoCommon::EvictedPointerSlots evicted_pointer_slots;
+    /// The SPIR-V and stage infos of evicted pipelines, which build them again when used again
+    VideoCommon::BoundedStore<GraphicsPipelineCacheKey, KeptGraphicsStages> kept_stages{0};
+    u64 rebuilt_from_kept{};  ///< Since the last eviction
+    u64 translated_again{};   ///< Evicted pipelines translated again since the last eviction
 
-    ::Common::unordered_map<ComputePipelineCacheKey, ComputePipelineCacheEntry> compute_cache;
+    ::Common::unordered_map<ComputePipelineLookupKey, ComputePipelineCacheEntry> compute_cache;
     /// Replaced compute pipelines, destroyed once the GPU and their queued build are done with
     /// them (tick, pipeline)
     std::deque<std::pair<u64, std::unique_ptr<ComputePipeline>>> retired_compute_pipelines;
@@ -330,6 +484,10 @@ private:
     /// (used_pipelines) are built at boot; the rest are built when first needed, and not stored
     /// again. Each built pipeline holds driver memory (title 1: 6.5k cached, a quarter used).
     std::unordered_set<u64> disk_pipelines;
+    /// Key hashes of disk records the background prebuild found lacking a value the translator
+    /// reads: the pipeline built when first needed is recorded again and supersedes the record.
+    std::unordered_set<u64> incomplete_prebuilds;
+    std::mutex incomplete_prebuilds_mutex;
     std::unordered_map<u64, u8> used_pipelines; ///< Key hash -> sessions since it was last used
     std::unordered_set<const GraphicsPipeline*> used_this_session;
     std::chrono::steady_clock::time_point used_pipelines_saved{};
@@ -350,7 +508,7 @@ private:
     std::atomic_bool flush_in_flight{};
 
     /// Requested first when the cache is destroyed, to stop a rewrite of the disk cache: Android
-    /// and yuzu_cmd load with a stop token that never stops
+    /// and lichii_cmd load with a stop token that never stops
     std::stop_source serialization_stop;
     Common::ThreadWorker serialization_thread;
     DynamicFeatures dynamic_features;

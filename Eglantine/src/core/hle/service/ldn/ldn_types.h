@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
 
+#include <algorithm>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <fmt/ranges.h>
 
@@ -181,7 +183,8 @@ struct Ssid {
     }
 
     std::string GetStringValue() const {
-        return std::string(raw.data());
+        // raw may come from the network or the guest without its NUL.
+        return std::string(raw.begin(), std::find(raw.begin(), raw.end(), '\0'));
     }
 
     bool operator==(const Ssid& b) const {

@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# SPDX-FileCopyrightText: 2018 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 add_library(hid_core STATIC
@@ -77,6 +76,10 @@ add_library(hid_core STATIC
     resources/mouse/mouse.cpp
     resources/mouse/mouse.h
     resources/mouse/mouse_types.h
+    resources/mouse/jcms.cpp
+    resources/mouse/jcms.h
+    resources/mouse/nmouse.cpp
+    resources/mouse/nmouse.h
     resources/npad/npad.cpp
     resources/npad/npad.h
     resources/npad/npad_data.cpp

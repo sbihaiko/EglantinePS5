@@ -1,8 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <regex>
+#include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <regex>
+#include <string_view>
+
+#include <fmt/format.h>
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -12,6 +17,7 @@
 #include "core/core.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/launch_params.h"
+#include "lichii_cmd/emu_window/display_target.h"
 
 #undef _UNICODE
 #include <getopt.h>
@@ -20,8 +26,12 @@
 #endif
 
 namespace Core {
-LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
+namespace {
+// Without a system -u is not looked up.
+LaunchParams Parse(Core::System* system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
     LaunchParams p{};
+    // 0 restarts getopt, so a second parse in the same process starts over.
+    optind = 0;
 
     int option_index = 0;
     static struct option long_options[] = {
@@ -42,6 +52,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         {"pack-nup", required_argument, 0, 'N'},
         {"unpack-nup", required_argument, 0, 'U'},
         {"edit-nup", required_argument, 0, 'E'},
+        {"display", required_argument, 0, 0x108},
         {"nup-name", required_argument, 0, 0x100},
         {"nup-icon", required_argument, 0, 0x101},
         {"nup-version", required_argument, 0, 0x102},
@@ -57,9 +68,16 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
     while (optind < argc) {
         if (int arg = getopt_long(argc, argv, "d:c:fhg:m:p:u:vi:nsx", long_options, &option_index); arg != -1) {
             switch (arg) {
-            case 'd':
-                p.override_gdb_port = uint16_t(atoi(optarg));
+            case 'd': {
+                char* end = nullptr;
+                const long port = std::strtol(optarg, &end, 10);
+                if (end != optarg && *end == '\0' && port >= 1 && port <= 65535) {
+                    p.override_gdb_port = u16(port);
+                } else {
+                    LOG_WARNING(Frontend, "Ignoring invalid --debug port '{}'", optarg);
+                }
                 break;
+            }
             case 'c':
                 p.config_path = optarg;
                 break;
@@ -106,6 +124,15 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
             case 0x107:
                 p.edit_nup_publisher = std::string{};
                 break;
+            case 0x108: {
+                if (const auto index = EmuWindow::ParseDisplayIndex(optarg)) {
+                    p.display_index = *index;
+                    LOG_INFO(Frontend, "Placing the window on display {}...", *index);
+                } else {
+                    LOG_WARNING(Frontend, "Ignoring invalid --display value '{}'", optarg);
+                }
+                break;
+            }
             case 'i': {
                 p.input_profile = std::string(optarg);
                 break;
@@ -133,24 +160,42 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 break;
             }
             case 'p':
-                p.program_args = argv[optind];
-                ++optind;
+                if (optind < argc) {
+                    p.program_args = argv[optind];
+                    ++optind;
+                }
                 break;
             case 'u': {
                 // Launch game with a specific user
-                bool argument_ok = isdigit(optarg[0]) != 0;
-                p.selected_user = atoi(optarg);
-                if (!argument_ok) {
+                // Only an all-digit argument is an index: a name may start with a digit.
+                const std::string_view argument{optarg};
+                bool argument_ok = !argument.empty() && std::ranges::all_of(argument, [](char c) {
+                    return isdigit(static_cast<unsigned char>(c)) != 0;
+                });
+                // A later -u replaces an earlier one, a name included, and a name that isn't found
+                // leaves no index behind.
+                p.selected_user.reset();
+                p.selected_user_name.clear();
+                if (argument_ok) {
+                    p.selected_user = atoi(optarg);
+                } else {
+                    p.selected_user_name = optarg;
+                    if (system == nullptr) {
+                        break;
+                    }
                     // try to look it up by username, only finds the first username that matches.
-                    auto const user_idx = system.GetProfileManager().GetUserIndex(optarg);
+                    auto const user_idx = system->GetProfileManager().GetUserIndex(optarg);
                     if (user_idx != std::nullopt) {
-                        p.selected_user = user_idx.value();
+                        p.selected_user = static_cast<int>(user_idx.value());
                     } else {
                         LOG_ERROR(Frontend, "Invalid user argument '{}'", optarg);
                         break;
                     }
                 }
-                if (system.GetProfileManager().UserExistsIndex(*p.selected_user)) {
+                if (system == nullptr) {
+                    break;
+                }
+                if (system->GetProfileManager().UserExistsIndex(*p.selected_user)) {
                     Settings::values.current_user = s32(*p.selected_user);
                 } else {
                     LOG_ERROR(Frontend, "Selected user {} doesn't exist", *p.selected_user);
@@ -167,11 +212,16 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 p.force_single_core = true;
                 break;
             case 'x':
-                p.log_filter = argv[optind];
-                ++optind;
+                if (optind < argc) {
+                    p.log_filter = argv[optind];
+                    ++optind;
+                }
                 break;
             }
         } else {
+            if (optind >= argc) {
+                break;
+            }
             // only kept due to shortcuts made by Qt frontend which use "-qlaunch"
             if (strcmp(argv[optind], "-hlaunch") == 0) {
                 p.launch_hlaunch = true;
@@ -196,6 +246,64 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
     return p;
 }
 
+std::string HelpText(std::string_view argv0) {
+    return fmt::format(
+        "Usage: {}"
+        " [options] <filename>\n"
+        "-c, --config          Load the specified configuration file\n"
+        "-f, --fullscreen      Start in fullscreen mode\n"
+        "--display <index>     Open the window on the given display (windowed mode on native\n"
+        "                      Wayland cannot be placed; the compositor picks the output)\n"
+        "-g, --game            File path of the game to load\n"
+        "-h, --help            Display this help and exit\n"
+        "-m, --multiplayer=nick:password@address:port"
+        " Nickname, password, address and port for multiplayer\n"
+        "-p, --program         Pass following string as arguments to executable\n"
+        "-u, --user            Select a specific user profile from 0 to 7\n"
+        "-d, --debug           Run the GDB stub on a port from 1 to 65535\n"
+        "-v, --version         Output version information and exit\n"
+        "--pack-nup <dump> [<out.nup>]"
+        " Pack a loose dump with all its updates and DLC into a NUP file and exit\n"
+        "--unpack-nup <file.nup> [<out_dir>]"
+        " Extract a NUP back into a loose dump and exit\n"
+        "--edit-nup <file.nup> [--nup-name NAME --nup-icon PATH --nup-version VER"
+        " --nup-publisher NAME --clear-nup-name --clear-nup-icon --clear-nup-version"
+        " --clear-nup-publisher]"
+        " Rewrite default-language NUP metadata in place and exit\n",
+        argv0);
+}
+
+std::string VersionText() {
+    return fmt::format("Lichii {}-{}", Common::g_scm_branch, Common::g_scm_desc);
+}
+} // namespace
+
+LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
+    return Parse(&system, argc, argv, argv_w);
+}
+
+LaunchParams ParseLaunchParams(int argc, char *argv[]) noexcept {
+    return Parse(nullptr, argc, argv, nullptr);
+}
+
+std::optional<std::string> LaunchInformationText(int argc, char *argv[]) {
+    const int saved_opterr = opterr;
+    opterr = 0;
+    const auto params = Parse(nullptr, argc, argv, nullptr);
+    opterr = saved_opterr;
+    if (!params.print_help && !params.print_version) {
+        return std::nullopt;
+    }
+    std::string text;
+    if (params.print_version) {
+        text += VersionText() + "\n";
+    }
+    if (params.print_help) {
+        text += HelpText(params.argv0);
+    }
+    return text;
+}
+
 void ApplyLaunchParams(LaunchParams const& lp) noexcept {
     // apply the log_filter setting
     // the logger was initialized before and doesn't pick up the filter on its own
@@ -214,8 +322,7 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
         Settings::values.current_user = std::clamp(*lp.selected_user, 0, 7);
     }
     if (lp.override_gdb_port.has_value()) {
-        Settings::values.use_gdbstub = true;
-        Settings::values.gdbstub_port = *lp.override_gdb_port;
+        Settings::SetGdbStubLaunchPort(*lp.override_gdb_port);
     }
     if (lp.force_single_core) {
         Settings::values.use_multi_core = false;
@@ -225,32 +332,10 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
     }
 
     if (lp.print_version) {
-        LOG_INFO(Frontend, "Eden {} {}", Common::g_scm_branch, Common::g_scm_desc);
+        LOG_INFO(Frontend, "{}", VersionText());
     }
     if (lp.print_help) {
-        LOG_INFO(Frontend,
-            "Usage: {}"
-            " [options] <filename>\n"
-            "-c, --config          Load the specified configuration file\n"
-            "-f, --fullscreen      Start in fullscreen mode\n"
-            "-g, --game            File path of the game to load\n"
-            "-h, --help            Display this help and exit\n"
-            "-m, --multiplayer=nick:password@address:port"
-            " Nickname, password, address and port for multiplayer\n"
-            "-p, --program         Pass following string as arguments to executable\n"
-            "-u, --user            Select a specific user profile from 0 to 7\n"
-            "-d, --debug           Run the GDB stub on a port from 1 to 65535\n"
-            "-v, --version         Output version information and exit\n"
-            "--pack-nup <dump> [<out.nup>]"
-            " Pack a loose dump with all its updates and DLC into a NUP file and exit\n"
-            "--unpack-nup <file.nup> [<out_dir>]"
-            " Extract a NUP back into a loose dump and exit\n"
-            "--edit-nup <file.nup> [--nup-name NAME --nup-icon PATH --nup-version VER"
-            " --nup-publisher NAME --clear-nup-name --clear-nup-icon --clear-nup-version"
-            " --clear-nup-publisher]"
-            " Rewrite default-language NUP metadata in place and exit\n",
-            lp.argv0
-        );
+        LOG_INFO(Frontend, "{}", HelpText(lp.argv0));
     }
 }
 

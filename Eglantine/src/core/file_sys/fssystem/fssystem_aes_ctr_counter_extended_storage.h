@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -18,8 +17,8 @@ namespace FileSys {
 using namespace Common::Literals;
 
 class AesCtrCounterExtendedStorage : public IReadOnlyStorage {
-    YUZU_NON_COPYABLE(AesCtrCounterExtendedStorage);
-    YUZU_NON_MOVEABLE(AesCtrCounterExtendedStorage);
+    LICHII_NON_COPYABLE(AesCtrCounterExtendedStorage);
+    LICHII_NON_MOVEABLE(AesCtrCounterExtendedStorage);
 
 public:
     static constexpr size_t BlockSize = 0x10;
@@ -97,6 +96,13 @@ public:
         ASSERT(R_SUCCEEDED(m_table.GetOffsets(std::addressof(offsets))));
 
         return offsets.end_offset;
+    }
+
+    virtual size_t GetHeldSizeInRange(size_t offset, size_t length) const override {
+        const size_t size = this->GetSize();
+        return offset < size
+                   ? m_data_storage->GetHeldSizeInRange(offset, std::min(length, size - offset))
+                   : 0;
     }
 
     Result GetEntryList(Entry* out_entries, s32* out_entry_count, s32 entry_count, s64 offset,

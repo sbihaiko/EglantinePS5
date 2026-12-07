@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
-#include "core/hle/result.h"
+#include <span>
+#include <string>
+
+#include "core/frontend/applets/error.h"
 #include "core/hle/service/am/frontend/applets.h"
 
 namespace Core {
@@ -24,6 +26,12 @@ enum class ErrorAppletMode : u8 {
     ShowErrorRecord = 5,
     ShowUpdateEula = 8,
 };
+
+/// The size of the largest error applet argument, SystemErrorArg.
+inline constexpr std::size_t ErrorAppletArgumentMaxSize = 0x1018;
+
+/// The error code, mode and texts of an error applet argument, for the log.
+std::string DescribeErrorAppletArgument(std::span<const u8> data);
 
 class Error final : public FrontendApplet {
 public:
@@ -44,7 +52,7 @@ private:
     union ErrorArguments;
 
     const Core::Frontend::ErrorApplet& frontend;
-    Result error_code = ResultSuccess;
+    Core::Frontend::ErrorCode error_code = Core::Frontend::ErrorCode::FromResult(ResultSuccess);
     ErrorAppletMode mode = ErrorAppletMode::ShowError;
     std::unique_ptr<ErrorArguments> args;
 

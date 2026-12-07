@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -22,6 +21,8 @@
 #include "core/file_sys/registered_cache.h"
 #include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/patch_cache.h"
+#include "qt_common/game_list/scan_cache.h"
 
 namespace Core {
 class System;
@@ -49,7 +50,8 @@ public:
                             FileSys::ManualContentProvider* provider_,
                             QVector<UISettings::GameDir>& game_dirs_,
                             const PlayTime::PlayTimeManager& play_time_manager_,
-                            Core::System& system_);
+                            Core::System& system_, QStringList changed_paths = {},
+                            bool publish_snapshot = true);
     ~GameListWorker() override;
 
     /// Starts the processing of directory tree information.
@@ -76,22 +78,22 @@ private:
     void RecordEvent(F&& func);
 
 private:
-    void AddTitlesToGameList(GameListDir* parent_dir, GameListItemType parent_type);
-
-    enum class ScanTarget {
-        FillManualContentProvider,
-        PopulateGameList,
-    };
-
-    void ScanFileSystem(ScanTarget target, const std::vector<std::filesystem::path>& files,
-                        GameListDir* parent_dir);
+    QList<GameListScanCache::Row> ScanInstalledTitles(GameListItemType type);
+    std::optional<QList<GameListScanCache::Row>> ScanFile(const QString& path);
+    void ScanManualContent(const QString& path, GameListScanCache::File& cached);
+    bool RestoreManualContent(const QString& path, const GameListScanCache::File& cached);
+    void PublishRows(const GameListScanCache::Cache& cache, bool reset);
+    const QByteArray& TitleConfiguration(u64 program_id);
 
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
-    QVector<UISettings::GameDir>& game_dirs;
+    QVector<UISettings::GameDir> game_dirs;
     const PlayTime::PlayTimeManager& play_time_manager;
+    QStringList changed_paths;
+    bool publish_snapshot;
 
-    QStringList watch_list;
+    GameListPatchCache patch_cache;
+    QMap<quint64, QByteArray> title_configurations;
 
     std::mutex lock;
     std::condition_variable cv;

@@ -19,14 +19,15 @@ class MemoryAllocator;
 class Scheduler;
 class StagingBufferPool;
 
-/// AMD FidelityFX Super Resolution 3.1 (the FSR 3.1.4 upscaler from FidelityFX SDK v1.1.4, shaders
+/// AMD FidelityFX Super Resolution 3.1 (the FSR 3.1.6 upscaler from AMD FSR SDK v2.4.0, shaders
 /// in externals/FidelityFX-SDK) in place of a game's DLSS evaluation. The host side follows the
 /// SDK's ffx_fsr3upscaler.cpp: the same passes, internal images and constants, recorded through the
 /// scheduler. The default profile takes reversed infinite depth and HDR colour with auto exposure.
 /// OoT uses finite standard depth and LDR colour with unit exposure. Both take render-size motion.
 class Fsr3Upscaler {
 public:
-    enum class Profile { HdrReversedDepth, OcarinaLdr };
+    /// HdrStandardDepth: HDR colour with standard depth (Fast Fusion's D24).
+    enum class Profile { HdrReversedDepth, HdrStandardDepth, OcarinaLdr };
     struct Inputs {
         VkImageView color;          ///< Profile's HDR or tonemapped LDR colour, at render size.
         VkImageView depth;          ///< Device depth in the profile's convention, at render size.
@@ -62,6 +63,9 @@ public:
 
     [[nodiscard]] VkImage OutputImage() const noexcept;
     [[nodiscard]] VkImageView OutputView() const noexcept;
+    [[nodiscard]] Profile GetProfile() const noexcept {
+        return profile;
+    }
 
     /// Nearest-neighbour clamp sampler (normalized coordinates), for reading Output().
     [[nodiscard]] VkSampler PointSampler() const noexcept {

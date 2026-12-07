@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -39,6 +38,15 @@ struct StorageBufferAddr {
     /// Offset of the buffer pointer in the memory the constant buffer pointer points to
     u32 indirect{~0U};
 };
+
+/// True when the range holds the address. Compares through a predicate: MSVC 14.51's STL sends
+/// std::ranges::find on this 12-byte type to its vectorized search, which only takes elements of
+/// 1, 2, 4 or 8 bytes and fails a static assertion.
+template <typename Range>
+bool ContainsAddr(const Range& range, const StorageBufferAddr& addr) {
+    return std::ranges::any_of(range,
+                               [&addr](const StorageBufferAddr& other) { return other == addr; });
+}
 
 /// Block iterator to a global memory instruction and the storage buffer it uses
 struct StorageInst {
@@ -487,25 +495,29 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
 std::optional<StorageBufferAddr> TrackAddend(const IR::Value& value) {
     std::optional<StorageBufferAddr> result;
     bool ambiguous{};
-    const auto visit{[&](const auto& self, const IR::Value& term) -> void {
-        if (term.IsImmediate() || ambiguous) {
-            return;
+    // Explicit stack, not recursion: a long IAdd32 chain would take one host frame per addition
+    // (the same overflow as CollectIteratorWords). Pushing Arg(1) first keeps Arg(0) first.
+    std::vector<IR::Value> pending{value};
+    while (!pending.empty() && !ambiguous) {
+        const IR::Value term{pending.back()};
+        pending.pop_back();
+        if (term.IsImmediate()) {
+            continue;
         }
         const IR::Inst* const inst{term.InstRecursive()};
         if (inst->GetOpcode() == IR::Opcode::IAdd32) {
-            self(self, inst->Arg(0));
-            self(self, inst->Arg(1));
-            return;
+            pending.push_back(inst->Arg(1));
+            pending.push_back(inst->Arg(0));
+            continue;
         }
         if (inst->GetOpcode() != IR::Opcode::GetCbufU32 || !inst->Arg(0).IsImmediate() ||
             !inst->Arg(1).IsImmediate() || !Common::IsAligned(inst->Arg(1).U32(), 8)) {
-            return;
+            continue;
         }
         const StorageBufferAddr found{.index = inst->Arg(0).U32(), .offset = inst->Arg(1).U32()};
         ambiguous = result.has_value();
         result = found;
-    }};
-    visit(visit, value);
+    }
     return ambiguous ? std::nullopt : result;
 }
 
@@ -895,61 +907,80 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
     std::unordered_set<const IR::Inst*> on_stack;
     std::vector<const IR::Inst*> stack;
     u32 next_index{};
-    const auto visit = [&](auto&& self, const IR::Inst* inst) -> void {
-        if (indices.contains(inst)) {
-            return;
-        }
+    struct VisitFrame {
+        const IR::Inst* inst;
+        size_t next_arg;
+    };
+    std::vector<VisitFrame> pending;
+    const auto enter = [&](const IR::Inst* inst) {
         const u32 index = next_index++;
         indices[inst] = lowlinks[inst] = index;
         stack.push_back(inst);
         on_stack.insert(inst);
-        const auto op = inst->GetOpcode();
-        if (op == IR::Opcode::IAdd32 || op == IR::Opcode::Phi || op == IR::Opcode::SelectU32) {
-            for (size_t arg = op == IR::Opcode::SelectU32 ? 1 : 0; arg < inst->NumArgs(); ++arg) {
-                if (inst->Arg(arg).IsImmediate()) {
+        pending.push_back({inst, inst->GetOpcode() == IR::Opcode::SelectU32 ? 1U : 0U});
+    };
+    const auto visit = [&](const IR::Inst* root) {
+        if (indices.contains(root)) {
+            return;
+        }
+        enter(root);
+        while (!pending.empty()) {
+            auto& frame = pending.back();
+            const IR::Inst* inst = frame.inst;
+            const auto op = inst->GetOpcode();
+            const bool follows_args = op == IR::Opcode::IAdd32 || op == IR::Opcode::Phi ||
+                                      op == IR::Opcode::SelectU32;
+            if (follows_args && frame.next_arg < inst->NumArgs()) {
+                const auto& arg = inst->Arg(frame.next_arg++);
+                if (arg.IsImmediate()) {
                     continue;
                 }
-                const IR::Inst* next = inst->Arg(arg).InstRecursive();
+                const IR::Inst* next = arg.InstRecursive();
                 if (!indices.contains(next)) {
-                    self(self, next);
-                    lowlinks[inst] = std::min(lowlinks[inst], lowlinks[next]);
+                    enter(next);
                 } else if (on_stack.contains(next)) {
                     lowlinks[inst] = std::min(lowlinks[inst], indices[next]);
                 }
-            }
-        }
-        if (lowlinks[inst] != index) {
-            return;
-        }
-        std::vector<const IR::Inst*> component;
-        const IR::Inst* member;
-        do {
-            member = stack.back();
-            stack.pop_back();
-            on_stack.erase(member);
-            component.push_back(member);
-        } while (member != inst);
-        if (component.size() < 2) {
-            return;
-        }
-        const std::unordered_set<const IR::Inst*> members(component.begin(), component.end());
-        for (const IR::Inst* add : component) {
-            if (add->GetOpcode() != IR::Opcode::IAdd32) {
                 continue;
             }
-            for (size_t arg = 0; arg < add->NumArgs(); ++arg) {
-                const auto& term = add->Arg(arg);
-                if (!term.IsImmediate() && members.contains(term.InstRecursive())) {
+            pending.pop_back();
+            if (!pending.empty()) {
+                const IR::Inst* parent = pending.back().inst;
+                lowlinks[parent] = std::min(lowlinks[parent], lowlinks[inst]);
+            }
+            if (lowlinks[inst] != indices[inst]) {
+                continue;
+            }
+            std::vector<const IR::Inst*> component;
+            const IR::Inst* member;
+            do {
+                member = stack.back();
+                stack.pop_back();
+                on_stack.erase(member);
+                component.push_back(member);
+            } while (member != inst);
+            if (component.size() < 2) {
+                continue;
+            }
+            const std::unordered_set<const IR::Inst*> members(component.begin(), component.end());
+            for (const IR::Inst* add : component) {
+                if (add->GetOpcode() != IR::Opcode::IAdd32) {
                     continue;
                 }
-                ForEachSummedWord(term, [&](StorageBufferAddr word, u32) { result.insert(word); });
+                for (size_t arg = 0; arg < add->NumArgs(); ++arg) {
+                    const auto& term = add->Arg(arg);
+                    if (!term.IsImmediate() && members.contains(term.InstRecursive())) {
+                        continue;
+                    }
+                    ForEachSummedWord(term, [&](StorageBufferAddr word, u32) { result.insert(word); });
+                }
             }
         }
     };
     for (IR::Block* block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
             if (inst.GetOpcode() == IR::Opcode::Phi) {
-                visit(visit, &inst);
+                visit(&inst);
             }
         }
     }
@@ -1248,7 +1279,7 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
                         const StorageBufferAddr pointer{.index = index.U32(),
                                                         .offset = first + slot * stride};
                         if (Common::IsAligned(pointer.offset, 8) &&
-                            std::ranges::find(candidates, pointer) == candidates.end() &&
+                            !ContainsAddr(candidates, pointer) &&
                             env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)) {
                             candidates.push_back(pointer);
                             dynamic = true;
@@ -1264,7 +1295,7 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
             const StorageBufferAddr pointer{.index = index.U32(), .offset = offset.U32()};
             const bool is_pointer{Common::IsAligned(pointer.offset, 8) &&
                                   env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)};
-            if (is_pointer && std::ranges::find(candidates, pointer) == candidates.end()) {
+            if (is_pointer && !ContainsAddr(candidates, pointer)) {
                 candidates.push_back(pointer);
             }
             sources.emplace(inst, is_pointer);
@@ -1328,7 +1359,7 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
             // table per object type: every slot whose table entry is a pointer). Those are table
             // candidates, bound only in the bindings the other storage buffers leave free.
             const auto add = [&](const StorageBufferAddr& pointer, bool table) {
-                if (std::ranges::find(candidates, pointer) != candidates.end()) {
+                if (ContainsAddr(candidates, pointer)) {
                     return;
                 }
                 if (table && env.ShaderStage() != Stage::Compute) {
@@ -1343,8 +1374,7 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
                         table_complete = false;
                         return;
                     }
-                    if (std::ranges::find(info.table_candidates, pointer) ==
-                        info.table_candidates.end()) {
+                    if (!ContainsAddr(info.table_candidates, pointer)) {
                         info.table_candidates.push_back(pointer);
                     }
                 }
@@ -1586,8 +1616,7 @@ bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
                 }
             }
             for (const StorageBufferAddr& candidate : candidates) {
-                if (std::ranges::find(info.table_candidates, candidate) !=
-                    info.table_candidates.end()) {
+                if (ContainsAddr(info.table_candidates, candidate)) {
                     const StorageBufferAddr holder{.index = candidate.index,
                                                    .offset = candidate.offset};
                     const auto takes_binding = [&info](const StorageBufferAddr& buffer) {

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
@@ -190,7 +189,7 @@ void SleepThread(Core::System& system, s64 ns) {
 
         // Sleep.
         // NOTE: Nintendo does not check the result of this sleep.
-        if (!Nx2ThreadStats::g_enabled()) {
+        if (!Nx2ThreadStats::g_enabled) {
             static_cast<void>(GetCurrentThread(kernel).Sleep(kernel, timeout));
         } else {
             // EDEN_NX2_GUEST_THREAD_STATS: asked against slept, every 10 s.
@@ -208,7 +207,7 @@ void SleepThread(Core::System& system, s64 ns) {
                          n, u, a / 1000, t / 1000);
             }
         }
-    } else if (Nx2ThreadStats::g_enabled() && [&] {
+    } else if (Nx2ThreadStats::g_enabled && [&] {
                    static std::atomic<u64> kinds[3]{}, next{};
                    kinds[ns == 0 ? 0 : ns == -1 ? 1 : 2].fetch_add(1, std::memory_order_relaxed);
                    const u64 at = u64(std::chrono::steady_clock::now().time_since_epoch().count());

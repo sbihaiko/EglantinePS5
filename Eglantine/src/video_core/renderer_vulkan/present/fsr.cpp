@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/common_types.h"
@@ -60,7 +59,7 @@ void FSR::CreateRenderPasses(const Device& device) {
 }
 
 void FSR::CreateSampler(const Device& device) {
-    m_sampler = CreateBilinearSampler(device);
+    m_sampler = CreateBilinearSampler(device, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 }
 
 void FSR::CreateShaders(const Device& device) {

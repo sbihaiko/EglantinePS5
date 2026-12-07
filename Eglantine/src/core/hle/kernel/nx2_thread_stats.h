@@ -9,6 +9,8 @@
 #include "common/common_types.h"
 
 namespace Kernel {
+class KernelCore;
+class KProcess;
 class KThread;
 }
 
@@ -19,11 +21,22 @@ class KThread;
 // (CoreTiming::GetClockTicks) until the report converts them.
 namespace Kernel::Nx2ThreadStats {
 
-// Read on first use: the headless frontend applies env.txt after static initialisation.
-inline bool g_enabled() {
-    static const bool enabled = std::getenv("EDEN_NX2_GUEST_THREAD_STATS") != nullptr;
-    return enabled;
+inline bool g_enabled = std::getenv("EDEN_NX2_GUEST_THREAD_STATS") != nullptr;
+/// EDEN_NX2_GUEST_THREAD_STACKS=1, with the stats on: after each of the first 12 reports, every
+/// application thread's state and frame-pointer backtrace (module+offset and symbol).
+inline bool g_stacks = std::getenv("EDEN_NX2_GUEST_THREAD_STACKS") != nullptr;
+
+/// Called before the kernel starts: static initialization runs before the frontend loads
+/// nx2_switches.txt, so a switch set only there takes effect from that point on.
+inline void ReadSwitch() {
+    g_enabled = std::getenv("EDEN_NX2_GUEST_THREAD_STATS") != nullptr;
+    g_stacks = std::getenv("EDEN_NX2_GUEST_THREAD_STACKS") != nullptr;
 }
+
+/// Whether a report asked for the stacks since the last call. The SVC handler that takes it logs
+/// them with DumpStacks, where the process's thread list can be locked.
+bool TakeStackDump();
+void DumpStacks(KernelCore& kernel, KProcess* process);
 
 enum class Wait : u8 { Ipc, SyncObjects, Arbiter, CondVar, Lock, Sleep, Other, Count };
 inline constexpr size_t Waits = static_cast<size_t>(Wait::Count);
@@ -113,9 +126,10 @@ inline void BeginRun() {
 
 /// The Run() of `thread` on `core` from `start` to `end` returned for `exit` (`svc` when it
 /// is an SVC). The core's JIT totals so far: C++ block lookups, blocks compiled, full code cache
-/// clears.
+/// clears, handled fastmem faults and invalidation requests.
 void EndRun(KThread* thread, size_t core, u64 start, u64 end, Exit exit, u32 svc,
-            u64 block_lookups, u64 blocks_compiled, u64 cache_clears);
+            u64 block_lookups, u64 blocks_compiled, u64 cache_clears, u64 fastmem_faults,
+            u64 fastmem_recompiles);
 
 /// KScheduler::SwitchThread: `from` ran `from_ticks` on its core until `now`.
 void OnSwitch(KThread* from, KThread* to, s64 now, s64 from_ticks);

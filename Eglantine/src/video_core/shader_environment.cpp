@@ -5,7 +5,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -101,6 +100,13 @@ static constexpr u64 MakeCbufKey(u32 index, u32 offset) {
 // environment of a record, the EnvironmentReadProperties of the host that made it. Older builds
 // load it as one more value.
 constexpr u64 READ_PROPERTIES_KEY{MakeCbufKey(~0U, 0)};
+
+// Another such value: present in records whose texture types were read as ReadTextureInfo reads
+// an empty descriptor now (a 2D texture). Records without it can hold a 1D type for the null
+// texture at handle 0 (issue #846).
+constexpr u64 NULL_TEXTURE_2D_KEY{MakeCbufKey(~0U, 1)};
+constexpr u64 HEADER_BYTE_OFFSET_RULE_KEY{MakeCbufKey(~0U, 2)};
+constexpr u64 LOCAL_MEMORY_HIGH_SIZE_KEY{MakeCbufKey(~0U, 3)};
 
 // The most values of a kind an environment of a record holds. Translation reads a few hundred at
 // most; a damaged count can't make a load allocate more than a few MB for them.
@@ -343,9 +349,9 @@ size_t GenericEnvironment::ReadSizeBytes() const noexcept {
 }
 
 bool GenericEnvironment::CanBeSerialized() const noexcept {
-    // The read properties are one more constant buffer value.
+    // Read properties, the texture markers and the local layout are four more values.
     return !has_unbound_instructions &&
-           std::max({texture_types.size(), texture_pixel_formats.size(), cbuf_values.size() + 1,
+           std::max({texture_types.size(), texture_pixel_formats.size(), cbuf_values.size() + 4,
                      storage_pointer_types.size(), cbuf_replacements.size()}) <=
                MAX_RECORDED_VALUES;
 }
@@ -373,7 +379,7 @@ void GenericEnvironment::Serialize(std::ostream& file, u32 read_properties) cons
     const u64 code_size{static_cast<u64>(CachedSizeBytes())};
     const u64 num_texture_types{static_cast<u64>(texture_types.size())};
     const u64 num_texture_pixel_formats{static_cast<u64>(texture_pixel_formats.size())};
-    const u64 num_cbuf_values{static_cast<u64>(cbuf_values.size()) + 1};
+    const u64 num_cbuf_values{static_cast<u64>(cbuf_values.size()) + 4};
     const u64 num_storage_pointer_types{static_cast<u64>(storage_pointer_types.size())};
     const u64 num_cbuf_replacement_values{static_cast<u64>(cbuf_replacements.size())};
 
@@ -407,8 +413,18 @@ void GenericEnvironment::Serialize(std::ostream& file, u32 read_properties) cons
         file.write(reinterpret_cast<const char*>(&key), sizeof(key))
             .write(reinterpret_cast<const char*>(&type), sizeof(type));
     }
+    constexpr u32 marker_present{1};
     file.write(reinterpret_cast<const char*>(&READ_PROPERTIES_KEY), sizeof(READ_PROPERTIES_KEY))
-        .write(reinterpret_cast<const char*>(&read_properties), sizeof(read_properties));
+        .write(reinterpret_cast<const char*>(&read_properties), sizeof(read_properties))
+        .write(reinterpret_cast<const char*>(&NULL_TEXTURE_2D_KEY), sizeof(NULL_TEXTURE_2D_KEY))
+        .write(reinterpret_cast<const char*>(&marker_present), sizeof(marker_present))
+        .write(reinterpret_cast<const char*>(&HEADER_BYTE_OFFSET_RULE_KEY),
+               sizeof(HEADER_BYTE_OFFSET_RULE_KEY))
+        .write(reinterpret_cast<const char*>(&marker_present), sizeof(marker_present))
+        .write(reinterpret_cast<const char*>(&LOCAL_MEMORY_HIGH_SIZE_KEY),
+               sizeof(LOCAL_MEMORY_HIGH_SIZE_KEY))
+        .write(reinterpret_cast<const char*>(&local_memory_high_size),
+               sizeof(local_memory_high_size));
     for (const auto& [key, type] : storage_pointer_types) {
         file.write(reinterpret_cast<const char*>(&key), sizeof(key))
             .write(reinterpret_cast<const char*>(&type), sizeof(type));
@@ -470,9 +486,21 @@ std::optional<u64> GenericEnvironment::TryFindSize() {
 Tegra::Texture::TICEntry GenericEnvironment::ReadTextureInfo(GPUVAddr tic_addr, u32 tic_limit,
                                                              bool via_header_index, u32 raw) {
     const auto handle{Tegra::Texture::TexturePair(raw, via_header_index)};
-    const u32 index{Tegra::Texture::TextureHeaderIndex(handle.first, tic_limit,
-                                                       gpu_memory->UsesNativeTiling())};
+    const u32 index{Tegra::Texture::TextureHeaderIndex(
+        handle.first, tic_limit,
+        Tegra::Texture::UsesHeaderByteOffsetHandles(gpu_memory->UsesNativeTiling(),
+                                                   Settings::GetCurrentProgramID()))};
     Tegra::Texture::TICEntry entry;
+    const auto null_2d_texture = [&entry] {
+        entry.raw.fill(0);
+        entry.format.Assign(Tegra::Texture::TextureFormat::A8B8G8R8);
+        entry.r_type.Assign(Tegra::Texture::ComponentType::UNORM);
+        entry.g_type.Assign(Tegra::Texture::ComponentType::UNORM);
+        entry.b_type.Assign(Tegra::Texture::ComponentType::UNORM);
+        entry.a_type.Assign(Tegra::Texture::ComponentType::UNORM);
+        entry.texture_type.Assign(Tegra::Texture::TextureType::Texture2D);
+        entry.normalized_coords.Assign(1);
+    };
     if (index > tic_limit) {
         // Past the pool, the bytes are not a descriptor: reading them gave the shader a random
         // texture type and format (garbage-format asserts, then crashes and device losses on AMD
@@ -484,14 +512,7 @@ Tegra::Texture::TICEntry GenericEnvironment::ReadTextureInfo(GPUVAddr tic_addr, 
                                 "(index {} > limit {}); using a null 2D texture",
                         raw, index, tic_limit);
         }
-        entry.raw.fill(0);
-        entry.format.Assign(Tegra::Texture::TextureFormat::A8B8G8R8);
-        entry.r_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        entry.g_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        entry.b_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        entry.a_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        entry.texture_type.Assign(Tegra::Texture::TextureType::Texture2D);
-        entry.normalized_coords.Assign(1);
+        null_2d_texture();
         return entry;
     }
     const GPUVAddr descriptor_addr{tic_addr + index * sizeof(Tegra::Texture::TICEntry)};
@@ -499,6 +520,16 @@ Tegra::Texture::TICEntry GenericEnvironment::ReadTextureInfo(GPUVAddr tic_addr, 
         gpu_memory->ReadBlockUnsafe(descriptor_addr, &entry, sizeof(entry));
     } else {
         gpu_memory->ReadBlock(descriptor_addr, &entry, sizeof(entry));
+    }
+    if (entry.raw == decltype(entry.raw){}) {
+        // An empty descriptor (the null texture, handle 0 in NVN games): a game can draw with it
+        // before it assigns the real texture, and the shader built for that draw is kept for the
+        // pipeline. Read as it is, the zeroes say "1D texture", so a size query of a texture that
+        // turns out 2D (it has no type of its own) got a null 1D view for good: Pokemon Legends
+        // Z-A's tonemap then samples one texel for the whole screen (issue #846). Compile for a
+        // plain 2D RGBA8 texture instead, as for an index past the pool.
+        null_2d_texture();
+        return entry;
     }
     if (entry.format.Value() == Tegra::Texture::TextureFormat{} &&
         std::getenv("EDEN_NX2_RENDER_TRACE")) {
@@ -629,10 +660,12 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
                     std::fclose(file);
                 }
             }
-            throw Shader::RuntimeError("Native shader branch outside capture bounds at {:#x} +{:#x} [{:08x} {:08x} {:08x} {:08x}]",
+            throw Shader::RuntimeError("Native shader branch outside capture bounds at {:#x} +{:#x} [{:08x} {:08x} {:08x} {:08x}] (no end found: farthest branch target {:#x}, call target {:#x}{})",
                                        program_base + native_header_size, index * 16,
                                        instruction.words[0], instruction.words[1],
-                                       instruction.words[2], instruction.words[3]);
+                                       instruction.words[2], instruction.words[3],
+                                       capture.LastForwardTarget() * 16, capture.LastCallTarget() * 16,
+                                       capture.ComputedBranch() ? ", computed branch" : "");
         }
         if (status == Shader::Ampere::ProgramCaptureState::Result::Complete) break;
     }
@@ -986,6 +1019,12 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
 
 u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
     const auto& cbuf{maxwell3d->state.shader_stages[stage_index].const_buffers[cbuf_index]};
+    // Root tables 1-7 (banks 25-31) are read from an unbound bank 17 at byte 256 and up, which only
+    // the buffer cache streams: a pointer or handle there can't be resolved, so reject the program.
+    if (cbuf_index == 17 && !cbuf.enabled && cbuf_offset >= 256) {
+        throw Shader::RuntimeError("Root table {} offset {:#x} resolves a resource (unsupported)",
+                                   cbuf_offset / 256, cbuf_offset % 256);
+    }
     ASSERT(cbuf.enabled);
     u32 value{};
     if (cbuf_offset < cbuf.size) {
@@ -1067,6 +1106,8 @@ ComputeEnvironment::ComputeEnvironment(Tegra::Engines::KeplerCompute& kepler_com
     shared_memory_size = qmd.shared_alloc;
     workgroup_size = {qmd.block_dim_x, qmd.block_dim_y, qmd.block_dim_z};
     if (kepler_compute->IsNativeMode()) {
+        // QMD v3 word 50 is the high local allocation, not the Maxwell call/return stack.
+        local_memory_high_size = qmd.local_crs_alloc;
         initial_offset = sizeof(sph);
         is_proprietary_driver = true;
         InitializeNativeCode(std::move(lowered_native_), 0, false, cache_v2);
@@ -1096,6 +1137,9 @@ std::optional<u32> ComputeEnvironment::ReadTrapGuardConstant(u32 bank, u32 offse
 
 u32 ComputeEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
     const auto& qmd{kepler_compute->launch_description};
+    if (cbuf_index >= qmd.const_buffer_config.size()) {
+        throw Shader::RuntimeError("Compute program reads constant buffer {}", cbuf_index);
+    }
     ASSERT(((qmd.const_buffer_enable_mask.Value() >> cbuf_index) & 1) != 0);
     const auto& cbuf{qmd.const_buffer_config[cbuf_index]};
     u32 value{};
@@ -1124,8 +1168,10 @@ Shader::TexturePixelFormat ComputeEnvironment::ReadTexturePixelFormat(u32 handle
     if (inserted && result == Shader::TexturePixelFormat::R16_FLOAT &&
         kepler_compute->IsNativeMode() && std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS")) {
         const auto pair{Tegra::Texture::TexturePair(handle, qmd.linked_tsc != 0)};
-        const u32 index{Tegra::Texture::TextureHeaderIndex(pair.first, regs.tic.limit,
-                                                        gpu_memory->UsesNativeTiling())};
+        const u32 index{Tegra::Texture::TextureHeaderIndex(
+            pair.first, regs.tic.limit,
+            Tegra::Texture::UsesHeaderByteOffsetHandles(gpu_memory->UsesNativeTiling(),
+                                                       Settings::GetCurrentProgramID()))};
         const GPUVAddr tic_gpu{regs.tic.Address() + index * sizeof(entry)};
         const auto tic_device{gpu_memory->GpuToCpuAddress(tic_gpu)};
         const auto image_device{gpu_memory->GpuToCpuAddress(entry.Address())};
@@ -1247,6 +1293,41 @@ void FileEnvironment::Deserialize(std::istream& file, std::streampos end) {
     if (const auto it{cbuf_values.find(READ_PROPERTIES_KEY)}; it != cbuf_values.end()) {
         recorded_read_properties = it->second;
         cbuf_values.erase(it);
+    }
+    if (const auto it{cbuf_values.find(LOCAL_MEMORY_HIGH_SIZE_KEY)}; it != cbuf_values.end()) {
+        if (it->second > local_memory_size || it->second >= (1U << 24)) {
+            throw std::ios_base::failure("Invalid high local memory allocation");
+        }
+        local_memory_high_size = it->second;
+        cbuf_values.erase(it);
+    }
+    if (const auto it{cbuf_values.find(NULL_TEXTURE_2D_KEY)}; it != cbuf_values.end()) {
+        cbuf_values.erase(it);
+    } else {
+        // An older build read every empty descriptor as 1D (issue #846), whatever its index, or
+        // the game binds a real 1D texture there: the record can't tell. Drop every 1D type, so
+        // that the pipeline is built again from the game (LacksRecordedValue).
+        for (auto type_it{texture_types.begin()}; type_it != texture_types.end();) {
+            if (type_it->second == Shader::TextureType::Color1D) {
+                type_it = texture_types.erase(type_it);
+            } else {
+                ++type_it;
+            }
+        }
+    }
+    if (const auto it{cbuf_values.find(HEADER_BYTE_OFFSET_RULE_KEY)}; it != cbuf_values.end()) {
+        cbuf_values.erase(it);
+    } else if (HasNativeInstructions() && !Tegra::Texture::UsesHeaderByteOffsetHandles(
+                                            true, Settings::GetCurrentProgramID())) {
+        const auto ambiguous = [this](const auto& entry) {
+            if (entry.first == 0 || entry.first % 32 != 0) {
+                return false;
+            }
+            dropped_texture_handles.push_back(entry.first);
+            return true;
+        };
+        erase_if(texture_types, ambiguous);
+        erase_if(texture_pixel_formats, ambiguous);
     }
     for (size_t i = 0; i < num_storage_pointer_types; ++i) {
         u64 key;
@@ -1371,6 +1452,8 @@ Shader::TextureType FileEnvironment::ReadTextureType(u32 handle) {
             return guess->texture_type;
         }
         lacks_recorded_value = true;
+        lacks_dropped_value |= std::ranges::find(dropped_texture_handles, handle) !=
+                               dropped_texture_handles.end();
         throw Shader::LogicError("Uncached read texture type");
     }
     return it->second;
@@ -1385,6 +1468,8 @@ Shader::TexturePixelFormat FileEnvironment::ReadTexturePixelFormat(u32 handle) {
             return guess->pixel_format;
         }
         lacks_recorded_value = true;
+        lacks_dropped_value |= std::ranges::find(dropped_texture_handles, handle) !=
+                               dropped_texture_handles.end();
         throw Shader::LogicError("Uncached read texture pixel format");
     }
     return it->second;
@@ -1401,6 +1486,15 @@ u32 FileEnvironment::ReadViewportTransformState() {
 
 u32 FileEnvironment::LocalMemorySize() const {
     return local_memory_size;
+}
+
+u32 FileEnvironment::LocalMemoryHighSize() {
+    if (!local_memory_high_size) {
+        // Older captures kept only low + high, which cannot identify either address range.
+        lacks_local_memory_layout = true;
+        throw MissingLocalMemoryLayout{};
+    }
+    return *local_memory_high_size;
 }
 
 u32 FileEnvironment::SharedMemorySize() const {

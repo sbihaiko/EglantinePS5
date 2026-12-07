@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# SPDX-FileCopyrightText: 2018 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 add_library(shader_recompiler STATIC
@@ -176,6 +175,7 @@ add_library(shader_recompiler STATIC
     host_translate_info.h
     ir_opt/collect_shader_info_pass.cpp
     ir_opt/conditional_barrier_pass.cpp
+    ir_opt/warp_shared_order_pass.cpp
     ir_opt/constant_propagation_pass.cpp
     ir_opt/dead_code_elimination_pass.cpp
     ir_opt/dual_vertex_pass.cpp
@@ -190,6 +190,7 @@ add_library(shader_recompiler STATIC
     ir_opt/predicate_mask.h
     ir_opt/position_pass.cpp
     ir_opt/rescaling_pass.cpp
+    ir_opt/shared_memory_bounds_pass.cpp
     ir_opt/ssa_rewrite_pass.cpp
     ir_opt/texture_pass.cpp
     ir_opt/vendor_workaround_pass.cpp
@@ -200,6 +201,7 @@ add_library(shader_recompiler STATIC
     runtime_info.h
     shader_info.h
     storage_write_extent.h
+    typeless_read_format.h
     varying_state.h)
 
 if (ENABLE_OPENGL)

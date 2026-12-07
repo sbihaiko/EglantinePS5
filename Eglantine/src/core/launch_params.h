@@ -21,6 +21,8 @@ struct LaunchParams {
     std::string program_args{};
     std::optional<std::string> config_path{};
     std::optional<int> selected_user{};
+    // -u given as a name: resolved again once the profiles of the configured NAND are read.
+    std::string selected_user_name{};
     std::optional<u16> override_gdb_port{};
     std::optional<std::string> log_filter{};
     // --pack-nup <dump> [<out.nup>]: packs a loose dump instead of booting a game (eden-cli).
@@ -36,6 +38,9 @@ struct LaunchParams {
     u16 port = Network::DefaultRoomPort;
     bool use_multiplayer = false;
     bool fullscreen = false;
+
+    /// eden-cli --display <index>: open the window on this display. -1 = option not given.
+    int display_index = -1;
     bool force_null_render = false;
     bool force_single_core = false;
     // print
@@ -48,6 +53,11 @@ struct LaunchParams {
 };
 
 LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept;
+/// Without a system: -u names are kept in selected_user_name, not looked up.
+LaunchParams ParseLaunchParams(int argc, char *argv[]) noexcept;
 void ApplyLaunchParams(LaunchParams const& lp) noexcept;
+/// What -h/--help and -v/--version print, or nothing when neither is given. Parses quietly and
+/// without a system, so a frontend can answer them before it starts. argv ends with a null entry.
+std::optional<std::string> LaunchInformationText(int argc, char *argv[]);
 
 }
