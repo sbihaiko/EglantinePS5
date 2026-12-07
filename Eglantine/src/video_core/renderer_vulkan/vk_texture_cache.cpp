@@ -3773,6 +3773,23 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
       runtime{&runtime_},
       aspect_mask(ImageAspectMask(info.format)) {
+    // PS5: OoT's castle entry asks for a 12288x12288 D16 image (288 MiB) while the shared pool is
+    // near empty, and the device runs out. Name every image this large with its guest address so
+    // the caller can be found in the guest's own log.
+    if (u64{info.size.width} * info.size.height * (std::max)(info.size.depth, 1U) *
+            info.resources.layers >=
+        u64{32} << 20) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+            LOG_WARNING(Render_Vulkan,
+                        "EDEN_LARGE_IMAGE guest={:#x} cpu={:#x} {}x{}x{} levels={} layers={} "
+                        "fmt={} type={} guest={}KiB",
+                        gpu_addr_, cpu_addr_, info.size.width, info.size.height, info.size.depth,
+                        info.resources.levels, info.resources.layers,
+                        static_cast<u32>(info.format), static_cast<u32>(info.type),
+                        guest_size_bytes >> 10);
+        }
+    }
     const Device& device = runtime_.device;
     const bool layered = UsesSparseLayers(device, info, gpu_addr_);
     const bool sparse_tiles = UsesSparseTiles(device, info, gpu_addr_);
