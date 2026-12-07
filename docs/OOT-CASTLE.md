@@ -56,7 +56,7 @@ frames of 1 to 2.8 s each time the swap store took memory.
 | Hyrule Castle, before | 1x | 29 to 31 FPS, frames of 1 to 2.8 s |
 | Hyrule Castle, with `EDEN_NX2_NO_MESH=1` | 1x | 60 FPS (the game's cap) |
 | Hyrule Field, with `EDEN_NX2_NO_MESH=1` | 1x | unchanged |
-| Hyrule Field | 0.75x | median about 40, about 35% more |
+| Hyrule Field | 0.75x | median about 40, about 38% more |
 
 The 0.75x result shows the GPU limits the field scene. It also costs memory: a rescaled image keeps
 the original and the scaled image (`docs/OOT-MEMORY.md`, finding 2). 1x was kept.
@@ -85,19 +85,28 @@ is one app install; the saves and the settings stay in `/data/eglantineps5`.
 ## The tests planned for the port
 
 1. Build in CI with `.github/workflows/release.yml` and take the artifact.
-2. Start a session and stay in Hyrule Field: expect 28 to 39 FPS, median about 29 at 1x. A result
-   within 10% of that is parity; below it is a reason to roll back.
+2. Start a session and stay in Hyrule Field: expect 28 to 39 FPS, median about 29 at 1x over the
+   same route, measured 10 minutes after launch. Parity is a median of at least 26.1 FPS (10% below
+   29); below it is a reason to roll back.
 3. Enter Hyrule Castle with `EDEN_NX2_NO_MESH=1` kept: expect no `std::bad_alloc` and no
    `VK_ERROR_OUT_OF_DEVICE_MEMORY`, 60 FPS, and a crash-free load.
 4. Read the crash report and the swap store after the castle: expect 0 MiB written and the largest
-   free block in the gigabytes.
+   free block in the gigabytes. With live telemetry, watch driver memory through the session
+   instead of waiting for a crash.
 5. Check the picture against the installed build: bloom, flashes, water, the pause menu and the
    map. The renderer passes are where the merge took the most of our changes.
 6. Play for about 30 minutes across field, castle and Kakariko: watch for texture pop-in and new
    shader stalls. The shader cache and the pipeline builder changed.
-7. Check that the shader cache is warm at launch: no multi-second stalls on the first draws.
-8. Roll back to `b28-astc-wait` on any castle crash, any new visible artifact, or a field result
-   below the 10% margin.
+7. Check the clear-to-first-frame time with a cold cache (delete the shader cache, then launch) and
+   with a warm cache: hitches of several seconds are a regression.
+8. Play Ocarina of Time 2.0.0 (update v131072) past the intro: the play-report fix must still hold.
+9. Start one other tested title (Mario Kart World or Donkey Kong Bananza) for ten minutes: the port
+   must not bring back a crash the core fixed.
+10. Check audio, controller rumble and a save and load round trip. Start and exit the app three
+    times in a row.
+11. Roll back to `b28-astc-wait` on any castle crash, any new visible artifact, a field median below
+    26.1 FPS, a castle below 55 FPS without a crash, a hang elsewhere, a stall over 3 seconds
+    after the cache is warm, or a save that does not come back.
 
 ## Where the settings live
 
