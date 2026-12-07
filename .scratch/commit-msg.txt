@@ -1,0 +1,11 @@
+swap: drop a failed batch and keep its range one run
+
+With EDEN_SWAP_INDEX_BATCH=1, a failed store.bin write now drops the
+pending index batch, so no index entry names a slot whose bytes are not
+on the storage. SwapOff resets the batch, so a stale batch cannot reach
+a later store. An append that does not follow the batch's last slot
+flushes the batch first, so the gap never leaves a hash unnamed.
+
+The headless swap check now prints its true step count (84).
+
+Refs #5
