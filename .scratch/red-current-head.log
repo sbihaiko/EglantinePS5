@@ -1,0 +1,16 @@
+== BLOCKING 1 ==
+5569:                Eden::Performance::graphics_memory_free.load(std::memory_order_relaxed);
+no graphics_memory_largest_block
+== BLOCKING 2 ==
+5559:    const GPUVAddr request_gpu_addr = gpu_addr;
+5573:            .address = request_gpu_addr,
+5729:                        .address = request_gpu_addr,
+5746:                                static_cast<u32>(info.format), request_gpu_addr,
+== DEBT 1 ==
+Eglantine/src/video_core/renderer_vulkan/vk_texture_cache.cpp:3370:             "Huge images (session): {} requests skipped by EDEN_HUGE_IMAGE_FAIL_FAST, {} "
+Eglantine/src/video_core/texture_cache/texture_cache.h:1590:                     "Huge images (session): {} requests skipped by EDEN_HUGE_IMAGE_FAIL_FAST, {} "
+== DEBT 2 ==
+-rw-r--r--@ 1 bihaiko  staff  5285 Dec  7 18:08 headless/huge_image_failures.h
+Eglantine/src/video_core/renderer_vulkan/vk_texture_cache.cpp:2:#include "huge_image_failures.h"
+Eglantine/src/video_core/vulkan_common/vulkan_memory_allocator.cpp:37:#include "huge_image_failures.h"
+Eglantine/src/video_core/texture_cache/texture_cache.h:64:#include "huge_image_failures.h"

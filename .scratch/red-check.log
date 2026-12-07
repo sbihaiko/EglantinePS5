@@ -1,0 +1,15 @@
+Huge image fail-fast: FAIL
+ - Eglantine/src/video_core/huge_image_failures.h is missing (the header belongs under video_core)
+ - headless/huge_image_failures.h still exists: renderer sources cannot include it
+ - Eglantine/src/video_core/texture_cache/texture_cache.h does not include video_core/huge_image_failures.h
+ - Eglantine/src/video_core/renderer_vulkan/vk_texture_cache.cpp does not include video_core/huge_image_failures.h
+ - Eglantine/src/video_core/vulkan_common/vulkan_memory_allocator.cpp does not include video_core/huge_image_failures.h
+ - a source still includes the header by its old unqualified name
+ - the clear rule does not read the pool's largest free block hook
+ - the clear rule still reads graphics_memory_free (that is not the largest free block)
+ - the failure is not recorded at the address the overlap resolution resolved
+ - the failure is not recorded with the shape the overlap resolution resolved
+ - the failure is still recorded with the incoming request address and shape
+ - the "Huge images (session)" line is printed from more than one path
+ - the destructor still prints the session counts (a killed session loses them)
+ - the session counts are not guarded by EDEN_HUGE_IMAGE_FAIL_FAST

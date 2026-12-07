@@ -1,0 +1,15 @@
+== BLOCKING 1 adapted to the file that holds the code ==
+OK: no graphics_memory_free
+OK: reads graphics_memory_largest_block
+== BLOCKING 2 ==
+OK: no request_gpu_addr
+OK: records resolved address
+OK: records resolved shape
+== DEBT 1 ==
+Eglantine/src/video_core/renderer_vulkan/vk_texture_cache.cpp:0
+Eglantine/src/video_core/texture_cache/texture_cache.h:1
+== DEBT 2 ==
+Eglantine/src/video_core/huge_image_failures.h
+Eglantine/src/video_core/renderer_vulkan/vk_texture_cache.cpp:2:#include "video_core/huge_image_failures.h"
+Eglantine/src/video_core/vulkan_common/vulkan_memory_allocator.cpp:37:#include "video_core/huge_image_failures.h"
+Eglantine/src/video_core/texture_cache/texture_cache.h:64:#include "video_core/huge_image_failures.h"

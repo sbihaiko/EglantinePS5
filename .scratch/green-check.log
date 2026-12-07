@@ -1,0 +1,1 @@
+Huge image fail-fast: PASS switch off by default, 32 Mi texel rule, shape match, code-covering clear and skipped count; allocator guard, resolved record/skip and one guarded session-count line checked
