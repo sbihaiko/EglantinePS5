@@ -231,8 +231,6 @@ struct System::Impl {
           applet_manager{system}, frontend_applets{system},
           profile_manager{std::make_shared<Service::Account::ProfileManager>(profile_storage)} {}
 
-    u64 program_id;
-
     void EnsureFilesystem() {
         if (virtual_filesystem == nullptr) {
             virtual_filesystem = std::make_shared<FileSys::RealVfsFilesystem>();

@@ -4326,28 +4326,44 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             ImageInfo layer_info = image.info;
             layer_info.resources.layers = 1;
             const size_t layer_map = MapSizeBytes(image) / layers;
-            for (s32 layer = 0; layer < layers; ++layer) {
-                const GPUVAddr layer_addr = image.gpu_addr + u64(layer) * image.info.layer_stride;
-                Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead>
-                    swizzle_data(*gpu_memory, layer_addr, image.info.layer_stride,
-                                 &swizzle_data_buffer);
-                unswizzle_data_buffer.resize_destructive((std::max<size_t>)(
-                    image.unswizzled_size_bytes / layers, CalculateUnswizzledSizeBytes(layer_info)));
-                auto copies = UnswizzleImage(*gpu_memory, layer_addr, layer_info, swizzle_data,
-                                             unswizzle_data_buffer);
-                // The layer's converted size, where it is above the estimate (as the decode).
-                auto layout = copies;
-                ConvertedLayout(layer_info, layout);
-                const size_t layer_out =
-                    layout.empty()
-                        ? layer_map
-                        : (std::max<size_t>)(layer_map, layout.back().buffer_offset +
-                                                           layout.back().buffer_size);
-                auto layer_staging = runtime.UploadStagingBuffer(layer_out);
-                ConvertImage(unswizzle_data_buffer, layer_info, layer_staging.mapped_span,
-                             copies);
-                for (auto& copy : copies) copy.image_subresource.base_layer = layer;
-                image.UploadMemory(layer_staging, copies);
+            try {
+                for (s32 layer = 0; layer < layers; ++layer) {
+                    const GPUVAddr layer_addr = image.gpu_addr + u64(layer) * image.info.layer_stride;
+                    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead>
+                        swizzle_data(*gpu_memory, layer_addr, image.info.layer_stride,
+                                     &swizzle_data_buffer);
+                    unswizzle_data_buffer.resize_destructive((std::max<size_t>)(
+                        image.unswizzled_size_bytes / layers,
+                        CalculateUnswizzledSizeBytes(layer_info)));
+                    auto copies = UnswizzleImage(*gpu_memory, layer_addr, layer_info, swizzle_data,
+                                                 unswizzle_data_buffer);
+                    // The layer's converted size, where it is above the estimate (as the decode).
+                    auto layout = copies;
+                    ConvertedLayout(layer_info, layout);
+                    const size_t layer_out =
+                        layout.empty()
+                            ? layer_map
+                            : (std::max<size_t>)(layer_map, layout.back().buffer_offset +
+                                                               layout.back().buffer_size);
+                    auto layer_staging = runtime.UploadStagingBuffer(layer_out);
+                    ConvertImage(unswizzle_data_buffer, layer_info, layer_staging.mapped_span,
+                                 copies);
+                    for (auto& copy : copies) copy.image_subresource.base_layer = layer;
+                    image.UploadMemory(layer_staging, copies);
+                }
+            } catch (const std::bad_alloc&) {
+                // As the whole-image path: sampled as it is until it is uploaded again.
+                image.flags |= ImageFlagBits::CpuModified;
+                NoteSamplingChange();
+                image.load_tick = previous_load_tick;
+                image.storage_written_levels = previous_storage_written_levels;
+                if (False(image.flags & ImageFlagBits::Sparse) ||
+                    True(image.flags & ImageFlagBits::Registered)) {
+                    UntrackImage(image, image_id);
+                }
+                NoteHostOutOfMemory("upload", image);
+                LeaveWithoutContents(image, recycled, RecycledCase::UploadNoMemory, false);
+                return;
             }
             runtime.InsertUploadMemoryBarrier();
             ++images_uploaded;

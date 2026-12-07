@@ -458,17 +458,8 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     config.wall_clock_cntpct = m_uses_wall_clock;
     config.enable_cycle_counting = !m_uses_wall_clock;
 
-#if defined(ARCHITECTURE_x86_64)
-    if (m_uses_wall_clock && page_table) {
-        if (const auto* mode = m_system.CoreTiming().InlineCntpctMode()) {
-            config.inline_cntpct_mode = mode;
-            config.inline_cntpct_factor = &Common::g_wall_clock.cntpct_rdtsc_factor;
-            config.inline_cntpct_last = &m_cb->m_last_cntpct;
-            config.inline_cntpct_spin_ticks =
-                CntpctPauseEnabled() ? static_cast<u16>(m_cb->m_spin_ticks) : 0;
-        }
-    }
-#endif
+    // The pinned x64 dynarmic (3140648a66) does not read the inline CNTPCT fields: the JIT keeps
+    // calling GetCNTPCT, so there is nothing to configure here.
 
     // Code cache size
 #if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)

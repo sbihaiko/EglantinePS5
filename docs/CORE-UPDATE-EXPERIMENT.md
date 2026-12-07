@@ -82,3 +82,9 @@ The image looks right (lit scene, foliage). One run (zc12p, before the deadlock 
 - Estimated at several days, not hours.
 
 Builds: `.local/core/candidate-u17` (latest, zr9) and `candidate-u16` (zr7/zr8). Rebuild with `.local/core/build.sh NAME`. Trail: `.local/core/STATUS.md`.
+
+## Decision: dynarmic stays at the old pin (2026-12-07)
+
+The b29 core update keeps dynarmic at `3140648a66`, as `8403f53dd` first proposed. The PS5 JIT glue (`headless/dynarmic/*.cmake`) patches dynarmic by exact text, and the newer pin changes 35 of its files.
+
+The cost, accepted: the x64 backend does not read `inline_cntpct_*`, so the JIT keeps calling `GetCNTPCT`; it never writes `fastmem_faults`; and six arm64 decoder entries (SQDMLAL, SQDMLSL, SQDMULL, SQRSHL, UQRSHL, SQRSHRN) are absent. A new PS5 dynarmic port is the work item that lifts this pin.

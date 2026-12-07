@@ -331,7 +331,8 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     scheduler.RequestOutsideRenderPassOperationContext();
     blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers,
                               render_window.GetFramebufferLayout(),
-                              present_manager.SwapchainImageCount(), output_format.format, output);
+                              present_manager.SwapchainImageCount(), output_format.format, output,
+                              true);
 
 #ifdef HAS_LSFG
     void(frame_gen.WantedGenerations(present_manager.MaxExtraFrames(),
@@ -428,7 +429,7 @@ void RendererVulkan::PresentLoading() {
     scheduler.RequestOutsideRenderPassOperationContext();
     blit_swapchain.DrawToFrame(device, rasterizer, frame, {},
                               render_window.GetFramebufferLayout(), swapchain.GetImageCount(),
-                              swapchain.GetImageViewFormat(), {});
+                              swapchain.GetImageViewFormat(), {}, true);
     scheduler.Flush(*frame->render_ready);
     present_manager.Present(frame);
 }
@@ -528,7 +529,7 @@ vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConf
     auto& frame = screenshot_frame;
     auto dst_buffer = CreateWrappedBuffer(memory_allocator, buffer_size, MemoryUsage::Download);
     blit_capture.DrawToFrame(device, rasterizer, &frame, framebuffers, layout, 1, format,
-                             CaptureHdrPresent());
+                             CaptureHdrPresent(), true);
 
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([&](vk::CommandBuffer cmdbuf) {

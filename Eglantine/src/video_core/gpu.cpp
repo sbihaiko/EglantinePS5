@@ -68,27 +68,6 @@
 
 namespace Tegra {
 
-namespace {
-thread_local unsigned defer_depth = 0;
-thread_local std::vector<std::function<void()>> deferred_queue;
-} // Anonymous namespace
-
-DeferGpuQueue::DeferGpuQueue() {
-    ++defer_depth;
-}
-
-DeferGpuQueue::~DeferGpuQueue() {
-    if (--defer_depth != 0) {
-        return;
-    }
-    // Queued now, outside the caller's locks; a deferred call may defer nothing more.
-    auto queued = std::move(deferred_queue);
-    deferred_queue.clear();
-    for (auto& push : queued) {
-        push();
-    }
-}
-
 struct GPU::Impl {
     explicit Impl(Core::System& system_, bool is_async_, bool use_nvdec_)
         : system{system_}
@@ -443,13 +422,6 @@ struct GPU::Impl {
     // memory registry or address space lock, which the GPU thread takes when work queued earlier
     // writes into a lazily backed sparse region (BackSparseWrite).
     void RunInOrder(std::function<void()>&& func, bool before_later_reads) {
-        if (defer_depth != 0) {
-            deferred_queue.push_back(
-                [this, func = std::move(func), before_later_reads]() mutable {
-                    gpu_thread.Run(std::move(func), true, before_later_reads);
-                });
-            return;
-        }
         gpu_thread.Run(std::move(func), true, before_later_reads);
     }
 
@@ -459,12 +431,6 @@ struct GPU::Impl {
             func();
             pending_maps.Remove(id);
         };
-        if (defer_depth != 0) {
-            deferred_queue.push_back([this, run = std::move(run)]() mutable {
-                gpu_thread.Run(std::move(run), true, true);
-            });
-            return;
-        }
         gpu_thread.Run(std::move(run), true, true);
     }
 

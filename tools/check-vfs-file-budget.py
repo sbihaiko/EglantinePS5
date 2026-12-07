@@ -15,6 +15,9 @@ def policy(source):
     start = source.index('size_t MaxOpenFiles() {')
     return source[start:source.index('\n}\n', start) + 3]
 
+# The fixture hands the policy to the extracted methods; the real constructor must do the same.
+assert 'RealVfsFilesystem::RealVfsFilesystem() : RealVfsFilesystem(MaxOpenFiles()) {' in adapted
+
 start = adapted.index('void RealVfsFilesystem::RefreshReferenceLocked(')
 methods = adapted[start:adapted.index('\nRealVfsFile::RealVfsFile(', start)]
 program = r'''

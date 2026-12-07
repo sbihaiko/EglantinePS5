@@ -98,7 +98,7 @@ MangoHud CSVs. A bounded run ending with timeout status 124 is expected; inspect
 actual images and logs to establish success. Full gameplay remains a separate test.
 
 Rapid CLI experiments
-  cmake --build build/linux/cmake --target yuzu-cmd --parallel 4
+  cmake --build build/linux/cmake --target lichii-cmd --parallel 4
   BC250_SSH_CONTROL_PATH=/path/socket bash tools/linux/deploy-cli-candidate.sh TAG
 Use a new TAG only after a successful build. The candidate receipt records its ELF
 hash and source-tree stamp. The installed AppImage is preserved; candidate debug

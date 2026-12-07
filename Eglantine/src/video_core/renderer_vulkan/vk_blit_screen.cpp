@@ -123,7 +123,8 @@ void BlitScreen::DrawToFrame(const Device& device, RasterizerVulkan& rasterizer,
                              std::span<const Tegra::FramebufferConfig> framebuffers,
                              const Layout::FramebufferLayout& layout,
                              size_t current_swapchain_image_count,
-                             VkFormat current_swapchain_view_format, const HdrPresent& output) {
+                             VkFormat current_swapchain_view_format, const HdrPresent& output,
+                             bool draw_hud) {
     bool resource_update_required = false;
     bool presentation_recreate_required = false;
 
@@ -178,7 +179,8 @@ void BlitScreen::DrawToFrame(const Device& device, RasterizerVulkan& rasterizer,
         DrawHdr10(device, rasterizer, frame, framebuffers, layout, output);
     } else {
         window_adapt->Draw(device, rasterizer, scheduler, image_index, layers, framebuffers, layout,
-                           *frame->framebuffer, VkExtent2D{frame->width, frame->height}, output);
+                           *frame->framebuffer, VkExtent2D{frame->width, frame->height}, output,
+                           draw_hud);
     }
 
     if (++image_index >= image_count) {

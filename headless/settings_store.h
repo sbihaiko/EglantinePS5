@@ -89,13 +89,13 @@ inline constexpr int kRefreshHz[] = {60, 120};
 inline constexpr const char* kFrameGenTargetKeys[] = {"auto", "60", "90", "120", "144", "240"};
 inline constexpr int kFrameGenTargetHz[] = {0, 60, 90, 120, 144, 240};
 static_assert(std::size(kFrameGenTargetKeys) == std::size(kFrameGenTargetHz));
-// What makes the frames: Eglantine's own FSR 3 frame generation, Lossless Scaling's (it needs
-// the user's own Lossless.dll), or MihawkGen's neural network (Eglantine/externals/mihawkgen).
-// Eglantine's default is MihawkGen, on: it needs nothing from the user and no game data (it
-// works from the presented colour alone).
+// What makes the frames: optical flow, Lossless Scaling's (it needs the user's own Lossless.dll),
+// or NVIDIA's DLSS frame generation. The console build has no Streamline, so the DLSS entry runs
+// optical flow there; the key stays "mihawk" so that a stored file keeps loading.
 inline constexpr int kFrameGenTypeMihawk = 2;
 inline constexpr const char* kFrameGenTypeKeys[] = {"fsr3", "lsfg", "mihawk"};
-inline constexpr const char* kFrameGenTypeLabels[] = {"AMD FSR 3", "Lossless Scaling", "MihawkGen"};
+inline constexpr const char* kFrameGenTypeLabels[] = {"Optical flow", "Lossless Scaling",
+                                                      "NVIDIA DLSS-G"};
 static_assert(std::size(kFrameGenTypeLabels) == std::size(kFrameGenTypeKeys));
 inline constexpr const char* kFrameGenMultiplierKeys[] = {"2", "3", "4"};
 inline constexpr int kFrameGenMultiplierValue[] = {2, 3, 4};

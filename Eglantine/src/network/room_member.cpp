@@ -30,9 +30,21 @@ constexpr u32 ConnectionTimeoutMs = 5000;
 
 class RoomMember::RoomMemberImpl {
 public:
-    void SetState(const State new_state) noexcept {
+    void SetState(const State new_state) {
         if (new_state != State::Joined && new_state != State::Moderator) ping_ms = -1;
         if (state != new_state) {
+            {
+                // The room thread rewrites the member list; a guest thread reads a snapshot.
+                std::lock_guard lock{enet_identity_mutex};
+                const bool connected = new_state == State::Joining || new_state == State::Joined ||
+                                       new_state == State::Moderator;
+                if (connected && !enet_ready) {
+                    enet_ready = true;
+                    ++enet_generation;
+                } else if (!connected) {
+                    enet_ready = false;
+                }
+            }
             state = new_state;
             Invoke<State>(state);
         }
@@ -52,6 +64,12 @@ public:
 
     /// Information about the clients connected to the same room as us.
     MemberList member_information;
+    mutable std::mutex member_information_mutex; ///< Guards member_information.
+
+    /// The room session: the generation changes on each join, so a socket notices a rejoin.
+    mutable std::mutex enet_identity_mutex;
+    u64 enet_generation = 0;
+    bool enet_ready = false;
     /// Information about the room we're connected to.
     RoomInformation room_information;
 
@@ -391,6 +409,7 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
 
     u32 num_members;
     packet.Read(num_members);
+    std::lock_guard members_lock{member_information_mutex};
     member_information.resize(num_members);
 
     for (auto& member : member_information) {
@@ -520,7 +539,10 @@ void RoomMember::RoomMemberImpl::HandleModBanListResponsePacket(const ENetEvent*
 }
 
 void RoomMember::RoomMemberImpl::Disconnect() {
-    member_information.clear();
+    {
+        std::lock_guard lock{member_information_mutex};
+        member_information.clear();
+    }
     room_information.member_slots = 0;
     room_information.name.clear();
 
@@ -633,16 +655,17 @@ const RoomMember::MemberList& RoomMember::GetMemberInformation() const {
 }
 
 RoomMember::MemberList RoomMember::GetMemberInformationSnapshot() const {
+    std::lock_guard lock{room_member_impl->member_information_mutex};
     return room_member_impl->member_information;
 }
 
 std::optional<RoomMember::ENetIdentity> RoomMember::GetENetIdentity() const {
-    // The room's identity: the fake IP while connected. This port's client is not
-    // rebuilt across joins, so the generation stays 0.
-    if (!IsConnected()) {
+    // The room's identity: the fake IP while connected, and the join it belongs to.
+    std::lock_guard lock{room_member_impl->enet_identity_mutex};
+    if (!room_member_impl->enet_ready) {
         return std::nullopt;
     }
-    return ENetIdentity{room_member_impl->fake_ip, 0};
+    return ENetIdentity{room_member_impl->fake_ip, room_member_impl->enet_generation};
 }
 
 const std::string& RoomMember::GetNickname() const {

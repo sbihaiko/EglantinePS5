@@ -132,7 +132,8 @@ std::vector<Option> options(int category, const GameSettings &game, Preferences 
                         pick(frames, prefs.frame_gen_target), locked});
         rows.push_back({tr("Frame gen multiplier"), multipliers, game.frame_gen_multiplier,
                         pick(multipliers, prefs.frame_gen_multiplier), locked});
-        const std::vector<std::string> types = {"AMD FSR 3", "Lossless Scaling", "MihawkGen"}; // product names
+        // Product names; the console's DLSS entry runs optical flow (no Streamline).
+        const std::vector<std::string> types = {"Optical flow", "Lossless Scaling", "NVIDIA DLSS-G"};
         rows.push_back({tr("Frame gen type"), types, game.frame_gen_type, pick(types, prefs.frame_gen_type)});
         break;
     }

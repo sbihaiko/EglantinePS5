@@ -306,7 +306,7 @@ struct Preferences
     // Frame generation (Vulkan only): between a game's own frames, show frames generated from
     // them, up to the output's rate.
     bool frame_gen = true;
-    int frame_gen_type = 2;        // index into kFrameGenTypeKeys: 0 AMD FSR 3, 1 Lossless Scaling, 2 MihawkGen (default)
+    int frame_gen_type = 2;        // index into kFrameGenTypeKeys: 0 optical flow, 1 Lossless Scaling, 2 DLSS-G (optical flow on the console)
     int frame_gen_target = 0;      // index into kFrameGenTargetKeys: 0 auto, then 60/90/120/144/240
     int frame_gen_multiplier = 0;  // index into kFrameGenMultiplierKeys: 2x, 3x, 4x
     bool vibration = true;

@@ -226,7 +226,7 @@ struct UserConfig {
         std::uint64_t blocks_invalidated = 0; ///< arm64 only
         std::uint64_t invalidated_bytes = 0; ///< Code space they keep until a clear (arm64 only)
         std::uint64_t fastmem_recompiles = 0; ///< Fastmem faults that request block invalidation
-        std::uint64_t fastmem_faults = 0; ///< Faults matched to a fastmem access (x64 only)
+        std::uint64_t fastmem_faults = 0; ///< Faults matched to a fastmem access (not counted by the pinned x64 backend)
         std::uint64_t code_bytes = 0; ///< Code cache in use at the last update (arm64 only)
     };
     Counters* counters = nullptr;
@@ -368,6 +368,8 @@ struct UserConfig {
 
     /// x64 wall-clock counter: use the high half of fenced RDTSC times this Q0.64 scale.
     /// A null factor or nonzero mode uses GetCNTPCT instead.
+    /// The pinned x64 backend (3140648a66) does not read these fields: they are declared so the
+    /// core's configuration compiles against this header, and the JIT keeps using GetCNTPCT.
     const std::atomic<std::uint64_t>* inline_cntpct_factor = nullptr;
     const std::atomic<std::uint32_t>* inline_cntpct_mode = nullptr;
     /// The same previous-read slot that GetCNTPCT updates, for the polling pause.

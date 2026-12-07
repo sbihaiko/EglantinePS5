@@ -36,10 +36,9 @@ public:
         if (!word) {
             return false;
         }
-        // The console toolchain has no std::atomic_ref (C++20); the fence gives the same
-        // release ordering as nmouse.cpp uses.
-        *word = value;
-        std::atomic_thread_fence(std::memory_order_release);
+        // The console toolchain has no std::atomic_ref (C++20); the builtin gives the same
+        // release store on the word a guest reader takes.
+        __atomic_store_n(word, value, __ATOMIC_RELEASE);
         return true;
     }
 

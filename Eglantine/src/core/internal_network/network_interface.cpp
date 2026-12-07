@@ -14,7 +14,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <iphlpapi.h>
-#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(__FreeBSD__)
+#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(__PROSPERO__)
 #include <cerrno>
 #include <cstring>
 #include <ifaddrs.h>
@@ -142,7 +142,7 @@ static std::unordered_set<std::string> GetWifiInterfaceNames() {
 }
 #endif
 
-#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__) || defined(__PROSPERO__)
 /// IPv4 address of a getifaddrs sockaddr. macOS netmasks can be shorter than sockaddr_in
 /// (sa_len 5 or 7), so only sa_len bytes are copied there.
 static in_addr ToInAddr(const struct sockaddr* addr) {
@@ -157,7 +157,7 @@ static in_addr ToInAddr(const struct sockaddr* addr) {
 #endif
 
 std::vector<Network::NetworkInterface> GetAvailableNetworkInterfaces(bool) {
-#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__) || defined(__PROSPERO__)
     struct ifaddrs* ifaddr = nullptr;
     if (getifaddrs(&ifaddr) != 0) {
         LOG_ERROR(Network, "getifaddrs: {}", std::strerror(errno));
@@ -172,8 +172,9 @@ std::vector<Network::NetworkInterface> GetAvailableNetworkInterfaces(bool) {
         u32 flags;
     };
     std::vector<RoutingEntry> routes{};
-#if defined(__ANDROID__) || defined(__APPLE__)
-    // Even through Linux based, we can't reliably obtain routing information from there :(
+#if defined(__ANDROID__) || defined(__APPLE__) || defined(__PROSPERO__)
+    // Even through Linux based, we can't reliably obtain routing information from there.
+    // The console has no /proc/net/route: the gateway stays 0 and the local redirect sets it.
 #else
     if (std::ifstream file("/proc/net/route"); file.is_open()) {
         file.ignore((std::numeric_limits<std::streamsize>::max)(), '\n'); //ignore header

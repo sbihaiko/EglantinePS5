@@ -190,9 +190,8 @@ int main() {
     std::ofstream(unknown_output) << R"({"video": {"output_resolution": "720p"}})";
     assert(Eden::LoadPreferences(unknown_output).output == 0);
 
-    // Frame generation (Settings > Video): on by default with MihawkGen (it needs nothing from the
-    // user), and a switch, so the file holds a boolean. Vulkan only, but the setting itself is
-    // stored like any other.
+    // Frame generation (Settings > Video): on by default, and a switch, so the file holds a
+    // boolean. Vulkan only, but the setting itself is stored like any other.
     video = Eden::LoadPreferences(file);
     assert(video.frame_gen && video.frame_gen_type == Eden::kFrameGenTypeMihawk &&
            Eden::kFrameGenTypeKeys[video.frame_gen_type] == std::string("mihawk"));
@@ -203,7 +202,7 @@ int main() {
     assert(Read(file).find("\"frame_gen\": false") != std::string::npos);
     video.frame_gen = true;
     assert(Eden::SavePreferences(video, file) && Eden::LoadPreferences(file).frame_gen);
-    // A file from before MihawkGen was the default (no frame_gen_default mark) gets it, on, once;
+    // A file from before the current default (no frame_gen_default mark) gets it, on, once;
     // a Lossless Scaling choice in such a file is kept.
     const std::string before_mihawk = std::string(directory) + "/before-mihawk.json";
     std::ofstream(before_mihawk) << R"({"video": {"frame_gen": false, "frame_gen_type": "fsr3"}})";
@@ -215,7 +214,7 @@ int main() {
     std::ofstream(before_mihawk) << R"({"video": {"frame_gen": false, "frame_gen_type": "fsr3", "frame_gen_default": "mihawk"}})";
     assert(!Eden::LoadPreferences(before_mihawk).frame_gen &&
            Eden::LoadPreferences(before_mihawk).frame_gen_type == 0);
-    // The frame generation type: AMD FSR 3, Lossless Scaling and MihawkGen keep their indexes.
+    // The frame generation type keeps its indexes: optical flow, Lossless Scaling, DLSS-G.
     video.frame_gen_type = 0;
     assert(Eden::SavePreferences(video, file) && Eden::LoadPreferences(file).frame_gen_type == 0);
     assert(Read(file).find("\"frame_gen_type\": \"fsr3\"") != std::string::npos);

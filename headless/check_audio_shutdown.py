@@ -6,10 +6,8 @@ import sys
 def check(text):
     assert 'GameSettings::LoadOverrides(params.program_id,' in text
     assert 'GameSettings::LoadOverrides(program_id,' not in text
-    # Load() must not declare its own program id: upstream added a member of that name since.
-    load = text.split('    SystemResultStatus Load(System& system,', 1)[1].split(
-        '    void ShutdownMainProcess() {', 1)[0]
-    assert '    u64 program_id;\n' not in load
+    # The core must not carry its own program id: it was never set and hid the launch's id.
+    assert '    u64 program_id;\n\n' not in text
     body = text.split('    void ShutdownMainProcess() {', 1)[1].split('    bool IsShuttingDown()', 1)[0]
     steps = ('if (audio_core) audio_core->Shutdown();', 'stop_event.request_stop();',
              'kernel.CloseServices();', 'services.reset();', 'audio_core.reset();')

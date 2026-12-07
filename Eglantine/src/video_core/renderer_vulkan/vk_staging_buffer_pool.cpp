@@ -184,7 +184,7 @@ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) noexcept {
 
 void StagingBufferPool::ReleaseCompleted() {
     const auto idle = [this](const StagingBuffer& entry) {
-        return scheduler.IsFree(entry.tick);
+        return IsFree(entry.tick);
     };
     for (StagingBuffersCache* const cache : {&device_local_cache, &upload_cache, &download_cache}) {
         for (StagingBuffers& level : *cache) {
@@ -209,7 +209,7 @@ void StagingBufferPool::TickFrame() {
     // Time (uploads up to 288 MiB). Making one again costs less than the pool running out.
     constexpr size_t KeepMaxLog2 = 25;
     const auto idle = [this](const StagingBuffer& entry) {
-        return scheduler.IsFree(entry.tick);
+        return IsFree(entry.tick);
     };
     for (StagingBuffersCache* const cache : {&device_local_cache, &upload_cache, &download_cache}) {
         for (size_t level = KeepMaxLog2 + 1; level < NUM_LEVELS; ++level) {
@@ -296,11 +296,14 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
             auto& cache = kind == 0 ? device_local_cache : kind == 1 ? upload_cache : download_cache;
             size_t count = 0, pinned = 0, busy = 0, free = 0;
             unsigned long long bytes = 0;
-            for (const auto& level : cache) for (const auto& entry : level.entries) {
-                ++count;
-                bytes += ::Eden::StagingBuffers::Holds(entry.mapped_span.size(), entry.log2_level);
-                if (scheduler.IsFree(entry.tick)) ++free;
-                else ++busy;
+            for (const auto& level : cache) {
+                pinned += level.deferred.size();
+                for (const auto& entry : level.entries) {
+                    ++count;
+                    bytes += ::Eden::StagingBuffers::Holds(entry.mapped_span.size(), entry.log2_level);
+                    if (IsFree(entry.tick)) ++free;
+                    else ++busy;
+                }
             }
             std::fprintf(stderr, "MKW_STAGING_MISS asked=%zu usage=%u deferred=%d kind=%u count=%zu bytes=%llu pinned=%zu busy=%zu free=%zu tick=%llu completed=%llu\n",
                          size, unsigned(usage), int(deferred), kind, count, bytes, pinned, busy, free,
@@ -316,7 +319,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
     if (exact) {
         // Kept buffers of this power of two too small for the transfer go before it is made.
         ::Eden::StagingBuffers::ReleaseFrom(GetCache(usage)[log2_size], [this, size](const StagingBuffer& entry) {
-            return scheduler.IsFree(entry.tick) &&
+            return IsFree(entry.tick) &&
                    ::Eden::StagingBuffers::Holds(entry.mapped_span.size(), entry.log2_level) < size;
         });
     }
