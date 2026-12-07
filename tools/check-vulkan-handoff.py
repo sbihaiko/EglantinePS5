@@ -84,6 +84,9 @@ struct Scheduler {
     void DispatchWork();
     void WorkerThread(std::stop_token);
     void AcquireNewChunk() { chunk = std::make_unique<CommandChunk>(); }
+    // The recorder join and the hoist slot the dispatcher now touches: nothing to join, no slot.
+    void JoinRecorders() const {}
+    std::shared_ptr<void> hoist_slot;
     void AllocateWorkerCommandBuffer() {}
     bool uploads_pending{};   // the upload batching of this core's scheduler: nothing to batch here
     void FlushUploads() {}
