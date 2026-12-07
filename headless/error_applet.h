@@ -15,17 +15,17 @@ class LoggedErrorApplet final : public Core::Frontend::ErrorApplet {
 public:
     void Close() const override {}
 
-    void ShowError(ErrorCode error, FinishedCallback finished) const override {
+    void ShowError(Core::Frontend::ErrorCode error, FinishedCallback finished) const override {
         Note(error, {});
         finished();
     }
 
-    void ShowErrorWithTimestamp(ErrorCode error, std::chrono::seconds, FinishedCallback finished) const override {
+    void ShowErrorWithTimestamp(Core::Frontend::ErrorCode error, std::chrono::seconds, FinishedCallback finished) const override {
         Note(error, {});
         finished();
     }
 
-    void ShowCustomErrorText(ErrorCode error, std::string main_text, std::string detail_text,
+    void ShowCustomErrorText(Core::Frontend::ErrorCode error, std::string main_text, std::string detail_text,
                              FinishedCallback finished) const override {
         Note(error, main_text.empty() ? detail_text : main_text);
         finished();
@@ -33,7 +33,7 @@ public:
 
 private:
     // The code as the console shows it: the category (2000 + module) and the description.
-    static void Note(const ErrorCode& error, const std::string& text) {
+    static void Note(const Core::Frontend::ErrorCode& error, const std::string& text) {
         char line[256];
         std::snprintf(line, sizeof(line), "The game showed error %u-%04u%s%.160s; it was closed for the player",
                       error.category, error.number, text.empty() ? "" : ": ", text.c_str());
