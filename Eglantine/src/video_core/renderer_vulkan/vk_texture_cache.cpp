@@ -1,4 +1,5 @@
 #include "performance.h"
+#include "huge_image_failures.h"
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -3363,6 +3364,13 @@ u64 TextureCacheRuntime::GetDeviceLocalMemory() const {
 }
 
 TextureCacheRuntime::~TextureCacheRuntime() {
+    // The session's huge-image fail-fast counts. Printed whether the switch was on or not, so two
+    // sessions can be compared (EDEN_HUGE_IMAGE_FAIL_FAST, headless/huge_image_failures.h).
+    LOG_INFO(Render_Vulkan,
+             "Huge images (session): {} requests skipped by EDEN_HUGE_IMAGE_FAIL_FAST, {} "
+             "RetryAfterRecovery calls",
+             Eden::HugeImageFailFast::Failures().SkippedRequests(),
+             Eden::HugeImageFailFast::retry_calls.load(std::memory_order_relaxed));
     // The pool's images belong to this device: destroyed before it is. Neither getting the pool
     // nor Trim throws. With the pool on and never used, this makes it only to trim nothing:
     // telling whether it was made would take a second static.
@@ -3776,9 +3784,8 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
     // PS5: OoT's castle entry asks for a 12288x12288 D16 image (288 MiB) while the shared pool is
     // near empty, and the device runs out. Name every image this large with its guest address so
     // the caller can be found in the guest's own log.
-    if (u64{info.size.width} * info.size.height * (std::max)(info.size.depth, 1U) *
-            info.resources.layers >=
-        u64{32} << 20) {
+    if (Eden::HugeImageFailFast::IsHuge(info.size.width, info.size.height, info.size.depth,
+                                        info.resources.layers)) {
         static std::atomic<u32> logged{};
         if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
             LOG_WARNING(Render_Vulkan,
@@ -3813,6 +3820,9 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
                          ImagePool::KeepsGuestSize(guest_size_bytes));
     };
     const ImageInfo host = TrimmedHostInfo(device, info, host_level_offset);
+    // The bytes the backing asks for, for the failed huge-image record's clear rule. The host
+    // image's converted size is what the allocation asks the driver for (other than alignment).
+    host_size_bytes = CalculateConvertedSizeBytes(host);
     if (!layered && !sparse_tiles && !unwritten) {
         original_image = runtime_.AcquireDepthImage(host);
     }

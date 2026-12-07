@@ -1,0 +1,7 @@
+Assertion failed: (IsHuge(8192, 4096, 1, 1)), function main, file <stdin>, line 17.
+Traceback (most recent call last):
+  File "/Users/bihaiko/VSCodeProjects/EglantinePS5/worktrees/run/20261207-161120-59479-a52d9c/runs/run-20261207-161122-22c971/ws/worktrees_child-route.router.1/tools/check-huge-image-fail-fast.py", line 95, in <module>
+    subprocess.run([str(exe)], check=True)
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/var/folders/hm/2613d1tx3dx75fn21zzrzn500000gq/T/tmpetl4h2bc/huge-image-fail-fast']' died with <Signals.SIGABRT: 6>.

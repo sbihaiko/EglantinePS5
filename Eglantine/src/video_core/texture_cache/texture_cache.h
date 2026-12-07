@@ -61,6 +61,7 @@
 
 #include "performance.h"
 #include "image_pages.h"
+#include "huge_image_failures.h"
 #include "common/scope_exit.h"
 namespace Vulkan { class TextureCacheRuntime; }
 
@@ -1574,6 +1575,21 @@ void TextureCache<P>::TickFrame() {
             overlap_download_skips = 0;
             overlap_download_batches = overlap_download_images = 0;
             overlap_download_bytes = overlap_download_wait_us = 0;
+        }
+    }
+    // The huge-image fail-fast counts, printed when they change: a session killed by the system
+    // keeps them in its log (EDEN_HUGE_IMAGE_FAIL_FAST, headless/huge_image_failures.h).
+    if (frame_tick % 600 == 0) {
+        static u64 logged_skips{}, logged_retries{};
+        const u64 skipped = Eden::HugeImageFailFast::Failures().SkippedRequests();
+        const u64 retries = Eden::HugeImageFailFast::retry_calls.load(std::memory_order_relaxed);
+        if (skipped != logged_skips || retries != logged_retries) {
+            logged_skips = skipped;
+            logged_retries = retries;
+            LOG_INFO(HW_GPU,
+                     "Huge images (session): {} requests skipped by EDEN_HUGE_IMAGE_FAIL_FAST, {} "
+                     "RetryAfterRecovery calls",
+                     skipped, retries);
         }
     }
     // Upload buffers grown for one huge image (title 1's 341 MiB terrain layer pools) are freed
@@ -5538,6 +5554,34 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
 template <class P>
 ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr) {
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::TextureCache};
+    // The request as it came in: the overlap resolution below may move the address and the
+    // subresources, and a failure is recorded under what the next request will carry.
+    const GPUVAddr request_gpu_addr = gpu_addr;
+    // EDEN_HUGE_IMAGE_FAIL_FAST: a huge image whose allocation failed gets the cache's no-image
+    // answer at once, and the record clears when the pool's largest free block is larger than the
+    // image (headless/huge_image_failures.h). The next request then tries the allocation once.
+    if (Eden::HugeImageFailFast::Enabled() &&
+        Eden::HugeImageFailFast::IsHuge(info.size.width, info.size.height, info.size.depth,
+                                        info.resources.layers)) {
+        auto& failures = Eden::HugeImageFailFast::Failures();
+        if (!failures.Empty()) {
+            const auto free_memory =
+                Eden::Performance::graphics_memory_free.load(std::memory_order_relaxed);
+            failures.ClearCovered(free_memory != nullptr ? free_memory() : u64{0});
+        }
+        const Eden::HugeImageFailFast::Shape shape{
+            .address = request_gpu_addr,
+            .width = info.size.width,
+            .height = info.size.height,
+            .depth = info.size.depth,
+            .layers = static_cast<u32>(info.resources.layers),
+            .levels = static_cast<u32>(info.resources.levels),
+            .format = static_cast<u32>(info.format),
+        };
+        if (failures.ShouldSkip(shape)) {
+            return ImageId{};
+        }
+    }
     ImageInfo new_info = info;
     const size_t size_bytes = CalculateGuestSizeInBytes(new_info);
     const bool broken_views = runtime.HasBrokenTextureViewFormats();
@@ -5670,6 +5714,39 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     slot_images[new_image_id].load_tick = modification_tick;
     if constexpr (requires(const Image& image) { image.OutOfMemory(); }) {
         if (slot_images[new_image_id].OutOfMemory()) {
+            // EDEN_HUGE_IMAGE_FAIL_FAST: the request is recorded, so later ones at the same
+            // address and shape get the no-image answer without an allocation until the pool can
+            // hold it. The allocator did not retry it (vulkan_memory_allocator.cpp).
+            if (Eden::HugeImageFailFast::Enabled() &&
+                Eden::HugeImageFailFast::IsHuge(info.size.width, info.size.height, info.size.depth,
+                                                info.resources.layers)) {
+                u64 failed_bytes = CalculateConvertedSizeBytes(new_info);
+                if constexpr (requires(const Image& image) { image.HostSizeBytes(); }) {
+                    failed_bytes = slot_images[new_image_id].HostSizeBytes();
+                }
+                Eden::HugeImageFailFast::Failures().RecordFailure(
+                    Eden::HugeImageFailFast::Shape{
+                        .address = request_gpu_addr,
+                        .width = info.size.width,
+                        .height = info.size.height,
+                        .depth = info.size.depth,
+                        .layers = static_cast<u32>(info.resources.layers),
+                        .levels = static_cast<u32>(info.resources.levels),
+                        .format = static_cast<u32>(info.format),
+                    },
+                    failed_bytes);
+                static std::atomic<u32> recorded_logged{};
+                if (recorded_logged.fetch_add(1, std::memory_order_relaxed) < 32) {
+                    LOG_WARNING(HW_GPU,
+                                "Huge image {}x{}x{} ({} levels, {} layers, format {}) at {:#x} "
+                                "failed: not asking again until the pool has more than {} MiB "
+                                "free (EDEN_HUGE_IMAGE_FAIL_FAST)",
+                                info.size.width, info.size.height, info.size.depth,
+                                info.resources.levels, info.resources.layers,
+                                static_cast<u32>(info.format), request_gpu_addr,
+                                failed_bytes >> 20);
+                }
+            }
             // Left out of the cache: lookups see no image (a null view) and make it again once
             // the collector has freed memory.
             slot_images.erase(new_image_id);
