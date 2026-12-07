@@ -116,13 +116,8 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     thread->SetStepState(StepState::StepPerformed);
                 }
             } else {
-                // EDEN_NX2_GUEST_THREAD_STATS: the Run()'s time and exit, per guest thread and core.
-                const bool stats = Nx2ThreadStats::g_enabled();
-                u64 start = 0;
-                if (stats) {
-                    Nx2ThreadStats::BeginRun();
-                    start = system.CoreTiming().GetClockTicks();
-                }
+                // The run's stats (EDEN_NX2_GUEST_THREAD_STATS) are taken around the JIT call in
+                // ArmDynarmic64::RunThread now.
                 const long causal_pct = Core::Causal::JitPercent();
                 const auto causal_start = causal_pct ? std::chrono::steady_clock::now()
                                                      : std::chrono::steady_clock::time_point{};
@@ -132,14 +127,6 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                                            std::chrono::steady_clock::now() - causal_start)
                                            .count() *
                                        causal_pct / 100);
-                }
-                if (stats) {
-                    const bool svc = True(hr & Core::HaltReason::SupervisorCall);
-                    Nx2ThreadStats::EndRun(thread, m_core_index, start, system.CoreTiming().GetClockTicks(),
-                                           svc ? Nx2ThreadStats::Exit::Svc
-                                           : True(hr & Core::HaltReason::BreakLoop) ? Nx2ThreadStats::Exit::Interrupt
-                                                                                   : Nx2ThreadStats::Exit::Other,
-                                           svc ? interface->GetSvcNumber() : 0, 0, 0, 0);
                 }
             }
 
@@ -204,7 +191,7 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
             }
             // Perform call.
             Core::Causal::Spin(Core::Causal::SvcNs());
-            if (!Nx2ThreadStats::g_enabled()) {
+            if (!Nx2ThreadStats::g_enabled) {
                 Svc::Call(system, interface->GetSvcNumber());
             } else {
                 // EDEN_NX2_GUEST_THREAD_STATS: per SVC, the calls and the TSC time of those that did
