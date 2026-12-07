@@ -14,10 +14,16 @@ code=r'''
 #include <list>
 #include <mutex>
 #include <semaphore>
+#include <string_view>
 #include <thread>
+#define LOG_CRITICAL(...) ((void)0)
 using u64=unsigned long long;
 // TickWork ends a fast draw chain (video_core/nx2_fast_draw.h); nothing to chain here.
 namespace VideoCommon::Nx2FastDraw {enum class Reason{TickWork};inline void Break(Reason){}}
+// The split and the trace sit above this fixture: no front/back pair, no map log to close.
+namespace VideoCommon {
+struct GpuSplit {static GpuSplit& Get(){static GpuSplit split;return split;}static bool OnBackThread(){return false;}bool Active()const{return false;}void WaitRender(){}};
+namespace GpuTrace {inline void OnGpuShutdown(){}}}
 struct Worker {std::thread t;std::atomic_bool stopping{};void Stop(){stopping=true;if(t.joinable())t.join();}void NotifyShutdown(){Stop();}void TickGPU(bool){}void InvalidateReadbackCache(){}};
 struct GPU {
  std::mutex sync_request_mutex,sync_mutex;
@@ -26,6 +32,8 @@ struct GPU {
  bool sync_requests_dropped{},is_async=true;
  std::atomic_bool shutting_down{};
  std::atomic<u64> current_sync_fence{};u64 last_sync_fence{};
+ std::atomic<u64> requested_sync_fence{};std::atomic_bool sync_request_failed{};
+ struct System {void Exit(){}} system;
  Worker gpu_thread;
 '''+methods+r'''
 };
