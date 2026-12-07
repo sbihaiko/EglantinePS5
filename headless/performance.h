@@ -561,6 +561,11 @@ inline std::atomic<void (*)()> guest_pool_report{nullptr};
 // caches evict at half the use they were set to. dev-settings graphics_usage=driver restores
 // the driver's count.
 inline std::atomic<unsigned long long (*)()> graphics_memory_free{nullptr};
+// The pool's largest single free block, with no 2 MiB pieces added: one allocation has to fit in
+// it. graphics_memory_free answers "how much can the driver have", which the 2 MiB pieces can make
+// larger than any one block; the huge-image record needs the block itself (EDEN_HUGE_IMAGE_FAIL_FAST,
+// video_core/huge_image_failures.h). Installed by the PS5 build beside graphics_memory_free.
+inline std::atomic<unsigned long long (*)()> graphics_memory_largest_block{nullptr};
 inline std::atomic<bool> graphics_usage_from_pool{true};
 // How many times shorter the GPU's time since the last present looks to a Switch 2 game, when the
 // core's own GPU clock levels (4 with boost, 16 with overclock) are not enough: 0 leaves them.

@@ -593,6 +593,9 @@ static void ReportFileHandles() {
 // The largest free block of direct memory is what the next graphics allocation needs. Looked at
 // again every 100 ms; called on the GPU thread by the texture collector (KeepDirtyTextures).
 static std::atomic<unsigned long long> largest_free_block{0};
+// The pool's largest single free block alone (no 2 MiB pieces added): one allocation must fit in
+// it (performance.h, graphics_memory_largest_block).
+static std::atomic<unsigned long long> largest_free_run{0};
 // The driver's own buffer bytes (RADV's PS5 winsys counter, renamed by tools/isolate-radv.py).
 extern "C" unsigned long long eden_radv_private_radv_ps5_allocated_bytes __attribute__((weak));
 // RADV's per-priority report (tools/patch-radv-memory-report.py, RADV_PS5_MEMORY_REPORT=1). It ran
@@ -626,6 +629,7 @@ static void RefreshFreeMemory() {
     if (pieces_wanted && eden_pool_free_pieces) free_now = std::max(free_now, eden_pool_free_pieces());
     const PoolView view = ViewOfPool(known, free_now, held, target);
     largest_free_block.store(known ? (view.free != 0 ? view.free : 1) : 0, std::memory_order_relaxed);
+    largest_free_run.store(known ? (largest != 0 ? largest : 1) : 0, std::memory_order_relaxed);
     graphics_memory_short.store(view.short_memory, std::memory_order_relaxed);
     // The pool, the guest's memory and the heap in stderr.log every 20 s, to see what holds it.
     static std::atomic<long long> summary_ns{0};
@@ -676,9 +680,18 @@ static unsigned long long GraphicsMemoryFree() {
     RefreshFreeMemory();
     return largest_free_block.load(std::memory_order_relaxed);
 }
+// The pool's largest single free block, which one allocation has to fit in (performance.h,
+// graphics_memory_largest_block): the huge-image record clears only when this block can hold it.
+static unsigned long long GraphicsMemoryLargestBlock() {
+    if (GuestMemoryWanted()) return 1; // not 0: the caches read 0 as "not known"
+    RefreshFreeMemory();
+    return largest_free_run.load(std::memory_order_relaxed);
+}
 [[maybe_unused]] static const bool graphics_memory_probe_installed =
     (graphics_memory_probe.store(&GraphicsMemoryShort, std::memory_order_relaxed),
-     graphics_memory_free.store(&GraphicsMemoryFree, std::memory_order_relaxed), true);
+     graphics_memory_free.store(&GraphicsMemoryFree, std::memory_order_relaxed),
+     graphics_memory_largest_block.store(&GraphicsMemoryLargestBlock, std::memory_order_relaxed),
+     true);
 #endif
 
 namespace {

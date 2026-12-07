@@ -1,5 +1,5 @@
 #include "performance.h"
-#include "huge_image_failures.h"
+#include "video_core/huge_image_failures.h"
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -3364,13 +3364,8 @@ u64 TextureCacheRuntime::GetDeviceLocalMemory() const {
 }
 
 TextureCacheRuntime::~TextureCacheRuntime() {
-    // The session's huge-image fail-fast counts. Printed whether the switch was on or not, so two
-    // sessions can be compared (EDEN_HUGE_IMAGE_FAIL_FAST, headless/huge_image_failures.h).
-    LOG_INFO(Render_Vulkan,
-             "Huge images (session): {} requests skipped by EDEN_HUGE_IMAGE_FAIL_FAST, {} "
-             "RetryAfterRecovery calls",
-             Eden::HugeImageFailFast::Failures().SkippedRequests(),
-             Eden::HugeImageFailFast::retry_calls.load(std::memory_order_relaxed));
+    // The session's huge-image fail-fast counts print from TextureCache::TickFrame, one path that
+    // a session killed by the system keeps; nothing is printed here.
     // The pool's images belong to this device: destroyed before it is. Neither getting the pool
     // nor Trim throws. With the pool on and never used, this makes it only to trim nothing:
     // telling whether it was made would take a second static.
