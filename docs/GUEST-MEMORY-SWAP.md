@@ -119,7 +119,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_PASS` | 0 | `2`: the scanner's pass sends slots to the store ahead of need, with writes (Lichii's way); `1`: only those whose bytes the store holds |
 | `EDEN_SWAP_LAST_RESORT` | 1 | `0`: memory the game reuses is never sent, and such a request gets nothing |
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
-| `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread waits for it, and the next tick carries on toward the same free target |
+| `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
@@ -570,7 +570,7 @@ kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0`
 the swap's work into four timed stages and counts why each keeper call ended:
 
 ```
-EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0
 ```
 
 - `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
@@ -583,11 +583,13 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
   not part of it.
 - `end_target`: keeper calls that freed what they asked for.
 - `end_budget`: keeper calls that stopped because the burst budget was spent.
-- `end_waiter`: keeper calls that found another thread holding `pack_mutex`, or that gave it up
-  between two slots to a thread waiting for it (`EDEN_SWAP_KEEPER_YIELD=1`).
+- `end_waiter`: keeper calls that found another thread holding `pack_mutex`, plus keeper calls that
+  gave the lock up between two slots (`EDEN_SWAP_KEEPER_YIELD=1`). `end_yield` counts the latter.
 - `end_room`: keeper calls that stopped because the store had no room.
 - `end_none_idle`: keeper calls that found no Idle slot to take.
 - `pack_wait_max_us`: the longest wait for `pack_mutex` seen by a thread that is not the keeper.
+- `end_yield`: keeper calls that ended because a thread wanted `pack_mutex` and the keeper gave the
+  lock up between two slots (`EDEN_SWAP_KEEPER_YIELD=1`). It is included in `end_waiter`.
 
 `tools/check-swap-time.py` reads a pulled `stderr.log` and exits non-zero when a `EDEN_SWAP now`
 line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, or when the four stages
