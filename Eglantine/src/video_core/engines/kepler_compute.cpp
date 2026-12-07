@@ -2241,55 +2241,6 @@ bool KeplerCompute::FrontRunsMacroWord(u32 method) const {
            (executing || (method & 1) == 0);
 }
 
-// The inline upload (Upload::State, which ProcessNativeMethod leaves to CallMethod): exec_upload
-// starts one, and each data method writes the whole of it at most. In native mode a linear upload
-// of one line is written at each method's last word (the is_last_call the back runs it with: a
-// multi-method's last word, every macro write): once all of it is sent, the QMD view may read a
-// QMD it covers from its words while the back has yet to run them (FrontQmdView::NoteUpload), if
-// no other write was sent over it meanwhile. Longer uploads and other layouts stay memory's.
-void KeplerCompute::FrontNoteUpload(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
-                                    u32 argument, bool last_call) {
-    Upload::Registers upload;
-    std::memcpy(&upload, fs.registers.data() + KEPLER_COMPUTE_REG_INDEX(upload), sizeof(upload));
-    const bool linear = (fs.registers[KEPLER_COMPUTE_REG_INDEX(exec_upload)] & 1) != 0;
-    const auto range = Upload::UploadedRange(upload, linear);
-    if (method == KEPLER_COMPUTE_REG_INDEX(exec_upload)) {
-        fs.upload_words.clear();
-        fs.upload_kept = linear && upload.line_count == 1 && range.size != 0 &&
-                         range.size <= VideoCommon::FrontQmdView::MaxUploadBytes;
-        if (fs.upload_kept) {
-            fs.upload_range = range;
-            fs.upload_prior = split.MemoryWritesTarget(memory_manager, range.address, range.size);
-            fs.upload_last = fs.upload_prior;
-        }
-        return;
-    }
-    if (fs.upload_kept &&
-        (range.address != fs.upload_range.address || range.size != fs.upload_range.size ||
-         split.MemoryWritesTarget(memory_manager, range.address, range.size) != fs.upload_last)) {
-        fs.upload_kept = false; // Moved, or another write over it came between its methods
-    }
-    split.NoteWrite(memory_manager, range.address, range.size);
-    if (!fs.upload_kept) {
-        return;
-    }
-    fs.upload_last = split.MemoryWritesTarget(memory_manager, range.address, range.size);
-    if (fs.upload_words.size() * sizeof(u32) < range.size) {
-        fs.upload_words.push_back(argument); // Words past the size: ProcessData drops them
-    }
-    if (!last_call || fs.upload_words.size() * sizeof(u32) < range.size) {
-        return;
-    }
-    GetFrontQmd().NoteUpload(
-        &memory_manager, range.address,
-        std::span<const u8>{reinterpret_cast<const u8*>(fs.upload_words.data()),
-                            static_cast<size_t>(range.size)},
-        split.Position(), fs.upload_prior);
-    fs.upload_kept = false;
-}
-
-
-
 void KeplerCompute::FrontNoteReport(VideoCommon::GpuSplit& split, const FrontState& fs,
                                     u32 control) {
     // SET_REPORT_SEMAPHORE_D was sent: what ProcessNativeReportSemaphore will write on the back.
