@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests of tools/check-swap-time.py against the fixture logs in fixtures/swap-time/."""
+
+import pathlib
+import subprocess
+import sys
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+SCRIPT = HERE / "check-swap-time.py"
+FIXTURES = HERE.parent / "fixtures" / "swap-time"
+
+
+def run(name):
+    return subprocess.run([sys.executable, "-B", str(SCRIPT), str(FIXTURES / name)],
+                          capture_output=True, text=True)
+
+
+class CheckSwapTime(unittest.TestCase):
+    def test_good_log_passes(self):
+        done = run("good.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("EDEN_SWAP_TIME", done.stdout)
+
+    def test_missing_line_fails(self):
+        done = run("missing.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("missing", done.stderr + done.stdout)
+
+    def test_malformed_line_fails(self):
+        done = run("malformed.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("malformed", done.stderr + done.stdout)
+
+    def test_stage_sum_outside_five_percent_fails(self):
+        done = run("mismatch.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("5%", done.stderr + done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

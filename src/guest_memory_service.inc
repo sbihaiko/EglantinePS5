@@ -391,6 +391,25 @@ std::atomic<std::uint64_t> swap_reads{0}, swap_read_ns{0}, swap_read_max_ns{0};
 // (slots of the guest's memory whose bytes the store has now, given up again without a write, dropped by a write)
 std::atomic<std::uint64_t> swap_slots{0}, swap_reused{0}, swap_dirtied{0};
 std::atomic<std::uint64_t> swap_denied_rate{0}, swap_full{0}, swap_missed{0};
+// The EDEN_SWAP_TIME line (EDEN_SWAP_TIMERS=1): each stage's time and count, why each keeper call
+// ended, and the longest wait for pack_mutex by a thread that is not the keeper.
+std::atomic<std::uint64_t> swap_data_write_ns{0}, swap_data_writes{0}, swap_index_write_ns{0}, swap_index_writes{0};
+std::atomic<std::uint64_t> swap_compress_hash_ns{0}, swap_compress_hashes{0};
+std::atomic<std::uint64_t> swap_compare_read_ns{0}, swap_compare_reads{0};
+std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
+std::atomic<std::uint64_t> keeper_end_none_idle{0};
+bool SwapTimersOn() noexcept;
+enum class KeeperEnd { Target, Budget, Waiter, Room, NoneIdle };
+void KeeperEnded(KeeperEnd end) noexcept {
+    if (!SwapTimersOn()) return;
+    switch (end) {
+        case KeeperEnd::Target: keeper_end_target.fetch_add(1, std::memory_order_relaxed); break;
+        case KeeperEnd::Budget: keeper_end_budget.fetch_add(1, std::memory_order_relaxed); break;
+        case KeeperEnd::Waiter: keeper_end_waiter.fetch_add(1, std::memory_order_relaxed); break;
+        case KeeperEnd::Room: keeper_end_room.fetch_add(1, std::memory_order_relaxed); break;
+        case KeeperEnd::NoneIdle: keeper_end_none_idle.fetch_add(1, std::memory_order_relaxed); break;
+    }
+}
 
 std::uint64_t FullHash(std::uintptr_t at, std::size_t bytes) noexcept;
 std::size_t EnvOr(const char* name, std::size_t fallback) noexcept;
@@ -402,6 +421,27 @@ std::uint64_t SwapNow() noexcept {
     return static_cast<std::uint64_t>(now.tv_sec) * 1000000000ull + static_cast<std::uint64_t>(now.tv_nsec);
 }
 bool SwapOn() noexcept { return swap_state.load(std::memory_order_acquire) == 1; }
+// EDEN_SWAP_TIMERS (default off): the stage timers and the keeper end reasons behind the
+// EDEN_SWAP_TIME line. Read once, when the service first asks.
+bool SwapTimersOn() noexcept {
+    static const bool on = EnvOr("EDEN_SWAP_TIMERS", 0) != 0;
+    return on;
+}
+// A stage of the EDEN_SWAP_TIME line: its time in nanoseconds and the count of what it timed.
+void SwapStageAdd(std::atomic<std::uint64_t>& nanoseconds, std::atomic<std::uint64_t>& count,
+                  std::uint64_t took) noexcept {
+    nanoseconds.fetch_add(took, std::memory_order_relaxed);
+    count.fetch_add(1, std::memory_order_relaxed);
+}
+// The longest wait for pack_mutex seen by a thread that is not the keeper (EDEN_SWAP_TIMERS only).
+std::atomic<std::uint64_t> pack_wait_max_ns{0};
+void PackWaitTook(std::uint64_t start) noexcept {
+    if (start == 0) return;
+    const std::uint64_t took = SwapNow() - start;
+    std::uint64_t most = pack_wait_max_ns.load(std::memory_order_relaxed);
+    while (took > most && !pack_wait_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
+}
+std::uint64_t PackWaitStart() noexcept { return SwapTimersOn() ? SwapNow() : 0; }
 // Why it is off, for the report (SwapOff may run in a fault handler: no stdio there).
 std::atomic<const char*> swap_off_why{"not needed yet"};
 std::atomic<int> swap_off_errno{0};
@@ -455,6 +495,14 @@ bool SwapUnitZero(const std::uint8_t* bytes) noexcept {
         if (words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]) return false;
     }
     return true;
+}
+// The hash of a unit that may leave, timed for the compression-and-hash stage (EDEN_SWAP_TIMERS).
+std::uint64_t SwapTimedHash(const std::uint8_t* bytes) noexcept {
+    if (!SwapTimersOn()) return SwapUnitHash(bytes);
+    const std::uint64_t start = SwapNow();
+    const std::uint64_t hash = SwapUnitHash(bytes);
+    SwapStageAdd(swap_compress_hash_ns, swap_compress_hashes, SwapNow() - start);
+    return hash;
 }
 // (The table is half empty at most, so a place is a few steps away. An index gone wrong, with one
 // hash thousands of times over, would make it thousands for each: such a slot is left out, and is
@@ -624,7 +672,11 @@ const std::uint8_t* SwapHeld(std::uint32_t slot) noexcept {
         const std::uint32_t slots =
             slot == swap_check_last + 1 ? std::min<std::uint32_t>(static_cast<std::uint32_t>(SwapUnits), swap_count - slot) : 1;
         swap_check_slots = 0;
-        if (!SwapReadAt(swap_store_fd, swap_check, std::size_t{slots} * SwapUnit, std::uint64_t{slot} * SwapUnit)) return nullptr;
+        // (The storage read to compare against, one stage of the EDEN_SWAP_TIME line.)
+        const std::uint64_t read_start = SwapTimersOn() ? SwapNow() : 0;
+        const bool read = SwapReadAt(swap_store_fd, swap_check, std::size_t{slots} * SwapUnit, std::uint64_t{slot} * SwapUnit);
+        if (read_start != 0) SwapStageAdd(swap_compare_read_ns, swap_compare_reads, SwapNow() - read_start);
+        if (!read) return nullptr;
         swap_check_first = slot;
         swap_check_slots = slots;
     }
@@ -651,10 +703,26 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
     const std::uint32_t first = swap_count;
     const std::uint64_t start = SwapNow();
     // The bytes, then their hashes: a slot counts when both are there.
-    const bool ok = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit) &&
-                    SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t), std::uint64_t{first} * sizeof(std::uint64_t));
-    swap_write_ns.fetch_add(SwapNow() - start, std::memory_order_relaxed);
-    if (!ok) return 0;
+    bool bytes_written = false, index_written = false;
+    if (SwapTimersOn()) {
+        // write_ms stays the sum of the two writes; the EDEN_SWAP_TIME line splits them.
+        bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
+        const std::uint64_t bytes_done = SwapNow();
+        index_written = bytes_written &&
+                        SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
+                                    std::uint64_t{first} * sizeof(std::uint64_t));
+        const std::uint64_t end = SwapNow();
+        swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
+        SwapStageAdd(swap_data_write_ns, swap_data_writes, bytes_done - start);
+        if (bytes_written) SwapStageAdd(swap_index_write_ns, swap_index_writes, end - bytes_done);
+    } else {
+        bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
+        index_written = bytes_written &&
+                        SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
+                                    std::uint64_t{first} * sizeof(std::uint64_t));
+        swap_write_ns.fetch_add(SwapNow() - start, std::memory_order_relaxed);
+    }
+    if (!(bytes_written && index_written)) return 0;
     for (std::size_t i = 0; i < count; ++i) {
         swap_hashes[first + i] = hashes[i];
         SwapTableInsert(hashes[i], first + static_cast<std::uint32_t>(i));
@@ -669,6 +737,9 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
 
 // (pack_mutex held) The budget or the store's room refused a slot's writes: the caller stops asking for more.
 bool swap_refused = false;
+// Which of the two said no last (pack_mutex held): the store's room, or its budget. The keeper
+// reports it as end=room or end=budget.
+bool swap_refused_room = false;
 // How a slot may go to the store: only if that writes nothing (all of it is there already); with
 // writes while the budget keeps its part for failed allocations; with writes down to its last byte.
 enum class SwapWrites { None, Budget, Urgent };
@@ -695,7 +766,7 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes) noe
             ++zeroes;
             continue;
         }
-        hashes[unit] = SwapUnitHash(here);
+        hashes[unit] = SwapTimedHash(here);
         units[unit] = SwapFind(here, hashes[unit]);
         if (units[unit] != 0) {
             ++found;
@@ -711,10 +782,12 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes) noe
         if (swap_count + fresh > swap_limit) {
             swap_full.fetch_add(1, std::memory_order_relaxed);
             swap_refused = true;
+            swap_refused_room = true;
             return false;
         }
         if (!SwapBudget(fresh * SwapUnit, writes == SwapWrites::Urgent)) {
             swap_refused = true;
+            swap_refused_room = false;
             return false;
         }
         // The new units go in one write, side by side in the slot's order. Each run of them used to
@@ -1372,6 +1445,15 @@ bool UnitUnzstd(void* to, const void* from, std::size_t size) noexcept {
     }
 }
 
+// Compression is one stage of the EDEN_SWAP_TIME line (EDEN_SWAP_TIMERS).
+std::size_t SwapCompress(ZSTD_CCtx_s* context, void* to, const void* from) noexcept {
+    if (!SwapTimersOn()) return ZSTD_compressCCtx(context, to, UnitPackMax, from, SwapUnit, 1);
+    const std::uint64_t start = SwapNow();
+    const std::size_t size = ZSTD_compressCCtx(context, to, UnitPackMax, from, SwapUnit, 1);
+    SwapStageAdd(swap_compress_hash_ns, swap_compress_hashes, SwapNow() - start);
+    return size;
+}
+
 // What each unit in `mask` of the 2 MiB at `bytes` becomes when it leaves (pack_mutex held): units[u]
 // gets UnitZero, UnitPacked | its place in `packed` (sizes[u] bytes; `packed` is SparseSlot long and
 // filled from `used` on), a slot of the swap store + 1, or 0 for a unit that stays: it would need a
@@ -1394,7 +1476,7 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
         }
         // (A capacity of UnitPackMax: zstd gives up where the unit would be larger.)
         const std::size_t size = used + UnitPackMax <= SparseSlot && unit_cctx != nullptr
-                                     ? ZSTD_compressCCtx(unit_cctx, packed + used, UnitPackMax, here, SwapUnit, 1) : 0;
+                                     ? SwapCompress(unit_cctx, packed + used, here) : 0;
         if (size != 0 && !ZSTD_isError(size) && size <= UnitPackMax) {
             units[unit] = UnitPacked | static_cast<std::uint32_t>(used);
             sizes[unit] = static_cast<std::uint16_t>(size);
@@ -1402,7 +1484,7 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
             continue;
         }
         if (!store) continue;
-        hashes[unit] = SwapUnitHash(here);
+        hashes[unit] = SwapTimedHash(here);
         units[unit] = SwapFind(here, hashes[unit]);
         if (units[unit] != 0) ++found;
         else if (writes != SwapWrites::None) fresh |= 1u << unit;
@@ -1412,8 +1494,10 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
         if (swap_count + count > swap_limit) {
             swap_full.fetch_add(1, std::memory_order_relaxed);
             swap_refused = true;
+            swap_refused_room = true;
         } else if (!SwapBudget(count * SwapUnit, writes == SwapWrites::Urgent)) {
             swap_refused = true;
+            swap_refused_room = false;
         } else {
             // One write for them, side by side (SwapOutSlot has why).
             std::uint64_t gathered[SwapUnits];
@@ -3211,7 +3295,9 @@ void ReportUnpackers() noexcept {
 
 void ColdPass(SparseRange& range, std::size_t slots) noexcept {
     CheckZeroBlock();
+    const std::uint64_t wait_start = PackWaitStart();
     const std::lock_guard pack_lock{pack_mutex};
+    PackWaitTook(wait_start);
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
     // Room made once: a pass allocates nothing (the heap may be out of memory when it runs).
@@ -3643,6 +3729,32 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
             (unsigned long long)clean_late_reads.load(std::memory_order_relaxed),
             (unsigned long long)clean_refaults.load(std::memory_order_relaxed));
         if (swap_length > 0) Report(swap_line);
+        // With EDEN_SWAP_TIMERS: where the swap's time went and why each keeper call ended. One line
+        // for each `EDEN_SWAP now`, next to it. The four stages are the total; the pack_mutex wait is
+        // reported on its own.
+        if (swap_length > 0 && SwapTimersOn() && std::strcmp(when, "now") == 0) {
+            const std::uint64_t data_ms = swap_data_write_ns.load(std::memory_order_relaxed) / 1000000;
+            const std::uint64_t index_ms = swap_index_write_ns.load(std::memory_order_relaxed) / 1000000;
+            const std::uint64_t compress_ms = swap_compress_hash_ns.load(std::memory_order_relaxed) / 1000000;
+            const std::uint64_t compare_ms = swap_compare_read_ns.load(std::memory_order_relaxed) / 1000000;
+            const std::uint64_t total_ms = data_ms + index_ms + compress_ms + compare_ms;
+            const int time_length = std::snprintf(swap_line, sizeof(swap_line),
+                "EDEN_SWAP_TIME %s data_write_ms=%llu data_writes=%llu index_write_ms=%llu index_writes=%llu "
+                "compress_hash_ms=%llu compress_hashes=%llu compare_read_ms=%llu compare_reads=%llu total_ms=%llu "
+                "end_target=%llu end_budget=%llu end_waiter=%llu end_room=%llu end_none_idle=%llu pack_wait_max_us=%llu\n",
+                when, (unsigned long long)data_ms,
+                (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
+                (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
+                (unsigned long long)swap_compress_hashes.load(std::memory_order_relaxed), (unsigned long long)compare_ms,
+                (unsigned long long)swap_compare_reads.load(std::memory_order_relaxed), (unsigned long long)total_ms,
+                (unsigned long long)keeper_end_target.load(std::memory_order_relaxed),
+                (unsigned long long)keeper_end_budget.load(std::memory_order_relaxed),
+                (unsigned long long)keeper_end_waiter.load(std::memory_order_relaxed),
+                (unsigned long long)keeper_end_room.load(std::memory_order_relaxed),
+                (unsigned long long)keeper_end_none_idle.load(std::memory_order_relaxed),
+                (unsigned long long)(pack_wait_max_ns.load(std::memory_order_relaxed) / 1000));
+            if (time_length > 0) Report(swap_line);
+        }
 #ifdef PS5_NATIVE
         // Slots in units: how many, what their units hold in memory (and how much of it without
         // access), what the slabs hold for them, and what became of units so far.
@@ -4037,34 +4149,54 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     std::size_t trimmed = 0;
     if (driver && &eden_radv_private_radv_ps5_eden_trim != nullptr)
         trimmed = static_cast<std::size_t>(eden_radv_private_radv_ps5_eden_trim(bytes));
-    if (trimmed >= bytes) return trimmed;
+    if (trimmed >= bytes) {
+        if (keeper) KeeperEnded(KeeperEnd::Target);
+        return trimmed;
+    }
     bytes -= trimmed;
-    if (range == nullptr || !PackEnabled() || pack_refused.load(std::memory_order_relaxed) || holding_pack)
+    if (range == nullptr || !PackEnabled() || pack_refused.load(std::memory_order_relaxed) || holding_pack) {
+        if (keeper) KeeperEnded(KeeperEnd::NoneIdle);
         return trimmed + (keeper ? 0 : GiveBackIdleBlocks(bytes, !driver));
+    }
     std::unique_lock pack_lock{pack_mutex, std::defer_lock};
     if (keeper) {
-        if (!pack_lock.try_lock()) return trimmed; // a pass or a request is at it: again in 200 ms
+        if (!pack_lock.try_lock()) { // a pass or a request is at it: again in 200 ms
+            KeeperEnded(KeeperEnd::Waiter);
+            return trimmed;
+        }
     } else if (wait) {
+        const std::uint64_t wait_start = PackWaitStart();
         pack_lock.lock();
+        PackWaitTook(wait_start);
     } else {
         // The heap and the fault handlers: never a wait without end (whoever packs may be waiting for
         // the heap's lock), but up to half a second: a pass writing to the swap store holds the lock
         // that long, and the heap's growth that found it taken got nothing back and failed
         // (std::bad_alloc ended a Mario Kart World session with 1.3 GB of the budget unused).
+        const std::uint64_t wait_start = PackWaitStart();
         for (unsigned tries = 0; !pack_lock.try_lock(); ++tries) {
-            if (tries == 500) return trimmed + GiveBackIdleBlocks(bytes, !driver);
+            if (tries == 500) {
+                PackWaitTook(wait_start);
+                return trimmed + GiveBackIdleBlocks(bytes, !driver);
+            }
             const timespec pause{0, 1'000'000};
             nanosleep(&pause, nullptr);
         }
+        PackWaitTook(wait_start);
     }
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
     // (A game's end clears service_range and then takes this lock once, before the range's tables
     // go: ServiceStop. A request that was on its way here finds that out now.)
-    if (service_range.load(std::memory_order_acquire) != range) return trimmed;
+    if (service_range.load(std::memory_order_acquire) != range) {
+        if (keeper) KeeperEnded(KeeperEnd::NoneIdle);
+        return trimmed;
+    }
     if (packed_slots.load(std::memory_order_acquire) == nullptr || cold_since.empty() ||
-        recover_order.capacity() < cold_since.size() || cold_since.size() >> RecoverSlotBits != 0)
+        recover_order.capacity() < cold_since.size() || cold_since.size() >> RecoverSlotBits != 0) {
+        if (keeper) KeeperEnded(KeeperEnd::NoneIdle);
         return trimmed + (keeper ? 0 : GiveBackIdleBlocks(bytes, !driver));
+    }
     // What is asked for is all the taker needs, and the pool may have part of it: the driver asks
     // for the whole 560 MiB of one image and 16 more (a texture array of Mario Kart World's, at a
     // track's load), again at each of its tries, and 574 MiB of the guest's memory gave their
@@ -4149,6 +4281,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         PackedSlot* const entries = packed_slots.load(std::memory_order_acquire);
         recovering = true;
         swap_refused = false;
+        swap_refused_room = false;
         for (const std::size_t slot : recover_order) {
             // (Enough, or the budget or the store's room has said no: the slots left would be hashed for nothing.)
             if (freed + given >= bytes || (step != 0 && swap_refused)) break;
@@ -4176,6 +4309,9 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         recovering = false;
     }
     if (keeper) {
+        if (freed + given >= bytes) KeeperEnded(KeeperEnd::Target);
+        else if (swap_refused) KeeperEnded(swap_refused_room ? KeeperEnd::Room : KeeperEnd::Budget);
+        else KeeperEnded(KeeperEnd::NoneIdle);
         keeper_calls.fetch_add(1, std::memory_order_relaxed);
         keeper_bytes.fetch_add(freed, std::memory_order_relaxed);
         return trimmed + freed;

@@ -119,6 +119,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_LAST_RESORT` | 1 | `0`: memory the game reuses is never sent, and such a request gets nothing |
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
+| `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 
@@ -562,6 +563,32 @@ kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0`
 - `kept_free`: what the keeper freed before any allocation failed, and in how many passes.
 - `last_resort`: slots the game reuses that went because a request had nothing else.
 - `late_reads`: read faults that found their slot back already, and those that faulted again.
+
+`EDEN_SWAP_TIMERS=1` adds one `EDEN_SWAP_TIME now` line after each `EDEN_SWAP now` line. It splits
+the swap's work into four timed stages and counts why each keeper call ended:
+
+```
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000
+```
+
+- `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
+- `index_write_ms`, `index_writes`: the time and the count of the writes of hashes to `index.bin`.
+  `write_ms` above stays the sum of these two.
+- `compress_hash_ms`, `compress_hashes`: the time and the count of zstd on a unit and of its hash.
+- `compare_read_ms`, `compare_reads`: the time and the count of the storage reads that compare a
+  unit with a slot the index names.
+- `total_ms`: the sum of the four stages above. `pack_wait_max_us` is reported on its own and is
+  not part of it.
+- `end_target`: keeper calls that freed what they asked for.
+- `end_budget`: keeper calls that stopped because the burst budget was spent.
+- `end_waiter`: keeper calls that found another thread holding `pack_mutex`.
+- `end_room`: keeper calls that stopped because the store had no room.
+- `end_none_idle`: keeper calls that found no Idle slot to take.
+- `pack_wait_max_us`: the longest wait for `pack_mutex` seen by a thread that is not the keeper.
+
+`tools/check-swap-time.py` reads a pulled `stderr.log` and exits non-zero when a `EDEN_SWAP now`
+line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, or when the four stages
+differ from `total_ms` by more than 5%.
 
 `EDEN_SWAP_AGES now written=a/b/c/d/e/f dropped=… by_rewrites=g/h/i/j dropped=… slots=k/l/m/n`:
 the slots written by how long they had been unwritten (under 30 s, 60 s, 2, 5, 10 minutes, more)

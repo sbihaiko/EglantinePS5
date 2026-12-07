@@ -1,0 +1,3 @@
+boot: EglantinePS5
+EDEN_CRAM on: scan=1 dedup=0 fine=0 reserve=512MiB
+EDEN_SWAP now on=1 (ok) store=5500MiB out=900MiB clean=36MiB written=5500MiB found=2387MiB zeroes=70MiB write_ms=43819 writes=3112 reused=1546 dirtied=3428 reads=5017 read_avg_us=2928 read_max_us=84831 denied_rate=0 full=0 absent=8269 idle_now=1934MiB idled=120550 woken=96306 kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0
