@@ -1,0 +1,44 @@
+== R1: PackWaiter sites and the keeper branch ==
+456:class PackWaiter {
+458:    PackWaiter() noexcept : raised(SwapKeeperYield()) {
+461:    ~PackWaiter() { Drop(); }
+462:    PackWaiter(const PackWaiter&) = delete;
+463:    PackWaiter& operator=(const PackWaiter&) = delete;
+3328:    PackWaiter waiter;
+4193:    if (keeper) {
+4200:        PackWaiter waiter;
+4210:        PackWaiter waiter;
+4354:    if (keeper) {
+
+== R2: spin branch constructs a waiter ==
+    } else {
+        // The heap and the fault handlers: never a wait without end (whoever packs may be waiting for
+        // the heap's lock), but up to half a second: a pass writing to the swap store holds the lock
+        // that long, and the heap's growth that found it taken got nothing back and failed
+        // (std::bad_alloc ended a Mario Kart World session with 1.3 GB of the budget unused).
+        const std::uint64_t wait_start = PackWaitStart();
+        PackWaiter waiter;
+        for (unsigned tries = 0; !pack_lock.try_lock(); ++tries) {
+            if (tries == 500) {
+                PackWaitTook(wait_start);
+                return trimmed + GiveBackIdleBlocks(bytes, !driver);
+            }
+            const timespec pause{0, 1'000'000};
+            nanosleep(&pause, nullptr);
+        }
+        waiter.Held();
+        PackWaitTook(wait_start);
+
+== R3: keeper end reasons, yield first ==
+    }
+    if (keeper) {
+        if (yielded) KeeperEnded(KeeperEnd::Waiter);
+        else if (freed + given >= bytes) KeeperEnded(KeeperEnd::Target);
+        else if (swap_refused) KeeperEnded(swap_refused_room ? KeeperEnd::Room : KeeperEnd::Budget);
+        else KeeperEnded(KeeperEnd::NoneIdle);
+
+== R4: one end_waiter counter ==
+399:std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
+408:        case KeeperEnd::Waiter: keeper_end_waiter.fetch_add(1, std::memory_order_relaxed); break;
+3775:                "end_target=%llu end_budget=%llu end_waiter=%llu end_room=%llu end_none_idle=%llu pack_wait_max_us=%llu\n",
+3783:                (unsigned long long)keeper_end_waiter.load(std::memory_order_relaxed),
