@@ -21,6 +21,7 @@
 #include "common/socket_types.h"
 #include "enet/enet.h"
 #include "network/packet.h"
+#include "network/room_enet.h"
 #include "network/room_member.h"
 
 namespace Network {
@@ -631,6 +632,19 @@ const RoomMember::MemberList& RoomMember::GetMemberInformation() const {
     return room_member_impl->member_information;
 }
 
+RoomMember::MemberList RoomMember::GetMemberInformationSnapshot() const {
+    return room_member_impl->member_information;
+}
+
+std::optional<RoomMember::ENetIdentity> RoomMember::GetENetIdentity() const {
+    // The room's identity: the fake IP while connected. This port's client is not
+    // rebuilt across joins, so the generation stays 0.
+    if (!IsConnected()) {
+        return std::nullopt;
+    }
+    return ENetIdentity{room_member_impl->fake_ip, 0};
+}
+
 const std::string& RoomMember::GetNickname() const {
     return room_member_impl->nickname;
 }
@@ -662,7 +676,7 @@ void RoomMember::Join(const std::string& nick, const char* server_addr, u16 serv
     }
 
     if (!room_member_impl->client) {
-        room_member_impl->client = enet_host_create(nullptr, 1, NumChannels, 0, 0);
+        room_member_impl->client = enet_host_create(nullptr, 1, RoomChannelCount, 0, 0);
         if (!room_member_impl->client) {
             char detail[96];
             std::snprintf(detail, sizeof(detail), "ENet client creation failed: errno=%d", errno);
@@ -705,7 +719,7 @@ void RoomMember::Join(const std::string& nick, const char* server_addr, u16 serv
     }
     address.port = server_port;
     room_member_impl->server =
-        enet_host_connect(room_member_impl->client, &address, NumChannels, 0);
+        enet_host_connect(room_member_impl->client, &address, RoomChannelCount, 0);
 
     if (!room_member_impl->server) {
         room_member_impl->SetState(State::Idle);
@@ -755,7 +769,11 @@ bool RoomMember::IsConnected() const {
     return room_member_impl->IsConnected();
 }
 
-void RoomMember::SendProxyPacket(const ProxyPacket& proxy_packet) {
+bool RoomMember::SendProxyPacket(const ProxyPacket& proxy_packet) {
+    // The queue drops the packet when the room is not connected; say so to the proxy.
+    if (!room_member_impl->IsConnected()) {
+        return false;
+    }
     Packet packet;
     packet.Write(static_cast<u8>(IdProxyPacket));
 
@@ -772,6 +790,7 @@ void RoomMember::SendProxyPacket(const ProxyPacket& proxy_packet) {
     packet.Write(proxy_packet.data);
 
     room_member_impl->Send(std::move(packet));
+    return true;
 }
 
 void RoomMember::SendLdnPacket(const LDNPacket& ldn_packet) {
