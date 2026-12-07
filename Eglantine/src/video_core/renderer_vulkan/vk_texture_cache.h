@@ -651,6 +651,12 @@ public:
         return !original_image && info.type != VideoCommon::ImageType::Buffer;
     }
 
+    /// The host bytes the backing image asked for: the failed huge-image record clears when the
+    /// pool's largest free block is larger than this (EDEN_HUGE_IMAGE_FAIL_FAST).
+    [[nodiscard]] u64 HostSizeBytes() const noexcept {
+        return host_size_bytes;
+    }
+
     void UploadMemory(VkBuffer buffer, VkDeviceSize offset,
                       std::span<const VideoCommon::BufferImageCopy> copies);
 
@@ -841,6 +847,7 @@ private:
 
     ImagePoolKey pool_key{}; ///< Describes original_image: MakeImage fills it while making that
     bool pool_allowed = false;
+    u64 host_size_bytes = 0; ///< Host bytes the backing asked for (see HostSizeBytes)
     vk::Image original_image;
     vk::Image scaled_image;
 

@@ -34,6 +34,7 @@
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include <ranges>
+#include "huge_image_failures.h"
 #include "video_core/vulkan_common/unbacked_fallback.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -317,6 +318,7 @@ namespace {
 // fail for want of memory in the pool, and asking on would only empty the guest's.
 template <typename Allocate>
 VkResult RetryAfterRecovery(VkResult result, u64 bytes, Allocate&& allocate) {
+    Eden::HugeImageFailFast::retry_calls.fetch_add(1, std::memory_order_relaxed);
     static std::atomic<u32> logged{}, given_up{};
     const auto start = std::chrono::steady_clock::now();
     int granted = 0;
@@ -472,9 +474,19 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         result = vmaCreateImage(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
 #if defined(__PROSPERO__) // PS5
-        result = RetryAfterRecovery(result, texels * 4, [&] {
-            return vmaCreateImage(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
-        });
+        // A huge image that failed does not ask for memory back: recovery does not create it (the
+        // 12288x12288 D16 request failed after every retry), and the texture cache stops asking
+        // until the pool has a block larger than it (EDEN_HUGE_IMAGE_FAIL_FAST,
+        // headless/huge_image_failures.h).
+        const bool fail_fast =
+            Eden::HugeImageFailFast::Enabled() &&
+            Eden::HugeImageFailFast::IsHuge(ci.extent.width, ci.extent.height, ci.extent.depth,
+                                            ci.arrayLayers);
+        if (!fail_fast) {
+            result = RetryAfterRecovery(result, texels * 4, [&] {
+                return vmaCreateImage(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
+            });
+        }
 #endif // PS5
     }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
