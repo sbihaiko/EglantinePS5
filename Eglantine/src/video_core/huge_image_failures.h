@@ -6,10 +6,10 @@
 // service for memory back and tries again for up to 4 s (RetryAfterRecovery,
 // vulkan_memory_allocator.cpp). Recovery does not create the image: the same request fails again
 // on the next frame and the retries repeat. With EDEN_HUGE_IMAGE_FAIL_FAST=1 the allocator does
-// not retry a huge image, and the texture cache records the failed request: until the pool has a
-// free block larger than the image, a request with the same address and shape gets the cache's
-// no-image answer at once, without an allocation. The record then clears, so a later request tries
-// once more.
+// not retry a huge image, and the texture cache records the failed request at the address and
+// shape its overlap resolution produced: until the pool has a free block larger than the image, a
+// request that resolves to that address and shape gets the cache's no-image answer at once,
+// without an allocation. The record then clears, so a later request tries once more.
 //
 // Huge is the texel count alone, the rule of the EDEN_LARGE_IMAGE log: width * height * depth *
 // layers (depth counts as 1 when it is 0) is 32 Mi or more. The rule names no format, address or
