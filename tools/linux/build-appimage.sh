@@ -10,7 +10,7 @@ mkdir -p "$work" "$root/dist"
 bash tools/sync-eden-source.sh "$work/source"
 python3 "$root/tools/linux/checks/wait64_abi_check.py" "$work/source"
 cmake -S "$work/source" -B "$work/cmake" -G Ninja \
-    -DCMAKE_PROJECT_yuzu_INCLUDE="$root/tools/linux/checks/inject.cmake" \
+    -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="$root/tools/linux/checks/inject.cmake" \
     -DEGLANTINE_NUP_CHECK_SOURCE="$root/tools/linux/checks/nup_check.cpp" \
     -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_LTO=OFF \
@@ -22,7 +22,7 @@ cmake -S "$work/source" -B "$work/cmake" -G Ninja \
     -DVulkanHeaders_FORCE_BUNDLED=ON -DVulkanUtilityLibraries_FORCE_BUNDLED=ON \
     -DENABLE_UPDATE_CHECKER=OFF -DUSE_DISCORD_PRESENCE=OFF -DENABLE_WERROR=OFF \
     "$@"
-cmake --build "$work/cmake" --target yuzu yuzu-cmd eglantine-linux-nup-check --parallel "${EDEN_BUILD_JOBS:-2}"
+cmake --build "$work/cmake" --target lichii lichii-cmd eglantine-linux-nup-check --parallel "${EDEN_BUILD_JOBS:-2}"
 "$work/cmake/bin/eglantine-linux-nup-check" "$root/fixtures/nup" | tee "$work/nup-check.log"
 # Keep full symbols outside the compressed AppImage for GDB/perf.
 mkdir -p "$work/symbols" "$work/package" "$work/tools"
