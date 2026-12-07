@@ -307,8 +307,10 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     }
 
     // Apply patches if necessary
-    // Both are used on the console too: the name in the PatchNSO call, the flag on return.
+    // The console declares the name above; the flag is read on every platform after the patches.
+#if !defined(__PROSPERO__) // not PS5
     const auto name = nso_file.GetName();
+#endif
     bool frame_rate_unlocked = false;
 #if !defined(__PROSPERO__) // not PS5
     if (pm && (pm->HasNSOPatch(nso_header.build_id, name) || Settings::values.dump_nso)) {
