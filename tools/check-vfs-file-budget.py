@@ -15,16 +15,18 @@ def policy(source):
     start = source.index('size_t MaxOpenFiles() {')
     return source[start:source.index('\n}\n', start) + 3]
 
-start = adapted.index('std::unique_lock<std::mutex> RealVfsFilesystem::RefreshReference(')
+start = adapted.index('void RealVfsFilesystem::RefreshReferenceLocked(')
 methods = adapted[start:adapted.index('\nRealVfsFile::RealVfsFile(', start)]
 program = r'''
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 #include <sys/resource.h>
@@ -37,6 +39,8 @@ struct IOFile {
         if (handle) peak_files = std::max(peak_files, ++live_files);
     }
     ~IOFile() { if (handle) { std::fclose(handle); --live_files; } }
+    bool HasError() const { return false; }
+    bool Close() { std::fclose(handle); handle = nullptr; --live_files; return true; }
 };
 enum class FileType { BinaryFile };
 std::shared_ptr<IOFile> FileOpen(const std::string& path, int, FileType) {
@@ -55,17 +59,39 @@ namespace FS = Common::FS;
 enum class OpenMode { Read };
 int ModeFlagsToFileAccessMode(OpenMode) { return 0; }
 struct FileReference : Common::IntrusiveListBaseNode<FileReference> {
+    std::string path;
+    std::optional<unsigned long long> size;
     std::shared_ptr<FS::IOFile> file;
+    bool pending_close_error{};
+    bool detached{};
+    bool wrote{};
 };
+bool IsWithinRoot(std::string_view root, std::string_view full) {
+    return root.empty() || (full.size() >= root.size() && full.substr(0, root.size()) == root);
+}
 struct RealVfsFilesystem {
     using List = Common::IntrusiveListBaseTraits<FileReference>::ListType;
+    struct CacheEntry {
+        std::weak_ptr<int> file;
+        FileReference* reference;
+    };
+    using FileCache = std::map<std::string, CacheEntry, std::less<>>;
+    FileCache cache;
+    struct WritebackObserver {
+        std::string path;
+        std::weak_ptr<std::atomic_bool> failed;
+    };
+    std::vector<WritebackObserver> writeback_observers;
     List open_references, closed_references;
     std::mutex list_lock;
-    std::map<std::string, std::weak_ptr<FS::IOFile>, std::less<>> cache;
-    size_t num_open_files = 0;
+    const std::size_t max_open_files = MaxOpenFiles();
+    size_t num_open_files{};
     bool in_dtor = false;
-    std::unique_lock<std::mutex> RefreshReference(const std::string&, OpenMode, FileReference&);
-    void DropReference(std::unique_ptr<FileReference>&&);
+    void RefreshReferenceLocked(FileReference&, OpenMode);
+    void DropReference(FileReference&);
+    void DetachReferenceLocked(FileCache::iterator);
+    void CloseReferenceLocked(FileReference&);
+    void CloseFileLocked(FileReference&);
     void EvictSingleReferenceLocked();
     void InsertReferenceIntoListLocked(FileReference&);
     void RemoveReferenceFromListLocked(FileReference&);
@@ -86,27 +112,29 @@ int main(int argc, char** argv) {
     bool exhausted = false;
     for (int i = 0; i < 600; ++i) {
         auto& ref = refs.emplace_back(std::make_unique<FileSys::FileReference>());
+        ref->path = argv[1];
         fs.InsertReferenceIntoListLocked(*ref);
-        auto lock = fs.RefreshReference(argv[1], FileSys::OpenMode::Read, *ref);
+        {
+            std::scoped_lock lk(fs.list_lock);
+            fs.RefreshReferenceLocked(*ref, FileSys::OpenMode::Read);
+        }
         if (!ref->file) { exhausted = true; break; }
         assert(std::fgetc(ref->file->handle) == 'X');
     }
     assert(exhausted == expect_exhaustion);
     if (!exhausted) {
         assert(peak_files <= 128 && !refs.front()->file);
-        auto lock = fs.RefreshReference(argv[1], FileSys::OpenMode::Read, *refs.front());
+        {
+            std::scoped_lock lk(fs.list_lock);
+            fs.RefreshReferenceLocked(*refs.front(), FileSys::OpenMode::Read);
+        }
         assert(refs.front()->file && std::fgetc(refs.front()->file->handle) == 'X');
     }
-    for (auto& ref : refs) { fs.DropReference(std::move(ref)); ref.reset(); }
+    for (auto& ref : refs) { fs.DropReference(*ref); ref.reset(); }
     assert(live_files == 0 && fs.num_open_files == 0);
     for (auto file : reserved) std::fclose(file);
 }
 '''.replace('METHODS', methods)
-if 'cache.find(path)' in methods:
-    program = program.replace('void DropReference(std::unique_ptr<FileReference>&&);',
-                              'void DropReference(std::unique_ptr<FileReference>&&, const std::string&);')
-    program = program.replace('fs.DropReference(std::move(ref));',
-                              'fs.DropReference(std::move(ref), argv[1]);')
 with tempfile.TemporaryDirectory(prefix='eden-vfs-budget-') as temporary:
     folder = Path(temporary)
     (folder / 'common').mkdir()
