@@ -30,9 +30,9 @@ size_t StartPayloadSize(size_t size) {
     static const size_t divisor = [] {
 #if defined(__PROSPERO__) // PS5
         constexpr long default_divisor = 4;
-#else
+#else // PS5
         constexpr long default_divisor = 1;
-#endif
+#endif // PS5
         const char* value = std::getenv("EDEN_DESCRIPTOR_START_DIV");
         const long parsed = value ? std::strtol(value, nullptr, 10) : default_divisor;
         return static_cast<size_t>(parsed >= 1 && parsed <= 64 ? parsed : default_divisor);

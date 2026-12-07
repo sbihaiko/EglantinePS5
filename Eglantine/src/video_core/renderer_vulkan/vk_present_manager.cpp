@@ -78,9 +78,9 @@ std::chrono::nanoseconds MinimumPresentInterval() {
     const char* high = std::getenv("EDEN_VIDEOOUT_120HZ");
     const bool hz120 = high != nullptr && high[0] == '1';
     return std::chrono::nanoseconds{hz120 ? 8'341'675 : 16'683'350};
-#else
+#else // PS5
     return {};
-#endif
+#endif // PS5
 }
 
 // Sleeps short of the deadline and yields through the last millisecond: for the start of the

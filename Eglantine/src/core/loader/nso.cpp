@@ -310,7 +310,7 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     // The console declares the name above; the flag is read on every platform after the patches.
 #if !defined(__PROSPERO__) // not PS5
     const auto name = nso_file.GetName();
-#endif
+#endif // PS5
     bool frame_rate_unlocked = false;
 #if !defined(__PROSPERO__) // not PS5
     if (pm && (pm->HasNSOPatch(nso_header.build_id, name) || Settings::values.dump_nso)) {

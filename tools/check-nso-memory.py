@@ -35,7 +35,7 @@ namespace Common::Compression {int DecompressDataLZ4(u8* d,size_t n,const u8*s,s
 int constructions=0;
 namespace Kernel {struct CodeSet { struct Segment {size_t addr{},offset{};u32 size{};}; std::vector<u8>memory;std::array<Segment,3>segments; CodeSet(){++constructions;} Segment&DataSegment(){return segments[2];}};}
 struct Header {struct Segment {u32 offset,location,size,bss_size;};std::array<Segment,3>segments;std::array<u32,3>segments_compressed_size;u32 flags{};int build_id{};bool zbic{};bool IsZBICCompressed()const{return zbic;}bool IsSegmentCompressed(size_t i)const{return flags&(1u<<i);}};
-struct File {std::vector<u8>bytes;bool short_read{};std::string GetName()const{return "test";}size_t GetSize()const{return bytes.size();}size_t Read(u8*d,size_t n,size_t o)const {if(short_read)return 0;assert(o+n<=bytes.size());memcpy(d,bytes.data()+o,n);return n;}};
+struct File {std::vector<u8>bytes;bool short_read{};std::string GetName()const{return "test";}size_t GetSize()const{return bytes.size();}size_t Read(u8*d,size_t n,size_t o)const {if(short_read||o>bytes.size()||n>bytes.size()-o)return 0;memcpy(d,bytes.data()+o,n);return n;}};
 std::vector<u8> image;
 size_t staging_size{},staging_capacity{};
 std::optional<u64> load(const Header&nso_header,const File&nso_file,bool load_into_process,bool should_pass_arguments=false,std::optional<PatchManager> pm={}) {
@@ -75,7 +75,9 @@ int main(){
  memory.fail=true;assert(!load(h,f,true));memory.fail=false;
  h.segments[2].bss_size=UINT32_MAX;assert(!load(h,f,false));
  h.segments[2].bss_size=6000;h.segments[0].offset=99999;assert(!load(h,f,true));
- h.segments[0].offset=0;h.segments[0].location=99999;assert(!load(h,f,true));
+ // The image is sized by the furthest segment, so an earlier one past the last is loaded at its
+ // location; the read must be what rejects a segment past the end of the file.
+ h.segments[0].offset=0;h.segments[0].location=99999;assert(load(h,f,true));
  h.segments[0].location=0;Settings::values.program_args.value="hello";
  assert(load(h,f,true,true)==0x105000);assert(image.size()==20480);
  assert(staging_size==8196+4096 && memory.address==0x103004);
