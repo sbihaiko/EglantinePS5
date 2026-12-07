@@ -442,6 +442,35 @@ void PackWaitTook(std::uint64_t start) noexcept {
     while (took > most && !pack_wait_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
 }
 std::uint64_t PackWaitStart() noexcept { return SwapTimersOn() ? SwapNow() : 0; }
+// EDEN_SWAP_KEEPER_YIELD (default off): the keeper gives pack_mutex up between two slots when a
+// thread waits for it. Read once, when the service first asks.
+bool SwapKeeperYield() noexcept {
+    static const bool on = EnvOr("EDEN_SWAP_KEEPER_YIELD", 0) != 0;
+    return on;
+}
+// Threads that ask for pack_mutex and do not hold it yet (EDEN_SWAP_KEEPER_YIELD only): the keeper
+// reads this between two slots and gives the lock up when it is above zero.
+std::atomic<std::uint32_t> pack_waiters{0};
+// A thread that asks for pack_mutex shows itself in pack_waiters until it holds the lock: made
+// before the lock is asked for, then Held() once it is held. A keeper call never shows itself.
+class PackWaiter {
+public:
+    PackWaiter() noexcept : raised(SwapKeeperYield()) {
+        if (raised) pack_waiters.fetch_add(1, std::memory_order_relaxed);
+    }
+    ~PackWaiter() { Drop(); }
+    PackWaiter(const PackWaiter&) = delete;
+    PackWaiter& operator=(const PackWaiter&) = delete;
+    void Held() noexcept { Drop(); }
+
+private:
+    void Drop() noexcept {
+        if (!raised) return;
+        raised = false;
+        pack_waiters.fetch_sub(1, std::memory_order_relaxed);
+    }
+    bool raised;
+};
 // Why it is off, for the report (SwapOff may run in a fault handler: no stdio there).
 std::atomic<const char*> swap_off_why{"not needed yet"};
 std::atomic<int> swap_off_errno{0};
@@ -3296,7 +3325,9 @@ void ReportUnpackers() noexcept {
 void ColdPass(SparseRange& range, std::size_t slots) noexcept {
     CheckZeroBlock();
     const std::uint64_t wait_start = PackWaitStart();
+    PackWaiter waiter;
     const std::lock_guard pack_lock{pack_mutex};
+    waiter.Held();
     PackWaitTook(wait_start);
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
@@ -4166,7 +4197,9 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         }
     } else if (wait) {
         const std::uint64_t wait_start = PackWaitStart();
+        PackWaiter waiter;
         pack_lock.lock();
+        waiter.Held();
         PackWaitTook(wait_start);
     } else {
         // The heap and the fault handlers: never a wait without end (whoever packs may be waiting for
@@ -4174,6 +4207,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         // that long, and the heap's growth that found it taken got nothing back and failed
         // (std::bad_alloc ended a Mario Kart World session with 1.3 GB of the budget unused).
         const std::uint64_t wait_start = PackWaitStart();
+        PackWaiter waiter;
         for (unsigned tries = 0; !pack_lock.try_lock(); ++tries) {
             if (tries == 500) {
                 PackWaitTook(wait_start);
@@ -4182,6 +4216,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             const timespec pause{0, 1'000'000};
             nanosleep(&pause, nullptr);
         }
+        waiter.Held();
         PackWaitTook(wait_start);
     }
     holding_pack = true;
@@ -4265,6 +4300,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     //      the session.
     // The keeper (no allocation failed yet) stops after step 0, or after step 1 when it may write.
     std::size_t freed = 0, given = 0, to_file = 0, last_resort = 0;
+    bool yielded = false; // the keeper gave the lock up to a waiter between two slots
     const std::uint64_t written_before = swap_written.load(std::memory_order_relaxed);
     for (int step = 0; step < 4 && freed + given < bytes; ++step) {
         if (step == 2) {
@@ -4290,6 +4326,12 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
                 if ((Rewritten(slot) != 0) != (step == 3)) continue;
                 if (keeper && now - cold_since[slot] < KeeperColdSeconds) continue;
             }
+            // Between two slots: a thread that waits for pack_mutex gets the lock now, and the next
+            // keeper tick carries on toward the same free target (EDEN_SWAP_KEEPER_YIELD).
+            if (keeper && SwapKeeperYield() && pack_waiters.load(std::memory_order_relaxed) != 0) {
+                yielded = true;
+                break;
+            }
             if (PackSlot(*range, slot, swap)) {
                 if (pack_released) freed += SparseSlot;
                 if (!in_file && entries[slot].swap != 0) {
@@ -4301,15 +4343,17 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             }
         }
         // Slots in units: their idle units go too, with what the store lacks of them written from
-        // step 1 on.
-        if (freed + given < bytes && step < 2 && !(step != 0 && swap_refused) && UnitsReady())
+        // step 1 on. (Not when a thread waits: it gets the lock now.)
+        if (!yielded && freed + given < bytes && step < 2 && !(step != 0 && swap_refused) && UnitsReady())
             freed += UnitSweep(*range, now, keeper ? IdleSeconds() : UrgentIdleSeconds(), false,
                                step == 0 ? SwapWrites::None : keeper ? SwapWrites::Budget : SwapWrites::Urgent,
                                bytes - freed - given);
         recovering = false;
+        if (yielded) break;
     }
     if (keeper) {
-        if (freed + given >= bytes) KeeperEnded(KeeperEnd::Target);
+        if (yielded) KeeperEnded(KeeperEnd::Waiter);
+        else if (freed + given >= bytes) KeeperEnded(KeeperEnd::Target);
         else if (swap_refused) KeeperEnded(swap_refused_room ? KeeperEnd::Room : KeeperEnd::Budget);
         else KeeperEnded(KeeperEnd::NoneIdle);
         keeper_calls.fetch_add(1, std::memory_order_relaxed);

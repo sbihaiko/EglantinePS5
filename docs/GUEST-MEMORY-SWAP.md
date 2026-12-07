@@ -105,7 +105,8 @@ From this branch's first design, because they choose what goes:
   after 30 s or more unwritten. Slots never counted go first, the longest unwritten first; the
   others only when a request would otherwise get nothing (`EDEN_SWAP_LAST_RESORT=0`: never).
 - **The keeper** holds 512 MiB of the pool free with what costs no write: slots that compress,
-  and slots whose bytes the store holds.
+  and slots whose bytes the store holds. With `EDEN_SWAP_KEEPER_YIELD=1` it also gives
+  `pack_mutex` up between two slots when a thread waits for it.
 
 | Switch (`env.txt`) | Default | Meaning |
 |---|---|---|
@@ -118,6 +119,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_PASS` | 0 | `2`: the scanner's pass sends slots to the store ahead of need, with writes (Lichii's way); `1`: only those whose bytes the store holds |
 | `EDEN_SWAP_LAST_RESORT` | 1 | `0`: memory the game reuses is never sent, and such a request gets nothing |
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
+| `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread waits for it, and the next tick carries on toward the same free target |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
@@ -581,7 +583,8 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
   not part of it.
 - `end_target`: keeper calls that freed what they asked for.
 - `end_budget`: keeper calls that stopped because the burst budget was spent.
-- `end_waiter`: keeper calls that found another thread holding `pack_mutex`.
+- `end_waiter`: keeper calls that found another thread holding `pack_mutex`, or that gave it up
+  between two slots to a thread waiting for it (`EDEN_SWAP_KEEPER_YIELD=1`).
 - `end_room`: keeper calls that stopped because the store had no room.
 - `end_none_idle`: keeper calls that found no Idle slot to take.
 - `pack_wait_max_us`: the longest wait for `pack_mutex` seen by a thread that is not the keeper.
