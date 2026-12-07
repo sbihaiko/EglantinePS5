@@ -31,11 +31,6 @@ public:
     [[nodiscard]] FrameGenPlan Plan(size_t capacity,
                                     std::chrono::steady_clock::duration blocked = {});
 
-    /// The measured interval between real frames, in seconds (0 before it is known).
-    [[nodiscard]] f32 SmoothedInterval() const {
-        return smoothed_interval;
-    }
-
     void Reset();
 
     /// The smoothed time between real frames in seconds, or 0 while it is unknown.
