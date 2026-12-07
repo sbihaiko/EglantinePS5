@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -11,6 +10,7 @@
 #include <span>
 #include <variant>
 #include <vector>
+#include "video_core/buffer_cache/texel_view_cache.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
@@ -66,6 +66,19 @@ public:
         return upload_start ? static_cast<size_t>(payload_cursor - upload_start) : 0;
     }
 
+    [[nodiscard]] bool HasRejectedTexelBuffer() const noexcept {
+        return rejected_texel_buffer;
+    }
+
+    void RejectTexelBuffer() {
+        rejected_texel_buffer = true;
+        AddTexelBuffer(VK_NULL_HANDLE);
+    }
+
+    void ReplaceSampledImage(size_t entry, VkImageView image_view) {
+        upload_start[entry].image.imageView = image_view;
+    }
+
     void AddSampledImage(VkImageView image_view, VkSampler sampler) {
         *(payload_cursor++) = VkDescriptorImageInfo{
             .sampler = sampler,
@@ -107,6 +120,30 @@ public:
         *(payload_cursor++) = texel_buffer;
     }
 
+    /// Adds a texel buffer view with its stamp, so the draw refreshes it where its binding is
+    /// recorded: a tick can complete between the bind and the record, and the stamp taken at the
+    /// bind would then read as finished while the draw still reads the view. The stamp is held, so
+    /// a sweep that drops its cache entry in between leaves nothing dangling.
+    void AddTexelBuffer(VkBufferView texel_buffer,
+                        std::shared_ptr<VideoCommon::TexelViewStamp> stamp) {
+        *(payload_cursor++) = texel_buffer;
+        texel_stamps.Add(std::move(stamp));
+    }
+
+    /// Stamps the texel buffer views this draw binds with the tick it records in, and forgets them.
+    void RestampTexelViews(u64 stamp) {
+        texel_stamps.Restamp(stamp);
+    }
+
+    /// EDEN_NX2_RENDER_UNLEND: a queue of the back's own collects an unlent draw's buffer entries
+    /// from the start of its payload, without the scheduler (GraphicsPipeline::ConfigureBack).
+    void BeginCapture(bool use_descriptor_buffer_) {
+        use_descriptor_buffer = supports_descriptor_buffer && use_descriptor_buffer_;
+        rejected_texel_buffer = false;
+        texel_stamps.Clear();
+        payload_start = payload_cursor = upload_start = payload.get();
+    }
+
     /// Entries an earlier draw added (delta draws).
     void AddEntries(std::span<const DescriptorUpdateEntry> entries) {
         std::memcpy(payload_cursor, entries.data(), entries.size_bytes());
@@ -132,10 +169,12 @@ private:
     const size_t maximum_frame_payload_size;
     const bool supports_descriptor_buffer;
     bool use_descriptor_buffer{false};
+    bool rejected_texel_buffer{};
     size_t frame_index{0};
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;
-    const DescriptorUpdateEntry* upload_start = nullptr;
+    DescriptorUpdateEntry* upload_start = nullptr;
+    VideoCommon::TexelViewStamps texel_stamps;
     std::unique_ptr<DescriptorUpdateEntry[]> payload;
     bool growth_disabled{};
     bool fallback_reported{};

@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //!#version 460 core
@@ -39,7 +38,13 @@ layout(set=0,binding=0) uniform sampler2D InputTexture;
 #define A_GLSL 1
 #define FSR_RCAS_PASSTHROUGH_ALPHA 1
 
-#ifndef YUZU_USE_FP16
+#if USE_RCAS
+vec4 RcasFetch(ivec2 position) {
+    return texelFetch(InputTexture, clamp(position, ivec2(0), textureSize(InputTexture, 0) - 1), 0);
+}
+#endif
+
+#ifndef LICHII_USE_FP16
     #include "ffx_a.h"
 
     #if USE_EASU
@@ -50,7 +55,7 @@ layout(set=0,binding=0) uniform sampler2D InputTexture;
     #endif
     #if USE_RCAS
         #define FSR_RCAS_F 1
-        AF4 FsrRcasLoadF(ASU2 p) { return texelFetch(InputTexture, ASU2(p), 0); }
+        AF4 FsrRcasLoadF(ASU2 p) { return RcasFetch(p); }
         void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}
     #endif
 #else
@@ -65,7 +70,7 @@ layout(set=0,binding=0) uniform sampler2D InputTexture;
     #endif
     #if USE_RCAS
         #define FSR_RCAS_H 1
-        AH4 FsrRcasLoadH(ASW2 p) { return AH4(texelFetch(InputTexture, ASU2(p), 0)); }
+        AH4 FsrRcasLoadH(ASW2 p) { return AH4(RcasFetch(ASU2(p))); }
         void FsrRcasInputH(inout AH1 r,inout AH1 g,inout AH1 b){}
     #endif
 #endif
@@ -77,7 +82,7 @@ layout (location = 0) out vec4 frag_color;
 
 void CurrFilter(AU2 pos) {
 #if USE_EASU
-    #ifndef YUZU_USE_FP16
+    #ifndef LICHII_USE_FP16
         AF3 c;
         FsrEasuF(c, pos, Const0, Const1, Const2, Const3);
         frag_color = AF4(c, texture(InputTexture, frag_texcoord).a);
@@ -88,7 +93,7 @@ void CurrFilter(AU2 pos) {
     #endif
 #endif
 #if USE_RCAS
-    #ifndef YUZU_USE_FP16
+    #ifndef LICHII_USE_FP16
         AF4 c;
         FsrRcasF(c.r, c.g, c.b, c.a, pos, Const0);
         frag_color = c;

@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <string_view>
@@ -93,6 +92,13 @@ void EmitSharedAtomicXor32(EmitContext& ctx, IR::Inst& inst, std::string_view po
 void EmitSharedAtomicExchange32(EmitContext& ctx, IR::Inst& inst, std::string_view pointer_offset,
                                 std::string_view value) {
     ctx.AddU32("{}=atomicExchange(smem[{}>>2],{});", inst, pointer_offset, value);
+}
+
+/// Stores value if the shared word equals comparator; returns the old word.
+void EmitSharedAtomicCompareExchange32(EmitContext& ctx, IR::Inst& inst,
+                                       std::string_view pointer_offset,
+                                       std::string_view comparator, std::string_view value) {
+    ctx.AddU32("{}=atomicCompSwap(smem[{}>>2],{},{});", inst, pointer_offset, comparator, value);
 }
 
 void EmitSharedAtomicExchange64(EmitContext& ctx, IR::Inst& inst, std::string_view pointer_offset,

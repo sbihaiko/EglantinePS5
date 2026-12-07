@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/alignment.h"
@@ -23,6 +22,7 @@
 #include "core/hle/kernel/k_port.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_resource_limit.h"
+#include "core/hle/kernel/k_scoped_resource_reservation.h"
 #include "core/hle/kernel/k_session.h"
 #include "core/hle/kernel/k_session_request.h"
 #include "core/hle/kernel/k_shared_memory.h"
@@ -33,6 +33,7 @@
 #include "core/hle/kernel/k_thread_local_page.h"
 #include "core/hle/kernel/k_transfer_memory.h"
 #include "core/hle/kernel/k_typed_address.h"
+#include "core/hle/kernel/svc_results.h"
 
 namespace Kernel::Init {
 
@@ -275,7 +276,7 @@ void InitializeSlabHeaps(Core::System& system, KMemoryLayout& memory_layout) {
 
 namespace Kernel {
 
-void KPageBufferSlabHeap::Initialize(Core::System& system) {
+Result KPageBufferSlabHeap::Initialize(Core::System& system) {
     auto& kernel = system.Kernel();
     const auto& counts = kernel.SlabResourceCounts();
     const size_t num_pages =
@@ -283,19 +284,22 @@ void KPageBufferSlabHeap::Initialize(Core::System& system) {
     const size_t slab_size = num_pages * PageSize;
 
     // Reserve memory from the system resource limit.
-    ASSERT(
-        kernel.GetSystemResourceLimit()->Reserve(kernel, LimitableResource::PhysicalMemoryMax, slab_size));
+    KScopedResourceReservation reservation(kernel, kernel.GetSystemResourceLimit(),
+                                           LimitableResource::PhysicalMemoryMax, slab_size);
+    R_UNLESS(reservation.Succeeded(), ResultLimitReached);
 
     // Allocate memory for the slab.
     constexpr auto AllocateOption = KMemoryManager::EncodeOption(
         KMemoryManager::Pool::System, KMemoryManager::Direction::FromFront);
     const KPhysicalAddress slab_address =
         kernel.MemoryManager().AllocateAndOpenContinuous(num_pages, 1, AllocateOption);
-    ASSERT(slab_address != 0);
+    R_UNLESS(slab_address != 0, ResultOutOfMemory);
 
     // Initialize the slabheap.
     KPageBuffer::InitializeSlabHeap(kernel, system.DeviceMemory().GetPointer<void>(slab_address),
                                     slab_size);
+    reservation.Commit();
+    R_SUCCEED();
 }
 
 } // namespace Kernel

@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -49,6 +48,7 @@ struct ImageInfo {
     u32 num_samples = 1;
     u32 tile_width_spacing = 0;
     bool native_tiling = false;
+    bool maxwell_gob_layout = false;
     bool rescaleable = false;
     bool downscaleable = false;
     bool forced_flushed = false;
@@ -57,5 +57,10 @@ struct ImageInfo {
     // ASTC data whose blocks carry no alpha: re-compressed to BC1 instead of BC3 (half the size).
     bool astc_opaque = false;
 };
+
+/// Whether the header asks for the Maxwell GOB order on a surface Xenoblade Chronicles 2's Switch 2
+/// Edition uploads that way: its colour grading volumes, its block-compressed art and its 8-bit
+/// coverage atlases. Sampled in the Switch 2 order those show a shifted grid over text and UI art.
+[[nodiscard]] bool IsMaxwellGobUpload(const ImageInfo& info, const TICEntry& config);
 
 } // namespace VideoCommon

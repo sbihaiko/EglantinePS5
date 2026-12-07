@@ -8,15 +8,21 @@ set(FIDELITYFX_FILES
     ${FIDELITYFX_INCLUDE_DIR}/ffx_fsr1.h
 )
 
+set(ASTC_DECODE_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/astc_decode.glsl)
+set(BCN_ENCODE_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/bcn_encode.glsl)
+
 set(GLSL_INCLUDES
     fidelityfx_fsr.frag
     ${FIDELITYFX_FILES}
+    ${ASTC_DECODE_INCLUDE}
+    ${BCN_ENCODE_INCLUDE}
 )
 
 set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_vertex_repack.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/astc_decoder.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/bc_encoder.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/astc_bc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_float.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_srgb_to_linear.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/block_linear_unswizzle_2d.comp
@@ -86,6 +92,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_fidelityfx_fsr_easu_fp32.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_fidelityfx_fsr_rcas_fp16.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_fidelityfx_fsr_rcas_fp32.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_hdr_convert.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_present_scaleforce_fp16.frag
@@ -98,8 +105,9 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader_mobile.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader_mobile_edge_direction.frag
-    ${CMAKE_CURRENT_SOURCE_DIR}/fsr3_optical_flow.comp
-    ${CMAKE_CURRENT_SOURCE_DIR}/fsr3_frame_interpolation.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/frame_gen_luma_downsample.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/frame_gen_flow_search.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/frame_gen_interpolation.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/dlss_network_probe.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_camera_motion.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_actor_motion.vert
@@ -109,12 +117,13 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_dlss_4k_composite.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_dlss_4k_reference.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_dlss_effects.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_dlss_effects_base.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/ocarina_dlss_bias.comp
 )
 
 if (HAIKUOS)
     # glslangValidator WILL crash, glslang will not
-    set(GLSLANGVALIDATOR "glslang")
+    set(GLSLANGVALIDATOR "glslang" CACHE STRING "Shader compiler")
 else()
     # Normal sane platform who doesn't have a CRASHING glslangValidator
     find_program(GLSLANGVALIDATOR "glslangValidator")
@@ -155,18 +164,24 @@ endif()
 foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     get_filename_component(FILENAME ${SOURCE_FILE} NAME)
     string(REPLACE "." "_" SHADER_NAME ${FILENAME})
+    unset(SOURCE_INCLUDE)
+    if (FILENAME STREQUAL "astc_decoder.comp")
+        set(SOURCE_INCLUDE ${ASTC_DECODE_INCLUDE})
+    endif()
     # Skip generating source headers on Vulkan exclusive files
-    if (NOT ${FILENAME} MATCHES "vulkan.*")
+    if (NOT FILENAME MATCHES "^vulkan" AND NOT FILENAME STREQUAL "astc_bc.comp" AND
+        NOT FILENAME STREQUAL "bc_encoder.comp")
         set(SOURCE_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}.h)
         add_custom_command(
             OUTPUT
                 ${SOURCE_HEADER_FILE}
             COMMAND
-                ${CMAKE_COMMAND} -P ${HEADER_GENERATOR} ${SOURCE_FILE} ${SOURCE_HEADER_FILE} ${INPUT_FILE}
+                ${CMAKE_COMMAND} -P ${HEADER_GENERATOR} ${SOURCE_FILE} ${SOURCE_HEADER_FILE} ${INPUT_FILE} ${SOURCE_INCLUDE}
             MAIN_DEPENDENCY
                 ${SOURCE_FILE}
             DEPENDS
                 ${INPUT_FILE}
+                ${SOURCE_INCLUDE}
                 # HEADER_GENERATOR should be included here but msbuild seems to assume it's always modified
         )
         set(SHADER_HEADERS ${SHADER_HEADERS} ${SOURCE_HEADER_FILE})
@@ -174,9 +189,19 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     # Skip compiling to SPIR-V OpenGL exclusive files
     if (NOT ${FILENAME} MATCHES "opengl.*")
         set(SPIRV_DEPENDENCIES)
-        if (FILENAME STREQUAL "convert_abgr8_to_x8d24.frag" OR
+        if (FILENAME MATCHES "^smaa_")
+            list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/opengl_smaa.glsl)
+        elseif (FILENAME MATCHES "^queries_prefix_scan_sum")
+            list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/queries_prefix_scan_common.glsl)
+        elseif (FILENAME STREQUAL "convert_abgr8_to_x8d24.frag" OR
             FILENAME STREQUAL "convert_x8d24_to_abgr8.frag")
             list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/x8d24_conversion.glsl)
+        elseif (FILENAME STREQUAL "astc_decoder.comp")
+            list(APPEND SPIRV_DEPENDENCIES ${ASTC_DECODE_INCLUDE})
+        elseif (FILENAME STREQUAL "bc_encoder.comp")
+            list(APPEND SPIRV_DEPENDENCIES ${BCN_ENCODE_INCLUDE})
+        elseif (FILENAME STREQUAL "astc_bc.comp")
+            list(APPEND SPIRV_DEPENDENCIES ${ASTC_DECODE_INCLUDE} ${BCN_ENCODE_INCLUDE})
         endif()
         string(TOUPPER ${SHADER_NAME}_SPV SPIRV_VARIABLE_NAME)
         set(SPIRV_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}_spv.h)
@@ -235,10 +260,14 @@ endforeach()
 # AMD FidelityFX Super Resolution 3.1 upscaler (externals/FidelityFX-SDK, unmodified): the SDK's
 # Vulkan pass files: HDR/reversed depth and OoT's LDR/standard depth profiles, plus sharpening
 # and no-wave-operation SPD variants. Both use render-size motion and reference Lanczos.
-set(FSR3_GPU_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK/include/FidelityFX/gpu)
-set(FSR3_PASS_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK/shaders/fsr3upscaler)
-file(GLOB FSR3_GPU_FILES ${FSR3_GPU_DIR}/*.h ${FSR3_GPU_DIR}/fsr1/*.h ${FSR3_GPU_DIR}/spd/*.h
-     ${FSR3_GPU_DIR}/fsr3upscaler/*.h)
+# The GPU code is SDK v2.4.0's; the GLSL glue (passes, callbacks, ffx_core_glsl.h) is v1.1.4's.
+set(FSR3_SDK_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK)
+set(FSR3_GLSL_DIR ${FSR3_SDK_DIR}/include/FidelityFX/gpu)
+set(FSR3_GPU_DIR ${FSR3_SDK_DIR}/Kits/FidelityFX/upscalers/fsr3/include/gpu)
+set(FSR3_CORE_DIR ${FSR3_SDK_DIR}/Kits/FidelityFX/api/internal/gpu)
+set(FSR3_PASS_DIR ${FSR3_SDK_DIR}/shaders/fsr3upscaler)
+file(GLOB FSR3_GPU_FILES ${FSR3_GLSL_DIR}/*.h ${FSR3_GLSL_DIR}/fsr3upscaler/*.h ${FSR3_CORE_DIR}/*.h
+     ${FSR3_GPU_DIR}/fsr1/*.h ${FSR3_GPU_DIR}/spd/*.h ${FSR3_GPU_DIR}/fsr3upscaler/*.h)
 set(FSR3_FLAGS
     -DFFX_GPU=1
     -DFFX_GLSL=1
@@ -265,7 +294,7 @@ set(FSR3_VARIANTS
     "rcas|rcas|none"
 )
 
-foreach(FSR3_PROFILE IN ITEMS hdr ldr)
+foreach(FSR3_PROFILE IN ITEMS hdr ldr std)
 foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
     string(REPLACE "|" ";" VARIANT_PARTS "${VARIANT}")
     list(GET VARIANT_PARTS 0 FSR3_NAME)
@@ -282,6 +311,11 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
         set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=0
                                -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=0)
         string(APPEND FSR3_NAME "_ldr")
+    elseif (FSR3_PROFILE STREQUAL "std")
+        # HDR colour with standard (not reversed) depth: Fast Fusion.
+        set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
+                               -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=0)
+        string(APPEND FSR3_NAME "_std")
     else()
         set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
                                -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=1)
@@ -292,8 +326,9 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
         OUTPUT
             ${FSR3_HEADER_FILE}
         COMMAND
-            ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} -S comp -I"${FSR3_GPU_DIR}"
-            -I"${FSR3_GPU_DIR}/fsr3upscaler" ${FSR3_FLAGS} ${FSR3_PROFILE_FLAGS} ${FSR3_DEFINE}
+            ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} -S comp -I"${FSR3_GLSL_DIR}"
+            -I"${FSR3_GPU_DIR}" -I"${FSR3_GPU_DIR}/fsr3upscaler" -I"${FSR3_CORE_DIR}"
+            ${FSR3_FLAGS} ${FSR3_PROFILE_FLAGS} ${FSR3_DEFINE}
             --variable-name ${FSR3_VARIABLE_NAME} -o ${FSR3_HEADER_FILE} ${FSR3_SOURCE}
             --target-env ${SPIR_V_VERSION}
         MAIN_DEPENDENCY

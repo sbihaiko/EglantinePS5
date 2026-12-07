@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <tuple>
@@ -35,9 +34,39 @@ constexpr Result ResultInvalidClient(ErrorModule::SM, 2);
 constexpr Result ResultAlreadyRegistered(ErrorModule::SM, 4);
 constexpr Result ResultInvalidServiceName(ErrorModule::SM, 6);
 constexpr Result ResultNotRegistered(ErrorModule::SM, 7);
+constexpr Result ResultNotAllowed(ErrorModule::SM, 8);
 
 ServiceManager::ServiceManager(Kernel::KernelCore& kernel_) : kernel{kernel_} {
     controller_interface = std::make_unique<Controller>(kernel.System());
+}
+
+bool ServiceManager::WaitForService(const std::string& name) {
+    // Only for services on host threads (audio, vi). They wait on the host, not with SleepThread:
+    // that sleep ends on the emulated timer, which stops once emulation is suspended at shutdown.
+    // A guest thread must not wait here, it would block its emulated core.
+    DEBUG_ASSERT(Kernel::GetCurrentThread(kernel).IsDummyThread());
+    std::unique_lock l{lock};
+    ++service_waiters;
+    SCOPE_EXIT {
+        --service_waiters;
+        waiters_changed.notify_all();
+    };
+    while (registered_services.find(name) == registered_services.end()) {
+        if (closing) {
+            LOG_INFO(Service_SM, "Gave up waiting for {}: the services are closing", name);
+            return false;
+        }
+        waiters_changed.wait(l);
+    }
+    return true;
+}
+
+void ServiceManager::Close() {
+    std::unique_lock l{lock};
+    closing = true;
+    // Waiters wake on the host at once, see closing and leave: no waiter outlives the manager.
+    waiters_changed.notify_all();
+    waiters_changed.wait(l, [this] { return service_waiters == 0; });
 }
 
 ServiceManager::~ServiceManager() {
@@ -79,6 +108,9 @@ Result ServiceManager::RegisterService(Kernel::KServerPort** out_server_port, st
 
     service_ports.emplace(name, std::addressof(port->GetClientPort()));
     registered_services.emplace(name, handler);
+    if (service_waiters != 0) {
+        waiters_changed.notify_all();
+    }
     if (deferral_event) {
         deferral_event->Signal(kernel);
     }
@@ -214,6 +246,16 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
 
     IPC::RequestParser rp{ctx};
     std::string name(PopServiceName(rp));
+
+    // An application's access control lists bsd:u, not the system or admin socket services. The
+    // Switch 2 socket client tries bsd:s first and, given it, opens one session by default, so a
+    // Poll that waits holds up every other socket call of the game (Mario Kart World's gRPC).
+    const auto* const requester = ctx.GetThread().GetOwnerProcess();
+    if ((name == "bsd:s" || name == "bsd:a") && requester != nullptr &&
+        requester->IsApplication()) {
+        LOG_INFO(Service_SM, "Refusing {} to the application, as its access control does", name);
+        return ResultNotAllowed;
+    }
 
     // Find the named port.
     Kernel::KClientPort* client_port{};

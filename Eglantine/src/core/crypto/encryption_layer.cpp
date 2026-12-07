@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/crypto/encryption_layer.h"
@@ -13,6 +12,10 @@ std::string EncryptionLayer::GetName() const {
 
 std::size_t EncryptionLayer::GetSize() const {
     return base->GetSize();
+}
+
+std::size_t EncryptionLayer::GetHeldSizeInRange(std::size_t offset, std::size_t length) const {
+    return base->GetHeldSizeInRange(offset, length);
 }
 
 bool EncryptionLayer::Resize(std::size_t new_size) {

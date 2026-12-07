@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -8,8 +7,8 @@
 namespace FileSys {
 
 class RegionSwitchStorage : public IReadOnlyStorage {
-    YUZU_NON_COPYABLE(RegionSwitchStorage);
-    YUZU_NON_MOVEABLE(RegionSwitchStorage);
+    LICHII_NON_COPYABLE(RegionSwitchStorage);
+    LICHII_NON_MOVEABLE(RegionSwitchStorage);
 
 public:
     struct Region {
@@ -28,18 +27,21 @@ public:
         while (processed < size) {
             // Process on the appropriate storage.
             s64 cur_size = 0;
-            if (this->CheckRegions(std::addressof(cur_size), offset + processed,
-                                   size - processed)) {
-                m_inside_region_storage->Read(buffer + processed, cur_size, offset + processed);
-            } else {
-                m_outside_region_storage->Read(buffer + processed, cur_size, offset + processed);
-            }
+            const auto& storage =
+                this->CheckRegions(std::addressof(cur_size), offset + processed, size - processed)
+                    ? m_inside_region_storage
+                    : m_outside_region_storage;
+            const size_t read = storage->Read(buffer + processed, static_cast<size_t>(cur_size),
+                                              offset + processed);
 
-            // Advance.
-            processed += cur_size;
+            // Advance, and stop where a region's storage stopped: what follows was not read.
+            processed += read;
+            if (read != static_cast<size_t>(cur_size)) {
+                break;
+            }
         }
 
-        return size;
+        return processed;
     }
 
     virtual size_t GetSize() const override {

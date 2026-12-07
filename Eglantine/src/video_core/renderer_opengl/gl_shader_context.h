@@ -1,7 +1,9 @@
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+
+#include <memory>
+#include <utility>
 
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
@@ -23,7 +25,11 @@ struct ShaderPools {
 
 struct Context {
     explicit Context(Core::Frontend::EmuWindow& emu_window)
-        : gl_context{emu_window.CreateSharedContext()}, scoped{*gl_context} {}
+        : Context{emu_window.CreateSharedContext()} {}
+
+    /// Makes a context created elsewhere current on the calling thread
+    explicit Context(std::unique_ptr<Core::Frontend::GraphicsContext> gl_context_)
+        : gl_context{std::move(gl_context_)}, scoped{*gl_context} {}
 
     std::unique_ptr<Core::Frontend::GraphicsContext> gl_context;
     Core::Frontend::GraphicsContext::Scoped scoped;

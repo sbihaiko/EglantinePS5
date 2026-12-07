@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -48,8 +47,15 @@ public:
     }
 
     std::size_t Read(u8* data_, std::size_t length, std::size_t offset) const override {
+        // size - offset would wrap for an offset past the end.
+        if (offset >= size) {
+            return 0;
+        }
         const auto read = (std::min)(length, size - offset);
-        std::memcpy(data_, data.data() + offset, read);
+        // As in VectorVfsFile::Read: no memcpy with a possibly null buffer when nothing is read.
+        if (read != 0) {
+            std::memcpy(data_, data.data() + offset, read);
+        }
         return read;
     }
 

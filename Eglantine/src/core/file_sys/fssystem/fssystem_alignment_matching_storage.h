@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -14,8 +13,8 @@ namespace FileSys {
 
 template <size_t DataAlign_, size_t BufferAlign_>
 class AlignmentMatchingStorage : public IStorage {
-    YUZU_NON_COPYABLE(AlignmentMatchingStorage);
-    YUZU_NON_MOVEABLE(AlignmentMatchingStorage);
+    LICHII_NON_COPYABLE(AlignmentMatchingStorage);
+    LICHII_NON_MOVEABLE(AlignmentMatchingStorage);
 
 public:
     static constexpr size_t DataAlign = DataAlign_;
@@ -74,12 +73,16 @@ public:
     virtual size_t GetSize() const override {
         return m_base_storage->GetSize();
     }
+
+    virtual size_t GetHeldSizeInRange(size_t offset, size_t length) const override {
+        return m_base_storage->GetHeldSizeInRange(offset, length);
+    }
 };
 
 template <size_t BufferAlign_>
 class AlignmentMatchingStoragePooledBuffer : public IStorage {
-    YUZU_NON_COPYABLE(AlignmentMatchingStoragePooledBuffer);
-    YUZU_NON_MOVEABLE(AlignmentMatchingStoragePooledBuffer);
+    LICHII_NON_COPYABLE(AlignmentMatchingStoragePooledBuffer);
+    LICHII_NON_MOVEABLE(AlignmentMatchingStoragePooledBuffer);
 
 public:
     static constexpr size_t BufferAlign = BufferAlign_;
@@ -130,6 +133,10 @@ public:
 
     virtual size_t GetSize() const override {
         return m_base_storage->GetSize();
+    }
+
+    virtual size_t GetHeldSizeInRange(size_t offset, size_t length) const override {
+        return m_base_storage->GetHeldSizeInRange(offset, length);
     }
 };
 

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -10,10 +9,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
@@ -28,12 +29,17 @@
 #include "common/zstd_compression.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/sockets/bsd.h"
+#include "core/hle/service/sockets/nextendo_redirect.h"
 #include "core/hle/service/sockets/sockets_translate.h"
+#include "core/internal_network/local_redirect.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/socket_proxy.h"
 #include "core/internal_network/sockets.h"
@@ -41,9 +47,40 @@
 #include "network/network.h"
 #include <common/settings.h>
 
+#ifdef _WIN32
+#undef CreateEvent
+#endif
+
 namespace Service::Sockets {
 
 namespace {
+
+// Info lines for the calls a network client makes up to its first connection, each with the
+// calling guest thread, so a plain log shows the last call that entered and never came back.
+// Each kind logs its first 256 calls only.
+enum class TracedCall : size_t { Socket, SetSockOpt, Fcntl, Connect, Poll, EventFd, Read, Write };
+constexpr size_t TracedCallCount = 8;
+constexpr u32 TracedCallLimit = 256;
+std::array<std::atomic<u32>, TracedCallCount> traced_calls{};
+
+template <typename... Args>
+void TraceCall(HLERequestContext& ctx, TracedCall call, fmt::format_string<Args...> format,
+               Args&&... args) {
+    if (traced_calls[static_cast<size_t>(call)].fetch_add(1, std::memory_order_relaxed) >=
+        TracedCallLimit) {
+        return;
+    }
+    LOG_INFO(Service, "bsd thread {}: {}", ctx.GetThread().GetThreadId(),
+             fmt::format(format, std::forward<Args>(args)...));
+}
+
+std::string SockAddrString(std::span<const u8> addr) {
+    if (addr.size() >= 8 && addr[1] == 2) {
+        return fmt::format("{}.{}.{}.{}:{}", addr[4], addr[5], addr[6], addr[7],
+                           (addr[2] << 8) | addr[3]);
+    }
+    return fmt::format("family {} ({} bytes)", addr.size() >= 2 ? addr[1] : 0, addr.size());
+}
 
 bool IsConnectionBased(Type type) {
     switch (type) {
@@ -74,6 +111,34 @@ void PutValue(std::span<u8> buffer, const T& t) {
 void PutSockAddr(std::vector<u8>& buffer, const SockAddrIn& addr) {
     buffer.resize((std::min)(buffer.size(), static_cast<size_t>(addr.len)));
     PutValue(buffer, addr);
+}
+
+/// The IPPROTO_IPV6 option the host takes for a guest's, nullopt for one stored instead.
+std::optional<Network::Ipv6Option> TranslateIpv6Option(OptName optname) {
+    switch (static_cast<Ipv6OptName>(optname)) {
+    case Ipv6OptName::V6ONLY:
+        return Network::Ipv6Option::V6Only;
+    case Ipv6OptName::UNICAST_HOPS:
+        return Network::Ipv6Option::UnicastHops;
+    case Ipv6OptName::MULTICAST_HOPS:
+        return Network::Ipv6Option::MulticastHops;
+    case Ipv6OptName::MULTICAST_LOOP:
+        return Network::Ipv6Option::MulticastLoop;
+    default:
+        return std::nullopt;
+    }
+}
+
+/// Whether a guest socket address of size bytes holds its whole family's address: an INET6 one
+/// takes the 28 bytes of a sockaddr_in6. Other families take the 16 every caller already checks.
+bool AddressFits(const SockAddrIn& addr, size_t size) {
+    return static_cast<Domain>(addr.family) != Domain::INET6 || size >= sizeof(SockAddrIn6);
+}
+
+/// Whether flight mode keeps a socket on the loopback interface, the only one it leaves a
+/// console. Games build socket pairs from loopback TCP sockets with no network at all.
+bool LoopbackOnly(bool is_connection_based) {
+    return is_connection_based && Settings::values.airplane_mode.GetValue();
 }
 
 /// Whether a guest fd_set holds descriptor fd. Its fd_mask words are little-endian, so fd is bit
@@ -208,6 +273,109 @@ private:
     std::span<u8> buffer;
     size_t offset = 0;
 };
+
+/// SendMMsgNoMem and RecvMMsgNoMem (42, 43) take up to seven messages in one fixed request, with
+/// their data in the seven vectors of the call (nn::socket::detail::SendMMsgNoMem in the 20.0.0+
+/// SDK). A message takes its control data's vector, if any, then one per iov, or one empty vector
+/// when it has neither. A datagram receive takes vector 0 for the source addresses, 28 bytes each.
+constexpr size_t NO_MEM_BATCH_SIZE = 7;
+constexpr size_t NO_MEM_NAME_SIZE = 28;
+constexpr s32 NO_MEM_PROTOCOL_TCP = 6;
+
+struct NoMemMessageHeader {
+    std::array<u8, NO_MEM_NAME_SIZE> name;
+    u32 name_length;
+    /// The message's iovs; -1 past the last message.
+    s32 vector_count;
+    u32 control_length;
+    s32 flags;
+};
+static_assert(sizeof(NoMemMessageHeader) == 0x2c);
+
+struct NoMemRequest {
+    s32 socket;
+    s32 protocol;
+    s32 flags;
+    std::array<NoMemMessageHeader, NO_MEM_BATCH_SIZE> messages;
+};
+static_assert(sizeof(NoMemRequest) == 0x140);
+
+/// The in buffer at index, as an A or an X buffer (the call's buffers are auto-select).
+std::vector<u8> ReadAutoSelectBuffer(const HLERequestContext& ctx, size_t index) {
+    u64 address = 0;
+    u64 size = 0;
+    if (const auto& a = ctx.BufferDescriptorA(); index < a.size() && a[index].Size() != 0) {
+        address = a[index].Address();
+        size = a[index].Size();
+    } else if (const auto& x = ctx.BufferDescriptorX(); index < x.size()) {
+        address = x[index].Address();
+        size = x[index].Size();
+    }
+    std::vector<u8> data(size);
+    if (size != 0 && !ctx.GetMemory().ReadBlock(address, data.data(), data.size())) {
+        data.clear();
+    }
+    return data;
+}
+
+/// A NoMem request serialized as RecvMMsg and SendMMsg take their messages (see MessageParser),
+/// and which vectors each message's iovs came from.
+struct NoMemMessages {
+    std::vector<u8> serialized;
+    std::vector<std::vector<size_t>> iov_vectors;
+};
+
+/// Serializes the messages of request. vector(index) gives the contents of vector index to send,
+/// or for a receive a buffer of its size. Fails if a message takes more vectors than there are.
+std::optional<NoMemMessages> SerializeNoMem(const NoMemRequest& request, size_t first_vector,
+                                           const std::function<std::vector<u8>(size_t)>& vector) {
+    NoMemMessages out;
+    out.serialized.push_back(0);
+    const auto append = [&out](const void* bytes, size_t size) {
+        const u8* const begin = static_cast<const u8*>(bytes);
+        out.serialized.insert(out.serialized.end(), begin, begin + size);
+    };
+    size_t next = first_vector;
+    for (const NoMemMessageHeader& header : request.messages) {
+        if (header.vector_count < 0) {
+            break;
+        }
+        const u32 name_size = (std::min)(header.name_length, static_cast<u32>(NO_MEM_NAME_SIZE));
+        append(&name_size, sizeof(name_size));
+        append(header.name.data(), name_size);
+
+        std::vector<u8> control;
+        if (header.control_length != 0) {
+            if (next >= NO_MEM_BATCH_SIZE) {
+                return std::nullopt;
+            }
+            control = vector(next++);
+        }
+        std::vector<size_t>& iovs = out.iov_vectors.emplace_back();
+        const u32 iov_count = static_cast<u32>(header.vector_count);
+        append(&iov_count, sizeof(iov_count));
+        for (u32 i = 0; i < iov_count; ++i) {
+            if (next >= NO_MEM_BATCH_SIZE) {
+                return std::nullopt;
+            }
+            iovs.push_back(next);
+            const std::vector<u8> data = vector(next++);
+            const u64 size = data.size();
+            append(&size, sizeof(size));
+            append(data.data(), data.size());
+        }
+        if (iov_count == 0 && header.control_length == 0) {
+            ++next;
+        }
+
+        const u32 control_size = static_cast<u32>(control.size());
+        append(&control_size, sizeof(control_size));
+        append(control.data(), control.size());
+        const std::array<u32, 2> trailer{static_cast<u32>(header.flags), 0};
+        append(trailer.data(), sizeof(trailer));
+    }
+    return out;
+}
 
 } // Anonymous namespace
 
@@ -720,6 +888,8 @@ void BSD_USA::ConnectWork::Execute(BSD_USA* bsd) {
 }
 
 void BSD_USA::ConnectWork::Response(HLERequestContext& ctx) {
+    TraceCall(ctx, TracedCall::Connect, "Connect(fd {}) -> {} errno {}", fd,
+              bsd_errno == Errno::SUCCESS ? 0 : -1, static_cast<u32>(bsd_errno));
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
     rb.Push<s32>(bsd_errno == Errno::SUCCESS ? 0 : -1);
@@ -804,6 +974,8 @@ void BSD_USA::Socket(HLERequestContext& ctx) {
     LOG_DEBUG(Service, "called. domain={} type={} protocol={}", domain, type, protocol);
 
     const auto [fd, bsd_errno] = SocketImpl(Domain(domain), Type(type), Protocol(protocol));
+    TraceCall(ctx, TracedCall::Socket, "Socket({}, {}, {}) -> {} errno {}", domain, type,
+              protocol, fd, static_cast<u32>(bsd_errno));
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
@@ -946,6 +1118,8 @@ void BSD_USA::Poll(HLERequestContext& ctx) {
         return;
     }
     const auto [ret, bsd_errno] = *result;
+    TraceCall(ctx, TracedCall::Poll, "Poll(nfds {}, timeout {}) -> {} errno {}", nfds, timeout,
+              ret, static_cast<u32>(bsd_errno));
     // As in FreeBSD, the pollfds go back only when the poll succeeds.
     if (ret >= 0) {
         ctx.WriteBuffer(write_buffer);
@@ -982,6 +1156,8 @@ void BSD_USA::Connect(HLERequestContext& ctx) {
     const s32 fd = rp.Pop<s32>();
 
     LOG_DEBUG(Service, "called. fd={} addrlen={}", fd, ctx.GetReadBufferSize());
+    TraceCall(ctx, TracedCall::Connect, "Connect(fd {}, {}) enters", fd,
+              SockAddrString(ctx.ReadBuffer()));
 
     ExecuteWork(ctx, ConnectWork{
                          .fd = fd,
@@ -1076,6 +1252,8 @@ void BSD_USA::Fcntl(HLERequestContext& ctx) {
     LOG_DEBUG(Service, "called. fd={} cmd={} arg={}", fd, cmd, arg);
 
     const auto [ret, bsd_errno] = FcntlImpl(fd, static_cast<FcntlCmd>(cmd), arg);
+    TraceCall(ctx, TracedCall::Fcntl, "Fcntl(fd {}, cmd {}, {:#x}) -> {:#x} errno {}", fd, cmd,
+              arg, ret, static_cast<u32>(bsd_errno));
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
@@ -1094,7 +1272,11 @@ void BSD_USA::SetSockOpt(HLERequestContext& ctx) {
     LOG_DEBUG(Service, "called. fd={} level={} optname={:#x} optlen={}", fd, level,
               static_cast<u32>(optname), optval.size());
 
-    BuildErrnoResponse(ctx, SetSockOptImpl(fd, level, optname, optval));
+    const Errno bsd_errno = SetSockOptImpl(fd, level, optname, optval);
+    TraceCall(ctx, TracedCall::SetSockOpt,
+              "SetSockOpt(fd {}, level {:#x}, {:#x}, {} bytes) -> errno {}", fd, level,
+              static_cast<u32>(optname), optval.size(), static_cast<u32>(bsd_errno));
+    BuildErrnoResponse(ctx, bsd_errno);
 }
 
 void BSD_USA::Shutdown(HLERequestContext& ctx) {
@@ -1255,6 +1437,8 @@ void BSD_USA::Write(HLERequestContext& ctx) {
         return;
     }
     const auto [ret, bsd_errno] = *result;
+    TraceCall(ctx, TracedCall::Write, "Write(fd {}, {} bytes) -> {} errno {}", fd,
+              ctx.GetReadBufferSize(), ret, static_cast<u32>(bsd_errno));
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
@@ -1276,6 +1460,8 @@ void BSD_USA::Read(HLERequestContext& ctx) {
         return;
     }
     const auto [ret, bsd_errno] = *result;
+    TraceCall(ctx, TracedCall::Read, "Read(fd {}, {} bytes) -> {} errno {}", fd, message.size(),
+              ret, static_cast<u32>(bsd_errno));
     if (ret > 0) {
         ctx.WriteBuffer(message.data(), static_cast<size_t>(ret));
     }
@@ -1351,11 +1537,264 @@ void BSD_USA::EventFd(HLERequestContext& ctx) {
     LOG_DEBUG(Service, "called. initval={} flags={:#x}", input.initval, input.flags);
 
     const auto [fd, bsd_errno] = EventFdImpl(input.initval, input.flags);
+    TraceCall(ctx, TracedCall::EventFd, "EventFd({}, {:#x}) -> {} errno {}", input.initval,
+              input.flags, fd, static_cast<u32>(bsd_errno));
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
     rb.Push<s32>(fd);
     rb.PushEnum(bsd_errno);
+}
+
+struct BSD_USA::NoSfEventFdLink {
+    std::mutex mutex;
+    std::weak_ptr<EventFdState> event_fd;
+};
+
+namespace {
+
+u64 CallerProcessId(HLERequestContext& ctx) {
+    const auto* const process = ctx.GetThread().GetOwnerProcess();
+    return process != nullptr ? process->GetProcessId() : 0;
+}
+
+} // namespace
+
+void BSD_USA::CreateNoSfEventFdPair(HLERequestContext& ctx) {
+    IPC::RequestParser rp{ctx};
+    const s32 pair_index = rp.Pop<s32>();
+    LOG_INFO(Service, "called. pair_index={}", pair_index);
+
+    if (pair_index < 0 || pair_index >= NO_SF_EVENT_FD_COUNT / NO_SF_EVENT_FD_PAIR_COUNT) {
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push<s32>(-1);
+        rb.PushEnum(Errno::INVAL);
+        return;
+    }
+
+    const u64 process_id = CallerProcessId(ctx);
+    std::array<Kernel::KEvent*, NO_SF_EVENT_FD_PAIR_COUNT> events{};
+    {
+        std::scoped_lock lock{no_sf_mutex};
+        if (!no_sf_context) {
+            no_sf_context = std::make_unique<KernelHelpers::ServiceContext>(system, "bsd:NoSfEventFd");
+        }
+        for (s32 i = 0; i < NO_SF_EVENT_FD_PAIR_COUNT; ++i) {
+            const s32 index = pair_index * NO_SF_EVENT_FD_PAIR_COUNT + i;
+            NoSfEventFdEntry& entry = no_sf_entries[{process_id, index}];
+            // A client that finalized and initialized again creates its entries again.
+            no_sf_context->CloseEvent(entry.event);
+            entry.event = no_sf_context->CreateEvent(fmt::format("bsd:NoSfEventFd{}", index));
+            entry.link = std::make_shared<NoSfEventFdLink>();
+            // Runs on the client's thread, inside its signal, which it follows with a wait on
+            // the same event: the eventfd counts the trigger before the wait returns.
+            entry.event->SetSignalCallback(
+                [link = entry.link, notifier = std::weak_ptr{select_notifier}] {
+                    std::shared_ptr<EventFdState> state;
+                    {
+                        std::scoped_lock link_lock{link->mutex};
+                        state = link->event_fd.lock();
+                    }
+                    if (!state) {
+                        return;
+                    }
+                    constexpr u64 one = 1;
+                    u64 blocked_version = 0;
+                    const auto [ret, bsd_errno] = state->Write(
+                        std::span{reinterpret_cast<const u8*>(&one), sizeof(one)}, blocked_version);
+                    if (bsd_errno != Errno::SUCCESS) {
+                        return;
+                    }
+                    if (const auto select = notifier.lock()) {
+                        select->NotifyChange();
+                    }
+                });
+            events[i] = entry.event;
+        }
+    }
+
+    IPC::ResponseBuilder rb{ctx, 4, 2 * NO_SF_EVENT_FD_PAIR_COUNT};
+    rb.Push(ResultSuccess);
+    rb.Push<s32>(0);
+    rb.PushEnum(Errno::SUCCESS);
+    for (Kernel::KEvent* const event : events) {
+        rb.PushCopyObjects(ctx, *event);
+        rb.PushCopyObjects(ctx, event->GetReadableEvent());
+    }
+}
+
+void BSD_USA::NoSfEventFd(HLERequestContext& ctx) {
+    // Sorted by alignment, as EventFd: the flags, the entry, then initval.
+    struct InputParameters {
+        u32 flags;
+        s32 index;
+        u64 initval;
+    };
+    static_assert(sizeof(InputParameters) == 0x10);
+
+    IPC::RequestParser rp{ctx};
+    const auto input = rp.PopRaw<InputParameters>();
+
+    std::shared_ptr<NoSfEventFdLink> link;
+    {
+        std::scoped_lock lock{no_sf_mutex};
+        if (const auto it = no_sf_entries.find({CallerProcessId(ctx), input.index});
+            it != no_sf_entries.end()) {
+            link = it->second.link;
+        }
+    }
+
+    s32 fd = -1;
+    Errno bsd_errno = Errno::INVAL;
+    if (link) {
+        std::tie(fd, bsd_errno) = EventFdImpl(input.initval, input.flags);
+    }
+    if (fd >= 0) {
+        std::shared_ptr<EventFdState> state;
+        {
+            std::scoped_lock lock{file_descriptors_mutex};
+            if (const FileDescriptor* const descriptor = FindOpenDescriptor(fd)) {
+                state = descriptor->event_fd;
+            }
+        }
+        std::scoped_lock lock{link->mutex};
+        link->event_fd = state;
+    }
+    LOG_INFO(Service, "called. index={} initval={} flags={:#x} -> fd={} errno={}", input.index,
+             input.initval, input.flags, fd, bsd_errno);
+
+    IPC::ResponseBuilder rb{ctx, 4};
+    rb.Push(ResultSuccess);
+    rb.Push<s32>(fd);
+    rb.PushEnum(bsd_errno);
+}
+
+void BSD_USA::SendMMsgNoMem(HLERequestContext& ctx) {
+    const auto request_bytes = ReadAutoSelectBuffer(ctx, 0);
+    NoMemRequest request{};
+    std::optional<NoMemMessages> messages;
+    if (request_bytes.size() >= sizeof(request)) {
+        std::memcpy(&request, request_bytes.data(), sizeof(request));
+        messages = SerializeNoMem(request, 0, [&ctx](size_t vector) {
+            return ReadAutoSelectBuffer(ctx, vector + 1);
+        });
+    }
+
+    std::array<u32, NO_MEM_BATCH_SIZE> sent_lengths{};
+    std::pair<s32, Errno> result{-1, Errno::INVAL};
+    if (messages) {
+        const u32 vlen = static_cast<u32>(messages->iov_vectors.size());
+        LOG_DEBUG(Service, "called. fd={} vlen={} flags={:#x}", request.socket, vlen,
+                  request.flags);
+        const auto sent = SendMMsgImpl(ctx, request.socket, vlen,
+                                       static_cast<u32>(request.flags), messages->serialized);
+        if (!sent) {
+            return;
+        }
+        result = *sent;
+        // SendMMsgImpl filled in each sent message's msg_len.
+        MessageParser parser{messages->serialized};
+        void(parser.Take(1));
+        std::vector<std::span<u8>> iovs;
+        for (size_t i = 0; i < static_cast<size_t>((std::max)(result.first, 0)); ++i) {
+            const auto fields = parser.TakeMessage(iovs);
+            if (!fields) {
+                break;
+            }
+            sent_lengths[i] = GetValue<u32>(fields->msg_len);
+        }
+    }
+
+    IPC::ResponseBuilder rb{ctx, 2 + 2 + NO_MEM_BATCH_SIZE};
+    rb.Push(ResultSuccess);
+    rb.Push<s32>(result.first);
+    rb.PushEnum(result.second);
+    for (const u32 length : sent_lengths) {
+        rb.Push(length);
+    }
+}
+
+void BSD_USA::RecvMMsgNoMem(HLERequestContext& ctx) {
+    IPC::RequestParser rp{ctx};
+    const s64 timeout_seconds = rp.Pop<s64>();
+    const s64 timeout_nanoseconds = rp.Pop<s64>();
+
+    const auto request_bytes = ReadAutoSelectBuffer(ctx, 0);
+    NoMemRequest request{};
+    std::optional<NoMemMessages> messages;
+    const bool datagram = [&] {
+        if (request_bytes.size() < sizeof(request)) {
+            return false;
+        }
+        std::memcpy(&request, request_bytes.data(), sizeof(request));
+        return request.protocol != NO_MEM_PROTOCOL_TCP;
+    }();
+    if (request_bytes.size() >= sizeof(request)) {
+        messages = SerializeNoMem(request, datagram ? 1 : 0, [&ctx](size_t vector) {
+            return std::vector<u8>(ctx.CanWriteBuffer(vector) ? ctx.GetWriteBufferSize(vector) : 0);
+        });
+    }
+
+    std::array<u32, NO_MEM_BATCH_SIZE> received_lengths{};
+    std::pair<s32, Errno> result{-1, Errno::INVAL};
+    if (messages) {
+        const u32 vlen = static_cast<u32>(messages->iov_vectors.size());
+        LOG_DEBUG(Service, "called. fd={} vlen={} flags={:#x} timeout={}s+{}ns", request.socket,
+                  vlen, request.flags, timeout_seconds, timeout_nanoseconds);
+        // A TCP message split over several entries asks MSG_DONTWAIT for its later parts in
+        // their own headers: such an entry first in the request makes the call not wait, and
+        // later ones keep it from waiting after the first receive.
+        u32 flags = static_cast<u32>(request.flags);
+        for (size_t i = 0; i < vlen; ++i) {
+            if ((static_cast<u32>(request.messages[i].flags) & Network::FLAG_MSG_DONTWAIT) != 0) {
+                flags |= i == 0 ? Network::FLAG_MSG_DONTWAIT : FLAG_MSG_WAITFORONE;
+            }
+        }
+        const auto received = RecvMMsgImpl(ctx, request.socket, vlen, flags, timeout_seconds,
+                                           timeout_nanoseconds, messages->serialized);
+        if (!received) {
+            return;
+        }
+        result = *received;
+        // The reply has the received messages in the request's layout: their source addresses
+        // go to vector 0, their data to their vectors, in order, up to msg_len.
+        std::array<u8, NO_MEM_BATCH_SIZE * NO_MEM_NAME_SIZE> names{};
+        MessageParser parser{messages->serialized};
+        void(parser.Take(1));
+        std::vector<std::span<u8>> iovs;
+        for (size_t i = 0; i < static_cast<size_t>((std::max)(result.first, 0)); ++i) {
+            const auto fields = parser.TakeMessage(iovs);
+            if (!fields) {
+                break;
+            }
+            const u32 length = GetValue<u32>(fields->msg_len);
+            received_lengths[i] = length;
+            std::copy_n(fields->name.begin(), (std::min)(fields->name.size(), NO_MEM_NAME_SIZE),
+                        names.begin() + static_cast<std::ptrdiff_t>(i * NO_MEM_NAME_SIZE));
+            size_t left = length;
+            const auto& vectors = messages->iov_vectors[i];
+            for (size_t v = 0; v < iovs.size() && v < vectors.size() && left != 0; ++v) {
+                const size_t size = (std::min)(left, iovs[v].size());
+                if (size != 0) {
+                    ctx.WriteBuffer(iovs[v].data(), size, vectors[v]);
+                }
+                left -= size;
+            }
+        }
+        if (datagram && result.first > 0 && ctx.CanWriteBuffer(0) &&
+            ctx.GetWriteBufferSize(0) != 0) {
+            ctx.WriteBuffer(names.data(), (std::min)(names.size(), ctx.GetWriteBufferSize(0)), 0);
+        }
+    }
+
+    IPC::ResponseBuilder rb{ctx, 2 + 2 + NO_MEM_BATCH_SIZE};
+    rb.Push(ResultSuccess);
+    rb.Push<s32>(result.first);
+    rb.PushEnum(result.second);
+    for (const u32 length : received_lengths) {
+        rb.Push(length);
+    }
 }
 
 template <typename Work>
@@ -1365,15 +1804,17 @@ void BSD_USA::ExecuteWork(HLERequestContext& ctx, Work work) {
 }
 
 std::pair<s32, Errno> BSD_USA::SocketImpl(Domain domain, Type type, Protocol protocol) {
-    // This network backend supports IPv4 only. Let callers fall back instead of returning a
-    // descriptor backed by a failed host socket.
-    if (domain != Domain::Unspecified && domain != Domain::INET) {
+    // Let callers fall back instead of returning a descriptor backed by a failed host socket.
+    if (domain != Domain::Unspecified && domain != Domain::INET && domain != Domain::INET6) {
+        LOG_INFO(Service, "Refusing socket domain={} type={} protocol={}: unsupported domain",
+                 static_cast<u32>(domain), static_cast<u32>(type), static_cast<u32>(protocol));
         return {-1, Errno::AFNOSUPPORT};
     }
 
     // user bsd:u has restrictions on SOCK_SEQPACKET and SOCK_RAW
     if (is_user && (type == Type::SEQPACKET || type == Type::RAW)) {
-        if (type == Type::RAW && domain == Domain::INET && protocol == Protocol::ICMP) {
+        if (type == Type::RAW && ((domain == Domain::INET && protocol == Protocol::ICMP) ||
+                                  (domain == Domain::INET6 && protocol == Protocol::ICMPV6))) {
             // fine, can use on bsd:s and bsd:u
         } else {
             return {-1, Errno::INVAL};
@@ -1384,20 +1825,31 @@ std::pair<s32, Errno> BSD_USA::SocketImpl(Domain domain, Type type, Protocol pro
     UNIMPLEMENTED_IF_MSG(unk_flag, "Unknown flag in type");
     type = static_cast<Type>(static_cast<u32>(type) & ~0x20000000);
 
-    // Checked before taking an fd. A joined room does not lift it: room TCP is only stubbed.
-    if (Settings::values.airplane_mode.GetValue() && IsConnectionBased(type)) {
-        LOG_ERROR(Service, "Airplane mode is enabled, cannot create socket");
-        return {-1, Errno::NOTCONN};
-    }
-
+    // A loopback-only socket is a host one even in a room: room TCP is only stubbed.
     std::shared_ptr<Network::SocketBase> socket;
     auto room_member = Network::GetRoomMember().lock();
-    if (room_member && room_member->IsConnected()) {
+    if (!LoopbackOnly(IsConnectionBased(type)) && room_member && room_member->IsConnected() &&
+        !Network::IsDirectLanActive()) {
+        // A room carries IPv4 alone.
+        if (domain != Domain::INET) {
+            LOG_INFO(Service, "Refusing non-IPv4 socket domain={} in a room",
+                     static_cast<u32>(domain));
+            return {-1, Errno::AFNOSUPPORT};
+        }
         socket = std::make_shared<Network::ProxySocket>();
     } else {
-        socket = std::make_shared<Network::Socket>();
+        auto host_socket = std::make_shared<Network::Socket>();
+        host_socket->EnableNextendoTracking();
+        socket = std::move(host_socket);
     }
-    socket->Initialize(Translate(domain), Translate(type), Translate(protocol));
+    const Network::Errno init_errno =
+        socket->Initialize(Translate(domain), Translate(type), Translate(protocol));
+    // A host without IPv6 fails here, with EAFNOSUPPORT, before the socket takes an fd.
+    if (domain == Domain::INET6 && init_errno != Network::Errno::SUCCESS) {
+        LOG_INFO(Service, "Host refused an IPv6 socket type={} protocol={}",
+                 static_cast<u32>(type), static_cast<u32>(protocol));
+        return {-1, Translate(init_errno)};
+    }
 
     // Publish the socket only once it is set up, since the room thread delivers packets to it
     std::scoped_lock lock{file_descriptors_mutex};
@@ -1410,6 +1862,7 @@ std::pair<s32, Errno> BSD_USA::SocketImpl(Domain domain, Type type, Protocol pro
     file_descriptors[fd] = FileDescriptor{
         .socket = std::move(socket),
         .is_connection_based = IsConnectionBased(type),
+        .domain = domain,
     };
 
     LOG_INFO(Service, "New socket fd={}", fd);
@@ -1431,6 +1884,13 @@ std::optional<std::pair<s32, Errno>> BSD_USA::PollImpl(HLERequestContext& ctx,
     std::optional<SelectRequest> request = select_notifier->Take(ctx);
     if (!request) {
         LOG_DEBUG(Service, "called. nfds={} timeout={}", nfds, timeout);
+        if (nfds > 0 && ctx.ReadBuffer().size() >= sizeof(PollFD)) {
+            PollFD first;
+            std::memcpy(&first, ctx.ReadBuffer().data(), sizeof(first));
+            TraceCall(ctx, TracedCall::Poll,
+                      "Poll(nfds {}, timeout {}) enters, first fd {} events {:#x}", nfds, timeout,
+                      first.fd, static_cast<u16>(first.events));
+        }
         if (nfds <= 0) {
             // When no entries are provided, -1 is returned with errno zero
             return Outcome{-1, Errno::SUCCESS};
@@ -1738,6 +2198,7 @@ std::pair<s32, Errno> BSD_USA::AcceptImpl(s32 fd, std::vector<u8>& write_buffer)
         file_descriptors[new_fd] = FileDescriptor{
             .socket = std::move(result.socket),
             .is_connection_based = descriptor->is_connection_based,
+            .domain = descriptor->domain,
             // As in FreeBSD, an accepted socket takes the listening socket's timeouts.
             .receive_timeout = descriptor->receive_timeout,
             .send_timeout = descriptor->send_timeout,
@@ -1758,8 +2219,26 @@ Errno BSD_USA::BindImpl(s32 fd, std::span<const u8> addr) {
     ASSERT(addr.size() >= 16);
 
     auto addr_in = GetValue<SockAddrIn>(addr);
+    if (!AddressFits(addr_in, addr.size())) {
+        return Errno::INVAL;
+    }
+    auto host_addr = Translate(addr_in);
+    if (LoopbackOnly(descriptor->is_connection_based) &&
+        !Network::LocalRedirect::IsLoopback(host_addr)) {
+        // The wildcard names every interface the console has, which is loopback alone.
+        const bool inet6 = host_addr.family == Network::Domain::INET6;
+        if (inet6 ? host_addr.ip6 != Network::IPv6Address{}
+                  : host_addr.ip != Network::IPv4Address{}) {
+            return Errno::ADDRNOTAVAIL;
+        }
+        if (inet6) {
+            host_addr.ip6[15] = 1;
+        } else {
+            host_addr.ip = {127, 0, 0, 1};
+        }
+    }
 
-    return Translate(descriptor->socket->Bind(Translate(addr_in)));
+    return Translate(descriptor->socket->Bind(host_addr));
 }
 
 Errno BSD_USA::ConnectImpl(s32 fd, std::span<const u8> addr) {
@@ -1770,9 +2249,25 @@ Errno BSD_USA::ConnectImpl(s32 fd, std::span<const u8> addr) {
 
     ASSERT(addr.size() >= 16);
 
-    auto addr_in = GetValue<SockAddrIn>(addr);
+    const auto guest_target = GetValue<SockAddrIn>(addr);
+    if (!AddressFits(guest_target, addr.size())) {
+        return Errno::INVAL;
+    }
+    auto target = Translate(guest_target);
+    if (descriptor->is_connection_based) {
+        if (const auto routed =
+                Nextendo::RouteGamesync(system.GetApplicationProcessProgramID(), target)) {
+            LOG_INFO(Service, "Nextendo: Gamesync fd={} routed to port {}", fd, routed->portno);
+            target = *routed;
+        }
+    }
+    // Checked on the address the socket would reach, which a host redirect moves off loopback.
+    if (LoopbackOnly(descriptor->is_connection_based) &&
+        !Network::LocalRedirect::IsLoopback(Network::LocalRedirect::ConnectTarget(target))) {
+        return Errno::NETUNREACH;
+    }
 
-    const Errno result = Translate(descriptor->socket->Connect(Translate(addr_in)));
+    const Errno result = Translate(descriptor->socket->Connect(target));
 
     if (result == Errno::ISCONN) {
         LOG_DEBUG(Service, "returned ISCONN - socket already connected");
@@ -1814,6 +2309,21 @@ Errno BSD_USA::ListenImpl(s32 fd, s32 backlog) {
     const auto descriptor = CopyDescriptor(fd);
     if (!descriptor) {
         return Errno::BADF;
+    }
+    if (LoopbackOnly(descriptor->is_connection_based)) {
+        // The host would bind an unbound listener to the wildcard address.
+        const auto [name, name_errno] = descriptor->socket->GetSockName();
+        if (name_errno != Network::Errno::SUCCESS || name.portno == 0) {
+            Network::SockAddrIn loopback{.family = Network::Domain::INET, .ip = {127, 0, 0, 1}};
+            if (descriptor->domain == Domain::INET6) {
+                loopback = {.family = Network::Domain::INET6};
+                loopback.ip6[15] = 1;
+            }
+            if (const auto bind_errno = descriptor->socket->Bind(loopback);
+                bind_errno != Network::Errno::SUCCESS) {
+                return Translate(bind_errno);
+            }
+        }
     }
     return Translate(descriptor->socket->Listen(backlog));
 }
@@ -1882,26 +2392,52 @@ Errno BSD_USA::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8
         put_value(u32{enabled ? 1U : 0U});
         return Errno::SUCCESS;
     };
+    // An option the host does not take reads back what the guest set, such as the 8 bytes
+    // Splatoon 3 sets for 0x80000001 after each connect.
+    const auto put_stored = [&] {
+        if (const auto& options = descriptor->stored_options) {
+            if (const auto stored = options->find({level, static_cast<u32>(optname)});
+                stored != options->end()) {
+                optval.resize((std::min)(optval.size(), stored->second.size()));
+                std::copy_n(stored->second.begin(), optval.size(), optval.begin());
+                return Errno::SUCCESS;
+            }
+        }
+        LOG_WARNING(Service, "(STUBBED) getsockopt level={:#x} optname={:#x} was never set", level,
+                    static_cast<u32>(optname));
+        return Errno::SUCCESS;
+    };
 
     if (level == static_cast<u32>(SocketLevel::TCP)) {
         switch (static_cast<TcpOptName>(optname)) {
         case TcpOptName::NODELAY:
             return put_flag(socket->GetNoDelay());
         default:
-            UNIMPLEMENTED_MSG("Unimplemented TCP getsockopt optname={:#x}",
-                              static_cast<u32>(optname));
-            return Errno::SUCCESS;
+            return put_stored();
         }
     }
 
+    if (level == static_cast<u32>(SocketLevel::IPV6) && descriptor->domain == Domain::INET6) {
+        if (const auto option = TranslateIpv6Option(optname)) {
+            const auto [value, getsockopt_err] = socket->GetIpv6Option(*option);
+            if (getsockopt_err != Network::Errno::SUCCESS) {
+                return Translate(getsockopt_err);
+            }
+            put_value(value);
+            return Errno::SUCCESS;
+        }
+        return put_stored();
+    }
+
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
-        UNIMPLEMENTED_MSG("Unknown getsockopt level");
-        return Errno::SUCCESS;
+        return put_stored();
     }
 
     switch (optname) {
     case OptName::REUSEADDR:
         return put_flag(socket->GetReuseAddr());
+    case OptName::REUSEPORT:
+        return put_flag(socket->GetReusePort());
     case OptName::ERROR_: {
         auto [pending_err, getsockopt_err] = socket->GetPendingError();
         if (getsockopt_err == Network::Errno::SUCCESS) {
@@ -1909,9 +2445,15 @@ Errno BSD_USA::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8
         }
         return Translate(getsockopt_err);
     }
-    default:
-        UNIMPLEMENTED_MSG("Unimplemented optname={}", optname);
+    // The 20.0.0+ SDK reads SO_PROTOCOL before every SendMsgNoMem and RecvMsgNoMem.
+    case OptName::TYPE_:
+        put_value(static_cast<u32>(descriptor->is_connection_based ? Type::STREAM : Type::DGRAM));
         return Errno::SUCCESS;
+    case OptName::PROTOCOL_:
+        put_value(static_cast<u32>(descriptor->is_connection_based ? Protocol::TCP : Protocol::UDP));
+        return Errno::SUCCESS;
+    default:
+        return put_stored();
     }
 }
 
@@ -1933,8 +2475,17 @@ Errno BSD_USA::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<cons
         return Translate(socket->SetNoDelay(GetValue<u32>(optval) != 0));
     }
 
+    if (level == static_cast<u32>(SocketLevel::IPV6) && descriptor->domain == Domain::INET6) {
+        if (const auto option = TranslateIpv6Option(optname)) {
+            if (optval.size() < sizeof(s32)) {
+                return Errno::INVAL;
+            }
+            return Translate(socket->SetIpv6Option(*option, GetValue<s32>(optval)));
+        }
+    }
+
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
-        LOG_WARNING(Service, "(STUBBED) setsockopt with level={}, optname={}", level, optname);
+        StoreSockOpt(descriptor->socket, level, optname, optval);
         return Errno::SUCCESS;
     }
 
@@ -1957,6 +2508,8 @@ Errno BSD_USA::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<cons
     case OptName::REUSEADDR:
         ASSERT(value == 0 || value == 1);
         return Translate(socket->SetReuseAddr(value != 0));
+    case OptName::REUSEPORT:
+        return Translate(socket->SetReusePort(value != 0));
     case OptName::KEEPALIVE:
         ASSERT(value == 0 || value == 1);
         return Translate(socket->SetKeepAlive(value != 0));
@@ -2002,10 +2555,32 @@ Errno BSD_USA::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<cons
     }
     case OptName::NOSIGPIPE:
         LOG_WARNING(Service, "(STUBBED) setting NOSIGPIPE to {}", value);
+        StoreSockOpt(descriptor->socket, level, optname, optval);
         return Errno::SUCCESS;
     default:
-        UNIMPLEMENTED_MSG("Unimplemented optname={}", optname);
+        StoreSockOpt(descriptor->socket, level, optname, optval);
         return Errno::SUCCESS;
+    }
+}
+
+void BSD_USA::StoreSockOpt(const std::shared_ptr<Network::SocketBase>& socket, u32 level,
+                           OptName optname, std::span<const u8> optval) {
+    LOG_DEBUG(Service, "Storing setsockopt level={:#x} optname={:#x} len={} without applying it",
+              level, static_cast<u32>(optname), optval.size());
+    std::scoped_lock lock{file_descriptors_mutex};
+    std::shared_ptr<const StoredSockOpts> updated;
+    for (std::optional<FileDescriptor>& entry : file_descriptors) {
+        if (!entry || entry->socket != socket) {
+            continue;
+        }
+        if (!updated) {
+            auto options = entry->stored_options
+                               ? std::make_shared<StoredSockOpts>(*entry->stored_options)
+                               : std::make_shared<StoredSockOpts>();
+            (*options)[{level, static_cast<u32>(optname)}].assign(optval.begin(), optval.end());
+            updated = std::move(options);
+        }
+        entry->stored_options = updated;
     }
 }
 
@@ -2081,6 +2656,9 @@ std::pair<s32, Errno> BSD_USA::SendToImpl(s32 fd, u32 flags, std::span<const u8>
     if (!addr.empty()) {
         ASSERT(addr.size() >= 16);
         auto guest_addr_in = GetValue<SockAddrIn>(addr);
+        if (!AddressFits(guest_addr_in, addr.size())) {
+            return {-1, Errno::INVAL};
+        }
         addr_in = Translate(guest_addr_in);
         p_addr_in = &addr_in;
     }
@@ -2358,14 +2936,20 @@ std::optional<std::pair<s32, Errno>> BSD_USA::SendMMsgImpl(HLERequestContext& ct
         if (message.name.empty()) {
             return Errno::SUCCESS;
         }
-        // An IPv4 address takes 16 bytes, as in a sockaddr_in; up to the whole storage is accepted.
+        // An IPv4 address takes 16 bytes, as in a sockaddr_in, and an IPv6 one 28, as in a
+        // sockaddr_in6; up to the whole storage is accepted.
         if (message.name.size() < 16 || message.name.size() > sizeof(SockAddrIn)) {
             return Errno::INVAL;
         }
-        // Only IPv4 translates: an address of another family fails, as SocketImpl does, rather
-        // than being sent to as an IPv4 address.
-        if (static_cast<Domain>(GetValue<SockAddrIn>(message.name).family) != Domain::INET) {
+        // Only IPv4 and IPv6 translate: an address of another family fails, as SocketImpl does,
+        // rather than being sent to as an IPv4 address.
+        const SockAddrIn name = GetValue<SockAddrIn>(message.name);
+        const Domain family = static_cast<Domain>(name.family);
+        if (family != Domain::INET && family != Domain::INET6) {
             return Errno::AFNOSUPPORT;
+        }
+        if (!AddressFits(name, message.name.size())) {
+            return Errno::INVAL;
         }
         return Errno::SUCCESS;
     };
@@ -2511,6 +3095,9 @@ std::optional<std::pair<s32, Errno>> BSD_USA::ReadImpl(HLERequestContext& ctx, s
     // A read retried after waiting goes on only while its descriptor has not closed since, even
     // should the same eventfd or socket have been put back in the slot.
     const std::optional<SelectRequest> retried = select_notifier->Take(ctx);
+    if (!retried) {
+        TraceCall(ctx, TracedCall::Read, "Read(fd {}, {} bytes) enters", fd, message.size());
+    }
     u64 generation = 0;
     const auto descriptor = CopyFileDescriptor(fd, &generation);
     if (!descriptor || (retried && generation != retried->file_descriptor_generation)) {
@@ -2843,13 +3430,13 @@ BSD_USA::BSD_USA(Core::System& system_, const char* name, bool is_user_,
         // RegisterClient. The auto stub left the errno to the message buffer's leftovers, and
         // Minecraft's socket layer failed later in EventFd.
         {36, &BSD_USA::RegisterClient, "RegisterClientSwitch2"}, //18.0.0+
-        {37, &BSD_USA::StubReplyZeroed, "Unknown37"}, //18.0.0+
+        {37, &BSD_USA::StubReplyZeroed, "SetSocketBufferAttribute"}, //18.0.0+
         {38, &BSD_USA::StubReplyZeroed, "Unknown38"}, //18.0.0+
-        {39, &BSD_USA::StubReplyZeroed, "Unknown39"}, //20.0.0+
-        {40, &BSD_USA::StubReplyZeroed, "Unknown40"}, //20.0.0+
-        {41, &BSD_USA::StubReplyEvent, "Unknown41"}, //21.0.0+
-        {42, &BSD_USA::StubReplyZeroed, "Unknown42"}, //21.0.0+
-        {43, &BSD_USA::StubReplyZeroed, "Unknown43"}, //21.0.0+
+        {39, &BSD_USA::NoSfEventFd, "NoSfEventFd"}, //20.0.0+
+        {40, &BSD_USA::StubReplyZeroed, "ShutdownAllSockets"}, //20.0.0+
+        {41, &BSD_USA::CreateNoSfEventFdPair, "CreateNoSfEventFdPair"}, //21.0.0+
+        {42, &BSD_USA::SendMMsgNoMem, "SendMMsgNoMem"}, //21.0.0+
+        {43, &BSD_USA::RecvMMsgNoMem, "RecvMMsgNoMem"}, //21.0.0+
         {200, &BSD_USA::StubReplyZeroed, "SetThreadCoreMask"}, //15.0.0+
         {201, &BSD_USA::StubReplyZeroed, "GetThreadCoreMask"}, //15.0.0+
         {44, &BSD_USA::StubReplyZeroed, "Unknown44"},
@@ -2878,6 +3465,13 @@ BSD_USA::BSD_USA(Core::System& system_, const char* name, bool is_user_,
 }
 
 BSD_USA::~BSD_USA() {
+    {
+        std::scoped_lock lock{no_sf_mutex};
+        for (auto& [key, entry] : no_sf_entries) {
+            no_sf_context->CloseEvent(entry.event);
+        }
+        no_sf_entries.clear();
+    }
     std::scoped_lock lock{proxy_binding_mutex};
     if (--proxy_binding_count != 0) {
         return;

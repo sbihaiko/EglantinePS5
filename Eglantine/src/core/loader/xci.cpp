@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <vector>
@@ -12,6 +11,7 @@
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/program_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/submission_package.h"
 #include "core/hle/kernel/k_process.h"
@@ -137,8 +137,7 @@ ResultStatus AppLoader_XCI::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
         return ResultStatus::ErrorXCIMissingProgramNCA;
     }
 
-    const auto read = xci->GetSecurePartitionNSP()->GetNCAFile(
-        FileSys::GetUpdateTitleID(program_id), FileSys::ContentRecordType::Program);
+    const auto read = xci->GetSecurePartitionNSP()->GetPackedUpdateFile(program_id);
     if (read == nullptr) {
         return ResultStatus::ErrorNoPackedUpdate;
     }
@@ -159,6 +158,13 @@ ResultStatus AppLoader_XCI::ReadProgramId(u64& out_program_id) {
 ResultStatus AppLoader_XCI::ReadProgramIds(std::vector<u64>& out_program_ids) {
     out_program_ids = xci->GetProgramTitleIDs();
     return ResultStatus::Success;
+}
+
+std::optional<u64> AppLoader_XCI::ReadSwitch2ProgramId(u64 program_id) const {
+    if (xci->GetStatus() == ResultStatus::Success && program_id != xci->GetProgramTitleID()) {
+        return AppLoader::ReadSwitch2ProgramId(program_id);
+    }
+    return FileSys::ProgramMetadata::ReadSwitch2ProgramId(xci->GetProgramExeFS());
 }
 
 ResultStatus AppLoader_XCI::ReadIcon(std::vector<u8>& buffer) {
@@ -210,6 +216,11 @@ ResultStatus AppLoader_XCI::ReadLogo(std::vector<u8>& buffer) {
 
 ResultStatus AppLoader_XCI::ReadNSOModules(Modules& modules) {
     return nca_loader->ReadNSOModules(modules);
+}
+
+ResultStatus AppLoader_XCI::ReadMainBuildId(Core::System& system,
+                                            std::array<u8, 0x20>& build_id) {
+    return nca_loader->ReadMainBuildId(system, build_id);
 }
 
 } // namespace Loader

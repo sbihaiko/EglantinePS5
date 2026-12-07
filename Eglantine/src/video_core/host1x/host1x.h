@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
@@ -171,7 +170,15 @@ public:
     void StartDevice(s32 fd, ChannelType type, u32 syncpt);
     void StopDevice(s32 fd, ChannelType type);
 
+    /// Whether fd indexes the devices. One past them has no device (StartDevice refuses it).
+    [[nodiscard]] bool ValidFd(s32 fd) const {
+        return fd >= 0 && static_cast<size_t>(fd) < devices.size();
+    }
+
     void PushEntries(s32 fd, ChCommandHeaderList&& entries) {
+        if (!ValidFd(fd)) {
+            return;
+        }
         if (auto const nvdec = std::get_if<Tegra::Host1x::Nvdec>(&devices[fd])) {
             nvdec->PushEntries(std::move(entries));
         } else if (auto const vic = std::get_if<Tegra::Host1x::Vic>(&devices[fd])) {
@@ -190,7 +197,7 @@ public:
         Tegra::Host1x::Nvdec,
         Tegra::Host1x::Vic
     >, 1024> devices;
-#ifdef YUZU_LEGACY
+#ifdef LICHII_LEGACY
     std::once_flag nvdec_first_init;
     std::once_flag vic_first_init;
 #endif

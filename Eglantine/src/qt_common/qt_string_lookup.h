@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QCoreApplication>
 #include <QObject>
 #include <QString>
 #include "frozen/map.h"
@@ -59,12 +60,11 @@ enum StringKey {
     KvdbInvalidMagic,
     KvdbMisaligned,
     KvdbNoImens,
-    RyujinxNoSaveId,
 };
 
 // NB: the constexpr check always succeeds (in clangd at least) if size arg < size
 // always triple-check the size arg
-static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
+static const constexpr frozen::map<StringKey, frozen::string, 28> strings = {
     // 0-4
     {DataManagerSavesTooltip,
      QT_TR_NOOP("Contains game save data. DO NOT REMOVE UNLESS YOU KNOW WHAT YOU'RE DOING!")},
@@ -76,15 +76,14 @@ static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
 
     // Key install
     // 5-9
-    {KeyInstallSuccess, QT_TR_NOOP("Decryption Keys were successfully installed")},
-    {KeyInstallInvalidDir, QT_TR_NOOP("Unable to read key directory, aborting")},
+    {KeyInstallSuccess, QT_TR_NOOP("Decryption Keys were successfully installed.")},
+    {KeyInstallInvalidDir, QT_TR_NOOP("Unable to read the key directory.")},
     {KeyInstallErrorFailedCopy, QT_TR_NOOP("One or more keys failed to copy.")},
     {KeyInstallErrorWrongFilename,
-     QT_TR_NOOP("Verify your keys file has a .keys extension and try again.")},
+     QT_TR_NOOP("Verify your key file has a .keys extension and try again.")},
     {KeyInstallErrorFailedInit,
-     QT_TR_NOOP(
-         "Decryption Keys failed to initialize. Check that your dumping tools are up to date and "
-         "re-dump keys.")},
+     QT_TR_NOOP("Decryption Keys failed to initialize. Update your dumping tools and dump the "
+                "keys again.")},
 
     // fw install
     // 10-14
@@ -134,11 +133,10 @@ static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
     {KvdbInvalidMagic, QT_TR_NOOP("Invalid magic header on Ryujinx title database.")},
     {KvdbMisaligned, QT_TR_NOOP("Invalid byte alignment on Ryujinx title database.")},
     {KvdbNoImens, QT_TR_NOOP("No items found in Ryujinx title database.")},
-    {RyujinxNoSaveId, QT_TR_NOOP("Title %1 not found in Ryujinx title database.")},
 };
 
 static inline const QString Lookup(StringKey key) {
-    return QObject::tr(strings.at(key).data());
+    return QCoreApplication::translate("QtCommon::StringLookup", strings.at(key).data());
 }
 
 } // namespace QtCommon::StringLookup

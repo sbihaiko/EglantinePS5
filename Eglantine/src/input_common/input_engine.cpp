@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/logging.h"
@@ -253,6 +252,42 @@ void InputEngine::ResetAnalogState() {
     for (const auto& controller : controller_list) {
         for (const auto& axis : controller.second.axes) {
             SetAxis(controller.first, axis.first, 0.0f);
+        }
+    }
+}
+
+void InputEngine::ResetControllerInput(const PadIdentifier& identifier) {
+    {
+        std::scoped_lock lock{mutex};
+        auto& controller = controller_list.at(identifier);
+        for (auto& [index, value] : controller.buttons) {
+            value = false;
+        }
+        for (auto& [index, value] : controller.hat_buttons) {
+            value = 0;
+        }
+        for (auto& [index, value] : controller.axes) {
+            value = 0.0f;
+        }
+        for (auto& [index, value] : controller.motions) {
+            value = {};
+        }
+    }
+
+    std::scoped_lock lock{mutex_callback};
+    for (const auto& [key, poller] : callback_list) {
+        if (poller.identifier != identifier || !poller.callback.on_change) {
+            continue;
+        }
+        switch (poller.type) {
+        case EngineInputType::Analog:
+        case EngineInputType::Button:
+        case EngineInputType::HatButton:
+        case EngineInputType::Motion:
+            poller.callback.on_change();
+            break;
+        default:
+            break;
         }
     }
 }

@@ -10,6 +10,7 @@
 
 #include "shader_recompiler/frontend/ampere/geometry_exit.h"
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "shader_recompiler/frontend/ampere/program_capture.h"
 
 namespace {
 using Shader::Ampere::AnalyzeGeometryExit;
@@ -85,6 +86,22 @@ TEST_CASE("Ampere geometry exit envelope requires the exact prologue and handler
     }
 }
 
+TEST_CASE("Ampere geometry exit capture does not follow BRA.DIV past the handler",
+          "[video_core][ampere][capture]") {
+    auto code = Program;
+    code[10] = Instruction{{0x7947, 0x72, 0x03800000, 0}};
+    Shader::Ampere::ProgramCaptureState capture;
+    using Result = Shader::Ampere::ProgramCaptureState::Result;
+    for (u32 index = 0; index < code.size(); ++index) {
+        CHECK(capture.Observe(code[index], index) ==
+              (index + 1 == code.size() ? Result::Complete : Result::Continue));
+    }
+    RequireAccepted(code);
+    const auto lowered = Shader::Ampere::LowerToMaxwell(code, {.geometry = true});
+    REQUIRE(static_cast<bool>(lowered));
+    CHECK(lowered.source_size == sizeof(code));
+}
+
 TEST_CASE("Ampere geometry exit envelope bounds the captured program", "[video_core][ampere]") {
     const std::span<const Instruction> program{Program};
     for (const size_t size : std::array<size_t, 5>{0, 5, 8, 13, 15})
@@ -149,6 +166,63 @@ TEST_CASE("Ampere geometry exit setup results must be dead before the body reads
     code = Program;
     code[10] = Nop;
     RequireAccepted(code);
+
+    // ALD R3, a[0x70] of the vertex in R7 (Orbitals' layered geometry): writes R3; reading R3
+    // as the vertex does not.
+    code = Program;
+    code[9] = Instruction{{0xff037321, 0x00007007, 0x00000000, 0x000e2800}};
+    RequireAccepted(code);
+    code[9].words[1] = 0x00007003;
+    RequireRejected(code, reads, 0x90);
+    // OUT.EMIT R3, R7, RZ writes the next handle to R3; with the handle in R3 it reads it.
+    code = Program;
+    code[9] = Instruction{{0x07037324, 0xff, 0x00004000, 0x000e2800}};
+    RequireAccepted(code);
+    code[9].words[0] = 0x03037324;
+    RequireRejected(code, reads, 0x90);
+
+    // FMUL R3, R29, c[0x3][0x4] (Fire Emblem: Fortune's Weave's geometry programs): writes R3;
+    // with R3 as a source it reads it.
+    code = Program;
+    code[9] = Instruction{{0x1d037a20, 0x00c00100, 0x00410000, 0x041fe200}};
+    RequireAccepted(code);
+    code[9].words[0] = 0x03037a20;
+    RequireRejected(code, reads, 0x90);
+    // FFMA R3, R7, R8, R3 reads its third source.
+    code[9] = Instruction{{0x07037223, 0x00000008, 0x00000003, 0x000fe200}};
+    RequireRejected(code, reads, 0x90);
+    code[9].words[2] = 0x00000009;
+    RequireAccepted(code);
+    // FSETP P0, PT, R7, R8, PT writes P0; with P0 as its combining predicate it reads it.
+    code = Program;
+    code[8] = Instruction{{0x0700720b, 0x00000008, 0x03f0e000, 0x000fe200}};
+    RequireAccepted(code);
+    code[8].words[2] = 0x0000e000;
+    RequireRejected(code, reads, 0x80);
+}
+
+TEST_CASE("Ampere geometry exit tracks the reverse-encoded global load predicate",
+          "[video_core][ampere]") {
+    constexpr Instruction load{{0x04087381, 0, 0x001e8900, 0}};
+    for (const u32 predicate : {0U, 6U, 8U, 14U}) {
+        auto code = Program;
+        code[6] = load;
+        code[6].words[2] |= predicate;
+        RequireAccepted(code);
+    }
+    for (const u32 predicate : {7U, 15U}) {
+        auto code = Program;
+        code[6] = load;
+        code[6].words[2] |= predicate;
+        RequireRejected(code, "native body reads exit setup state", 0x60);
+
+        // The original ISETP at index 8 overwrites P0 before this load reads it.
+        code = Program;
+        code[9] = load;
+        code[9].words[0] = 0x04037381;
+        code[9].words[2] |= predicate;
+        RequireAccepted(code);
+    }
 }
 
 TEST_CASE("Ampere geometry exit body cannot touch the handler state", "[video_core][ampere]") {

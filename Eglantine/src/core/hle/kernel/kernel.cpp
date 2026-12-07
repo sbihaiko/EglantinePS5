@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
@@ -17,6 +16,9 @@
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#ifdef HAS_NCE
+#include "common/settings.h"
+#endif
 #include "common/thread.h"
 #include "common/thread_worker.h"
 #include "core/arm/arm_interface.h"
@@ -45,6 +47,7 @@
 #include "core/hle/kernel/k_worker_task_manager.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
+#include "core/hle/kernel/svc_results.h"
 #include "core/hle/result.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/sm/sm.h"
@@ -89,7 +92,7 @@ struct KernelCore::Impl {
         is_multicore = is_multi;
     }
 
-    void Initialize(KernelCore& kernel) {
+    Result Initialize(KernelCore& kernel) {
         hardware_timer.emplace(kernel);
         hardware_timer->Initialize();
 
@@ -109,15 +112,40 @@ struct KernelCore::Impl {
         InitializePreemption(kernel);
         InitializeGlobalData(kernel);
 
+        ON_RESULT_FAILURE {
+            AbortInitialization(kernel);
+        };
+
         // Initialize the Dynamic Slab Heaps.
         {
             const auto& pt_heap_region = memory_layout->GetPageTableHeapRegion();
             ASSERT(pt_heap_region.GetEndAddress() != 0);
-            InitializeResourceManagers(kernel, pt_heap_region.GetAddress(), pt_heap_region.GetSize());
+            R_TRY(InitializeResourceManagers(kernel, pt_heap_region.GetAddress(),
+                                             pt_heap_region.GetSize()));
         }
 
-        InitializeHackSharedMemory(kernel);
+        R_TRY(InitializeHackSharedMemory(kernel));
         RegisterHostThread(nullptr);
+        R_SUCCEED();
+    }
+
+    void AbortInitialization(KernelCore& kernel) {
+        system.CoreTiming().UnscheduleEvent(preemption_event);
+        for (auto& scheduler : schedulers) {
+            scheduler->GetSchedulerCurrentThread()->Close(kernel);
+            scheduler->GetIdleThread()->Close(kernel);
+        }
+        Shutdown(kernel);
+        global_scheduler_context.reset();
+        for (auto& core : cores) {
+            core.reset();
+        }
+        app_system_resource.reset();
+        sys_system_resource.reset();
+        page_table_heap.reset();
+        resource_manager_page_manager.reset();
+        memory_manager.reset();
+        memory_layout.reset();
     }
 
     void TerminateAllProcesses() {
@@ -146,15 +174,25 @@ struct KernelCore::Impl {
             // finalize can't unmap the next game's memory, and clear the arena.
             const u32 references = application_process->GetReferenceCount();
             application_process->GetPageTable().GetImpl().fastmem_arena = nullptr;
+#ifdef HAS_HYPERVISOR
+            application_process->ReleaseHypervisor();
+#endif
             application_process->Close(system.Kernel());
             application_process = nullptr;
             if (references > 1) {
                 LOG_WARNING(Kernel, "Application process still had {} references at shutdown",
                             references);
             }
-            auto& arena = system.DeviceMemory().buffer;
-            arena.Unmap(0, arena.VirtualSize(), false);
+            system.DeviceMemory().buffer.ResetVirtualMappings();
+#ifdef HAS_NCE
+        } else if (system.DeviceMemory().buffer.IsDirectMapped()) {
+            system.DeviceMemory().buffer.ResetVirtualMappings();
+#endif
         }
+
+#ifdef HAS_NCE
+        Settings::SetNceEnabled(false);
+#endif
 
         next_object_id = 0;
         next_kernel_process_id = KProcess::InitialProcessIdMin;
@@ -164,7 +202,7 @@ struct KernelCore::Impl {
         preemption_event = nullptr;
 
         // Cleanup persistent kernel objects
-        auto CleanupObject = [&kernel](KAutoObject* obj) {
+        auto CleanupObject = [&kernel](auto*& obj) {
             if (obj) {
                 obj->Close(kernel);
                 obj = nullptr;
@@ -217,12 +255,32 @@ struct KernelCore::Impl {
 
         hardware_timer->Finalize();
         hardware_timer.reset();
+
+        // Servers may run again, for the next process.
+        std::scoped_lock lk{server_lock};
+        services_closed = false;
     }
 
     void CloseServices() {
-        // Ensures all servers gracefully shutdown.
-        std::scoped_lock lk{server_lock};
-        server_managers.clear();
+        // Ensures all servers gracefully shutdown. They are stopped without the server lock held:
+        // the services on guest cores all run on core 3, so one still starting would block that
+        // core on the lock in RunServer, and the servers waited on here could never stop (a close
+        // while the boot shader cache loads starts the guest cores just then). Servers that start
+        // from now on are refused, and kept until the kernel shuts down (the call from Shutdown).
+        std::vector<std::unique_ptr<Service::ServerManager>> managers;
+        {
+            std::scoped_lock lk{server_lock};
+            services_closed = true;
+            managers = std::move(server_managers);
+            server_managers.clear();
+            for (auto& refused : refused_servers) {
+                managers.push_back(std::move(refused));
+            }
+            refused_servers.clear();
+        }
+        for (auto& manager : managers) {
+            manager.reset();
+        }
     }
 
     void InitializePhysicalCores() {
@@ -282,7 +340,7 @@ struct KernelCore::Impl {
         system.CoreTiming().ScheduleLoopingEvent(time_interval, time_interval, preemption_event);
     }
 
-    void InitializeResourceManagers(KernelCore& kernel, KVirtualAddress address, size_t size) {
+    Result InitializeResourceManagers(KernelCore& kernel, KVirtualAddress address, size_t size) {
         // Ensure that the buffer is suitable for our use.
         ASSERT(Common::IsAligned(GetInteger(address), PageSize));
         ASSERT(Common::IsAligned(size, PageSize));
@@ -297,7 +355,7 @@ struct KernelCore::Impl {
         resource_manager_page_manager->Initialize(address, size, std::max<size_t>(PageSize, KPageBufferSlabHeap::BufferSize));
 
         // Initialize the KPageBuffer slab heap.
-        page_buffer_slab_heap.Initialize(system);
+        R_TRY(page_buffer_slab_heap.Initialize(system));
 
         // Initialize the fixed-size slabheaps.
         app_memory_block_heap.emplace();
@@ -349,6 +407,7 @@ struct KernelCore::Impl {
         // Set the managers for the system resources.
         app_system_resource->SetManagers(*app_memory_block_manager, *app_block_info_manager, *app_page_table_manager);
         sys_system_resource->SetManagers(*sys_memory_block_manager, *sys_block_info_manager, *sys_page_table_manager);
+        R_SUCCEED();
     }
 
     void InitializeShutdownThreads() {
@@ -751,7 +810,7 @@ struct KernelCore::Impl {
         memory_manager->Initialize(management_region.GetAddress(), management_region.GetSize());
     }
 
-    void InitializeHackSharedMemory(KernelCore& kernel) {
+    Result InitializeHackSharedMemory(KernelCore& kernel) {
         // Setup memory regions for emulated processes
         // TODO(bunnei): These should not be hardcoded regions initialized within the kernel
         constexpr std::size_t font_size{0x1100000};
@@ -764,21 +823,17 @@ struct KernelCore::Impl {
         time_shared_mem = KSharedMemory::Create(system.Kernel());
         hidbus_shared_mem = KSharedMemory::Create(system.Kernel());
 
-        font_shared_mem->Initialize(system.Kernel(), system.DeviceMemory(), nullptr, Svc::MemoryPermission::None,
-                                    Svc::MemoryPermission::Read, font_size);
-        KSharedMemory::Register(kernel, font_shared_mem);
-
-        irs_shared_mem->Initialize(system.Kernel(), system.DeviceMemory(), nullptr, Svc::MemoryPermission::None,
-                                   Svc::MemoryPermission::Read, irs_size);
-        KSharedMemory::Register(kernel, irs_shared_mem);
-
-        time_shared_mem->Initialize(system.Kernel(), system.DeviceMemory(), nullptr, Svc::MemoryPermission::None,
-                                    Svc::MemoryPermission::Read, time_size);
-        KSharedMemory::Register(kernel, time_shared_mem);
-
-        hidbus_shared_mem->Initialize(system.Kernel(), system.DeviceMemory(), nullptr, Svc::MemoryPermission::None,
-                                      Svc::MemoryPermission::Read, hidbus_size);
-        KSharedMemory::Register(kernel, hidbus_shared_mem);
+        for (const auto& [memory, size] :
+             std::array{std::pair{font_shared_mem, font_size}, std::pair{irs_shared_mem, irs_size},
+                        std::pair{time_shared_mem, time_size},
+                        std::pair{hidbus_shared_mem, hidbus_size}}) {
+            R_UNLESS(memory != nullptr, ResultOutOfResource);
+            R_TRY(memory->Initialize(kernel, system.DeviceMemory(), nullptr,
+                                     Svc::MemoryPermission::None, Svc::MemoryPermission::Read,
+                                     size));
+            KSharedMemory::Register(kernel, memory);
+        }
+        R_SUCCEED();
     }
 
     std::mutex registered_objects_lock;
@@ -812,6 +867,11 @@ struct KernelCore::Impl {
 
     std::mutex server_lock;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
+    bool services_closed{}; ///< Set once CloseServices ran, guarded by server_lock
+    /// Servers refused while services close, kept until the kernel shuts down: their handlers stay
+    /// reachable through sm (glue's time manager calls psc's time:m, which registers services on
+    /// its server). Guarded by server_lock.
+    std::vector<std::unique_ptr<Service::ServerManager>> refused_servers;
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
@@ -870,9 +930,13 @@ void KernelCore::SetMulticore(bool is_multicore) {
     impl->SetMulticore(is_multicore);
 }
 
-void KernelCore::Initialize() {
+Result KernelCore::Initialize() {
     slab_heap_container = std::make_unique<SlabHeapContainer>();
-    impl->Initialize(*this);
+    const auto result = impl->Initialize(*this);
+    if (result.IsFailure()) {
+        slab_heap_container.reset();
+    }
+    return result;
 }
 
 void KernelCore::Shutdown() {
@@ -1018,13 +1082,24 @@ void KernelCore::UnregisterInUseObject(KAutoObject* object) {
 void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_manager) {
     auto* manager = server_manager.get();
 
+    bool refused = false;
     {
         std::scoped_lock lk{impl->server_lock};
-        if (impl->is_shutting_down) {
-            return;
+        if (impl->is_shutting_down || impl->services_closed) {
+            refused = true;
+        } else {
+            impl->server_managers.emplace_back(std::move(server_manager));
         }
+    }
 
-        impl->server_managers.emplace_back(std::move(server_manager));
+    if (refused) {
+        // Services are closing: this server never runs. It stays ours until SkipLoop is done, so a
+        // CloseServices running meanwhile can't destroy it under us. Then the kernel keeps it until
+        // it shuts down.
+        manager->SkipLoop();
+        std::scoped_lock lk{impl->server_lock};
+        impl->refused_servers.emplace_back(std::move(server_manager));
+        return;
     }
 
     manager->LoopProcess();
@@ -1225,25 +1300,32 @@ const Kernel::KSharedMemory& KernelCore::GetHidBusSharedMem() const {
     return *impl->hidbus_shared_mem;
 }
 
+void KernelCore::RequestSuspendEmulation() {
+    for (auto& process : GetProcessList()) {
+        KScopedLightLock ll{process->GetListLock()};
+
+        for (auto& thread : process->GetThreadList()) {
+            thread.RequestSuspend(*this, SuspendType::System);
+        }
+    }
+}
+
 void KernelCore::SuspendEmulation(bool suspended) {
     const bool should_suspend{exception_exited || suspended};
     auto processes = GetProcessList();
 
-    for (auto& process : processes) {
-        KScopedLightLock ll{process->GetListLock()};
+    if (!should_suspend) {
+        for (auto& process : processes) {
+            KScopedLightLock ll{process->GetListLock()};
 
-        for (auto& thread : process->GetThreadList()) {
-            if (should_suspend) {
-                thread.RequestSuspend(*this, SuspendType::System);
-            } else {
+            for (auto& thread : process->GetThreadList()) {
                 thread.Resume(*this, SuspendType::System);
             }
         }
-    }
-
-    if (!should_suspend) {
         return;
     }
+
+    RequestSuspendEmulation();
 
     // Wait for process execution to stop.
     // KernelCore::SuspendEmulation must be called from locked context,

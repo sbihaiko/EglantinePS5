@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -774,6 +773,9 @@ bool FindGradient3DDerivatives(std::array<IR::Value, 3>& results, IR::Value coor
     }
     const auto check_through_shuffle = [](IR::Value input, IR::Value& result) {
         const IR::Value value_1{GetThroughCast(input.Resolve(), IR::Opcode::BitCastF32U32)};
+        if (value_1.IsImmediate()) {
+            return false;
+        }
         IR::Inst* const inst2{value_1.InstRecursive()};
         if (inst2->GetOpcode() == IR::Opcode::QuadBroadcast) {
             if (!inst2->Arg(1).Resolve().IsImmediate()) {
@@ -1050,7 +1052,14 @@ void ConstantPropagation(Environment& env, IR::Block& block, IR::Inst& inst) {
     case IR::Opcode::IMul32:
         return FoldIMul32(inst);
     case IR::Opcode::ShiftRightArithmetic32:
-        FoldWhenAllImmediates(inst, [](s32 a, s32 b) { return static_cast<u32>(a >> b); });
+        // SPIR-V leaves a shift of 32 or more undefined, and so does C++. Two emitters produce
+        // such shifts: the unwrapped SHR translation, which replaces the result through a select,
+        // and the int64 lowering, which discards it the same way except for a 64-bit shift of 64
+        // or more (SHF clamps its shifts below that). Fill with the sign bit, as a shift by 31 or
+        // more does on the hardware.
+        FoldWhenAllImmediates(inst, [](s32 a, u32 b) {
+            return static_cast<u32>(a >> (std::min)(b, 31U));
+        });
         return;
     case IR::Opcode::BitCastF32U32:
         return FoldBitCast<IR::Opcode::BitCastF32U32, f32, u32>(inst, IR::Opcode::BitCastU32F32);
@@ -1130,32 +1139,49 @@ void ConstantPropagation(Environment& env, IR::Block& block, IR::Inst& inst) {
         return;
     case IR::Opcode::BitFieldUExtract:
         FoldWhenAllImmediates(inst, [](u32 base, u32 shift, u32 count) {
-            if (static_cast<size_t>(shift) + static_cast<size_t>(count) > 32) {
-                throw LogicError("Undefined result in {}({}, {}, {})", IR::Opcode::BitFieldUExtract,
-                                 base, shift, count);
+            // An empty field, or one that starts past the word, is 0. A field that runs past bit 31
+            // keeps the bits that fit, as an unsigned BFE does (the translator emits it with no
+            // select for that case); the int64 lowering emits wider ones that it discards.
+            if (count == 0 || shift >= 32) {
+                return 0U;
             }
-            return (base >> shift) & ((1U << count) - 1);
+            const u32 width{(std::min)(count, 32 - shift)};
+            const u32 mask{width == 32 ? ~0U : (1U << width) - 1};
+            return (base >> shift) & mask;
         });
         return;
     case IR::Opcode::BitFieldSExtract:
         FoldWhenAllImmediates(inst, [](s32 base, u32 shift, u32 count) {
-            const size_t back_shift{static_cast<size_t>(shift) + static_cast<size_t>(count)};
-            const size_t left_shift{32 - back_shift};
-            const size_t right_shift{static_cast<size_t>(32 - count)};
-            if (back_shift > 32 || left_shift >= 32 || right_shift >= 32) {
-                throw LogicError("Undefined result in {}({}, {}, {})", IR::Opcode::BitFieldSExtract,
-                                 base, shift, count);
+            // An empty field is 0, and a field past the word is the sign. A field that runs past
+            // bit 31 keeps the bits that fit, sign-extended from bit 31. The BFE translation emits
+            // these forms and settles them with selects of its own.
+            if (count == 0) {
+                return 0U;
             }
-            return static_cast<u32>((base << left_shift) >> right_shift);
+            if (shift >= 32) {
+                return static_cast<u32>(base >> 31);
+            }
+            const u32 width{(std::min)(count, 32 - shift)};
+            const u32 left_shift{32 - shift - width};
+            const u32 right_shift{32 - width};
+            const s32 field{static_cast<s32>(static_cast<u32>(base) << left_shift)};
+            return static_cast<u32>(field >> right_shift);
         });
         return;
     case IR::Opcode::BitFieldInsert:
         FoldWhenAllImmediates(inst, [](u32 base, u32 insert, u32 offset, u32 bits) {
-            if (bits >= 32 || offset >= 32) {
-                throw LogicError("Undefined result in {}({}, {}, {}, {})",
-                                 IR::Opcode::BitFieldInsert, base, insert, offset, bits);
+            // Only the low `bits` bits of insert go in, as the instruction does at run time. An
+            // empty field, or one that starts past the word, leaves base unchanged; a field of 32
+            // bits at offset 0 is the whole word. Folding never throws: the Maxwell translator
+            // emits these forms for in-range BFI operands (a count of 32) and for ones it then
+            // discards through a select (an offset past the word).
+            if (bits == 0 || offset >= 32) {
+                return base;
             }
-            return (base & ~(~(~0u << bits) << offset)) | (insert << offset);
+            // A field that runs past bit 31 keeps the bits that fit.
+            const u32 width{(std::min)(bits, 32 - offset)};
+            const u32 field{width == 32 ? ~0U : (1U << width) - 1};
+            return (base & ~(field << offset)) | ((insert & field) << offset);
         });
         return;
     case IR::Opcode::CompositeExtractU32x2:

@@ -26,7 +26,9 @@ TICEntry Image(u32 address, u32 width, u32 height) {
 
 TEST_CASE("FE upscale substitute only selects the captured output pass", "[fe_upscale]") {
     REQUIRE(FE::UseReplacement(FE::ProgramId, FE::OutputProgramKey, nullptr));
-    REQUIRE(FE::UseReplacement(FE::ProgramId, FE::OutputProgramKey, "fsr"));
+    for (const char* option : {"fsr", "dlss", "spatial"}) {
+        REQUIRE(FE::UseReplacement(FE::ProgramId, FE::OutputProgramKey, option));
+    }
     for (const char* option : {"native", "standin", "0", "", "10", "invalid"}) {
         REQUIRE_FALSE(FE::UseReplacement(FE::ProgramId, FE::OutputProgramKey, option));
     }
@@ -175,6 +177,41 @@ TEST_CASE("Star Fox captured passes use the validated colour and jitter slots", 
     REQUIRE_FALSE(FE::CapturedPasses(0x040074A01BF12000ULL));
 }
 
+TEST_CASE("Star Fox cutscene prepass opens the existing spatial replacement chain",
+          "[starfox_upscale]") {
+    const auto passes = FE::CapturedPasses(FE::StarFoxProgramId);
+    REQUIRE(passes);
+    for (const u64 prepass : {0xd686ca0b9fad9e6dULL, 0xebab31dd6f0fc08dULL}) {
+        REQUIRE(passes->IsPrepass(prepass));
+        REQUIRE_FALSE(FE::CapturedPasses(FE::ProgramId)->IsPrepass(prepass));
+        REQUIRE_FALSE(FE::UseReplacement(FE::StarFoxProgramId, prepass, nullptr));
+        for (unsigned bit = 0; bit < 64; ++bit) {
+            REQUIRE_FALSE(passes->IsPrepass(prepass ^ (1ULL << bit)));
+        }
+    }
+    REQUIRE_FALSE(passes->IsPrepass(0));
+    REQUIRE_FALSE(passes->IsPrepass(FE::StarFoxOutputProgramKey));
+    REQUIRE_FALSE(passes->IsPrepass(FE::PrepassProgramKey));
+    REQUIRE(FE::CapturedPasses(FE::ProgramId)->IsPrepass(FE::PrepassProgramKey));
+    REQUIRE_FALSE(FE::CapturedPasses(FE::ProgramId)->IsPrepass(0));
+}
+
+TEST_CASE("Fire Emblem alternate prepass opens the replacement chain",
+          "[starfox_upscale]") {
+    const auto passes = FE::CapturedPasses(FE::ProgramId);
+    REQUIRE(passes);
+    for (const u64 prepass : {FE::PrepassProgramKey, FE::PrepassProgramKeyV111}) {
+        REQUIRE(passes->IsPrepass(prepass));
+        for (unsigned bit = 0; bit < 64; ++bit) {
+            REQUIRE_FALSE(passes->IsPrepass(prepass ^ (1ULL << bit)));
+        }
+    }
+    REQUIRE(passes->output == FE::OutputProgramKey);
+    REQUIRE_FALSE(passes->IsPrepass(0));
+    REQUIRE_FALSE(passes->IsPrepass(FE::StarFoxPrepassProgramKey));
+    REQUIRE_FALSE(FE::CapturedPasses(FE::StarFoxProgramId)->IsPrepass(FE::PrepassProgramKeyV111));
+}
+
 TEST_CASE("Star Fox logged native-resolution cutscene colour pair is accepted", "[starfox_upscale]") {
     const auto input = std::bit_cast<TICEntry>(std::array<u32, 8>{
         0x58d24908, 0x26f62000, 0x00600081, 0x00070020,
@@ -230,4 +267,39 @@ TEST_CASE("Star Fox logged native-resolution cutscene colour pair is accepted", 
     alias.address_low = input.address_low;
     alias.address_high.Assign(input.address_high);
     REQUIRE_FALSE(FE::ValidPair(input, alias, true));
+}
+
+TEST_CASE("Star Fox HDR B10G11R11 colour input is accepted", "[starfox_upscale]") {
+    const auto input = std::bit_cast<TICEntry>(std::array<u32, 8>{
+        0x78d7ffa1, 0x26f62000, 0x00600081, 0x00070020,
+        0xe880077f, 0x80000437, 0x03000000, 0x00000000});
+    const auto output = std::bit_cast<TICEntry>(std::array<u32, 8>{
+        0x58d7ff83, 0x352f1000, 0x00600081, 0x00070020,
+        0xe880077f, 0x80000437, 0x03000000, 0x00000000});
+    REQUIRE(input.format == TextureFormat::B10G11R11);
+    REQUIRE(input.w_source == SwizzleSource::OneFloat);
+    REQUIRE(FE::ValidInput(input, true));
+    REQUIRE(FE::ValidPair(input, output, true));
+    REQUIRE(FE::ValidInput(input));
+    REQUIRE_FALSE(FE::ValidPair(input, output));
+
+    auto alpha = input;
+    alpha.w_source.Assign(SwizzleSource::A);
+    REQUIRE(FE::ValidPair(alpha, output, true));
+
+    const auto rejected = [&](auto mutate) {
+        auto from = input;
+        mutate(from);
+        REQUIRE_FALSE(FE::ValidInput(from, true));
+        REQUIRE_FALSE(FE::ValidPair(from, output, true));
+    };
+    rejected([](auto& image) { image.srgb_conversion.Assign(1); });
+    rejected([](auto& image) { image.r_type.Assign(ComponentType::UNORM); });
+    rejected([](auto& image) { image.a_type.Assign(ComponentType::UINT); });
+    rejected([](auto& image) { image.y_source.Assign(SwizzleSource::B); image.z_source.Assign(SwizzleSource::G); });
+    rejected([](auto& image) { image.w_source.Assign(SwizzleSource::R); });
+    rejected([](auto& image) { image.max_mip_level.Assign(1); });
+    rejected([](auto& image) { image.msaa_mode.Assign(MsaaMode::Msaa2x2); });
+    rejected([](auto& image) { image.block_width.Assign(1); });
+    rejected([](auto& image) { image.is_sparse.Assign(1); });
 }

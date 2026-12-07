@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include "common/common_types.h"
 #include "core/file_sys/fs_directory.h"
 #include "core/file_sys/fs_filesystem.h"
@@ -41,6 +42,9 @@ struct SaveDataSize;
 } // namespace FileSys
 
 namespace Service {
+
+class SessionRequestHandler;
+class SystemDataView;
 
 namespace SM {
 class ServiceManager;
@@ -123,6 +127,11 @@ public:
 
     FileSys::ExternalContentProvider* GetExternalContentProvider() const;
 
+    /// Records a system data archive the program failed to open: not installed, not synthesized.
+    void NoteMissingSystemData(ProgramId program_id, u64 data_id);
+    /// A system data archive the program failed to open since the content was last scanned.
+    std::optional<u64> GetMissingSystemData(ProgramId program_id) const;
+
     // Creates the SaveData, SDMC, and BIS Factories. Should be called once and before any function
     // above is called.
     void CreateFactories(FileSys::VfsFilesystem& vfs, bool overwrite = true);
@@ -143,6 +152,9 @@ private:
     std::mutex registration_lock;
     std::map<ProcessId, Registration> registrations;
 
+    mutable std::mutex missing_system_data_lock;
+    std::map<ProgramId, u64> missing_system_data;
+
     std::unique_ptr<FileSys::SDMCFactory> sdmc_factory;
     std::unique_ptr<FileSys::BISFactory> bis_factory;
 
@@ -155,7 +167,12 @@ private:
     Core::System& system;
 };
 
-void LoopProcess(Core::System& system);
+std::shared_ptr<SessionRequestHandler> CreateFileSystemProxy(
+    Core::System& system, std::shared_ptr<const SystemDataView> isolated_system_data = {},
+    u64 isolated_process_id = 0);
+
+void LoopProcess(Core::System& system, std::shared_ptr<const SystemDataView> isolated_system_data,
+                 u64 isolated_process_id);
 
 // A class that wraps a VfsDirectory with methods that return ResultVal and Result instead of
 // pointers and booleans. This makes using a VfsDirectory with switch services much easier and

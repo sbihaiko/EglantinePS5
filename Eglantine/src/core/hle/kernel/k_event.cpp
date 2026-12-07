@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/hle/kernel/k_event.h"
@@ -37,15 +36,22 @@ void KEvent::Initialize(KernelCore& kernel, KProcess* owner) {
 }
 
 void KEvent::Finalize(KernelCore& kernel) {
+    m_signal_callback = nullptr;
     KAutoObjectWithSlabHeapAndContainer<KEvent, KAutoObjectWithList>::Finalize(kernel);
 }
 
 Result KEvent::Signal(KernelCore& kernel) {
-    KScopedSchedulerLock sl{kernel};
+    {
+        KScopedSchedulerLock sl{kernel};
 
-    R_SUCCEED_IF(m_readable_event_destroyed);
+        R_SUCCEED_IF(m_readable_event_destroyed);
 
-    return m_readable_event.Signal(kernel);
+        R_TRY(m_readable_event.Signal(kernel));
+    }
+    if (m_signal_callback) {
+        m_signal_callback();
+    }
+    R_SUCCEED();
 }
 
 Result KEvent::Clear(KernelCore& kernel) {

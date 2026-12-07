@@ -3,6 +3,8 @@
 
 #include "qt_common/util/game.h"
 
+#include <fmt/format.h>
+
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "core/file_sys/savedata_factory.h"
@@ -14,6 +16,8 @@
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_cache_v2/cache.h"
 
+#include <QBuffer>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QStandardPaths>
 #include <QUrl>
@@ -30,6 +34,14 @@
 #endif
 
 namespace QtCommon::Game {
+
+namespace {
+// lupdate and the language files have this file's tr() calls under "QtCommon::Game":
+// translate them there.
+QString tr(const char* text) {
+    return QCoreApplication::translate("QtCommon::Game", text);
+}
+} // namespace
 
 bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::string& comment,
                         const std::filesystem::path& icon_path,
@@ -137,7 +149,7 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
 
 bool MakeShortcutIcoPath(const u64 program_id, const std::string_view game_file_name,
                          std::filesystem::path& out_icon_path) {
-    // Get path to Yuzu icons directory & icon extension
+    // Get path to Lichii icons directory & icon extension
     std::string ico_extension = "png";
 #if defined(_WIN32)
     out_icon_path = Common::FS::GetEdenPath(Common::FS::EdenPath::IconsDir);
@@ -206,8 +218,8 @@ void RemoveBaseContent(u64 program_id, InstalledEntryType type) {
     const auto res =
         ContentManager::RemoveBaseContent(system->GetFileSystemController(), program_id);
     if (res) {
-        QtCommon::Frontend::Information(tr("Successfully Removed"),
-                                        tr("Successfully removed the installed base game."));
+        QtCommon::Frontend::Success(tr("Successfully Removed"),
+                                    tr("Successfully removed the installed base game."));
     } else {
         QtCommon::Frontend::Warning(
 
@@ -219,8 +231,8 @@ void RemoveBaseContent(u64 program_id, InstalledEntryType type) {
 void RemoveUpdateContent(u64 program_id, InstalledEntryType type) {
     const auto res = ContentManager::RemoveUpdate(system->GetFileSystemController(), program_id);
     if (res) {
-        QtCommon::Frontend::Information(tr("Successfully Removed"),
-                                        tr("Successfully removed the installed update."));
+        QtCommon::Frontend::Success(tr("Successfully Removed"),
+                                    tr("Successfully removed the installed update."));
     } else {
         QtCommon::Frontend::Warning(GetGameListErrorRemoving(type),
                                     tr("There is no update installed for this title."));
@@ -235,8 +247,8 @@ void RemoveAddOnContent(u64 program_id, InstalledEntryType type) {
         return;
     }
 
-    QtCommon::Frontend::Information(tr("Successfully Removed"),
-                                    tr("Successfully removed %1 installed DLC.").arg(count));
+    QtCommon::Frontend::Success(tr("Successfully Removed"),
+                                tr("Successfully removed %1 installed DLC.").arg(count));
 }
 
 // Global Content //
@@ -244,6 +256,8 @@ void RemoveAddOnContent(u64 program_id, InstalledEntryType type) {
 void RemoveTransferableShaderCache(u64 program_id, GameListRemoveTarget target) {
     const auto shader_cache_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     const auto shader_cache_folder_path = shader_cache_dir / fmt::format("{:016x}", program_id);
+    LOG_INFO(Frontend, "Removing the {} transferable shader cache of {:016x}",
+             target == GameListRemoveTarget::GlShaderCache ? "OpenGL" : "Vulkan", program_id);
     using VideoCommon::PipelineCacheClear;
     const auto result = [&] {
         switch (target) {
@@ -283,8 +297,8 @@ void RemoveTransferableShaderCache(u64 program_id, GameListRemoveTarget target) 
         return;
     }
     if (result == PipelineCacheClear::Cleared) {
-        QtCommon::Frontend::Information(tr("Successfully Removed"),
-                                        tr("Successfully removed the transferable shader cache."));
+        QtCommon::Frontend::Success(tr("Successfully Removed"),
+                                    tr("Successfully removed the transferable shader cache."));
     } else {
         QtCommon::Frontend::Warning(tr("Error Removing Transferable Shader Cache"),
                                     tr("Failed to remove the transferable shader cache."));
@@ -294,6 +308,7 @@ void RemoveTransferableShaderCache(u64 program_id, GameListRemoveTarget target) 
 void RemoveVulkanDriverPipelineCache(u64 program_id) {
     const auto shader_cache_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     const auto shader_cache_folder_path = shader_cache_dir / fmt::format("{:016x}", program_id);
+    LOG_INFO(Frontend, "Removing the Vulkan driver pipeline cache of {:016x}", program_id);
     // Shader cache v2's driver blobs
     const auto binaries_file =
         shader_cache_folder_path / VideoCommon::ShaderCacheV2::DriverFileName;
@@ -323,9 +338,11 @@ void RemoveAllTransferableShaderCaches(u64 program_id) {
                                     tr("A shader cache for this title does not exist."));
         return;
     }
+    LOG_INFO(Frontend, "Removing every shader cache of {:016x}: {}", program_id,
+             Common::FS::PathToUTF8String(program_shader_cache_dir));
     if (Common::FS::RemoveDirRecursively(program_shader_cache_dir)) {
-        QtCommon::Frontend::Information(tr("Successfully Removed"),
-                                        tr("Successfully removed the transferable shader caches."));
+        QtCommon::Frontend::Success(tr("Successfully Removed"),
+                                    tr("Successfully removed the transferable shader caches."));
     } else {
         QtCommon::Frontend::Warning(
 
@@ -349,8 +366,8 @@ void RemoveCustomConfiguration(u64 program_id, const std::string& game_path) {
     }
 
     if (Common::FS::RemoveFile(custom_config_file_path)) {
-        QtCommon::Frontend::Information(tr("Successfully Removed"),
-                                        tr("Successfully removed the custom game configuration."));
+        QtCommon::Frontend::Success(tr("Successfully Removed"),
+                                    tr("Successfully removed the custom game configuration."));
     } else {
         QtCommon::Frontend::Warning(tr("Error Removing Custom Configuration"),
                                     tr("Failed to remove the custom game configuration."));
@@ -374,10 +391,12 @@ void RemoveCacheStorage(u64 program_id) {
 
 // Metadata //
 void ResetMetadata(bool show_message) {
+    ClearHomeMenuArtworkCache();
     const QString title = tr("Reset Metadata Cache");
 
     if (!Common::FS::Exists(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
                             "game_list/")) {
+        UISettings::values.reset_game_list_cache_pending = true;
         if (show_message)
             QtCommon::Frontend::Warning(rootObject, title,
                                         tr("The metadata cache is already empty."));
@@ -386,7 +405,7 @@ void ResetMetadata(bool show_message) {
         if (show_message)
             QtCommon::Frontend::Information(rootObject, title,
                                             tr("The operation completed successfully."));
-        UISettings::values.is_game_list_reload_pending.exchange(true);
+        UISettings::values.reset_game_list_cache_pending = true;
     } else {
         if (show_message)
             QtCommon::Frontend::Warning(
@@ -407,12 +426,12 @@ inline constexpr bool CreateShortcutMessagesGUI(ShortcutMessages imsg, const QSt
     switch (imsg) {
     case ShortcutMessages::Fullscreen:
         buttons = Yes | No;
-        result = QtCommon::Frontend::Information(
+        result = QtCommon::Frontend::Question(
             tr("Create Shortcut"), tr("Do you want to launch the game in fullscreen?"), buttons);
         return result == Yes;
     case ShortcutMessages::Success:
-        QtCommon::Frontend::Information(
-            tr("Shortcut Created"), tr("Successfully created a shortcut to %1").arg(game_title));
+        QtCommon::Frontend::Success(tr("Shortcut Created"),
+                                    tr("Successfully created a shortcut to %1").arg(game_title));
         return false;
     case ShortcutMessages::Volatile:
         buttons = Ok | Cancel;
@@ -602,7 +621,7 @@ bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image)
         .id_count = static_cast<WORD>(scale_sizes.size()),
     };
 
-    Common::FS::IOFile icon_file(icon_path.string(), Common::FS::FileAccessMode::Write,
+    Common::FS::IOFile icon_file(icon_path, Common::FS::FileAccessMode::Write,
                                  Common::FS::FileType::BinaryFile);
     if (!icon_file.IsOpen()) {
         return false;

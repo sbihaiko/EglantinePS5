@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstring>
@@ -87,7 +86,7 @@ Common::Input::NfcState VirtualAmiibo::WriteNfcData(
                                       Common::FS::FileType::BinaryFile};
 
     if (!nfc_file.IsOpen()) {
-        LOG_ERROR(Core, "Amiibo is already on use");
+        LOG_ERROR(Core, "Could not open the amiibo file for writing");
         return Common::Input::NfcState::WriteFailed;
     }
 

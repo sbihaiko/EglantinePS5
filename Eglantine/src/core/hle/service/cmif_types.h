@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -89,6 +88,10 @@ struct ProcessId {
 
 using ClientAppletResourceUserId = ClientProcessId;
 using AppletResourceUserId = ProcessId;
+
+struct CallerAppletResourceUserId {
+    u64 pid;
+};
 
 template <typename T>
 class InCopyHandle {

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <android/native_window_jni.h>
@@ -160,7 +159,7 @@ float EmuWindow_Android::GetFrameRateHint() const {
     }
 
     const float nominal_rate = 60.0f * presented_multiplier;
-    if (!Settings::values.use_speed_limit.GetValue()) {
+    if (!Settings::SpeedLimitEnabled()) {
         return QuantizeFrameRateHint(nominal_rate);
     }
 

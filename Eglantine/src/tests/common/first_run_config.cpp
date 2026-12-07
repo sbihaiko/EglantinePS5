@@ -1,14 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <random>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <type_traits>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include "common/fs/path_util.h"
+#include "common/logging.h"
 #include "common/recommended_settings.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "frontend_common/config.h"
+#include "frontend_common/recommended_settings.h"
+#include "tests/common/restore_eden_path.h"
+#include "tests/common/test_log.h"
 
 namespace {
 
@@ -25,6 +39,7 @@ public:
 
     using Config::Reload;
     using Config::SaveValues;
+    using Config::ReadScreenshotValues;
 
 private:
     void ReloadAllValues() override {}
@@ -67,7 +82,7 @@ public:
     }
 
     ~ConfigDirectory() {
-        Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, original);
+        Tests::RestoreEdenPath(Common::FS::EdenPath::ConfigDir, original);
         std::error_code error;
         std::filesystem::remove_all(path, error);
     }
@@ -85,11 +100,14 @@ public:
 
 void CheckFreshProfile() {
     const auto& values = Settings::values;
+    CHECK(values.cpu_backend.GetValue() == Settings::CpuBackend::Dynarmic);
     CHECK(values.scaling_filter.GetValue() == Settings::ScalingFilter::Fsr3);
     CHECK(values.gpu_accuracy.GetValue() == Settings::GpuAccuracy::Low);
     CHECK(values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Gpu);
     CHECK(values.async_presentation.GetValue());
     CHECK(values.use_asynchronous_shaders.GetValue());
+    CHECK(values.device_name.GetValue() == "Lichii");
+    CHECK(values.eden_username.GetValue() == "Lichii");
 }
 
 void CheckLegacyProfile() {
@@ -98,7 +116,10 @@ void CheckLegacyProfile() {
     CHECK(values.gpu_accuracy.GetValue() == Settings::GpuAccuracy::High);
     CHECK(values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Cpu);
     CHECK_FALSE(values.async_presentation.GetValue());
-    CHECK_FALSE(values.use_asynchronous_shaders.GetValue());
+    // Not waiting for shaders became every config's default, not only a seeded one.
+    CHECK(values.use_asynchronous_shaders.GetValue());
+    CHECK(values.device_name.GetValue() == "Eden");
+    CHECK(values.eden_username.GetValue() == "Eden");
 }
 
 void CheckUnchangedProfile() {
@@ -127,7 +148,11 @@ void CheckUnchangedProfile() {
     CHECK(values.use_vulkan_driver_pipeline_cache.GetValue());
     CHECK_FALSE(values.use_video_framerate.GetValue());
     CHECK_FALSE(values.mkw_30fps.GetValue());
+    CHECK_FALSE(values.mkw_60fps.GetValue());
+    CHECK(values.mkw_60fps_fallback.GetValue());
     CHECK_FALSE(values.mkw_dynamic_fps.GetValue());
+    CHECK_FALSE(values.hyrule_dynamic_fps.GetValue());
+    CHECK_FALSE(values.hyrule_30fps.GetValue());
     CHECK(values.use_reactive_flushing.GetValue());
     CHECK(values.barrier_feedback_loops.GetValue());
     CHECK_FALSE(values.enable_buffer_history.GetValue());
@@ -161,6 +186,9 @@ TEST_CASE("Absent global config receives the first-run profile and persists it",
         config = std::make_unique<FileConfig>(
             std::make_optional(Common::FS::PathToUTF8String(directory.path / u8"新用户-é.ini")));
     }
+    // When the last section ends by an exception, Catch runs the case once more with no section
+    // entered: there is no config then, and the checks below would read through a null pointer.
+    REQUIRE(config);
     CheckFreshProfile();
     CheckUnchangedProfile();
     CSimpleIniA saved;
@@ -170,8 +198,8 @@ TEST_CASE("Absent global config receives the first-run profile and persists it",
                                std::istreambuf_iterator<char>{}};
     REQUIRE(saved.LoadData(contents) >= 0);
     file.close();
-    for (const char* key : {"scaling_filter", "gpu_accuracy", "nvdec_emulation",
-                            "async_presentation", "use_asynchronous_shaders"}) {
+    for (const char* key :
+         {"scaling_filter", "gpu_accuracy", "nvdec_emulation", "async_presentation"}) {
         CHECK_FALSE(saved.GetBoolValue("Renderer", (std::string{key} + "\\default").c_str(), true));
     }
     const auto filename = config->GetConfigFilePath();
@@ -207,6 +235,18 @@ TEST_CASE("Existing explicit settings survive load save and reopen", "[config]")
     }
 }
 
+#ifdef HAS_NCE
+TEST_CASE("Existing explicit native CPU backend selection survives config reload", "[config]") {
+    ConfigDirectory directory;
+    directory.Write("qt-config.ini", fmt::format("[Cpu]\ncpu_backend={}\ncpu_backend\\default=false\n",
+                                                u32(Settings::CpuBackend::Nce)));
+    for (int i = 0; i < 2; ++i) {
+        FileConfig config{std::string{"qt-config"}};
+        CHECK(Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
+    }
+}
+#endif
+
 TEST_CASE("Existing default markers and missing keys keep their historical values", "[config]") {
     ConfigDirectory directory;
     std::string contents;
@@ -226,7 +266,9 @@ TEST_CASE("Existing default markers and missing keys keep their historical value
                         "gpu_accuracy={}\ngpu_accuracy\\default=true\n"
                         "nvdec_emulation={}\nnvdec_emulation\\default=true\n"
                         "async_presentation=true\nasync_presentation\\default=true\n"
-                        "use_asynchronous_shaders=true\nuse_asynchronous_shaders\\default=true\n",
+                        "use_asynchronous_shaders=true\nuse_asynchronous_shaders\\default=true\n"
+                        "[System]\ndevice_name=Lichii\ndevice_name\\default=true\n"
+                        "[WebService]\neden_username=Lichii\neden_username\\default=true\n",
                         u32(Settings::ScalingFilter::Fsr3), u32(Settings::GpuAccuracy::Low),
                         u32(Settings::NvdecEmulation::Gpu));
     }
@@ -247,6 +289,8 @@ TEST_CASE("Resetting a seeded setting does not reapply the first-run profile", "
         Settings::values.nvdec_emulation.LoadString("");
         Settings::values.async_presentation.LoadString("");
         Settings::values.use_asynchronous_shaders.LoadString("");
+        Settings::values.device_name.LoadString("");
+        Settings::values.eden_username.LoadString("");
         config.SaveValues();
         config.Reload();
         CheckLegacyProfile();
@@ -299,7 +343,95 @@ TEST_CASE("Missing per-game and input profiles are not seeded", "[config]") {
     CheckFreshProfile();
 }
 
+TEST_CASE("Input profiles with non-ASCII names keep their name on disk", "[config]") {
+    ConfigDirectory directory;
+    const std::string name = "Handger\xC3\xA4t";
+    const auto file_name = Common::FS::ToU8String(name + ".ini");
+    {
+        FileConfig input{name, Config::ConfigType::InputProfile};
+        CHECK(input.GetConfigFilePath() ==
+              Common::FS::PathToUTF8String(directory.path / "input" / file_name));
+    }
+    CHECK(std::filesystem::exists(directory.path / "input" / file_name));
+
+    std::vector<std::string> listed;
+    for (const auto& entry : std::filesystem::directory_iterator{directory.path / "input"}) {
+        auto filename = entry.path().filename();
+        listed.push_back(Common::FS::PathToUTF8String(filename.replace_extension()));
+    }
+    REQUIRE(listed.size() == 1);
+    CHECK(listed.front() == name);
+
+    {
+        FileConfig again{listed.front(), Config::ConfigType::InputProfile};
+    }
+    CHECK(std::distance(std::filesystem::directory_iterator{directory.path / "input"},
+                        std::filesystem::directory_iterator{}) == 1);
+}
+
+namespace {
+
+std::string ReadText(const std::filesystem::path& path) {
+    std::ifstream file{path};
+    return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+}
+
+/// Temporary files a save left in the directory (qt-config.ini.tmp.<pid>.<n>).
+size_t SaveTemporaries(const std::filesystem::path& directory) {
+    return static_cast<size_t>(std::ranges::count_if(
+        std::filesystem::directory_iterator{directory}, [](const auto& entry) {
+            return entry.path().filename().string().starts_with("qt-config.ini.tmp.");
+        }));
+}
+
+constexpr const char* SharpeningConfig =
+    "[Renderer]\nfsr_sharpening_slider=83\nfsr_sharpening_slider\\default=false\n";
+
+} // namespace
+
+TEST_CASE("A config save replaces the file and ignores a leftover temporary file", "[config]") {
+    ConfigDirectory directory;
+    directory.Write("qt-config.ini", SharpeningConfig);
+    directory.Write("qt-config.ini.tmp", "left by a save that was killed");
+    FileConfig config{std::string{"qt-config"}};
+    config.SaveValues();
+    CHECK(ReadText(directory.path / "qt-config.ini").find("fsr_sharpening_slider=83") !=
+          std::string::npos);
+    CHECK(ReadText(directory.path / "qt-config.ini.tmp") == "left by a save that was killed");
+    CHECK(SaveTemporaries(directory.path) == 0);
+}
+
 #ifndef _WIN32
+TEST_CASE("A config save writes through a symlink and keeps it", "[config]") {
+    ConfigDirectory directory;
+    directory.Write("target.ini", SharpeningConfig);
+    std::filesystem::create_symlink("target.ini", directory.path / "qt-config.ini");
+    FileConfig config{std::string{"qt-config"}};
+    config.SaveValues();
+    CHECK(std::filesystem::is_symlink(directory.path / "qt-config.ini"));
+    CHECK(ReadText(directory.path / "target.ini").find("fsr_sharpening_slider=83") !=
+          std::string::npos);
+}
+
+TEST_CASE("A config save keeps a read-only config", "[config]") {
+    ConfigDirectory directory;
+    const auto filename = directory.path / "qt-config.ini";
+    directory.Write("qt-config.ini", SharpeningConfig);
+    std::filesystem::permissions(filename, std::filesystem::perms::owner_read);
+    if (std::ofstream{filename, std::ios::app}.is_open()) {
+        std::filesystem::permissions(filename, std::filesystem::perms::owner_read |
+                                                   std::filesystem::perms::owner_write);
+        SKIP("This user can write files despite restrictive permissions");
+    }
+    FileConfig config{std::string{"qt-config"}};
+    Settings::values.fsr_sharpening_slider.SetValue(20);
+    config.SaveValues();
+    std::filesystem::permissions(filename, std::filesystem::perms::owner_read |
+                                               std::filesystem::perms::owner_write);
+    CHECK(ReadText(filename) == SharpeningConfig);
+    CHECK(SaveTemporaries(directory.path) == 0);
+}
+
 TEST_CASE("A dangling config symlink is not a new user", "[config]") {
     ConfigDirectory directory;
     std::filesystem::create_symlink(directory.path / "target.ini",
@@ -384,6 +516,86 @@ TEST_CASE("The recommended settings backup persists in the config", "[config]") 
     CHECK(Settings::values.speed_limit.GetValue() == 150);
 }
 
+namespace {
+
+// Gives the game its own value, other than the recommended one, for every recommended setting
+// and for the resolution, which is not one.
+void WriteGameOverrides(const std::string& game) {
+    FileConfig config{game, Config::ConfigType::PerGameConfig};
+    Settings::ForEachRecommendedSetting(Settings::values, [](auto& setting, const auto& value) {
+        using Type = std::remove_cvref_t<decltype(value)>;
+        setting.SetGlobal(false);
+        setting.SetValue(value == Type{} ? static_cast<Type>(1) : Type{});
+    });
+    Settings::values.resolution_setup.SetGlobal(false);
+    Settings::values.resolution_setup.SetValue(Settings::ResolutionSetup::Res2X);
+    config.SaveValues();
+    Settings::RestoreGlobalState(false);
+}
+
+// Boots the game's config and returns the value it uses for every per-game setting, "global"
+// where it uses the global value.
+std::map<std::string, std::string> GameValues(const std::string& game) {
+    std::map<std::string, std::string> values;
+    {
+        FileConfig config{game, Config::ConfigType::PerGameConfig};
+        for (const auto& [key, setting] : Settings::values.linkage.by_key) {
+            if (setting->Switchable()) {
+                values.emplace(key, setting->UsingGlobal() ? "global" : setting->ToString());
+            }
+        }
+    }
+    Settings::RestoreGlobalState(false);
+    return values;
+}
+
+std::string ReadFile(const std::filesystem::path& path) {
+    std::ifstream file{path};
+    std::stringstream contents;
+    contents << file.rdbuf();
+    return contents.str();
+}
+
+} // namespace
+
+TEST_CASE("Recommended settings reset the per-game values of recommended settings", "[config]") {
+    ConfigDirectory directory;
+    const std::string game = "0100152000022000";
+    // The global values already match, so only the game changes.
+    Settings::ApplyRecommendedSettings(Settings::values);
+    Settings::values.recommended_settings_backup = std::string{};
+    WriteGameOverrides(game);
+    directory.Write("custom/0400C3F00006E000.ini",
+                    "[Renderer]\nresolution_setup\\use_global=true\n");
+    const auto before = GameValues(game);
+    const std::string other_game = ReadFile(directory.path / "custom" / "0400C3F00006E000.ini");
+
+    const auto changes = FrontendCommon::ApplyRecommendedSettings(Settings::values);
+    REQUIRE_FALSE(changes.empty());
+    CHECK(std::ranges::all_of(changes, [&](const auto& change) { return change.game == game; }));
+    // Help > Restore My Previous Settings shows while the backup holds something.
+    CHECK_FALSE(Settings::values.recommended_settings_backup.GetValue().empty());
+    auto after = GameValues(game);
+    Settings::ForEachRecommendedSetting(Settings::values, [&](auto& setting, const auto&) {
+        INFO(setting.GetLabel());
+        CHECK(after.at(setting.GetLabel()) == "global");
+        after[setting.GetLabel()] = before.at(setting.GetLabel());
+    });
+    CHECK(after == before);
+    CHECK(before.at("resolution_setup") != "global");
+    CHECK(ReadFile(directory.path / "custom" / "0400C3F00006E000.ini") == other_game);
+
+    const std::string applied = ReadFile(directory.path / "custom" / (game + ".ini"));
+    CHECK(FrontendCommon::ApplyRecommendedSettings(Settings::values).empty());
+    CHECK(ReadFile(directory.path / "custom" / (game + ".ini")) == applied);
+
+    CHECK(FrontendCommon::RestorePreviousSettings(Settings::values).size() == changes.size());
+    CHECK(GameValues(game) == before);
+    CHECK(Settings::values.recommended_settings_backup.GetValue().empty());
+    CHECK(FrontendCommon::RestorePreviousSettings(Settings::values).empty());
+    CHECK(GameValues(game) == before);
+}
+
 TEST_CASE("A config path beneath a non-directory is not seeded", "[config]") {
     ConfigDirectory directory;
     directory.Write("file", "not a directory");
@@ -443,4 +655,77 @@ TEST_CASE("DLSS config round-trips choices and publishes per-game overrides",
     Settings::values.nvidia_dlss_preset.SetGlobal(true);
     Settings::RefreshNvidiaDlssRuntimeSettings();
     CHECK(Settings::GetNvidiaDlssRuntimeSettings().preset == Settings::NvidiaDlssPreset::K);
+}
+
+TEST_CASE("A fresh config keeps the data paths without an error", "[config]") {
+    // A new configuration has no path settings, and the readers passed the empty values on to
+    // SetEdenPath: "Filesystem object at new_path= is not a directory" for the NAND, SD, load,
+    // dump, TAS and screenshot paths at every start.
+    using Common::FS::EdenPath;
+    ConfigDirectory directory;
+    // The log file goes to the tests' folder in the build tree, never the user's log folder.
+    Tests::InitializeTestLog();
+    // Every class at every level, so a missing error line cannot be a filtered one. The ring has
+    // no getter for its capacity, so it is turned off afterwards, as the other ring tests do.
+    Common::Log::SetGlobalFilter(Common::Log::Filter{Common::Log::Level::Trace});
+    Common::Log::SetRingCapacity(0);
+    Common::Log::SetRingCapacity(256);
+    SCOPE_EXIT {
+        Common::Log::SetRingCapacity(0);
+        Common::Log::Filter filter;
+        filter.ParseFilterString(Settings::values.log_filter.GetValue());
+        Common::Log::SetGlobalFilter(filter);
+    };
+    constexpr std::array paths{EdenPath::NANDDir, EdenPath::SDMCDir, EdenPath::LoadDir,
+                               EdenPath::DumpDir, EdenPath::TASDir,  EdenPath::ScreenshotsDir};
+    std::map<EdenPath, std::filesystem::path> before;
+    for (const EdenPath path : paths) {
+        before[path] = Common::FS::GetEdenPath(path);
+    }
+    FileConfig config{std::string{"qt-config"}};
+    // The screenshot path is read by the frontends' configs (Qt), not by Config's own reload.
+    config.ReadScreenshotValues();
+    // Read the ring at once, so later lines cannot push the error lines out of it.
+    const auto lines = Common::Log::ReadRing(0);
+    for (const auto& line : lines) {
+        INFO(line.text);
+        CHECK(line.text.find("new_path= is not a directory") == std::string::npos);
+    }
+    for (const EdenPath path : paths) {
+        CHECK(Common::FS::GetEdenPath(path) == before[path]);
+    }
+}
+
+TEST_CASE("Precompile All Shaders sets only that game's precache to Always", "[config]") {
+    ConfigDirectory directory;
+    {
+        FileConfig global{std::string{"qt-config"}};
+        Settings::values.precache_shaders.SetValue(Settings::PrecacheShaders::Ask);
+        global.SaveValues();
+        FileConfig other{std::string{"0100000000000002"}, Config::ConfigType::PerGameConfig};
+    }
+    Settings::RestoreGlobalState(false);
+    const auto global_file = ReadText(directory.path / "qt-config.ini");
+    const auto other_file = ReadText(directory.path / "custom" / "0100000000000002.ini");
+
+    Config::SaveGameValue("0100000000000001", Settings::values.precache_shaders,
+                          std::to_string(static_cast<u32>(Settings::PrecacheShaders::Always)));
+
+    CHECK(ReadText(directory.path / "qt-config.ini") == global_file);
+    CHECK(ReadText(directory.path / "custom" / "0100000000000002.ini") == other_file);
+    CHECK(Settings::values.precache_shaders.UsingGlobal());
+    CHECK(Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Ask);
+    {
+        FileConfig game{std::string{"0100000000000001"}, Config::ConfigType::PerGameConfig};
+        CHECK_FALSE(Settings::values.precache_shaders.UsingGlobal());
+        CHECK(Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Always);
+        CHECK(Settings::values.precache_shaders.GetValue(true) == Settings::PrecacheShaders::Ask);
+    }
+    Settings::RestoreGlobalState(false);
+    {
+        FileConfig other{std::string{"0100000000000002"}, Config::ConfigType::PerGameConfig};
+        CHECK(Settings::values.precache_shaders.UsingGlobal());
+        CHECK(Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Ask);
+    }
+    Settings::RestoreGlobalState(false);
 }

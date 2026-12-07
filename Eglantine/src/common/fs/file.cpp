@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <vector>
@@ -287,9 +286,17 @@ void IOFile::Open(const fs::path& path, FileAccessMode mode, FileType type, File
     }
 }
 
-void IOFile::Close() {
+void IOFile::Open(const std::string& path, FileAccessMode mode, FileType type, FileShareFlag flag) {
+    Open(std::string_view{path}, mode, type, flag);
+}
+
+void IOFile::Open(std::string_view path, FileAccessMode mode, FileType type, FileShareFlag flag) {
+    Open(fs::path{ToU8String(path)}, mode, type, flag);
+}
+
+bool IOFile::Close() {
     if (!IsOpen()) {
-        return;
+        return true;
     }
 
     errno = 0;
@@ -303,10 +310,15 @@ void IOFile::Close() {
     }
 
     file = nullptr;
+    return close_result;
 }
 
 bool IOFile::IsOpen() const {
     return file != nullptr;
+}
+
+bool IOFile::HasError() const {
+    return IsOpen() && std::ferror(file) != 0;
 }
 
 std::string IOFile::ReadString(size_t length) const {

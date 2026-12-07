@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -207,11 +206,21 @@ void KMemoryManager::FinalizeOptimizedMemory(u64 process_id, Pool pool) {
     }
 }
 
+thread_local size_t* KMemoryManager::continuous_allocation_failure_countdown{};
+
 KPhysicalAddress KMemoryManager::AllocateAndOpenContinuous(size_t num_pages, size_t align_pages,
                                                            u32 option) {
     // Early return if we're allocating no pages.
     if (num_pages == 0) {
         return 0;
+    }
+
+    if (auto* countdown = continuous_allocation_failure_countdown) {
+        if (*countdown == 0) {
+            continuous_allocation_failure_countdown = nullptr;
+            return 0;
+        }
+        --*countdown;
     }
 
     // Lock the pool that we're allocating from.

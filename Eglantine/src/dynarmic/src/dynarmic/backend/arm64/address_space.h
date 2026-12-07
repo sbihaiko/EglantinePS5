@@ -27,7 +27,7 @@ namespace Dynarmic::Backend::Arm64 {
 
 class AddressSpace {
 public:
-    explicit AddressSpace(std::size_t code_cache_size);
+    AddressSpace(std::size_t code_cache_size, std::optional<std::uintptr_t> fastmem_arena);
     virtual ~AddressSpace();
 
     virtual void GenerateIR(IR::Block& ir_block, IR::LocationDescriptor) const = 0;
@@ -45,6 +45,23 @@ public:
     void InvalidateBasicBlocks(const ::Common::unordered_set<IR::LocationDescriptor>& descriptors);
 
     void ClearCache();
+
+    /// Totals since creation; the JIT adds their growth to UserConfig::counters.
+    struct CompileStats {
+        u64 blocks_compiled = 0;
+        u64 compile_ns = 0;
+        u64 cache_clears = 0;
+        u64 full_clears = 0;
+        u64 blocks_invalidated = 0;
+        u64 invalidated_bytes = 0;
+        u64 fastmem_recompiles = 0;
+    };
+    const CompileStats& GetCompileStats() const {
+        return compile_stats;
+    }
+    std::size_t GetUsedCodeBytes() const {
+        return static_cast<std::size_t>(code.offset() - prelude_info.end_of_prelude);
+    }
 protected:
     virtual EmitConfig GetEmitConfig() = 0;
     virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
@@ -62,15 +79,16 @@ protected:
     }
 
     std::size_t GetRemainingSize();
-    EmittedBlockInfo Emit(IR::Block ir_block);
+    CodePtr Emit(IR::Block ir_block);
     void Link(EmittedBlockInfo& block);
-    void LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list);
+    void LinkBlockLink(CodePtr entry_point, CodePtr target_ptr, const BlockRelocation& relocation);
     void RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr);
 
     FakeCall FastmemCallback(u64 host_pc);
 
     IR::Block ir_block;
     const std::size_t code_cache_size;
+    u64 cache_generation = 0;
     oaknut::CodeBlock mem;
     oaknut::CodeGenerator code;
 
@@ -79,10 +97,13 @@ protected:
     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
     ::Common::unordered_map<IR::LocationDescriptor, CodePtr> block_entries;
     ::Common::unordered_map<CodePtr, EmittedBlockInfo> block_infos;
-    ::Common::unordered_map<IR::LocationDescriptor, ::Common::unordered_set<CodePtr>> block_references;
+    /// The blocks that link to each location, each once per location.
+    ::Common::unordered_map<IR::LocationDescriptor, std::vector<CodePtr>> block_references;
 
     ExceptionHandler exception_handler;
     FastmemManager fastmem_manager;
+
+    CompileStats compile_stats;
 
     struct PreludeInfo {
         std::ptrdiff_t end_of_prelude;
