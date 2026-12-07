@@ -97,6 +97,7 @@ python3 -B "$root/tools/check-jit-assert.py"
 python3 -B "$root/tools/check-crash-report.py"
 python3 -B "$root/tools/check-system-keyboard.py"
 python3 -B "$root/tools/check-shader-attributes.py"
+python3 -B "$root/tools/check-huge-image-fail-fast.py"
 
 if [[ "$probe" == OFF ]]; then
     # The check reads the lock's machine code as the plain build lays it out; counters and

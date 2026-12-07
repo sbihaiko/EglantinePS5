@@ -111,6 +111,22 @@ Eden's next power of two: 213 MiB becomes 224 MiB, not 256 MiB, and 107 MiB beco
 Expected saving at the castle: about 240 MiB of peak for the two outputs, plus about 48 MiB from
 the exact sizes. Not measured on the console yet.
 
+## Huge image fail-fast (2026-12-07)
+
+The castle entry asks for a 12288x12288 D16 image. Its allocation fails even after
+`RetryAfterRecovery` asks the guest memory service for memory back, so the retries only repeat the
+failure. `EDEN_HUGE_IMAGE_FAIL_FAST=1` stops that loop. The allocator does not retry a huge image,
+and the texture cache records the request. Until the pool's largest free block is larger than the
+image, a request with the same address and shape gets the cache's no-image answer at once, without
+an allocation. The record then clears, so a later request tries once more.
+
+Huge is the texel count alone: width × height × depth × layers is 32 Mi or more. The rule names
+no format, address or game. The session log prints the number of skipped requests and the number
+of `RetryAfterRecovery` calls, every 600 frames and at the end of the session.
+
+The console session (Ocarina of Time, castle entry) is pending with the owner. This section holds
+no counts and no result until that session runs.
+
 ## Rendering
 
 - Most outdoor ground renders blue in gameplay (user report, runs 11–12). Not traced. Candidates: ASTC
