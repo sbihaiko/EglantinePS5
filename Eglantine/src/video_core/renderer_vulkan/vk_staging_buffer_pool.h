@@ -70,6 +70,7 @@ private:
         vk::Buffer buffer;
         VkDeviceAddress device_address;
         std::span<u8> mapped_span;
+        VkDeviceSize size{};
         MemoryUsage usage;
         u32 log2_level;
         u64 index;

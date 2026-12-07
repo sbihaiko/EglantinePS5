@@ -6315,7 +6315,8 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         });
         total += size;
     }
-    const auto copy_output = [&](StagingBufferRef& output) {
+    const auto copy_output = [&](StagingBufferRef& output,
+                                 std::span<const VideoCommon::BufferImageCopy> copied) {
         scheduler.Record([](vk::CommandBuffer cmdbuf) {
             const VkMemoryBarrier barrier{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -6326,8 +6327,7 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, barrier);
         });
-        image.UploadMemory(output, copies);
-        staging_buffer_pool.FreeDeferred(output);
+        image.UploadMemory(output, copied);
     };
 
     constexpr u32 max_reciprocal_extent = 32768;
@@ -6338,7 +6338,8 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         auto output = staging_buffer_pool.Request(total, MemoryUsage::DeviceLocal, true);
         astc_bc_pass->Transcode(info, image.guest_size_bytes, map, output, total, swizzles, copies,
                                bc3);
-        copy_output(output);
+        copy_output(output, copies);
+        staging_buffer_pool.FreeDeferred(output);
         NoteAstcTranscode(true, total, 0, false);
         return;
     }
@@ -6556,25 +6557,53 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         }
     }
 
-    // Deferred, and stamped once the copy below is recorded. The decode submits (wait), so a
-    // buffer stamped now carried the tick before that submit while the encode and the copy ran
-    // in the next one: the pool could hand it to the next transcode, or free it, once the GPU
-    // was past the decode, and two textures' blocks met in one buffer.
-    auto output = staging_buffer_pool.Request(total, MemoryUsage::DeviceLocal, true);
-
-    boost::container::small_vector<u64, 16> level_offsets;
-    boost::container::small_vector<u64, 16> layer_bytes;
+    // One scratch buffer for every batch's BC output: the whole array's output is 213 MiB for
+    // title 1's 1365x1365x90 arrays (256 MiB in the pool), live at once next to the decode
+    // image; Ocarina of Time's castle load then had 1 MiB free. A buffer per batch is no better:
+    // they all belong to the same tick until the last decode flushes, so none can be handed back
+    // before every batch is recorded, and their rounding adds up past the whole array's. The
+    // copy that reads the scratch runs to GRAPHICS_COMPUTE_TRANSFER, so the next batch's encode
+    // waits for it (write after read) before overwriting.
+    boost::container::small_vector<u64, 16> level_bytes;
     for (const auto& copy : copies) {
-        level_offsets.push_back(copy.buffer_offset);
-        layer_bytes.push_back(copy.buffer_size / layers);
+        level_bytes.push_back(copy.buffer_size / layers);
     }
-    // A reused image may have more levels than this texture (and still be read by an encode in
-    // flight): only this texture's levels are decoded and encoded.
-    TranscodeAstcBatches(*astc_decoder_pass, *bc_encoder_pass, info, image.guest_size_bytes, map,
-                         swizzles, *pending.image, std::span(pending.views).first(levels), batch,
-                         bc3, output.buffer, output.offset, total, level_offsets, layer_bytes,
-                         reused);
-    copy_output(output);
+    const u32 widest_batch = (std::min)(batch, layers);
+    u64 scratch_total = 0;
+    for (u32 level = 0; level < levels; ++level) {
+        scratch_total += level_bytes[level] * widest_batch;
+    }
+    auto scratch = staging_buffer_pool.Request(scratch_total, MemoryUsage::DeviceLocal, true);
+    if (layers > widest_batch) {
+        // CopyBufferToImage transitions only the range it copies. With the copy split by layer
+        // batch, one whole-image transition first is what keeps every later batch's old layout
+        // valid (its layers are still UNDEFINED otherwise).
+        TransitionImageLayout(image);
+    }
+    for (u32 base = 0; base < layers; base += batch) {
+        const u32 count = (std::min)(batch, layers - base);
+        boost::container::small_vector<VideoCommon::BufferImageCopy, 16> batch_copies;
+        boost::container::small_vector<u64, 16> level_offsets;
+        u64 batch_total = 0;
+        for (u32 level = 0; level < levels; ++level) {
+            VideoCommon::BufferImageCopy copy = copies[level];
+            copy.buffer_offset = batch_total;
+            copy.buffer_size = level_bytes[level] * count;
+            copy.image_subresource.base_layer = static_cast<s32>(base);
+            copy.image_subresource.num_layers = static_cast<s32>(count);
+            batch_copies.push_back(copy);
+            level_offsets.push_back(batch_total);
+            batch_total += level_bytes[level] * count;
+        }
+        // A reused image may have more levels than this texture (and still be read by an encode
+        // in flight): only this texture's levels are decoded and encoded.
+        TranscodeAstcBatch(*astc_decoder_pass, *bc_encoder_pass, info, image.guest_size_bytes,
+                           map, swizzles, *pending.image, std::span(pending.views).first(levels),
+                           base, count, base + count >= layers, bc3, scratch.buffer,
+                           scratch.offset, scratch_total, level_offsets, reused && base == 0);
+        copy_output(scratch, batch_copies);
+    }
+    staging_buffer_pool.FreeDeferred(scratch);
     pending.tick = scheduler.CurrentTick();
     pending_transcodes.push_back(std::move(pending));
     // PS5: bound the decode memory here, after this texture's decode is recorded. The wait used

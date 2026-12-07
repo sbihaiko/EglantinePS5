@@ -81,14 +81,12 @@ struct Transcoder {
         const u32 height = info.size.height;
         const u32 levels = static_cast<u32>(info.resources.levels);
         const u32 layers = static_cast<u32>(info.resources.layers);
-        boost::container::small_vector<u64, 16> level_offsets;
         boost::container::small_vector<u64, 16> layer_bytes;
         u64 total = 0;
         for (u32 level = 0; level < levels; ++level) {
             const u32 blocks_x = Common::DivCeil((std::max)(width >> level, 1U), 4U);
             const u32 blocks_y = Common::DivCeil((std::max)(height >> level, 1U), 4U);
             layer_bytes.push_back(u64{blocks_x} * blocks_y * (bc3 ? 16 : 8));
-            level_offsets.push_back(total);
             total += layer_bytes.back() * layers;
         }
 
@@ -137,9 +135,23 @@ struct Transcoder {
         }
 
         const auto swizzles = VideoCommon::FullUploadSwizzles(info);
-        Vulkan::TranscodeAstcBatches(decoder, encoder, info, guest.size(), map, swizzles, *decode,
-                                     views, batch, bc3, output.buffer, output.offset, total,
-                                     level_offsets, layer_bytes);
+        // Each batch is encoded into its own slice of the output, as the cache gives every batch
+        // a buffer of its own.
+        u64 written = 0;
+        for (u32 base = 0; base < layers; base += batch) {
+            const u32 count = (std::min)(batch, layers - base);
+            boost::container::small_vector<u64, 16> batch_offsets;
+            u64 shift = 0;
+            for (u32 level = 0; level < levels; ++level) {
+                batch_offsets.push_back(shift);
+                shift += layer_bytes[level] * count;
+            }
+            Vulkan::TranscodeAstcBatch(decoder, encoder, info, guest.size(), map, swizzles,
+                                       *decode, views, base, count, base + count >= layers, bc3,
+                                       output.buffer, output.offset + written, total - written,
+                                       batch_offsets);
+            written += shift;
+        }
         scheduler.Record([](Vulkan::vk::CommandBuffer cmdbuf) {
             const VkMemoryBarrier barrier{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,

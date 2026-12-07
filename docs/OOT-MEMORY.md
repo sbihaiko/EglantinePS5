@@ -91,6 +91,26 @@ the game's render target memory.
 Each change was run on the console; together they removed the SIGSEGV and the immediate kills at the
 first area change. None of them makes the gameplay fit in the pool.
 
+## BC output per layer batch (2026-12-07)
+
+The first 3D scene load took the driver from 473 MiB to 4049 MiB and left the staging pool with
+1 MiB free; the host heap then ran out at the castle. The two 1365x1365x90 ASTC arrays are the
+largest single demand: the ASTC-to-BC transcode asked for one 213 MiB BC output buffer (256 MiB in
+the pool) for each, live beside the decode image.
+
+The two-pass transcode now encodes one decode batch at a time into one reused scratch buffer, and
+copies that batch into its own layers before the next batch overwrites the buffer. The scratch is
+the size of one batch (about 12-16 MiB), not of the whole array. A write-after-read barrier orders
+the next encode behind the previous copy. Before the first partial copy the image takes one
+whole-image layout transition, because `CopyBufferToImage` transitions only the range it copies.
+
+Device-local staging buffers over 16 MiB now also take their exact 16 MiB-rounded size instead of
+Eden's next power of two: 213 MiB becomes 224 MiB, not 256 MiB, and 107 MiB becomes 112 MiB, not
+128 MiB.
+
+Expected saving at the castle: about 240 MiB of peak for the two outputs, plus about 48 MiB from
+the exact sizes. Not measured on the console yet.
+
 ## Rendering
 
 - Most outdoor ground renders blue in gameplay (user report, runs 11–12). Not traced. Candidates: ASTC

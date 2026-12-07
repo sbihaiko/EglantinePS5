@@ -262,7 +262,7 @@ std::optional<StagingBufferRef> StagingBufferPool::TryGetReservedBuffer(size_t s
 
     const auto is_free = [this, size](const StagingBuffer& entry) {
         return IsFree(entry.tick) &&
-               ::Eden::StagingBuffers::Holds(entry.mapped_span.size(), entry.log2_level) >= size;
+               ::Eden::StagingBuffers::Holds(entry) >= size;
     };
     auto& entries = cache_level.entries;
     const auto hint_it = entries.begin() + cache_level.iterate_index;
@@ -300,7 +300,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
                 pinned += level.deferred.size();
                 for (const auto& entry : level.entries) {
                     ++count;
-                    bytes += ::Eden::StagingBuffers::Holds(entry.mapped_span.size(), entry.log2_level);
+                    bytes += ::Eden::StagingBuffers::Holds(entry);
                     if (IsFree(entry.tick)) ++free;
                     else ++busy;
                 }
@@ -320,7 +320,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         // Kept buffers of this power of two too small for the transfer go before it is made.
         ::Eden::StagingBuffers::ReleaseFrom(GetCache(usage)[log2_size], [this, size](const StagingBuffer& entry) {
             return IsFree(entry.tick) &&
-                   ::Eden::StagingBuffers::Holds(entry.mapped_span.size(), entry.log2_level) < size;
+                   ::Eden::StagingBuffers::Holds(entry) < size;
         });
     }
     VkBufferCreateInfo buffer_ci = {
@@ -410,6 +410,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         .buffer = std::move(buffer),
         .device_address = buffer_address,
         .mapped_span = mapped_span,
+        .size = made,
         .usage = usage,
         .log2_level = log2_size,
         .index = unique_ids++,
@@ -444,9 +445,13 @@ u64 StagingBufferPool::CachedBytes(MemoryUsage usage) {
     u64 bytes{};
     const StagingBuffersCache& cache = GetCache(usage);
     for (size_t level = 0; level < NUM_LEVELS; ++level) {
-        const size_t count = cache[level].entries.size() + cache[level].deferred.size();
-        if (count != 0) {
-            bytes += u64{count} << level;
+        // Exact buffers hold what they were made with, not their bucket's power of two; deferred
+        // entries are made and allocated already.
+        for (const StagingBuffer& entry : cache[level].entries) {
+            bytes += ::Eden::StagingBuffers::Holds(entry);
+        }
+        for (const auto& deferred : cache[level].deferred) {
+            bytes += ::Eden::StagingBuffers::Holds(deferred.second);
         }
     }
     return bytes;
