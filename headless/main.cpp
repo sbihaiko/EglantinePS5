@@ -1195,7 +1195,7 @@ int main(int argc, char** argv) {
             const int filter = video.upscaling_filter;
             Settings::values.resolution_setup.SetValue(resolutions[resolution]);
             Settings::values.scaling_filter.SetValue(filters[filter]);
-            Settings::UpdateRescalingInfo();
+            Settings::values.UpdateRescalingInfo(eden_game_title_id(guest));
             // ASTC textures are kept as BC3 (ProsperoEden). The console's GPU has no ASTC, so Eden
             // holds such a texture decoded, at four bytes a pixel; BC3 takes one. A large open-world
             // game has two texture arrays of 121 layers in that format: 816 MiB decoded, 204 MiB as
@@ -1249,10 +1249,12 @@ int main(int argc, char** argv) {
                 const bool active = (override_rate >= 0 || override_multiplier >= 0 || video.frame_gen) &&
                                     video.backend == Eden::GraphicsBackend::Vulkan;
                 Settings::values.frame_gen.SetValue(active);
-                // AMD FSR 3 (Eglantine's own, nothing needed from the user), Lossless Scaling's or
-                // MihawkGen's network (kFrameGenTypeKeys order).
+                // Upstream's generators, in the console UI's kFrameGenTypeKeys order (fsr3, lsfg,
+                // mihawk): the optical-flow generator replaced FSR 3, and the network DLSS-G
+                // generator replaced MihawkGen.
                 static constexpr Settings::FrameGenType kTypes[] = {
-                    Settings::FrameGenType::Fsr3, Settings::FrameGenType::Lsfg, Settings::FrameGenType::Mihawk};
+                    Settings::FrameGenType::OpticalFlow, Settings::FrameGenType::Lsfg,
+                    Settings::FrameGenType::NvidiaDlssG};
                 static_assert(std::size(kTypes) == std::size(Eden::kFrameGenTypeKeys));
                 Settings::values.frame_gen_type.SetValue(
                     kTypes[std::clamp(video.frame_gen_type, 0, int(std::size(kTypes)) - 1)]);
