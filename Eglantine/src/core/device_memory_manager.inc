@@ -428,7 +428,7 @@ void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
         if (phys_addr != 0) [[likely]] {
             if (eden_guest_gpu_cached != nullptr) {
                 eden_guest_gpu_cached(
-                    GetPointerFromRaw<u8>(PAddr{phys_addr - 1U} << Memory::YUZU_PAGEBITS), -1);
+                    GetPointerFromRaw<u8>(PAddr{phys_addr - 1U} << Memory::LICHII_PAGEBITS), -1);
             }
             u32& base_dev = compressed_device_addr.GetAndFault(phys_addr - 1U);
             if ((base_dev >> MULTI_FLAG_BITS) == 0) [[likely]] {
@@ -906,7 +906,7 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
         if (eden_guest_gpu_cached != nullptr) {
             const auto now = count.load(std::memory_order::relaxed);
             if ((delta > 0 && now == 1) || (delta < 0 && now == 0)) {
-                if (const u8* host = GetPointer<u8>(page << Memory::YUZU_PAGEBITS)) {
+                if (const u8* host = GetPointer<u8>(page << Memory::LICHII_PAGEBITS)) {
                     eden_guest_gpu_cached(host, delta > 0 ? 1 : -1);
                 }
             }
