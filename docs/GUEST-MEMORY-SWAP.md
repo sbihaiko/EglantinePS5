@@ -120,6 +120,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
+| `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for all the slots a call that holds `pack_mutex` appends, in place of one per append |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 
@@ -152,6 +153,14 @@ a game ran.
   design and 28,430 in those of this store; none failed.)
 - A write that fails or is cut short (storage full, an I/O error) leaves the slot as it was, with
   its block, and ends swapping for the session.
+- With `EDEN_SWAP_INDEX_BATCH=1`, a call that holds `pack_mutex` gathers the hashes of every slot
+  it appends and writes them to `index.bin` in one `pwrite` before it releases the lock. Each
+  slot's bytes go to `store.bin` before its hash joins that batch, and the store's lookup names
+  none of those slots before the write completes. A crash between the data writes and the index
+  write loses those index entries only: `store.bin` keeps the bytes, no index entry names them,
+  and no later session reads them. The format of `store.bin` and `index.bin` does not change, so a
+  store written with the switch on reads back with the switch off, and with the earlier
+  `b28-astc-wait` build.
 - No slot of the store is ever rewritten while a session runs, so what a fault handler reads is
   never being written: it reads without any lock against the one writer.
 - No slot of the guest's memory is ever readable half-written or half-read: it is locked while it
@@ -573,7 +582,8 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 
 - `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
 - `index_write_ms`, `index_writes`: the time and the count of the writes of hashes to `index.bin`.
-  `write_ms` above stays the sum of these two.
+  `write_ms` above stays the sum of these two. With `EDEN_SWAP_INDEX_BATCH=1`, `index_writes` is
+  one per call that holds `pack_mutex`, not one per slot appended, so its time per slot falls.
 - `compress_hash_ms`, `compress_hashes`: the time and the count of zstd on a unit and of its hash.
 - `compare_read_ms`, `compare_reads`: the time and the count of the storage reads that compare a
   unit with a slot the index names.

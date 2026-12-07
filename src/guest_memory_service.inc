@@ -393,11 +393,20 @@ std::atomic<std::uint64_t> swap_slots{0}, swap_reused{0}, swap_dirtied{0};
 std::atomic<std::uint64_t> swap_denied_rate{0}, swap_full{0}, swap_missed{0};
 // The EDEN_SWAP_TIME line (EDEN_SWAP_TIMERS=1): each stage's time and count, why each keeper call
 // ended, and the longest wait for pack_mutex by a thread that is not the keeper.
+// swap_index_writes counts every index.bin write, with EDEN_SWAP_INDEX_BATCH on or off; its time
+// goes in swap_index_write_ns only with the timers.
 std::atomic<std::uint64_t> swap_data_write_ns{0}, swap_data_writes{0}, swap_index_write_ns{0}, swap_index_writes{0};
 std::atomic<std::uint64_t> swap_compress_hash_ns{0}, swap_compress_hashes{0};
 std::atomic<std::uint64_t> swap_compare_read_ns{0}, swap_compare_reads{0};
 std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
 std::atomic<std::uint64_t> keeper_end_none_idle{0};
+// EDEN_SWAP_INDEX_BATCH (default off): one index.bin write for every slot a call that holds
+// pack_mutex appends, in place of one per append. Read once, when the store starts (SwapStart).
+// The hashes of the slots appended since the last write wait here (pack_mutex held): their data is
+// on the storage already, and the one write that names them comes when the call ends (SwapIndexFlush).
+bool swap_index_batch = false;
+std::uint64_t* swap_index_batch_hashes = nullptr; // SwapMaxSlots entries, only with the switch on
+std::uint32_t swap_index_batch_first = 0, swap_index_batch_count = 0;
 bool SwapTimersOn() noexcept;
 enum class KeeperEnd { Target, Budget, Waiter, Room, NoneIdle };
 void KeeperEnded(KeeperEnd end) noexcept {
@@ -542,13 +551,20 @@ bool SwapStart() noexcept {
     if (off != nullptr && off[0] == '0') return SwapOff("switched off"), false;
     if (folder == nullptr || folder[0] == 0 || std::strlen(folder) >= sizeof(swap_folder)) return SwapOff("no folder (no storage access)"), false;
     if (PackKeep()) return SwapOff("EDEN_CRAM_PACK_KEEP"), false;
-    // (6 MiB of the heap. A request for memory may be the first to come here, with the pool empty
-    // and the heap unable to grow: not for good then, the next pass or request tries again.)
+    swap_index_batch = EnvOr("EDEN_SWAP_INDEX_BATCH", 0) != 0; // read once, here, when the store starts
+    swap_index_batch_first = swap_index_batch_count = 0;
+    // (6 MiB of the heap, and 1 more with EDEN_SWAP_INDEX_BATCH. A request for memory may be the
+    // first to come here, with the pool empty and the heap unable to grow: not for good then, the
+    // next pass or request tries again.)
     if (swap_table == nullptr) swap_table = new (std::nothrow) std::uint32_t[SwapTableSize];
     if (swap_hashes == nullptr) swap_hashes = new (std::nothrow) std::uint64_t[SwapMaxSlots];
     if (swap_check == nullptr) swap_check = new (std::nothrow) std::uint8_t[SparseSlot];
     if (swap_gather == nullptr) swap_gather = new (std::nothrow) std::uint8_t[SparseSlot];
-    if (swap_table == nullptr || swap_hashes == nullptr || swap_check == nullptr || swap_gather == nullptr) return false;
+    if (swap_index_batch && swap_index_batch_hashes == nullptr)
+        swap_index_batch_hashes = new (std::nothrow) std::uint64_t[SwapMaxSlots];
+    if (swap_table == nullptr || swap_hashes == nullptr || swap_check == nullptr || swap_gather == nullptr ||
+        (swap_index_batch && swap_index_batch_hashes == nullptr))
+        return false;
     std::memset(swap_table, 0, SwapTableSize * sizeof(std::uint32_t));
     std::snprintf(swap_folder, sizeof(swap_folder), "%s", folder);
     (void)mkdir(swap_folder, 0777);
@@ -701,31 +717,37 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
 // (pack_mutex held; the budget and the store's room were asked before).
 std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes, std::size_t count) noexcept {
     const std::uint32_t first = swap_count;
+    // The bytes first: a slot counts only when its data and its hash are both there.
     const std::uint64_t start = SwapNow();
-    // The bytes, then their hashes: a slot counts when both are there.
-    bool bytes_written = false, index_written = false;
-    if (SwapTimersOn()) {
-        // write_ms stays the sum of the two writes; the EDEN_SWAP_TIME line splits them.
-        bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
-        const std::uint64_t bytes_done = SwapNow();
-        index_written = bytes_written &&
-                        SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
-                                    std::uint64_t{first} * sizeof(std::uint64_t));
-        const std::uint64_t end = SwapNow();
-        swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
-        SwapStageAdd(swap_data_write_ns, swap_data_writes, bytes_done - start);
-        if (bytes_written) SwapStageAdd(swap_index_write_ns, swap_index_writes, end - bytes_done);
+    const bool bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
+    const std::uint64_t bytes_done = SwapNow();
+    swap_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
+    if (SwapTimersOn()) SwapStageAdd(swap_data_write_ns, swap_data_writes, bytes_done - start);
+    if (!bytes_written) return 0;
+    // write_ms stays the sum of the data and index writes; the EDEN_SWAP_TIME line splits them.
+    if (swap_index_batch) {
+        // (This call's one index write comes when it ends: SwapIndexFlush. The bytes are on the
+        // storage already, so a crash before that write loses these index entries only, and no
+        // slot is read without one. The hashes are here for the check a fault handler makes on a
+        // unit already pointed at this slot; the lookup table names none until the write is done,
+        // so contents that repeat across the slots of one call are appended more than once.)
+        if (swap_index_batch_count == 0) swap_index_batch_first = first;
+        std::memcpy(swap_index_batch_hashes + first, hashes, count * sizeof(std::uint64_t));
+        swap_index_batch_count += static_cast<std::uint32_t>(count);
+        for (std::size_t i = 0; i < count; ++i) swap_hashes[first + i] = hashes[i];
     } else {
-        bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
-        index_written = bytes_written &&
-                        SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
-                                    std::uint64_t{first} * sizeof(std::uint64_t));
-        swap_write_ns.fetch_add(SwapNow() - start, std::memory_order_relaxed);
-    }
-    if (!(bytes_written && index_written)) return 0;
-    for (std::size_t i = 0; i < count; ++i) {
-        swap_hashes[first + i] = hashes[i];
-        SwapTableInsert(hashes[i], first + static_cast<std::uint32_t>(i));
+        const std::uint64_t index_start = SwapNow();
+        const bool index_written = SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
+                                               std::uint64_t{first} * sizeof(std::uint64_t));
+        const std::uint64_t end = SwapNow();
+        swap_index_writes.fetch_add(1, std::memory_order_relaxed);
+        swap_write_ns.fetch_add(end - index_start, std::memory_order_relaxed);
+        if (SwapTimersOn()) swap_index_write_ns.fetch_add(end - index_start, std::memory_order_relaxed);
+        if (!index_written) return 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            swap_hashes[first + i] = hashes[i];
+            SwapTableInsert(hashes[i], first + static_cast<std::uint32_t>(i));
+        }
     }
     swap_count += static_cast<std::uint32_t>(count);
     swap_tokens -= static_cast<std::int64_t>(count * SwapUnit);
@@ -734,6 +756,41 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
     swap_appends.fetch_add(1, std::memory_order_relaxed);
     return first + 1;
 }
+// The one index.bin write for the slots appended since the last one (pack_mutex held). Their data
+// is on the storage already, each written before its hash was put in the batch. The store's
+// lookup table names none of them until this write has completed, so a lookup cannot find a slot
+// whose index entry is not on the storage. False when the write failed: the data stays in
+// store.bin, the entries are lost, and swapping ends (the same rule as a crash between the two
+// writes; what a later session finds is only what its index names).
+bool SwapIndexFlush() noexcept {
+    const std::uint32_t first = swap_index_batch_first, count = swap_index_batch_count;
+    if (count == 0) return true;
+    swap_index_batch_first = swap_index_batch_count = 0;
+    const std::uint64_t start = SwapNow();
+    const bool written = SwapWriteAt(swap_index_fd, swap_index_batch_hashes + first,
+                                     std::size_t{count} * sizeof(std::uint64_t),
+                                     std::uint64_t{first} * sizeof(std::uint64_t));
+    const std::uint64_t end = SwapNow();
+    swap_index_writes.fetch_add(1, std::memory_order_relaxed);
+    swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
+    if (SwapTimersOn()) swap_index_write_ns.fetch_add(end - start, std::memory_order_relaxed);
+    if (!written) {
+        SwapOff("a write failed");
+        return false;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint32_t slot = first + i;
+        SwapTableInsert(swap_index_batch_hashes[slot], slot);
+    }
+    return true;
+}
+// With EDEN_SWAP_INDEX_BATCH, a call that holds pack_mutex ends its batch when it returns: one
+// index write for every slot it appended. Declared after the lock, it runs before the lock goes.
+struct SwapIndexBatchEnd {
+    ~SwapIndexBatchEnd() noexcept {
+        if (swap_index_batch_count != 0) (void)SwapIndexFlush();
+    }
+};
 
 // (pack_mutex held) The budget or the store's room refused a slot's writes: the caller stops asking for more.
 bool swap_refused = false;
@@ -894,6 +951,7 @@ void SwapCheckReset() noexcept {
     if (swap_index_fd >= 0) close(swap_index_fd);
     swap_store_fd = swap_index_fd = -1;
     swap_count = swap_limit = swap_cap = swap_carried = 0;
+    swap_index_batch_first = swap_index_batch_count = 0; // (a pending batch's entries end here, as a crash ends them)
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
     for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units}) counter->store(0, std::memory_order_relaxed);
@@ -911,7 +969,8 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     std::snprintf(store, sizeof(store), "%s/store.bin", path);
     std::snprintf(index, sizeof(index), "%s/index.bin", path);
     const auto session = [&](const char* limit_mib, const char* burst_mib, const char* start_over_hours = "0",
-                             const char* rate_mib_hour = "0", const char* keep_free_mib = "0") noexcept {
+                             const char* rate_mib_hour = "0", const char* keep_free_mib = "0",
+                             const char* index_batch = "0") noexcept {
         SwapCheckReset();
         setenv("EDEN_SWAP_START_OVER_HOURS", start_over_hours, 1);
         setenv("EDEN_SWAP_DIR", path, 1);
@@ -919,6 +978,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         setenv("EDEN_SWAP_KEEP_FREE_MIB", keep_free_mib, 1);
         setenv("EDEN_SWAP_RATE_MIB_HOUR", rate_mib_hour, 1);
         setenv("EDEN_SWAP_BURST_MIB", burst_mib, 1);
+        setenv("EDEN_SWAP_INDEX_BATCH", index_batch, 1);
         return SwapStart();
     };
     const std::lock_guard lock{pack_mutex};
@@ -1111,13 +1171,75 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     } else {
         for (int skipped = 0; skipped < 4; ++skipped) expect(true);                               // 64-67
     }
+    // A call's index writes (EDEN_SWAP_INDEX_BATCH=1): the hashes of every slot the call appended
+    // go to index.bin in one write when the call ends, after their data. The store's in-memory
+    // index names none of them before that write, so a lookup finds none, and a crash before it
+    // loses the entries only. A store written this way reads back with the switch off.
+    SwapCheckReset();
+    unlink(store);
+    unlink(index);
+    if (!expect(session("64", "64", "0", "0", "0", "1"))) return failed;                          // 68
+    std::vector<std::uint8_t> batch_a(SparseSlot), batch_b(SparseSlot), batch_c(SparseSlot), batch_back(SparseSlot);
+    for (std::vector<std::uint8_t>* bytes : {&batch_a, &batch_b, &batch_c})
+        for (std::uint8_t& byte : *bytes)
+            byte = static_cast<std::uint8_t>((seed = seed * 6364136223846793005ull + 1442695040888963407ull) >> 56);
+    const auto hash_of = [](const std::vector<std::uint8_t>& at) noexcept {
+        return FullHash(reinterpret_cast<std::uintptr_t>(at.data()), SparseSlot);
+    };
+    std::uint32_t batch_units[3][SwapUnits];
+    const std::uint64_t writes_before = swap_index_writes.load();
+    const bool out_a = SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_a.data()), batch_units[0], SwapWrites::Urgent);
+    const bool out_b = SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_b.data()), batch_units[1], SwapWrites::Urgent);
+    const bool out_c = SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_c.data()), batch_units[2], SwapWrites::Urgent);
+    expect(out_a && out_b && out_c && swap_count != 0);                                           // 69
+    // (One call: no index write yet, its hashes wait for the call to end.)
+    expect(swap_index_writes.load() == writes_before && swap_index_batch_count != 0);              // 70
+    // (Their data is on the storage already: a slot reads back before any index write names it.)
+    expect(SwapReadSlot(batch_back.data(), batch_units[0], hash_of(batch_a)) &&
+           std::memcmp(batch_back.data(), batch_a.data(), SparseSlot) == 0);                       // 71
+    std::size_t fresh_unit = 0;
+    while (fresh_unit < SwapUnits && batch_units[0][fresh_unit] == SwapZeroUnit) ++fresh_unit;
+    const std::uint8_t* const fresh = batch_a.data() + (fresh_unit < SwapUnits ? fresh_unit : 0) * SwapUnit;
+    expect(fresh_unit < SwapUnits && SwapFind(fresh, SwapUnitHash(fresh)) == 0);                   // 72
+    // (A crash before the write: the bytes stay, no entry names them, and the next session, its
+    // switch off, counts none of them.)
+    const std::uint32_t appended = swap_count;
+    SwapCheckReset();
+    if (!expect(session("64", "64"))) return failed;                                              // 73
+    expect(swap_count == 0 && file_size(index) == 0 &&
+           file_size(store) == static_cast<long long>(appended * SwapUnit));                       // 74
+    expect(SwapFind(fresh, SwapUnitHash(fresh)) == 0 &&
+           !SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_a.data()), batch_units[0], SwapWrites::None)); // 75
+    // (The call ends this time: one index write names all the slots it appended.)
+    SwapCheckReset();
+    unlink(store);
+    unlink(index);
+    if (!expect(session("64", "64", "0", "0", "0", "1"))) return failed;                          // 76
+    const std::uint64_t batch_writes = swap_index_writes.load();
+    expect(SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_a.data()), batch_units[0], SwapWrites::Urgent) &&
+           SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_b.data()), batch_units[1], SwapWrites::Urgent) &&
+           SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_c.data()), batch_units[2], SwapWrites::Urgent)); // 77
+    const std::uint32_t batched = swap_count;
+    expect(SwapIndexFlush() && swap_index_writes.load() == batch_writes + 1);                     // 78
+    expect(file_size(index) == static_cast<long long>(batched) * 8 &&
+           file_size(store) == static_cast<long long>(batched * SwapUnit));                        // 79
+    expect(SwapFind(fresh, SwapUnitHash(fresh)) == batch_units[0][fresh_unit]);                   // 80
+    // (The next session, its switch off, reads the store the batched call wrote, with no write.)
+    if (!expect(session("64", "64"))) return failed;                                              // 81
+    expect(swap_count == batched && swap_written.load() == 0);                                    // 82
+    expect(SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_a.data()), batch_units[0], SwapWrites::None) &&
+           SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_b.data()), batch_units[1], SwapWrites::None) &&
+           SwapOutSlot(reinterpret_cast<std::uintptr_t>(batch_c.data()), batch_units[2], SwapWrites::None) &&
+           swap_written.load() == 0);                                                             // 83
+    expect(SwapReadSlot(batch_back.data(), batch_units[0], hash_of(batch_a)) &&
+           std::memcmp(batch_back.data(), batch_a.data(), SparseSlot) == 0);                       // 84
     unlink(mark);
     SwapCheckReset();
     unlink(store);
     unlink(index);
     rmdir(path);
     for (const char* name : {"EDEN_SWAP_DIR", "EDEN_SWAP_MIB", "EDEN_SWAP_KEEP_FREE_MIB", "EDEN_SWAP_RATE_MIB_HOUR", "EDEN_SWAP_BURST_MIB",
-                             "EDEN_SWAP_START_OVER_HOURS"})
+                             "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH"})
         unsetenv(name);
     return failed;
 }
@@ -3298,6 +3420,7 @@ void ColdPass(SparseRange& range, std::size_t slots) noexcept {
     const std::uint64_t wait_start = PackWaitStart();
     const std::lock_guard pack_lock{pack_mutex};
     PackWaitTook(wait_start);
+    const SwapIndexBatchEnd swap_index_batch_end; // (one index write for the pass, before the lock goes)
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
     // Room made once: a pass allocates nothing (the heap may be out of memory when it runs).
@@ -4186,6 +4309,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     }
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
+    const SwapIndexBatchEnd swap_index_batch_end; // (one index write for the call, before the lock goes)
     // (A game's end clears service_range and then takes this lock once, before the range's tables
     // go: ServiceStop. A request that was on its way here finds that out now.)
     if (service_range.load(std::memory_order_acquire) != range) {

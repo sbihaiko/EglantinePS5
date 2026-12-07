@@ -1921,7 +1921,9 @@ static void CheckReadTrapAreas() {
 // units found again without a write in the same session and in the next, units of zeroes and twins,
 // scattered new units in one write, a changed byte in the store, the budget and its refill, the
 // store's limit and the storage's, an index ahead of its store, and a store that starts over:
-// nearly full only, once a day at most, and never without its time on the storage. Its steps are
+// nearly full only, once a day at most, and never without its time on the storage. Then one
+// index.bin write per call (EDEN_SWAP_INDEX_BATCH=1), after the data and before any slot is in the
+// store's in-memory index, with the crash rule and a read back with the switch off. Its steps are
 // numbered in eden_swap_check.
 extern "C" int eden_swap_check(const char* folder) noexcept;
 extern "C" int LZ4_versionNumber(void); // (a reference that links LZ4 in: the port's own are weak)
@@ -1938,7 +1940,7 @@ static void CheckSwapFile() {
     if (failed != 0) std::fprintf(stderr, "Swap store: step %d failed\n", failed);
     require(failed == 0);
     require(rmdir(folder) == 0); // (the check removes its store)
-    std::printf("Swap store PASS: 66 steps\n");
+    std::printf("Swap store PASS: 83 steps\n");
 }
 
 int main(int argc, char** argv) {
