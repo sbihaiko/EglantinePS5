@@ -50,7 +50,8 @@ if(EDEN_PS5_FRAMEGEN)
     list(APPEND video_sources
         frame_gen/lossless_dll.cpp
         frame_gen/lsfg_translate.cpp
-        renderer_vulkan/present/fsr3_frame_gen.cpp
+        renderer_vulkan/present/frame_gen.cpp
+        renderer_vulkan/present/optical_flow_frame_gen.cpp
         renderer_vulkan/present/frame_gen_pacer.cpp
         renderer_vulkan/present/lsfg_alpha.cpp
         renderer_vulkan/present/lsfg_beta.cpp
@@ -59,7 +60,8 @@ if(EDEN_PS5_FRAMEGEN)
         renderer_vulkan/present/lsfg_delta.cpp
         renderer_vulkan/present/lsfg_gamma.cpp
         renderer_vulkan/present/lsfg_generate.cpp
-        renderer_vulkan/present/lsfg_mipmaps.cpp)
+        renderer_vulkan/present/lsfg_mipmaps.cpp
+        renderer_vulkan/present/lsfg_shaders.cpp)
     # Eden's own gate for those sources. PUBLIC, exactly as upstream declares it
     # (src/video_core/CMakeLists.txt): the flag changes members of RendererVulkan
     # and PresentManager, so every consumer of their headers must see the same
