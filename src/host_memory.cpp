@@ -958,7 +958,13 @@ void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission 
     if (!impl || !impl->window) return NoWindow("protect");
     impl->window->Protect(virtual_offset, length, Access(perms));
 }
-void HostMemory::EnableDirectMappedAddress() {
-    throw std::logic_error("NCE unavailable in x64 backing-only adapter");
+void HostMemory::ResetVirtualMappings() {
+    Unmap(0, virtual_size, false);
 }
+#ifdef HAS_NCE
+bool HostMemory::EnableDirectMappedAddress() {
+    // The x64 backing-only adapter has no native page tables: NCE stays off.
+    return false;
+}
+#endif
 } // namespace Common
