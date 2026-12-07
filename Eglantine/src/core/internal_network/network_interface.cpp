@@ -14,7 +14,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <iphlpapi.h>
-#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__)
+#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(PS5_NATIVE)
 #include <cerrno>
 #include <cstring>
 #include <ifaddrs.h>
@@ -142,7 +142,7 @@ static std::unordered_set<std::string> GetWifiInterfaceNames() {
 }
 #endif
 
-#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__)
+#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__) || defined(PS5_NATIVE)
 /// IPv4 address of a getifaddrs sockaddr. macOS netmasks can be shorter than sockaddr_in
 /// (sa_len 5 or 7), so only sa_len bytes are copied there.
 static in_addr ToInAddr(const struct sockaddr* addr) {
@@ -157,7 +157,7 @@ static in_addr ToInAddr(const struct sockaddr* addr) {
 #endif
 
 std::vector<Network::NetworkInterface> GetAvailableNetworkInterfaces(bool) {
-#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__)
+#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__) || defined(PS5_NATIVE)
     struct ifaddrs* ifaddr = nullptr;
     if (getifaddrs(&ifaddr) != 0) {
         LOG_ERROR(Network, "getifaddrs: {}", std::strerror(errno));
