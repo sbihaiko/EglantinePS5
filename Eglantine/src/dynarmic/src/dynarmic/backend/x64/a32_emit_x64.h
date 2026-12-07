@@ -97,7 +97,9 @@ public:
     };
     std::optional<DoNotFastmemMarker> ShouldFastmem(A32EmitContext& ctx, IR::Inst* inst) const;
     void AddFastmemPatch(CodePtr location, CodePtr resume_location, void (*callback)(), const DoNotFastmemMarker& marker, bool recompile);
-    std::optional<FakeCall> FastmemCallback(u64 rip);
+    // The console's exception handler takes the plain FakeCall (headless/fastmem_handler.cpp);
+    // the shared definition in emit_x64_memory.cpp.inc returns it for both backends.
+    FakeCall FastmemCallback(u64 rip);
 
     // Memory access helpers
     void EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);

@@ -23,7 +23,7 @@ namespace Dynarmic::Backend {
 namespace {
 struct CodeRange {
     std::atomic<std::uint64_t> begin{0}, end{0};
-    std::atomic<const std::function<FakeCall(u64)>*> callback{nullptr};
+    std::atomic<const std::function<std::optional<FakeCall>(u64)>*> callback{nullptr};
 };
 // One entry per JIT code cache with fastmem (a few per emulated core). Lock-free so the
 // handler never waits on a thread that registers or retires a JIT.
@@ -61,11 +61,13 @@ void Handle(int signal, siginfo_t* info, void* context) {
         const auto* callback = range.callback.load(std::memory_order_acquire);
         if (!callback) break;
         fault_count.fetch_add(1, std::memory_order_relaxed);
-        const FakeCall call = (*callback)(pc);
+        const auto call = (*callback)(pc);
+        // Not a fastmem patch location: another fault in JIT code, left to the handler before us.
+        if (!call) break;
         auto& sp = Eden::Fastmem::ContextRsp(context);
         sp -= sizeof(std::uint64_t);
-        *reinterpret_cast<std::uint64_t*>(sp) = call.ret_rip;
-        Eden::Fastmem::ContextRip(context) = call.call_rip;
+        *reinterpret_cast<std::uint64_t*>(sp) = call->ret_rip;
+        Eden::Fastmem::ContextRip(context) = call->call_rip;
         return;
     }
     Forward(signal, info, context);
@@ -87,7 +89,7 @@ bool Install() {
 
 struct ExceptionHandler::Impl final {
     std::uint64_t begin{}, size{};
-    std::function<FakeCall(u64)> callback;
+    std::function<std::optional<FakeCall>(u64)> callback;
     CodeRange* range{};
     ~Impl() {
         if (!range) return;
@@ -109,7 +111,7 @@ bool ExceptionHandler::SupportsFastmem() const noexcept {
     return impl && impl->range;
 }
 
-void ExceptionHandler::SetFastmemCallback(std::function<FakeCall(u64)> cb) {
+void ExceptionHandler::SetFastmemCallback(std::function<std::optional<FakeCall>(u64)> cb) {
     if (!impl || impl->range || !Install()) return;
     impl->callback = std::move(cb);
     for (auto& range : ranges) {
