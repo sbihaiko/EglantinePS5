@@ -6,7 +6,10 @@ import sys
 def check(text):
     assert 'GameSettings::LoadOverrides(params.program_id,' in text
     assert 'GameSettings::LoadOverrides(program_id,' not in text
-    assert '    u64 program_id;\n\n' not in text
+    # Load() must not declare its own program id: upstream added a member of that name since.
+    load = text.split('    SystemResultStatus Load(System& system,', 1)[1].split(
+        '    void ShutdownMainProcess() {', 1)[0]
+    assert '    u64 program_id;\n' not in load
     body = text.split('    void ShutdownMainProcess() {', 1)[1].split('    bool IsShuttingDown()', 1)[0]
     steps = ('if (audio_core) audio_core->Shutdown();', 'stop_event.request_stop();',
              'kernel.CloseServices();', 'services.reset();', 'audio_core.reset();')
@@ -14,7 +17,8 @@ def check(text):
     offsets = [body.index(step) for step in steps]
     assert offsets == sorted(offsets), 'Audio callbacks outlive service owners'
     # The cheat engine's timer callback asks the service manager for HID: it is destroyed first.
-    assert body.index('cheat_engine.reset();') < body.index('kernel.CloseServices();'), \
+    cheat = body.find('cheat_engine.reset();')
+    assert 0 <= cheat < body.index('kernel.CloseServices();'), \
         'The cheat engine outlives the services'
 
 if __name__ == '__main__':
