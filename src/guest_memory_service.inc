@@ -423,6 +423,7 @@ void KeeperEnded(KeeperEnd end) noexcept {
 std::uint64_t FullHash(std::uintptr_t at, std::size_t bytes) noexcept;
 std::size_t EnvOr(const char* name, std::size_t fallback) noexcept;
 bool PackKeep() noexcept;
+bool SwapIndexFlush() noexcept;
 
 std::uint64_t SwapNow() noexcept {
     timespec now{};
@@ -451,12 +452,17 @@ void PackWaitTook(std::uint64_t start) noexcept {
     while (took > most && !pack_wait_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
 }
 std::uint64_t PackWaitStart() noexcept { return SwapTimersOn() ? SwapNow() : 0; }
+// The hashes a pending batch holds end here without their write: no index entry names those slots,
+// the same as a crash between the data and the index. A failed write drops the batch, so that no
+// later call flushes hashes from a store that is gone.
+void SwapIndexBatchDrop() noexcept { swap_index_batch_first = swap_index_batch_count = 0; }
 // Why it is off, for the report (SwapOff may run in a fault handler: no stdio there).
 std::atomic<const char*> swap_off_why{"not needed yet"};
 std::atomic<int> swap_off_errno{0};
 void SwapOff(const char* why) noexcept {
     const int error = errno;
     if (swap_state.exchange(2, std::memory_order_acq_rel) == 2) return;
+    SwapIndexBatchDrop(); // (a batch that outlived its store must not reach the next index.bin)
     swap_off_errno.store(error, std::memory_order_relaxed);
     swap_off_why.store(why, std::memory_order_release);
     Note("EDEN_SWAP off\n");
@@ -723,7 +729,12 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
     const std::uint64_t bytes_done = SwapNow();
     swap_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
     if (SwapTimersOn()) SwapStageAdd(swap_data_write_ns, swap_data_writes, bytes_done - start);
-    if (!bytes_written) return 0;
+    if (!bytes_written) {
+        // (No index entry may name a slot whose data write failed: drop the batch that waits for
+        // its one write, and the caller ends swapping.)
+        SwapIndexBatchDrop();
+        return 0;
+    }
     // write_ms stays the sum of the data and index writes; the EDEN_SWAP_TIME line splits them.
     if (swap_index_batch) {
         // (This call's one index write comes when it ends: SwapIndexFlush. The bytes are on the
@@ -731,6 +742,11 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
         // slot is read without one. The hashes are here for the check a fault handler makes on a
         // unit already pointed at this slot; the lookup table names none until the write is done,
         // so contents that repeat across the slots of one call are appended more than once.)
+        // (The batch must be one run of slots: if this append does not follow the batch's last
+        // slot, name what waits before this slot joins it, so no hash waits past a gap.)
+        if (swap_index_batch_count != 0 && first != swap_index_batch_first + swap_index_batch_count) {
+            if (!SwapIndexFlush()) return 0;
+        }
         if (swap_index_batch_count == 0) swap_index_batch_first = first;
         std::memcpy(swap_index_batch_hashes + first, hashes, count * sizeof(std::uint64_t));
         swap_index_batch_count += static_cast<std::uint32_t>(count);
