@@ -444,8 +444,12 @@ bool Scheduler::IdleGpuAwaitsWork() {
         deferred_clear.framebuffer || !RecordedSinceSubmit()) {
         return false;
     }
+    // The cheap wall clock decides most probes; steady_clock is paid only for the rate limit.
+    if (Common::g_wall_clock.GetTimeNS() - last_flush < age) {
+        return false;
+    }
     const auto now = std::chrono::steady_clock::now();
-    if (Common::g_wall_clock.GetTimeNS() - last_flush < age || now < next_idle_gpu_check) {
+    if (now < next_idle_gpu_check) {
         return false;
     }
     // Rate-limit refresh attempts while the GPU stays busy.

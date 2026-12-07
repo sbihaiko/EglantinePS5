@@ -442,8 +442,6 @@ public:
     /// Takes CPU writes about to be applied one by one out of the GPU-written ranges first, so
     /// applying one doesn't download the GPU's copy over another (WriteMemory keeps the GPU data
     /// on the pages it writes).
-    template <typename Ranges>
-    void ClaimCpuWrites(const Ranges& ranges);
     void ClaimCpuWrites(const Ranges& ranges);
 
     /// Whether WriteMemory uploads a write on a page holding GPU-written data into its buffer

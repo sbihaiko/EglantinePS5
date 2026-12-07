@@ -854,7 +854,6 @@ GraphicsPipeline::GraphicsPipeline(
     // offset and map buffers.
     const u32 emulation_buffers{mesh_emulation ? (mesh_emulation->has_task ? 4U : 1U) : 0U};
     separate_pool = &descriptor_pool;
-    num_descriptor_entries += emulation_buffers;
     PipelineLayoutCache& layouts{descriptor_pool.LayoutCache()};
     const PipelineLayoutCache::Entry* layout{
         &builder.GetLayouts(layouts, uses_push_descriptor, uses_descriptor_buffer)};

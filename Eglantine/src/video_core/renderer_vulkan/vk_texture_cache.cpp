@@ -3779,6 +3779,8 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
     const bool unwritten = !layered && !sparse_tiles && IsUnwrittenSparse(device, info, gpu_addr_);
     const auto view_formats = IsHugeAstcArray(device, info) || IsUnevenMipRgba8Astc(device, info)
                                   ? std::span<const VkFormat>{HugeAstcViewFormats}
+                              : IsStoredAstc(info)
+                                  ? std::span<const VkFormat>{StoredAstcViewFormats}
                               : IsOpaqueBc1Astc(device, info)
                                   ? std::span<const VkFormat>{OpaqueAstcViewFormats}
                                   : runtime_.ViewFormats(info.format);
@@ -6344,6 +6346,29 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     // The BC encoder declares layout(rgba8). Identical byte layout is not enough:
     // its storage image view must have the matching R8G8B8A8_UNORM format.
     constexpr VkFormat DecodeFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    using namespace Common::Literals;
+    // PS5: each decode image is an RGBA copy of every level, alive until the GPU used it. A
+    // scene load makes hundreds in a burst, and the pool the console's GPU shares with the CPU
+    // ran out (Ocarina of Time: driver memory 0.6 -> 5.2 GB in 4 s). Decode images in flight and
+    // kept for reuse are bounded by bytes (64 MiB, or EDEN_PS5_TRANSCODE_PENDING_MIB; 256 MiB
+    // still thrashed), waiting for the oldest only, and what is recorded is submitted every
+    // 32 MiB so the GPU works through them. EDEN_PS5_TRANSCODE_LAYER_BATCH=0 turns off the
+    // held-limit batching; upstream's per-decode cap and free-list cap stay either way.
+    static const bool layer_batches = [] {
+        const char* value = std::getenv("EDEN_PS5_TRANSCODE_LAYER_BATCH");
+        return value == nullptr || value[0] != '0';
+    }();
+    const auto bytes_of = [](const PendingTranscode& t) {
+        u64 bytes = 0;
+        for (u32 level = 0; level < t.levels; ++level) {
+            bytes += u64{(std::max)(t.width >> level, 1U)} * (std::max)(t.height >> level, 1U) * 4;
+        }
+        return bytes * t.layers;
+    };
+    static const u64 held_limit = [] {
+        const char* value = std::getenv("EDEN_PS5_TRANSCODE_PENDING_MIB");
+        return value != nullptr ? std::strtoull(value, nullptr, 10) << 20 : u64{64_MiB};
+    }();
     // Decode images are made a size class larger than the texture and reused by any later
     // texture that fits, even while the GPU still works on their last decode: commands run in
     // submission order and a reused image's decode starts with a barrier after the encoder's
@@ -6381,6 +6406,11 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     if (decode_layer_bytes * layers > MaxDecodeBytes && info.layer_stride != 0) {
         batch = static_cast<u32>(std::clamp<u64>(MaxDecodeBytes / decode_layer_bytes, 1, layers));
     }
+    // PS5: keep a batch inside the held limit too; upstream's cap above still applies.
+    if (layer_batches && decode_layer_bytes * layers > held_limit && info.layer_stride != 0) {
+        batch = (std::min)(
+            batch, static_cast<u32>(std::clamp<u64>(held_limit / decode_layer_bytes, 1, layers)));
+    }
     const auto fits = [&](const PendingTranscode& t, u32 batch_layers) {
         return t.width >= width && t.height >= height && t.levels >= levels &&
                t.layers >= batch_layers;
@@ -6388,6 +6418,35 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     const auto smaller = [](const PendingTranscode& a, const PendingTranscode& b) {
         return u64{a.width} * a.height * a.layers < u64{b.width} * b.height * b.layers;
     };
+    // PS5: this decode, the images kept for reuse, and the decode images still in flight may
+    // exceed the held limit. Drop the reuse images that cannot serve this decode, and submit
+    // what is recorded so the GPU works through it before more arrives.
+    {
+        PendingTranscode shape{};
+        shape.width = decode_width;
+        shape.height = decode_height;
+        shape.levels = decode_levels;
+        shape.layers = batch;
+        const u64 decode_bytes = bytes_of(shape);
+        u64 held_bytes = 0;
+        u64 recorded_bytes = 0;
+        u64 spare_bytes = 0;
+        for (const PendingTranscode& held : pending_transcodes) {
+            const u64 bytes = bytes_of(held);
+            held_bytes += bytes;
+            recorded_bytes += held.tick >= scheduler.CurrentTick() ? bytes : 0;
+        }
+        for (const PendingTranscode& spare : free_transcodes) {
+            spare_bytes += bytes_of(spare);
+        }
+        if (held_bytes + spare_bytes + decode_bytes > held_limit) {
+            std::erase_if(free_transcodes,
+                          [&](const PendingTranscode& t) { return !fits(t, batch); });
+        }
+        if (recorded_bytes >= 32_MiB) {
+            scheduler.Flush();
+        }
+    }
     // The smallest image that fits: one the GPU is done with first, else one in flight.
     const auto take = [&](u32 batch_layers, PendingTranscode& out) {
         auto best_free = free_transcodes.end();
@@ -6518,6 +6577,24 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     copy_output(output);
     pending.tick = scheduler.CurrentTick();
     pending_transcodes.push_back(std::move(pending));
+    // PS5: bound the decode memory here, after this texture's decode is recorded. The wait used
+    // to run before it and finished the submission `map` belongs to, so the staging pool handed
+    // that buffer to the next upload before the decode read it. The floor of one pending entry
+    // keeps the newest decode (this one) from ever being waited for on its own.
+    u64 in_flight = 0;
+    for (const PendingTranscode& held : pending_transcodes) {
+        in_flight += bytes_of(held);
+    }
+    while (pending_transcodes.size() > 1 && in_flight > held_limit) {
+        {
+            auto timer = Eden::Performance::VulkanTimer(8);
+            scheduler.Wait(pending_transcodes.front().tick);
+        }
+        while (!pending_transcodes.empty() && scheduler.IsFree(pending_transcodes.front().tick)) {
+            in_flight -= bytes_of(pending_transcodes.front());
+            pending_transcodes.pop_front();
+        }
+    }
     NoteAstcTranscode(false, total, decode_layer_bytes * layers, batch < layers);
 }
 

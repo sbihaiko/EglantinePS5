@@ -4312,6 +4312,50 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             runtime.TransitionImageLayout(image);
         }
     }
+    if constexpr (std::is_same_v<Runtime, Vulkan::TextureCacheRuntime>) {
+        // A large converted 2D array goes a layer at a time: one staging buffer of
+        // MapSizeBytes(image) could fail with the whole image left empty. UploadInChunks excludes
+        // Converted images, so they need this path of their own.
+        if (!stored && image.info.type == ImageType::e2D && image.info.resources.layers > 1 &&
+            image.guest_size_bytes >= LayerUploadMinSize &&
+            True(image.flags & ImageFlagBits::Converted) &&
+            False(image.flags & (ImageFlagBits::AcceleratedUpload | ImageFlagBits::Sparse |
+                                 ImageFlagBits::Remapped | ImageFlagBits::Unbacked |
+                                 ImageFlagBits::TrimmedLevels))) {
+            const s32 layers = image.info.resources.layers;
+            ImageInfo layer_info = image.info;
+            layer_info.resources.layers = 1;
+            const size_t layer_map = MapSizeBytes(image) / layers;
+            for (s32 layer = 0; layer < layers; ++layer) {
+                const GPUVAddr layer_addr = image.gpu_addr + u64(layer) * image.info.layer_stride;
+                Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead>
+                    swizzle_data(*gpu_memory, layer_addr, image.info.layer_stride,
+                                 &swizzle_data_buffer);
+                unswizzle_data_buffer.resize_destructive((std::max<size_t>)(
+                    image.unswizzled_size_bytes / layers, CalculateUnswizzledSizeBytes(layer_info)));
+                auto copies = UnswizzleImage(*gpu_memory, layer_addr, layer_info, swizzle_data,
+                                             unswizzle_data_buffer);
+                // The layer's converted size, where it is above the estimate (as the decode).
+                auto layout = copies;
+                ConvertedLayout(layer_info, layout);
+                const size_t layer_out =
+                    layout.empty()
+                        ? layer_map
+                        : (std::max<size_t>)(layer_map, layout.back().buffer_offset +
+                                                           layout.back().buffer_size);
+                auto layer_staging = runtime.UploadStagingBuffer(layer_out);
+                ConvertImage(unswizzle_data_buffer, layer_info, layer_staging.mapped_span,
+                             copies);
+                for (auto& copy : copies) copy.image_subresource.base_layer = layer;
+                image.UploadMemory(layer_staging, copies);
+            }
+            runtime.InsertUploadMemoryBarrier();
+            ++images_uploaded;
+            uploaded_bytes += image.guest_size_bytes;
+            largest_upload = (std::max<u64>)(largest_upload, image.guest_size_bytes);
+            return;
+        }
+    }
     using TraceClock = std::chrono::steady_clock;
     const bool tc_trace = TextureCacheTrace();
     const auto trace_begin = tc_trace ? TraceClock::now() : TraceClock::time_point{};
@@ -5214,8 +5258,12 @@ void TextureCache<P>::ScheduleAsyncDecode(
             return;
         }
 
+        // Publish under the same lock TickAsyncDecode takes to read complete: the worker releases
+        // the lock before returning, so the GPU thread can only erase the context after the
+        // worker's last touch of it.
+        std::unique_lock lock{async_decode->mutex};
         async_decode->copies = std::move(copies);
-        async_decode->complete.store(true, std::memory_order_release);
+        async_decode->complete = true;
     };
     texture_decode_worker.QueueWork(std::move(func));
 }
@@ -5241,11 +5289,14 @@ void TextureCache<P>::TickAsyncDecode() {
     auto i = async_decodes.begin();
     while (i != async_decodes.end()) {
         auto* async_decode = i->get();
-        // After this the context is the GPU thread's alone: the decode thread's store was
-        // its last touch of it.
-        if (!async_decode->complete.load(std::memory_order_acquire)) {
-            ++i;
-            continue;
+        {
+            // Release the lock before the context is erased below: unlocking it afterwards wrote
+            // into freed memory (heap corruption, crashes minutes into title 1).
+            std::unique_lock lock{async_decode->mutex};
+            if (!async_decode->complete) {
+                ++i;
+                continue;
+            }
         }
         if (async_decode->cancelled) {
             i = async_decodes.erase(i);
@@ -5272,9 +5323,18 @@ void TextureCache<P>::TickAsyncDecode() {
             i = async_decodes.erase(i);
             continue;
         }
-        if (async_decode->decoded_data.size() > MapSizeBytes(image)) {
+        // The decode may be larger than MapSizeBytes: QueueAsyncDecode sized it from the
+        // converted layout's end. Recompute that same out_size here so a valid larger decode is
+        // uploaded instead of dropped (which left the zero-filled image permanently black).
+        const size_t out_size =
+            async_decode->copies.empty()
+                ? MapSizeBytes(image)
+                : (std::max<size_t>)(MapSizeBytes(image),
+                                     async_decode->copies.back().buffer_offset +
+                                         async_decode->copies.back().buffer_size);
+        if (async_decode->decoded_data.size() > out_size) {
             LOG_ERROR(HW_GPU, "Async decode of {} bytes for a {}-byte image at {:#x}, dropped",
-                      async_decode->decoded_data.size(), MapSizeBytes(image), image.gpu_addr);
+                      async_decode->decoded_data.size(), out_size, image.gpu_addr);
             i = async_decodes.erase(i);
             continue;
         }

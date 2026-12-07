@@ -1114,6 +1114,46 @@ void PipelineCache::SaveUsedPipelines() {
                               VideoCommon::ShaderCacheV2::EncodeUsed(record));
 }
 
+namespace {
+std::mutex eden_attributeless_mutex;
+using EdenVertexIdentity = std::array<u64, 2>;
+std::set<EdenVertexIdentity> eden_attributeless_vertex;
+std::atomic<u32> eden_attributeless_generation{0};
+bool eden_static_vertex_input_bound = false;
+
+void EdenRecordAttributeless(EdenVertexIdentity vertex_hash, const Shader::Info& info) {
+    for (size_t index = 0; index < Shader::IR::NUM_GENERICS; ++index) {
+        if (info.loads.Generic(index)) {
+            return;
+        }
+    }
+    std::scoped_lock lock{eden_attributeless_mutex};
+    if (eden_attributeless_vertex.insert(vertex_hash).second) {
+        eden_attributeless_generation.fetch_add(1, std::memory_order_release);
+    }
+}
+
+// GPU thread: whether the vertex shader reads no attribute, as far as built pipelines tell.
+bool EdenAttributeless(EdenVertexIdentity vertex_hash) {
+    static EdenVertexIdentity last_hash{};
+    static u32 last_generation = ~0u;
+    static bool last_result = false;
+    const u32 generation = eden_attributeless_generation.load(std::memory_order_acquire);
+    if (vertex_hash != last_hash || generation != last_generation) {
+        std::scoped_lock lock{eden_attributeless_mutex};
+        last_hash = vertex_hash;
+        last_generation = generation;
+        last_result = eden_attributeless_vertex.contains(vertex_hash);
+    }
+    return last_result;
+}
+
+// A static key without attributes (what the loader takes back from the disk cache).
+bool EdenAttributelessStaticKey(const FixedPipelineState& state) {
+    return state.dynamic_vertex_input == 0 &&
+           std::ranges::none_of(state.attributes,
+                                [](const auto& attribute) { return attribute.raw != 0; });
+}
 } // Anonymous namespace
 
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool key_unchanged) {
@@ -2328,6 +2368,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::stop_token stop_loading,
                         SCOPE_EXIT {
                             ReturnPools(std::move(pools_owner));
                         };
+                        ShaderPools& pools = *pools_owner;
                         auto pipeline =
                             CreateComputePipeline(pools, lookup, env, nullptr, false).pipeline;
                         if (!pipeline) {
@@ -3070,42 +3111,6 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::RebuildGraphicsPipeline(KeptGra
         std::move(kept.mesh_emulation));
     pipeline->SetMappedPointers(std::move(kept.mapped_pointers));
     return pipeline;
-}
-
-bool PipelineCache::SkipUnbuiltDispatch(ComputePipeline& pipeline, bool outputs_hold_gpu_data) {
-    if (!use_asynchronous_shaders) {
-        return false;
-    }
-    const NativePendingMode mode = NativeMode();
-    switch (DecideNativePending(mode, outputs_hold_gpu_data, native_wait_budget_us)) {
-    case NativeDrawAction::Wait:
-        if (mode != NativePendingMode::Wait && pipeline.FirstWaitForBuild()) {
-            LOG_INFO(Render_Vulkan,
-                     "Compute pipeline {:016x} is still building: its dispatch waits, its outputs "
-                     "hold no earlier shader results",
-                     pipeline.ShaderHash());
-        }
-        return false;
-    case NativeDrawAction::WaitTimed: {
-        const bool built = WaitWithinBudget(native_wait_budget_us, native_wait_used_us,
-                                            [&](std::chrono::microseconds timeout) {
-                                                return pipeline.WaitBuilt(timeout);
-                                            });
-        LogBoundedWaits();
-        if (built) {
-            return false;
-        }
-        break;
-    }
-    case NativeDrawAction::Skip:
-        break;
-    }
-    static std::atomic<u64> skipped{};
-    if ((skipped.fetch_add(1, std::memory_order_relaxed) & 255) == 0) {
-        LOG_INFO(Render_Vulkan, "Async shaders: {} compute dispatches skipped for unbuilt pipelines",
-                 skipped.load(std::memory_order_relaxed));
-    }
-    return true;
 }
 
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(

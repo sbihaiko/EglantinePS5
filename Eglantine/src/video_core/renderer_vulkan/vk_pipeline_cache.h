@@ -255,15 +255,6 @@ public:
     /// which posted dispatches it has not recorded yet would outlive.
     [[nodiscard]] ComputePipeline* UnlentComputePipeline(u64& native_key);
 
-    /// Whether a Switch 2 dispatch whose compute pipeline is still building is skipped instead
-    /// of waiting for the build, as native_async_draws decides for draws. Skipping leaves the
-    /// dispatch's outputs as they are, which costs a frame of its work only when shaders wrote
-    /// them before (a pass the game runs every frame); otherwise they would keep a clear value
-    /// or whatever the guest left there, so those dispatches wait. A Bounded wait takes from the
-    /// draws' budget.
-    /// @param outputs_hold_gpu_data Every buffer byte the dispatch writes holds GPU writes, and
-    ///                              every image level it writes holds storage writes.
-    [[nodiscard]] bool SkipUnbuiltDispatch(ComputePipeline& pipeline, bool outputs_hold_gpu_data);
 
     /// Whether a Switch 2 dispatch whose compute pipeline is still building is skipped instead
     /// of waiting for the build, as native_async_draws decides for draws. Skipping leaves the
