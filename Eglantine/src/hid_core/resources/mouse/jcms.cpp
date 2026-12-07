@@ -3,6 +3,7 @@
 #include "hid_core/resources/mouse/jcms.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -35,7 +36,10 @@ public:
         if (!word) {
             return false;
         }
-        std::atomic_ref{*word}.store(value, std::memory_order_release);
+        // The console toolchain has no std::atomic_ref (C++20); the fence gives the same
+        // release ordering as nmouse.cpp uses.
+        *word = value;
+        std::atomic_thread_fence(std::memory_order_release);
         return true;
     }
 
