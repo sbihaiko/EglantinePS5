@@ -116,13 +116,16 @@ the exact sizes. Not measured on the console yet.
 The castle entry asks for a 12288x12288 D16 image. Its allocation fails even after
 `RetryAfterRecovery` asks the guest memory service for memory back, so the retries only repeat the
 failure. `EDEN_HUGE_IMAGE_FAIL_FAST=1` stops that loop. The allocator does not retry a huge image,
-and the texture cache records the request. Until the pool's largest free block is larger than the
-image, a request with the same address and shape gets the cache's no-image answer at once, without
-an allocation. The record then clears, so a later request tries once more.
+and the texture cache records the request at the address and shape the overlap resolution
+produced. Until the pool's largest single free block is larger than the image, a request for that
+address and shape gets the cache's no-image answer at once, without an allocation. The record then
+clears, so a later request tries once more. The clear rule reads the largest single block, not the
+pool's free 2 MiB pieces, because those pieces do not make one allocation fit a fragmented heap.
 
 Huge is the texel count alone: width × height × depth × layers is 32 Mi or more. The rule names
-no format, address or game. The session log prints the number of skipped requests and the number
-of `RetryAfterRecovery` calls, every 600 frames and at the end of the session.
+no format, address or game. With the switch on, the session log prints the number of skipped
+requests and the number of `RetryAfterRecovery` calls every 600 frames, when either count changes.
+One path prints them, so a killed session keeps the last line. Nothing prints with the switch off.
 
 The console session (Ocarina of Time, castle entry) is pending with the owner. This section holds
 no counts and no result until that session runs.

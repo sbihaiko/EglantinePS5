@@ -34,7 +34,7 @@
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include <ranges>
-#include "huge_image_failures.h"
+#include "video_core/huge_image_failures.h"
 #include "video_core/vulkan_common/unbacked_fallback.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -477,7 +477,7 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         // A huge image that failed does not ask for memory back: recovery does not create it (the
         // 12288x12288 D16 request failed after every retry), and the texture cache stops asking
         // until the pool has a block larger than it (EDEN_HUGE_IMAGE_FAIL_FAST,
-        // headless/huge_image_failures.h).
+        // video_core/huge_image_failures.h).
         const bool fail_fast =
             Eden::HugeImageFailFast::Enabled() &&
             Eden::HugeImageFailFast::IsHuge(ci.extent.width, ci.extent.height, ci.extent.depth,
