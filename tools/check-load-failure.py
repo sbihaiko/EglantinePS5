@@ -38,8 +38,11 @@ b=s.index('        // Waiting for GPU', a)
 branch=s[a:b]
 assert 'process.reset();' in branch and branch.index('process.reset();') < branch.index('ShutdownMainProcess();')
 # Every failure path of Load releases the process before the kernel shuts down.
-pairs = s.count('            process.reset();\n            ShutdownMainProcess();')
-assert pairs >= 2 and pairs == s.count('            ShutdownMainProcess();'), pairs
+# InitializeForGpuReplay also shuts the kernel down; it has no process to release.
+load_text = s[s.index('    SystemResultStatus Load(System& system,'):
+             s.index('    void ShutdownMainProcess() {')]
+pairs = load_text.count('            process.reset();\n            ShutdownMainProcess();')
+assert pairs >= 2 and pairs == load_text.count('            ShutdownMainProcess();'), pairs
 with tempfile.TemporaryDirectory(prefix='eden-process-order-') as tmp:
  p=Path(tmp);src=p/'test.cpp';exe=p/'test'
  src.write_text('''#include <memory>
