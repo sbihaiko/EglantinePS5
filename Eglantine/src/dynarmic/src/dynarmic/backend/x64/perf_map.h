@@ -50,6 +50,9 @@ inline bool PerfMapEnabled() noexcept {
 // Resolve to no-op (compiler thinks fmt has side effects)
 template<typename T> inline void PerfMapRegister(T, const void*, std::string_view) noexcept {}
 inline void PerfMapClear(const void*, const void*) noexcept {}
+// The console target is neither __linux__ nor _WIN32; EmitX64::ClearCache() calls the
+// no-argument form, which upstream declares only for Linux.
+inline void PerfMapClear() noexcept {}
 inline bool PerfMapEnabled() noexcept { return false; }
 #endif
 
