@@ -104,6 +104,12 @@ From this branch's first design, because they choose what goes:
 - **Memory the game reuses goes last.** The scanner counts each time a slot is written again
   after 30 s or more unwritten. Slots never counted go first, the longest unwritten first; the
   others only when a request would otherwise get nothing (`EDEN_SWAP_LAST_RESORT=0`: never).
+- **Why `last_resort` can stay 0.** Every step of a request takes Idle slots only, the last
+  resort too: it is the step for Idle slots the game reuses, not for memory in use. In the
+  Ocarina of Time session that ended at 7,096 s the last requests reported `candidates=0`
+  (`recover_try asked=104MiB pool_free=38MiB`), with `idle_now=44MiB` and 720 Own slots held: no
+  step had a slot to take. `EDEN_SWAP_LAST_RESORT_PROBE_S` makes such a request probe slots the
+  scanner's rule still leaves alone. How many of the 720 slots were unwritten was not recorded.
 - **The keeper** holds 512 MiB of the pool free with what costs no write: slots that compress,
   and slots whose bytes the store holds. With `EDEN_SWAP_KEEPER_YIELD=1` it also gives
   `pack_mutex` up between two slots when a thread waits for it.
@@ -121,6 +127,8 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
 | `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
 | `EDEN_SWAP_KEEPER_RUN_MIB` | 0 | A run in MiB. While the pool's largest free block is under it, the keeper carries on over its free mark, 64 MiB a call at most, until the pool has twice the mark free in 2 MiB pieces. `0`: the keeper stops at the mark |
+| `EDEN_SWAP_KEEPER_RUN_ADJACENT` | 0 | `1`, with `EDEN_SWAP_KEEPER_RUN_MIB`: the keeper's call for a run takes first the Idle slots whose blocks, with the free pieces between them, make the cheapest stretch of that length in the pool (the longest stretch when none is that long). Only the order of the candidates changes. Not measured on the console yet |
+| `EDEN_SWAP_LAST_RESORT_PROBE_S` | 0 | Seconds. A request that got less than it asked makes Idle the slots unwritten for that long, whatever their last touch: twice what the request lacks, once a second at most. Nothing is taken at once; a slot that stays untouched for `EDEN_CRAM_URGENT_IDLE_S` (2) is a candidate of the tries that follow. `0`: only the scanner's rule (5 to 40 s after a touch). Not measured on the console yet |
 | `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call that holds `pack_mutex` appends, instead of one for each slot. The data write of a slot still completes before the index write that names it. A crash between the data writes and the index write loses only those index entries: a slot with no index entry is never read |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
