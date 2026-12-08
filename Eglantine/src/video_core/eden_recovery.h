@@ -9,8 +9,9 @@
 //
 // The service gives back only memory nothing has touched for a while, so the retry waits between
 // tries: 50 ms when nothing came back, 10 ms when less than was asked did. It stops after 4 s by
-// the clock or after 8 tries that brought all they asked for (an allocation that still fails then
-// does not fail for want of memory in the pool). The full reasoning is on the definition.
+// the clock, after 8 tries that brought all they asked for (an allocation that still fails then
+// does not fail for want of memory in the pool), or after 3 tries once the pool's largest free
+// run covers the allocation. The full reasoning is on the definition.
 
 #include <cstdint>
 #include <functional>
@@ -19,9 +20,18 @@
 
 namespace Eden::Recovery {
 
-/// Tries `allocate` again while it answers VK_ERROR_OUT_OF_DEVICE_MEMORY, asking `bytes` back
+/// The call site, for the log line and for a line budget of its own.
+enum class Site : unsigned {
+    Image = 0, ///< A cache image or a render target.
+    Buffer,    ///< A buffer, or memory bound to one.
+    Pool,      ///< A descriptor pool or another object the wrapper makes itself.
+    Other,     ///< Anything else.
+    Count,
+};
+
+/// Tries `allocate` again while it answers VK_ERROR_OUT_OF_DEVICE_MEMORY, asking `needed` back
 /// from the guest memory service between tries. Returns the last result. A no-op outside PS5.
-VkResult Retry(VkResult result, std::uint64_t bytes,
+VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                const std::function<VkResult()>& allocate) noexcept;
 
 } // namespace Eden::Recovery

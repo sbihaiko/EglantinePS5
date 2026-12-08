@@ -1590,7 +1590,7 @@ void TextureCache<P>::TickFrame() {
             logged_retries = retries;
             LOG_INFO(HW_GPU,
                      "Huge images (session): {} requests skipped by EDEN_HUGE_IMAGE_FAIL_FAST, {} "
-                     "RetryAfterRecovery calls",
+                     "device-memory retries",
                      skipped, retries);
         }
     }

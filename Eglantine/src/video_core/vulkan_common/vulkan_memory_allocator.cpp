@@ -301,8 +301,9 @@ namespace {
 // The retry lives in video_core/eden_recovery.cpp: the wrapper's own device calls (a descriptor
 // pool) use the same one.
 template <typename Allocate>
-VkResult RetryAfterRecovery(VkResult result, u64 bytes, Allocate&& allocate) {
-    return Eden::Recovery::Retry(result, bytes,
+VkResult RetryAfterRecovery(VkResult result, u64 bytes, Eden::Recovery::Site site,
+                            Allocate&& allocate) {
+    return Eden::Recovery::Retry(result, bytes, site,
                                  [&] { return static_cast<VkResult>(allocate()); });
 }
 } // namespace
@@ -447,7 +448,7 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
             Eden::HugeImageFailFast::IsHuge(ci.extent.width, ci.extent.height, ci.extent.depth,
                                             ci.arrayLayers);
         if (!fail_fast) {
-            result = RetryAfterRecovery(result, texels * 4, [&] {
+            result = RetryAfterRecovery(result, texels * 4, Eden::Recovery::Site::Image, [&] {
                 return vmaCreateImage(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
             });
         }
@@ -753,7 +754,8 @@ VkResult MemoryAllocator::AllocateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
             relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
             result = create(relaxed);
 #if defined(__PROSPERO__) // PS5
-            result = RetryAfterRecovery(result, ci.size, [&] { return create(relaxed); });
+            result = RetryAfterRecovery(result, ci.size, Eden::Recovery::Site::Buffer,
+                                        [&] { return create(relaxed); });
 #endif // PS5
         }
         if (result != VK_SUCCESS) {
@@ -825,7 +827,7 @@ MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsa
         }
 #if defined(__PROSPERO__) // PS5
         // (Ours, 5863e62: upstream only retries images and buffers.)
-        res = RetryAfterRecovery(res, reqs.size,
+        res = RetryAfterRecovery(res, reqs.size, Eden::Recovery::Site::Buffer,
                                  [&] { return vmaAllocateMemory(allocator, &reqs, &ci2, &a, &info); });
 #endif // PS5
     }
@@ -868,7 +870,7 @@ MemoryCommit MemoryAllocator::Commit(const vk::Buffer &buffer, MemoryUsage usage
 #if defined(__PROSPERO__) // PS5
         // (Ours, 5863e62: upstream only retries images and buffers.)
         const VkMemoryRequirements requirements = device.GetLogical().GetBufferMemoryRequirements(raw);
-        res = RetryAfterRecovery(res, requirements.size, [&] {
+        res = RetryAfterRecovery(res, requirements.size, Eden::Recovery::Site::Buffer, [&] {
             return vmaAllocateMemoryForBuffer(allocator, raw, &ci2, &a, &info);
         });
 #endif // PS5

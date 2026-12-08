@@ -6,6 +6,7 @@
 #if defined(__PROSPERO__) // PS5
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -21,8 +22,11 @@ namespace Eden::Recovery {
 // The guest memory service gives memory back to the pool (src/guest_memory_service.inc): cold
 // guest memory is packed, or goes to the swap store.
 extern "C" [[gnu::weak]] std::size_t eden_memory_recover(std::size_t bytes) noexcept;
-// The pool's largest free run, for the log line: what an allocation that needs one long run asks
-// for, and what the recovery left (src/common/memory_detect.cpp asks the same two calls).
+// The swap store as numbers: MiB it holds, MiB it may hold, MiB written this session, slots the
+// budget and the size refused (src/guest_memory_service.inc; 1 when it is on).
+extern "C" [[gnu::weak]] int eden_swap_numbers(unsigned long long numbers[5]) noexcept;
+// The pool's largest free run, for the ending rule and the log line (the calls
+// src/common/memory_detect.cpp makes).
 extern "C" [[gnu::weak]] int32_t sceKernelAvailableDirectMemorySize(int64_t start, int64_t end,
                                                                      size_t alignment,
                                                                      int64_t* found_start,
@@ -30,8 +34,9 @@ extern "C" [[gnu::weak]] int32_t sceKernelAvailableDirectMemorySize(int64_t star
 extern "C" [[gnu::weak]] size_t sceKernelGetDirectMemorySize();
 
 namespace {
-/// The pool's largest free run in MiB, or 0 when the calls are absent.
-std::size_t LargestRunMiB() noexcept {
+
+/// The pool's largest free run in bytes, or 0 when the calls are absent.
+std::size_t LargestRunBytes() noexcept {
     if (&sceKernelAvailableDirectMemorySize == nullptr || &sceKernelGetDirectMemorySize == nullptr) {
         return 0;
     }
@@ -43,8 +48,36 @@ std::size_t LargestRunMiB() noexcept {
                                            &start, &largest) != 0) {
         return 0;
     }
-    return largest >> 20;
+    return largest;
 }
+
+/// The store's written MiB for this session, or 0 when the service is not there.
+std::uint64_t StoreWrittenMiB() noexcept {
+    if (&eden_swap_numbers == nullptr) {
+        return 0;
+    }
+    unsigned long long numbers[5]{};
+    return eden_swap_numbers(numbers) == 1 ? numbers[2] : 0;
+}
+
+const char* SiteName(Site site) noexcept {
+    switch (site) {
+    case Site::Image:
+        return "image";
+    case Site::Buffer:
+        return "buffer";
+    case Site::Pool:
+        return "pool";
+    case Site::Other:
+    default:
+        return "other";
+    }
+}
+
+// One budget per site: a load's image retries must not use up the lines a descriptor pool needs.
+std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> logged{};
+std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> given_up{};
+
 } // namespace
 
 // Out of device memory on the console, where the guest, the heap and the driver share one pool:
@@ -54,40 +87,51 @@ std::size_t LargestRunMiB() noexcept {
 // only gives up memory nothing has touched for a while, and finds more of it every second or two,
 // so a try that failed waits before the next: 50 ms when nothing came back, 10 ms when less than
 // was asked did.
-// For 4 s by the clock, then the allocation fails as before. It used to be 40 tries, which waited
-// only when nothing came back: 41 minutes into a Mario Kart World session each request brought
-// 2 MiB (what the try before it had left behind), 32 tries were gone in 20 ms and the rest in
-// 0.4 s, the render target they were for went without memory and the session ended; the images
-// before it at the same load had theirs after up to 18 tries.
-// And for 8 requests that brought all they asked for: an allocation that still fails then does not
-// fail for want of memory in the pool, and asking on would only empty the guest's.
-VkResult Retry(VkResult result, std::uint64_t bytes,
+//
+// It ends three ways. After 4 s by the clock. After 8 tries that brought all they asked for: an
+// allocation that still fails then does not fail for want of memory in the pool, and asking on
+// would only empty the guest's. And after 3 tries once the pool's largest free run covers the
+// allocation: the memory is there as one run and the allocation still fails, so the run is not
+// what it needs (an alignment, a 32-bit window). The run is the rule a piece count misses: the
+// service can return 64 MiB in 2 MiB pieces, which is not the 64 MiB run a descriptor pool asks
+// for (2026-12-08, Ocarina of Time's first outdoor area).
+VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                const std::function<VkResult()>& allocate) noexcept {
     Eden::HugeImageFailFast::retry_calls.fetch_add(1, std::memory_order_relaxed);
-    static std::atomic<unsigned> logged{};
-    static std::atomic<unsigned> given_up{};
+    if (result != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+        return result;
+    }
+    const auto index = static_cast<unsigned>(site);
     const auto start = std::chrono::steady_clock::now();
-    const std::size_t run_before = LargestRunMiB();
+    const std::size_t run_before = LargestRunBytes();
+    const std::uint64_t written_before = StoreWrittenMiB();
     int granted = 0;
-    for (int attempt = 0;
-         result == VK_ERROR_OUT_OF_DEVICE_MEMORY && &eden_memory_recover != nullptr; ++attempt) {
+    int covered = 0;
+    for (int attempt = 0; &eden_memory_recover != nullptr; ++attempt) {
         const std::uint64_t want =
-            std::clamp<std::uint64_t>(bytes, std::uint64_t{16} << 20, std::uint64_t{128} << 20) +
+            std::clamp<std::uint64_t>(needed, std::uint64_t{16} << 20, std::uint64_t{128} << 20) +
             (std::uint64_t{16} << 20);
         const std::size_t back = eden_memory_recover(static_cast<std::size_t>(want));
         result = allocate();
+        const std::size_t run_now = LargestRunBytes();
+        const bool run_covers = run_now != 0 && run_now >= needed;
         const bool last = std::chrono::steady_clock::now() - start >= std::chrono::seconds(4) ||
-                          (back >= want && ++granted == 8);
+                          (back >= want && ++granted == 8) || (run_covers && ++covered == 3);
         // (The tries that gave up have a count of their own: the others must not use up their
         // lines.)
         const bool gave_up_now = last && result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
-        if (gave_up_now ? given_up.fetch_add(1, std::memory_order_relaxed) < 32
+        if (gave_up_now ? given_up[index].fetch_add(1, std::memory_order_relaxed) < 32
                         : (result == VK_SUCCESS || attempt % 20 == 19) &&
-                              logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                              logged[index].fetch_add(1, std::memory_order_relaxed) < 64) {
+            // (A store that starts over mid-retry takes its count back down: never a wrap.)
+            const std::uint64_t written_now = StoreWrittenMiB();
+            const std::uint64_t wrote =
+                written_now >= written_before ? written_now - written_before : 0;
             LOG_WARNING(Render_Vulkan,
-                        "Out of device memory: asked {} MiB back, got {} MiB, largest run {} -> {} MiB, "
-                        "attempt {} {}",
-                        want >> 20, back >> 20, run_before, LargestRunMiB(), attempt + 1,
+                        "Out of device memory ({}): needed {} MiB, asked {} MiB back, got {} MiB, "
+                        "largest run {} -> {} MiB, store wrote {} MiB, attempt {} {}",
+                        SiteName(site), needed >> 20, want >> 20, back >> 20, run_before >> 20,
+                        run_now >> 20, wrote, attempt + 1,
                         result == VK_SUCCESS ? "succeeded"
                                              : gave_up_now ? "failed, the last one" : "failed");
         }
@@ -107,7 +151,7 @@ VkResult Retry(VkResult result, std::uint64_t bytes,
 
 namespace Eden::Recovery {
 
-VkResult Retry(VkResult result, std::uint64_t, const std::function<VkResult()>&) noexcept {
+VkResult Retry(VkResult result, std::uint64_t, Site, const std::function<VkResult()>&) noexcept {
     return result;
 }
 

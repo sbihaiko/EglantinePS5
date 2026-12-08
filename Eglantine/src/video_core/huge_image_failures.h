@@ -3,7 +3,7 @@
 //
 // Ocarina of Time's castle entry asks for a 12288x12288 D16 image (32 Mi texels or more) while the
 // shared pool is near empty. The allocation fails, and the allocator then asks the guest memory
-// service for memory back and tries again for up to 4 s (RetryAfterRecovery,
+// service for memory back and tries again for up to 4 s (Eden::Recovery::Retry, video_core/eden_recovery.h);
 // vulkan_memory_allocator.cpp). Recovery does not create the image: the same request fails again
 // on the next frame and the retries repeat. With EDEN_HUGE_IMAGE_FAIL_FAST=1 the allocator does
 // not retry a huge image, and the texture cache records the failed request at the address and
@@ -135,7 +135,7 @@ private:
     std::uint64_t skipped_requests{};
 };
 
-/// The session's records, and the calls to RetryAfterRecovery the allocator made (vulkan_memory_allocator.cpp).
+/// The session's records, and the calls to Eden::Recovery::Retry the allocator and the wrapper made (vulkan_memory_allocator.cpp).
 inline Registry& Failures() noexcept {
     static Registry registry;
     return registry;
