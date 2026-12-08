@@ -38,6 +38,20 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("5%", done.stderr + done.stdout)
 
+    def test_memo_fields_pass(self):
+        done = run("memo.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_stale_memo_fails(self):
+        done = run("memo-stale.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("stale", done.stderr + done.stdout)
+
+    def test_some_memo_fields_missing_fails(self):
+        done = run("memo-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("malformed", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

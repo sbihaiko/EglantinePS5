@@ -136,6 +136,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_HASH_RESOLVE` | 0 | `1`: a unit's hash is resolved in the index before `store.bin` is read. A hash the index does not name causes no read; one it names causes one, and the bytes are compared before the slot is reused. With `0` the lookup reads each slot the hash names, up to eight. The switch reads only the first of several slots that share one hash, so it trades the reuse of a later match for the one read; see `compare_reads` |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
+| `EDEN_SWAP_MEMO` | 0 | `1`: a unit that was looked at and that nothing can have written since is not given to zstd, hashed, or looked up in the store again (see "The memo" below). `2`: the memo is kept but not used; every unit is worked out as with `0` and compared with its memo, and `memo_stale` counts the units that differed. PS5 only. Costs 8 bytes of the heap for each 64 KiB unit of the guest's range, and 12 for each slot |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 
@@ -586,7 +587,7 @@ kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0`
 the swap's work into four timed stages and counts why each keeper call ended:
 
 ```
-EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0 hash_ms=300 hashes=20101 memo_compress_skips=0 memo_hash_skips=0 memo_find_skips=0 memo_stale=0
 ```
 
 - `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
@@ -614,6 +615,11 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
   rather than reused. The off path reads up to eight of those slots and reuses the match. The
   switch is therefore useful only with a store whose index names one hash for several slots; a
   console measurement to confirm such a share in T1 is still open.
+- `memo_compress_skips`, `memo_hash_skips`, `memo_find_skips`: zstd calls, hashes, and store
+  lookups (each with its compare read) that `EDEN_SWAP_MEMO=1` did not repeat. All 0 with the switch
+  at `0` or `2`.
+- `memo_stale`: units whose memo did not agree with their bytes. `EDEN_SWAP_MEMO=2` compares every
+  unit that has a memo. `EDEN_SWAP_MEMO=1` sees only a unit of zeroes that has a memo. It must be 0.
 - `end_room`: keeper calls that stopped because the store had no room.
 - `end_none_idle`: keeper calls that found no Idle slot to take.
 - `pack_wait_max_us`: the longest wait for `pack_mutex` seen by a thread that is not the keeper.
@@ -621,8 +627,54 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
   lock up between two slots (`EDEN_SWAP_KEEPER_YIELD=1`). It is included in `end_waiter`.
 
 `tools/check-swap-time.py` reads a pulled `stderr.log` and exits non-zero when a `EDEN_SWAP now`
-line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, or when the four stages
-differ from `total_ms` by more than 5%.
+line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, when the four stages
+differ from `total_ms` by more than 5%, when only some of the four memo fields are there, or when
+`memo_stale` is not 0.
+
+### The memo (`EDEN_SWAP_MEMO`)
+
+A slot that goes in units is given to `UnitsOut`: each unit goes to zstd, a unit zstd cannot pack is
+hashed, and its hash is looked up in the store with a compare read. Three cases do that work again
+on the same bytes:
+
+- A request's step 0 looks at an Idle slot without writes and leaves it. Step 1 of the same request
+  looks at it again with writes.
+- The budget, the store's room, or the pool (no block for a slab or for the packed store) refuses
+  the slot. The slot stays Idle, and each later request or keeper call looks at it again.
+- A unit that stays in a slab when its slot goes in units is looked at again by each sweep
+  (`UnitsEvict`) until it goes.
+
+The memo keeps three facts for each unit: zstd could not pack it, its hash, and the store slot that
+holds its bytes. A fact is used only while the unit cannot have been written:
+
+| What could write the unit | Why the memo is not used after it |
+|---|---|
+| A guest or host access to an Idle slot (`WakeIdle`, `MakeDirty`, `ServiceCommit`) | The slot leaves Idle through `UnlockSlot`, which forgets the memo for every state but Idle and Packed |
+| The slot goes back to the zero block (`ReturnSlot`: cleared, freed, the range ends) | `ForgetPacked`, `UnitForget`, and `UnlockSlot` forget it |
+| A slot is written while Own or Clean, then made Idle again | It had no memo while Own or Clean, and `MakeIdle` forgets once more |
+| A touch of a unit of a slot in units (`UnitBack`) | The unit's memo is forgotten before anything is mapped |
+| A slot in units is made whole (`UnpackUnits`) | `UnitForget` and `UnlockSlot` forget the slot |
+| A unit leaves its slab (`UnitsEvict`) | Its memo is forgotten with its memory |
+| A freed part of a slot is cleared (`GuestMemoryFreedPart`) | It clears Own slots only, and an Own slot has no memo |
+| The fastmem window | `MakeIdle` drops the aliases, and no alias is made for an Idle or Packed slot |
+| A page of the slot comes to the GPU's caches | `eden_guest_gpu_cached` forgets the slot, and a slot with such pages gets no memo |
+| The store's files change | A store slot is never rewritten while the store is on. The store starts over only before it turns on, and the memo is not used once it is off |
+| The game ends | The tables go with the packed table |
+
+A unit moved between slabs (`SlabCompact`) keeps its memo: its bytes are copied under the slot's
+lock while it is not mapped.
+
+Not covered, and worked out each time as before:
+
+- A slot that goes to the store whole (`SwapOutSlot`: units off, or the fastmem window in use).
+- A Clean slot that one write made Own. Its other units are still in the store, but no write is
+  tracked for each unit, so all 32 are hashed and compared again.
+- A unit that came back from the store or the packed store and was only read. It is mapped
+  read-write, so it cannot be told from a written one.
+- A unit zstd can pack. It is packed again at each look, because the packed bytes are not kept.
+
+Not measured on the console yet. Run a session with `EDEN_SWAP_MEMO=2` first: `memo_stale` must
+stay 0. Then `EDEN_SWAP_MEMO=1` shows what was saved in the three `memo_*_skips` fields.
 
 `EDEN_SWAP_AGES now written=a/b/c/d/e/f dropped=… by_rewrites=g/h/i/j dropped=… slots=k/l/m/n`:
 the slots written by how long they had been unwritten (under 30 s, 60 s, 2, 5, 10 minutes, more)
