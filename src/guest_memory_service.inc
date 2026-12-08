@@ -396,7 +396,7 @@ std::atomic<std::uint64_t> swap_denied_rate{0}, swap_full{0}, swap_missed{0};
 std::atomic<std::uint64_t> swap_data_write_ns{0}, swap_data_writes{0}, swap_index_write_ns{0}, swap_index_writes{0};
 std::atomic<std::uint64_t> swap_compress_hash_ns{0}, swap_compress_hashes{0};
 // The hash's share of that stage, on its own: the stage's time less this is Zstd's.
-std::atomic<std::uint64_t> swap_hash_ns{0}, swap_hashes{0};
+std::atomic<std::uint64_t> swap_hash_stage_ns{0}, swap_hash_stage_count{0};
 std::atomic<std::uint64_t> swap_compare_read_ns{0}, swap_compare_reads{0};
 std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
 std::atomic<std::uint64_t> keeper_end_none_idle{0}, keeper_end_yield{0};
@@ -552,7 +552,7 @@ std::uint64_t SwapTimedHash(const std::uint8_t* bytes) noexcept {
     const std::uint64_t hash = SwapUnitHash(bytes);
     const std::uint64_t took = SwapNow() - start;
     SwapStageAdd(swap_compress_hash_ns, swap_compress_hashes, took);
-    SwapStageAdd(swap_hash_ns, swap_hashes, took);
+    SwapStageAdd(swap_hash_stage_ns, swap_hash_stage_count, took);
     return hash;
 }
 // (The table is half empty at most, so a place is a few steps away. An index gone wrong, with one
@@ -3901,8 +3901,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)keeper_end_none_idle.load(std::memory_order_relaxed),
                 (unsigned long long)(pack_wait_max_ns.load(std::memory_order_relaxed) / 1000),
                 (unsigned long long)keeper_end_yield.load(std::memory_order_relaxed),
-                (unsigned long long)(swap_hash_ns.load(std::memory_order_relaxed) / 1000000),
-                (unsigned long long)swap_hashes.load(std::memory_order_relaxed));
+                (unsigned long long)(swap_hash_stage_ns.load(std::memory_order_relaxed) / 1000000),
+                (unsigned long long)swap_hash_stage_count.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
