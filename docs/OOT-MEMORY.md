@@ -169,6 +169,26 @@ The 48.7 ms per write does not match the flash speed alone. The store's file gro
 machine's memory is exhausted, so a write may wait on the kernel's writeback. This cause is not
 measured yet.
 
+### Two crashes after the session (2026-12-08, 15:56 and 16:03)
+
+The next two runs ended with `VK_ERROR_OUT_OF_DEVICE_MEMORY`. Neither names a missing run, and the
+second one had an empty store:
+
+| Run | Ends at | Store | Lines before the failure |
+|---|---|---|---|
+| 444 s | `CreateBuffer` (allocator:723) | 16,383 of 16,384 MiB, 2,868 slots refused by size | none |
+| 152 s | `CreateDescriptorPool` (wrapper:761) | 197 of 15,362 MiB, 0 slots refused | `trim gave back 0 MiB`; `64 MiB in 32 pieces of 2 MiB (no run that long in the pool)`; `CRAM_PACK recover asked=80MiB pool_free=30MiB packed=64MiB idle_blocks=0MiB` |
+
+The second run had 4,232 MiB in its largest free block 10 s before the crash, and the driver took
+it during the scene load. The recovery gives nothing back: the trim returns 0, and the CRAM
+recovery packs only 2 MiB pieces. The store had room and was not used.
+
+The store's ceiling is the storage's free space: the launch line reads `may hold 15360MiB` with
+`EDEN_SWAP_KEEP_FREE_MIB=1024`, so `/data` held 16 GiB free after the 17 GB store was deleted.
+That also explains the writes at 48 ms against the design's 5 ms: the file had filled the volume.
+
+Tracked in #18: the allocation that needs one long run. #17 stays for the store-full case.
+
 Next steps:
 
 - Measure the write cost at store sizes 4, 8 and 15 GiB while the pool has room, to separate file
