@@ -767,11 +767,12 @@ DescriptorPool Device::CreateDescriptorPool(const VkDescriptorPoolCreateInfo& ci
     // failure that ended a session at 16:03 on 2026-12-08 was this call, with the pool in 2 MiB
     // pieces and the store empty.
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
-        std::uint64_t bytes = 0;
+        // A descriptor is 8 to 32 bytes in the driver's own layout; 64 is the generous bound,
+        // and the retry raises a small ask to its own floor anyway.
+        std::uint64_t bytes = std::uint64_t{ci.maxSets} * 64;
         for (std::uint32_t i = 0; i < ci.poolSizeCount; ++i) {
-            bytes += std::uint64_t{ci.pPoolSizes[i].descriptorCount} * ci.pPoolSizes[i].descriptorSize;
+            bytes += std::uint64_t{ci.pPoolSizes[i].descriptorCount} * 64;
         }
-        bytes += std::uint64_t{ci.maxSets} * 64;
         result = Eden::Recovery::Retry(
             result, bytes, [&] { return dld->vkCreateDescriptorPool(handle, &ci, nullptr, &object); });
     }
