@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -11,6 +12,7 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
+#include "video_core/eden_recovery.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_address_map.h"
@@ -758,7 +760,22 @@ Fence Device::CreateFence(const VkFenceCreateInfo& ci) const {
 
 DescriptorPool Device::CreateDescriptorPool(const VkDescriptorPoolCreateInfo& ci) const {
     VkDescriptorPool object;
-    Check(dld->vkCreateDescriptorPool(handle, &ci, nullptr, &object));
+    VkResult result = dld->vkCreateDescriptorPool(handle, &ci, nullptr, &object);
+    // A descriptor pool lives in the driver's device memory, and on the console that one pool is
+    // shared with the guest: ask the guest memory service for memory back and try again before
+    // the creation counts as failed (Eden::Recovery::Retry; a no-op off the console). The
+    // failure that ended a session at 16:03 on 2026-12-08 was this call, with the pool in 2 MiB
+    // pieces and the store empty.
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+        std::uint64_t bytes = 0;
+        for (std::uint32_t i = 0; i < ci.poolSizeCount; ++i) {
+            bytes += std::uint64_t{ci.pPoolSizes[i].descriptorCount} * ci.pPoolSizes[i].descriptorSize;
+        }
+        bytes += std::uint64_t{ci.maxSets} * 64;
+        result = Eden::Recovery::Retry(
+            result, bytes, [&] { return dld->vkCreateDescriptorPool(handle, &ci, nullptr, &object); });
+    }
+    Check(result);
     return DescriptorPool(object, handle, *dld);
 }
 
