@@ -392,6 +392,21 @@ The launcher follows the language the PS5 is set to: Arabic, Chinese (simplified
 
 Earlier versions read everything from `/data/homebrew/PPSA98515/assets/`. That folder keeps working until you choose a game files folder, and settings are migrated automatically on first launch. To move to the new layout, move `assets/keys`, `assets/firmware` and `assets/roms` into any folder, then select it in **Settings > Game files**. The release ZIP contains no user files, so copy its app files over your installation without deleting your own data.
 
+## Changes in this build
+
+This build adds four changes to the memory work of v1.000.004. Each one sits behind a switch in the app's `env.txt` (`/data/homebrew/PPSA98515/env.txt`). All four are off unless the file sets them.
+
+- **`EDEN_SWAP_TIMERS=1`** logs the time of each swap stage: writing the data, writing the index, hashing and comparing pieces. In one session 225,725 hashes took 21.9 s.
+- **`EDEN_SWAP_INDEX_BATCH=1`** writes `index.bin` once per swap call, not once per slot. In one session 515 data writes needed 17 index writes.
+- **`EDEN_SWAP_KEEPER_YIELD=1`** keeps the keeper out of `pack_waiters` and splits the yield count, so one keeper call releases the pack lock between two slots.
+- **`EDEN_HUGE_IMAGE_FAIL_FAST=1`** answers a huge-image request at once when memory cannot be given, instead of waiting for the recovery path.
+
+Measured on the console with a clean swap store, Ocarina of Time in one cave:
+
+- The store wrote 877 MiB in the first minutes (515 writes), with 0 refusals. A store filled by earlier sessions had refused 1,911 requests before it was cleared.
+- The frame rate held about 31.5 FPS with the task/mesh draws emulated, and about 34.0 FPS in an earlier session with them skipped (`EDEN_NX2_NO_MESH=1`).
+- **Known issue:** one prop, a door in that cave, still does not appear. Its pipeline fails to build (`Uncached read texture type` in the log), and the draw is skipped while **Asynchronous shaders** is on. Clearing `/data/eglantineps5/user/cache/shader` and `/data/eglantineps5/cache/radv`, or turning **Asynchronous shaders** off, is the next test.
+
 ## Changes in v1.000.004
 
 Pre-release. Two pull requests since v1.000.003, both about memory, and both built on work from [PS5_Lichii](https://codeberg.org/mihawk/PS5_Lichii).
