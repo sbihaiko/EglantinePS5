@@ -217,28 +217,32 @@ measured on the console yet. None changes what is drawn: the same bytes reach th
   than the value goes in chunks of that much guest memory. The eligible images do not change: a 2D
   image that is not sparse, converted, GPU-decoded (ASTC), unbacked or trimmed, and whose layout
   the row plan accepts (one sample, depth 1). A chunk no larger than one stream buffer region
-  (8 MiB at 128 MiB) needs no staging buffer. Each chunk's buffer is as large as the rows the chunk
-  touches, so it can be a little over the value. The log does not say why the session's 64 MiB
-  uploads were not chunked, so it is not known whether the switch reaches them. The two
-  1365x1365x90 ASTC arrays are GPU-decoded and stay whole: the per-layer path (`AssembleLayers`) does not run the BC transcode, so it is not
-  the same upload.
-- `EDEN_STAGING_KEEP_MIB=<MiB>` (default unset, off; 0 is a valid cap). After the frame's sweeps,
-  `StagingBufferPool::TickFrame` lets go of idle staging buffers, largest first, until the idle
-  ones of the pool hold at most the value. Only a buffer the GPU is done with goes. A buffer in
-  use, or handed out deferred (the 288 MiB download while its write-back is pending), stays. The
-  cap is per pool: the buffer cache's upload pool (`EDEN_NX2_BUFFER_ARENA`) has its own. Cost: an
-  upload past a stream buffer region makes a new buffer when none is kept (the pool's
-  comment gives 0.4 ms to create a 16 MiB one and 1.2 ms for its first write on a desktop GPU; not
-  measured on the console). While
-  the pool is short, `TickFrame` already lets go of every idle buffer, so the switch acts only
-  before that point. The log prints `EDEN_STAGING_KEEP` on the 1st, 2nd, 4th ... frame that let
-  buffers go.
+  (8 MiB at 128 MiB; 4 MiB when the buffer arena is on) needs no staging buffer while the ring has
+  a free region. Each chunk's buffer is as large as the blocks the chunk touches, so it can be a
+  little over the value. Risk: until now only uploads of 64 MiB or more took the row plan
+  (`PlanUnswizzleImageRows`); the switch sends every eligible upload over the value through it, on
+  one thread and with no `bad_alloc` handler. Compare the picture with the switch off. The log
+  does not say why the session's 64 MiB uploads were not chunked, so it is not known whether the
+  switch reaches them. The two 1365x1365x90 ASTC arrays are GPU-decoded and stay whole: the
+  per-layer path (`AssembleLayers`) does not run the BC transcode, so it is not the same upload.
+- `EDEN_STAGING_KEEP_MIB=<MiB>` (default unset, off; 0 is a valid cap; a value that is not a number
+  is off). After the frame's sweeps, `StagingBufferPool::TickFrame` lets go of idle staging
+  buffers, largest first, until the idle ones of the pool hold at most the value. Only a buffer
+  the GPU is done with goes. A buffer in use, or handed out deferred (the 288 MiB download while
+  its write-back is pending), stays. The cap is per pool: the buffer cache's upload pool
+  (`EDEN_NX2_BUFFER_ARENA`) has its own. Cost: an upload past a stream buffer region makes a new
+  buffer when none is kept (the pool's comment gives 0.4 ms to create a 16 MiB one and 1.2 ms for
+  its first write on a desktop GPU; not measured on the console). While the pool is short,
+  `TickFrame` already lets go of every idle buffer, so the switch acts only before that point. The
+  log prints `EDEN_STAGING_KEEP` on the 1st, 2nd, 4th ... frame that let buffers go.
 - `EDEN_STREAM_BUFFER_MIB=<MiB>` (default 0, off: 128 MiB; 16 to 128). The stream buffer is one
   allocation for the whole session (VMA type 3). It is a ring of 16 regions, and an upload larger
   than one region takes a staging buffer. At 64 MiB the limit falls from 8 MiB to 4 MiB, so more
   uploads make or reuse staging buffers. Two pools halve the size each when the buffer arena is on.
   The stream buffer is also the last resort of an upload that gets no staging buffer; a smaller one
-  holds a smaller upload there.
+  holds a smaller upload there. Risk: when a frame streams more than the ring holds, the rest goes
+  to staging buffers, so the memory saved can come back there. The volume streamed per frame is
+  not measured.
 
 ## Guest code speed (2026-12-08)
 

@@ -72,18 +72,23 @@ VkDeviceSize StreamBufferSizeSwitch() {
     return bytes;
 }
 
-// (EglantinePS5) EDEN_STAGING_KEEP_MIB=<MiB> (unset: off; 0 is a valid cap): the most memory the
-// idle staging buffers of one pool may hold after a frame. TickFrame lets go of idle buffers,
+// (EglantinePS5) EDEN_STAGING_KEEP_MIB=<MiB> (unset or not a number: off; 0 is a valid cap): the
+// most memory the idle staging buffers of one pool may hold after a frame. TickFrame lets go of idle buffers,
 // largest first, until the rest is at or under the cap. Only buffers the GPU is done with go, as
 // in the sweeps above it; one in use or handed out deferred stays.
 constexpr u64 STAGING_KEEP_OFF = ~u64{0};
 u64 StagingKeepSwitch() {
     static const u64 bytes = []() -> u64 {
         const char* const value = std::getenv("EDEN_STAGING_KEEP_MIB");
-        if (value == nullptr || *value == '\0') {
+        if (value == nullptr) {
             return STAGING_KEEP_OFF;
         }
-        return (std::min)(std::strtoull(value, nullptr, 10), 1ULL << 20) << 20;
+        char* end = nullptr;
+        const unsigned long long mib = std::strtoull(value, &end, 10);
+        if (end == value) {
+            return STAGING_KEEP_OFF; // no digits: a cap of 0 would let every idle buffer go
+        }
+        return (std::min)(mib, 1ULL << 20) << 20;
     }();
     return bytes;
 }
