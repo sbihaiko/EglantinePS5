@@ -27,6 +27,7 @@
 
 #include "common/assert.h"
 #include "common/dkb_cpu_trace.h"
+#include "common/eden_cpu_frame.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -1780,6 +1781,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     u64 idle_since = 0;
     while (!stop_token.stop_requested()) {
         Nx2Profile::Report("GPU back thread", true);
+        ::Eden::CpuFrame::Tick(::Eden::CpuFrame::SlotGpuBack); // EDEN_CPU_FRAME=1
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
             Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};

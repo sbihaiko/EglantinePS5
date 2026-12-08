@@ -14,6 +14,7 @@
 #include <fmt/ranges.h>
 
 #include "common/display_hdr.h"
+#include "common/eden_cpu_frame.h"
 #include "common/logging.h"
 #include <ranges>
 #include "common/scope_exit.h"
@@ -315,6 +316,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     if (VideoCommon::StutterTrace::Enabled()) {
         VideoCommon::StutterTrace::OnPresent();
     }
+    ::Eden::CpuFrame::Present(); // EDEN_CPU_FRAME=1: one game frame
     RenderScreenshot(framebuffers);
     const auto acquiring = trace ? std::chrono::steady_clock::now()
                                  : std::chrono::steady_clock::time_point{};

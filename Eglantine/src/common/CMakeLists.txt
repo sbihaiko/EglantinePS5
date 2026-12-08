@@ -48,6 +48,7 @@ add_library(
     div_ceil.h
     dkb_cpu_trace.cpp
     dkb_cpu_trace.h
+    eden_cpu_frame.h
     jit_symbols.cpp
     jit_symbols.h
     nx2_sampler.cpp
