@@ -978,7 +978,19 @@ GraphicsPipeline::GraphicsPipeline(
             }
             const VkRenderPass render_pass{render_pass_cache.Get(MakeRenderPassKey(key.state, device))};
             Validate();
-            MakePipeline(render_pass, fragment_workers);
+            // The driver fails a build whose shader it could not make (#15). On the console
+            // memory is asked back and the build runs again, before the pipeline counts as
+            // failed and its draws are dropped (mesh emulation: doors and props).
+            for (unsigned attempt = 0;; ++attempt) {
+                try {
+                    MakePipeline(render_pass, fragment_workers);
+                    break;
+                } catch (const vk::Exception& exception) {
+                    if (!RecoverForPipelineRetry(exception.GetResult(), attempt)) {
+                        throw;
+                    }
+                }
+            }
         } catch (const Shader::Exception& exception) {
             LOG_ERROR(Render_Vulkan, "Graphics pipeline {:016x}: {}", key.Hash(), exception.what());
             throw;
@@ -3326,6 +3338,19 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
             .pName = "main",
             .pSpecializationInfo = nullptr,
         });
+    }
+    // No pipeline goes to the driver without its vertex (or mesh) stage (#15): the build fails
+    // here, with the pipeline's name, and its draws are dropped.
+    VkShaderStageFlags stage_mask{};
+    for (const VkPipelineShaderStageCreateInfo& stage : shader_stages) {
+        stage_mask |= stage.stage;
+    }
+    if (!HasVertexProcessingStage(stage_mask) || (mesh_emulation && !mesh_vertex_module)) {
+        LOG_ERROR(Render_Vulkan,
+                  "Graphics pipeline {:016x} has no vertex stage (stages {:#x}, mesh emulation "
+                  "{}): not built",
+                  key.Hash(), stage_mask, mesh_emulation.has_value());
+        throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
     }
     // Mesh emulation draws a plain point, line or triangle list without vertex attributes.
     const VkPipelineVertexInputStateCreateInfo emulation_vertex_input{

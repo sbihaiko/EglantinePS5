@@ -1,12 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <thread>
 
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 
+#if defined(__PROSPERO__) // PS5
+// The guest memory service gives memory back to the pool (src/guest_memory_service.inc), as for
+// a failed device memory allocation (vulkan_memory_allocator.cpp).
+extern "C" [[gnu::weak]] std::size_t eden_memory_recover(std::size_t bytes) noexcept;
+#endif // PS5
+
 namespace Vulkan {
+
+bool RecoverForPipelineRetry(VkResult result, unsigned attempt) {
+#if defined(__PROSPERO__) // PS5
+    if (!PipelineBuildRetryable(result, attempt) || &eden_memory_recover == nullptr) {
+        return false;
+    }
+    constexpr std::size_t want = std::size_t{64} << 20;
+    const std::size_t back = eden_memory_recover(want);
+    LOG_WARNING(Render_Vulkan,
+                "Pipeline build failed for want of memory ({}): asked {} MiB back, got {} MiB, "
+                "building again (retry {} of {})",
+                static_cast<int>(result), want >> 20, back >> 20, attempt + 1,
+                PipelineBuildRetries);
+    if (back < want) {
+        // The service finds more cold memory every second or two.
+        std::this_thread::sleep_for(std::chrono::milliseconds(back == 0 ? 50 : 10));
+    }
+    return true;
+#else // PS5
+    static_cast<void>(result);
+    static_cast<void>(attempt);
+    return false;
+#endif // PS5
+}
 
 void ReportPipelineBuildFailure(VkResult result) {
     static std::atomic_flag reported;
