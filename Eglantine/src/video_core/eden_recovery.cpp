@@ -56,12 +56,15 @@ bool StoreCanTake() noexcept {
 }
 
 /// EDEN_RECOVER_DEADLINE_MS=<ms>: read once; 0 (the default) when the environment does not ask.
+/// At most 600,000 (ten minutes): a larger or a negative number would wrap the clock arithmetic.
 std::uint64_t RecoverDeadlineMs() noexcept {
     static const std::uint64_t deadline_ms = [] {
         const char* const value = std::getenv("EDEN_RECOVER_DEADLINE_MS");
-        return value != nullptr && value[0] != '\0'
-                   ? static_cast<std::uint64_t>(std::strtoull(value, nullptr, 10))
-                   : std::uint64_t{0};
+        if (value == nullptr || value[0] == '\0') {
+            return std::uint64_t{0};
+        }
+        const auto asked = static_cast<std::uint64_t>(std::strtoull(value, nullptr, 10));
+        return std::min<std::uint64_t>(asked, std::uint64_t{600'000});
     }();
     return deadline_ms;
 }
