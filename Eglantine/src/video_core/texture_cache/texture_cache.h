@@ -4476,8 +4476,18 @@ template <class P>
 bool TextureCache<P>::UploadInChunks(Image& image) {
     // A whole upload of a very large image needs a staging buffer of its full size (rounded up to
     // a power of two: 1 GiB for 600 MiB of data), which can fail when memory is tight.
-    constexpr u64 min_size = 64_MiB;
-    constexpr u64 chunk_size = 32_MiB;
+    // (EglantinePS5) EDEN_UPLOAD_CHUNK_MIB=<MiB> (unset or 0: off), from 4 to 32: an image whose
+    // upload is larger than this goes in chunks of this much guest memory, not only one of 64 MiB
+    // or more in chunks of 32 MiB. On the console a staging buffer is one block of the pool the
+    // guest's memory shares, and a chunk no larger than a stream buffer region needs none. The
+    // images are the same ones (the exclusions below stay), uploaded by the same row plan.
+    static const u64 switch_chunk_size = []() -> u64 {
+        const char* const value = std::getenv("EDEN_UPLOAD_CHUNK_MIB");
+        const u64 mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
+        return mib == 0 ? 0ULL : (std::min<u64>)((std::max<u64>)(mib, 4), 32) << 20;
+    }();
+    const u64 min_size = switch_chunk_size != 0 ? switch_chunk_size + 1 : 64_MiB;
+    const u64 chunk_size = switch_chunk_size != 0 ? switch_chunk_size : 32_MiB;
     constexpr ImageFlagBits excluded = ImageFlagBits::Sparse | ImageFlagBits::Converted |
                                        ImageFlagBits::AcceleratedUpload | ImageFlagBits::Unbacked |
                                        ImageFlagBits::TrimmedLevels;
