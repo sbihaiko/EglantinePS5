@@ -313,11 +313,11 @@ The store is the one [PS5_Lichii](https://codeberg.org/mihawk/PS5_Lichii) uses: 
 
 - Nothing is written unless an allocation has already failed and asked for memory back, and then only what the pool lacks and the store does not hold yet. A game that fits writes nothing.
 - Only memory nothing has read or written for a while goes to the store. Memory the game keeps reusing goes last.
-- A slot of the store is never written twice. The store grows up to 8 GiB and never into the last 1 GiB the storage has free. With less than a quarter of its size left it starts over at the next launch, once a day at most: 8 GiB a day is the most the storage takes.
+- A slot of the store is never written twice. The store grows up to `EDEN_SWAP_MIB` (16 GiB at most) and never into the last 1 GiB the storage has free. With less than a quarter of its size left it starts over at the next launch, once a day at most: the store's size a day is the most the storage takes.
 - At most 1 GiB at once and 8 GiB an hour. With the budget used up, or the store full, nothing more is written and the game runs as it does without the store.
 - Everything read back is checked against a hash taken when it went.
 
-On a PS5 Pro, Mario Kart World wrote 0.5 to 0.9 GiB in a 30-minute session (without the store its session ends after 10 minutes); The Legend of Zelda: Ocarina of Time and Donkey Kong Bananza wrote nothing. Before memory went in 64 KiB pieces the same 30 minutes wrote 2.2 to 2.5 GiB and an hour about 7 GiB, so that the store's 8 GiB were little more than an hour of Mario Kart World; an hour has not been measured since. Once the store is full, long sessions end early again until it starts over at a launch the next day. On a PS5 without Pro memory Mario Kart World was measured before the 64 KiB pieces only: five minutes wrote 0.3 to 0.6 GiB, and a longer session ended after ten minutes with the budget used up.
+On a PS5 Pro, Mario Kart World wrote 0.5 to 0.9 GiB in a 30-minute session (without the store its session ends after 10 minutes); The Legend of Zelda: Ocarina of Time and Donkey Kong Bananza wrote nothing. Before memory went in 64 KiB pieces the same 30 minutes wrote 2.2 to 2.5 GiB and an hour about 7 GiB, so that a store of 8 GiB was little more than an hour of Mario Kart World; at the 16 GiB bound it is about two hours, and an hour has not been measured since. Once the store is full, long sessions end early again until it starts over at a launch the next day. On a PS5 without Pro memory Mario Kart World was measured before the 64 KiB pieces only: five minutes wrote 0.3 to 0.6 GiB, and a longer session ended after ten minutes with the budget used up.
 
 Deleting `cache/swap/` while no game runs is always safe.
 
@@ -407,6 +407,13 @@ Measured on the console, with a store of 8 GiB and Ocarina of Time:
 - The next start found 371 MiB of that store again and wrote nothing new, with 0 refusals.
 - The frame rate held about 31.5 FPS in one cave and about 30.6 FPS in Link's house in the forest, with the task/mesh draws emulated. An earlier session with those draws skipped ran at about 34.0 FPS.
 - **Fixed: doors and props that did not appear.** The disk shader cache held entries whose texture records were incomplete; the log said `Uncached read texture type` and the draw was skipped. After `rm -rf /data/eglantineps5/user/cache/shader /data/eglantineps5/cache/radv`, the log shows no such error and every prop appears. Clear those two folders after a large update if a prop is missing; the first start then rebuilds the shaders and is slower.
+
+Results of the sessions of 8 December 2026:
+
+- **Fixed: the app ended when the store filled.** An Ocarina of Time session ran 64 minutes. The store reached 8192 MiB of its 8192 and refused 1571 slots; the largest free block fell to 2 MiB, and the app stopped itself with `VK_ERROR_OUT_OF_DEVICE_MEMORY` on the GPUBack thread (`eboot+0xb7ee5`). That session had written 5532 MiB. `EDEN_SWAP_MIB=12288` had no effect: the store's slot count was fixed at 8 GiB, and the code took the smaller of the switch and that value. The store now holds up to 16 GiB, so the switch works up to 16384; its tables take 2 MiB more of the heap. The build after the fix logged `EDEN_SWAP on: ... may hold 12288MiB`.
+- **The frame rate of Ocarina of Time.** In a monitored session, 24 of 266 five-second windows fell below 20 FPS, most of them at area changes; the worst frames took 16.4 s (once), 4.6 s and 3.1 s. In the open field the game held 37 FPS with frames of 31 to 45 ms.
+- **The pool was short most of the time.** In that monitored session, 128 of 317 memory reports had `short=1`. Hashing and comparing swap pieces took 121 s of CPU and 1.18 million hashes, and the store wrote 4868 times. The keeper was on, so it pages out before an allocation fails; the price is the stalls of 0.3 to 4.6 s.
+- **Two pipelines fail in every session.** The new driver guard rejected 20 builds of two pipelines (`537eb5f0f09111fb` and `48507a6e03d19fab`): the vertex stage is active and no vertex shader exists, compiled or cached. Eden never retried them, and no crash came from them. Issue #16 tracks why the vertex shader is missing.
 
 Settings of these sessions: the four switches above, `EDEN_SWAP_MIB=12288`, `EDEN_SWAP_BURST_MIB=4096`, `EDEN_SWAP_RATE_MIB_HOUR=32768`, `EDEN_SWAP_KEEPER=1`, `EDEN_NX2_ASTC_ARRAY_MIB=256`, `EDEN_NX2_DLSS_REPLACEMENT=native` and `EDEN_FASTMEM64=0`. `EDEN_NX2_NO_MESH` was not set.
 
