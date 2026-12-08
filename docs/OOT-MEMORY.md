@@ -209,6 +209,37 @@ came from two callers: `TextureCache::RefreshContents` (uploads of 64 MiB) and
 more not downloadable: the collector drops it with no write-back, and no flush reads it. Not yet
 measured on the console.
 
+Three more switches act on the transfer buffers (2026-12-08). Each is off by default, and none is
+measured on the console yet. None changes what is drawn: the same bytes reach the same images.
+
+- `EDEN_UPLOAD_CHUNK_MIB=<MiB>` (default 0, off; 4 to 32). `TextureCache::UploadInChunks` splits an
+  upload of 64 MiB or more into chunks of 32 MiB of guest memory. With the switch, an upload larger
+  than the value goes in chunks of that much guest memory. The eligible images do not change: a 2D
+  image that is not sparse, converted, GPU-decoded (ASTC), unbacked or trimmed, and whose layout
+  the row plan accepts (one sample, depth 1). A chunk no larger than one stream buffer region
+  (8 MiB at 128 MiB) needs no staging buffer. Each chunk's buffer is as large as the rows the chunk
+  touches, so it can be a little over the value. The log does not say why the session's 64 MiB
+  uploads were not chunked, so it is not known whether the switch reaches them. The two
+  1365x1365x90 ASTC arrays are GPU-decoded and stay whole: the per-layer path (`AssembleLayers`) does not run the BC transcode, so it is not
+  the same upload.
+- `EDEN_STAGING_KEEP_MIB=<MiB>` (default unset, off; 0 is a valid cap). After the frame's sweeps,
+  `StagingBufferPool::TickFrame` lets go of idle staging buffers, largest first, until the idle
+  ones of the pool hold at most the value. Only a buffer the GPU is done with goes. A buffer in
+  use, or handed out deferred (the 288 MiB download while its write-back is pending), stays. The
+  cap is per pool: the buffer cache's upload pool (`EDEN_NX2_BUFFER_ARENA`) has its own. Cost: an
+  upload past a stream buffer region makes a new buffer when none is kept (the pool's
+  comment gives 0.4 ms to create a 16 MiB one and 1.2 ms for its first write on a desktop GPU; not
+  measured on the console). While
+  the pool is short, `TickFrame` already lets go of every idle buffer, so the switch acts only
+  before that point. The log prints `EDEN_STAGING_KEEP` on the 1st, 2nd, 4th ... frame that let
+  buffers go.
+- `EDEN_STREAM_BUFFER_MIB=<MiB>` (default 0, off: 128 MiB; 16 to 128). The stream buffer is one
+  allocation for the whole session (VMA type 3). It is a ring of 16 regions, and an upload larger
+  than one region takes a staging buffer. At 64 MiB the limit falls from 8 MiB to 4 MiB, so more
+  uploads make or reuse staging buffers. Two pools halve the size each when the buffer arena is on.
+  The stream buffer is also the last resort of an upload that gets no staging buffer; a smaller one
+  holds a smaller upload there.
+
 ## Guest code speed (2026-12-08)
 
 The frame takes 37-50 ms and the present does not wait for the GPU. That fact does not say which
