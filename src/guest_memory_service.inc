@@ -3350,6 +3350,40 @@ std::size_t PoolFreePieces() noexcept {
 }
 // (The pool's largest free run is Eden::GuestMemory::LargestRunBytes: src/guest_recovery_plan.h, so
 // the recover line and the retry measure one source.)
+#ifdef PS5_NATIVE
+// (EglantinePS5) EDEN_SWAP_KEEPER_RUN_ADJACENT: the same walk as PoolFreePieces, and each free
+// 2 MiB piece gets its bit in `map` (piece n is the pool's bytes from n * 2 MiB; pieces from
+// RunMapPieces on are counted and get no bit). The keeper's thread only (KeepFree fills the map,
+// and its own call of RecoverMemory reads it: RunFirst).
+constexpr std::size_t RunMapPieces = 16384; // 32 GiB of pool
+std::uint64_t run_free_map[RunMapPieces / 64];
+std::uint32_t run_piece_slot[RunMapPieces]; // RunFirst (pack_mutex): a piece's place in recover_order, plus one
+std::size_t keeper_run_pieces = 0;          // the keeper's thread: the run its call works for, in pieces (0: none)
+std::size_t PoolFreeMap() noexcept {
+    std::memset(run_free_map, 0, sizeof(run_free_map));
+    const std::int64_t total = sceKernelGetDirectMemorySize();
+    if (total <= 0 || &sceKernelDirectMemoryQuery == nullptr) return 0;
+    const auto pieces = [](std::int64_t from, std::int64_t to) noexcept {
+        const std::int64_t first = (from + std::int64_t(SparseSlot) - 1) / std::int64_t(SparseSlot);
+        const std::int64_t last = to / std::int64_t(SparseSlot);
+        for (std::int64_t piece = first; piece < last && piece < std::int64_t(RunMapPieces); ++piece)
+            run_free_map[piece / 64] |= std::uint64_t{1} << (piece % 64);
+        return last > first ? static_cast<std::size_t>(last - first) * SparseSlot : std::size_t{0};
+    };
+    std::size_t free_bytes = 0;
+    std::int64_t offset = 0;
+    unsigned regions = 0;
+    PoolRegion region{};
+    while (offset < total && regions < 16384 && sceKernelDirectMemoryQuery(offset, 1, &region, sizeof(region)) == 0 &&
+           region.end > offset) {
+        free_bytes += pieces(offset, region.start);
+        offset = region.end;
+        ++regions;
+    }
+    if (regions < 16384) free_bytes += pieces(offset, total);
+    return free_bytes;
+}
+#endif
 // Idle slots (above): how long a slot must stay untouched before it is packed, how long a touched
 // slot is left alone (doubled each time it was touched, up to 8 times: ProbeSlot), and how many
 // slots a pass may make Idle (2 GiB).
@@ -3868,17 +3902,20 @@ std::size_t ProbeColdSeconds() noexcept {
     static const std::size_t seconds = EnvOr("EDEN_CRAM_PROBE_COLD_S", 8);
     return seconds;
 }
-bool ProbeSlot(SparseRange& range, std::size_t slot, std::uint32_t now) noexcept {
+// `forced_cold` (EDEN_SWAP_LAST_RESORT_PROBE_S; 0: not forced): a request for memory got less than
+// it asked, so a slot unwritten for that many seconds is probed inside the time it is left alone
+// after a touch too. Every other rule stays.
+bool ProbeSlot(SparseRange& range, std::size_t slot, std::uint32_t now, std::size_t forced_cold = 0) noexcept {
     const std::uint8_t state = SlotState(range, slot);
     if (state != SlotOwn && state != SlotClean) return false;
-    if (state == SlotOwn && now - cold_since[slot] < ProbeColdSeconds()) return false;
+    if (state == SlotOwn && now - cold_since[slot] < (forced_cold != 0 ? forced_cold : ProbeColdSeconds())) return false;
     // Left alone after a touch for 5 s, twice as long each time, 40 s at most. It was 320 s: eight
     // minutes into a Mario Kart World session most slots had been touched six times and were looked
     // at once in five minutes; requests that needed 400 MiB found 350 MiB of Idle slots, while
     // 1.5 GB of the game's memory had not been written for a minute. A probe that is touched costs
     // one fault (0.1 ms).
-    if (now - touch_since[slot].load(std::memory_order_relaxed) <
-        (IdleBackoff() << std::min<unsigned>(touch_times[slot].load(std::memory_order_relaxed), 3)))
+    if (forced_cold == 0 && now - touch_since[slot].load(std::memory_order_relaxed) <
+                                (IdleBackoff() << std::min<unsigned>(touch_times[slot].load(std::memory_order_relaxed), 3)))
         return false;
     // (EglantinePS5) Never memory the GPU reads: GpuKeepsSlot, looked at again under the lock.
     if (GpuKeepsSlot(slot) || !TryLockSlot(range, slot)) return false;
@@ -4817,6 +4854,84 @@ std::atomic<std::uint64_t> recover_short{0};
 // Calls the deadline ended early: at the wait for pack_mutex, or between two slots (EDEN_RECOVER_DEADLINE_MS).
 std::atomic<std::uint64_t> recover_deadline_cuts{0};
 constexpr unsigned RecoverSlotBits = 23;      // a slot's number in an entry of recover_order
+#ifdef PS5_NATIVE
+// (EglantinePS5) EDEN_SWAP_KEEPER_RUN_ADJACENT, the keeper's call while the pool's largest free
+// block is under EDEN_SWAP_KEEPER_RUN_MIB. The order of recover_order says nothing of where a
+// slot's block lies in the pool, so 64 MiB given back are 32 pieces anywhere and the largest free
+// block stays what it was. Here the pool is read as pieces that are free (run_free_map), pieces
+// that are a candidate's block, and the rest. Among the stretches of free and candidate pieces
+// that are `target` pieces long, the one with the fewest candidates is the cheapest run to make;
+// when no stretch is that long, the longest one is taken. Its candidates go first in
+// recover_order, in the pool's order; the others follow in the order they had.
+//
+// Only the order changes: each step still takes only the slots it may (RecoverMemory), and
+// PackSlot looks at every slot again under its lock. A candidate's block is read without the
+// slot's lock: a slot touched since it was listed has the same block, and one whose block went
+// is refused by PackSlot; a stale place costs one misplaced entry. pack_mutex held.
+void RunFirst(const SparseRange& range, std::size_t target) noexcept {
+    if (target == 0 || range.physical == nullptr || recover_order.empty()) return;
+    std::memset(run_piece_slot, 0, sizeof(run_piece_slot));
+    std::size_t top = 0; // one past the last piece that is free or a candidate
+    for (std::size_t i = 0; i < recover_order.size(); ++i) {
+        const std::int64_t physical = range.physical[recover_order[i]];
+        if (physical < 0 || physical % std::int64_t(SparseSlot) != 0) continue;
+        const std::size_t piece = static_cast<std::size_t>(physical) / SparseSlot;
+        if (piece >= RunMapPieces) continue;
+        run_piece_slot[piece] = static_cast<std::uint32_t>(i + 1);
+        top = std::max(top, piece + 1);
+    }
+    if (top == 0) return;
+    const auto is_free = [](std::size_t piece) noexcept { return (run_free_map[piece / 64] >> (piece % 64) & 1) != 0; };
+    for (std::size_t word = RunMapPieces / 64; word-- > top / 64;)
+        if (run_free_map[word] != 0) {
+            top = std::max(top, (word + 1) * 64);
+            break;
+        }
+    // The cheapest stretch of `target` pieces, and the longest stretch that holds a candidate.
+    std::size_t best_at = 0, best_cost = ~std::size_t{0}, long_at = 0, long_pieces = 0, long_cost = 0;
+    for (std::size_t at = 0; at < top;) {
+        if (!is_free(at) && run_piece_slot[at] == 0) {
+            ++at;
+            continue;
+        }
+        std::size_t end = at, cost = 0, window = 0;
+        for (; end < top && (is_free(end) || run_piece_slot[end] != 0); ++end) {
+            const bool candidate = !is_free(end) && run_piece_slot[end] != 0;
+            cost += candidate;
+            window += candidate;
+            if (end - at >= target) {
+                const std::size_t gone = end - target;
+                window -= !is_free(gone) && run_piece_slot[gone] != 0;
+            }
+            if (end + 1 - at >= target && window != 0 && window < best_cost) {
+                best_cost = window;
+                best_at = end + 1 - target;
+            }
+        }
+        if (cost != 0 && (end - at > long_pieces || (end - at == long_pieces && cost < long_cost))) {
+            long_at = at;
+            long_pieces = end - at;
+            long_cost = cost;
+        }
+        at = end;
+    }
+    const std::size_t from = best_cost != ~std::size_t{0} ? best_at : long_at;
+    const std::size_t to = best_cost != ~std::size_t{0} ? best_at + target : long_at + long_pieces;
+    if (to == from) return;
+    // Each entry carries its place, then the slot (as the order above is made): the stretch's
+    // candidates by their piece, then the others by the place they had.
+    static_assert(RunMapPieces <= std::size_t{1} << RecoverSlotBits);
+    for (std::size_t i = 0; i < recover_order.size(); ++i) recover_order[i] |= std::size_t{1} << 63 | i << RecoverSlotBits;
+    for (std::size_t piece = from; piece < to; ++piece) {
+        if (is_free(piece) || run_piece_slot[piece] == 0) continue;
+        std::size_t& entry = recover_order[run_piece_slot[piece] - 1];
+        entry = piece << RecoverSlotBits | (entry & ((std::size_t{1} << RecoverSlotBits) - 1));
+    }
+    std::sort(recover_order.begin(), recover_order.end());
+    for (std::size_t& entry : recover_order) entry &= (std::size_t{1} << RecoverSlotBits) - 1;
+}
+#endif
+constexpr std::size_t LargeRequest = std::size_t{64} << 20; // see RecoverMemory
 constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 // `driver`: the driver may be asked to trim (not from a fault handler: the thread may be in the driver).
 // `keeper`: the keeper's own call (KeepFree): no memory was refused yet; it never waits for the lock,
@@ -4955,6 +5070,9 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         }
         std::sort(recover_order.begin(), recover_order.end());
         for (std::size_t& entry : recover_order) entry &= (std::size_t{1} << RecoverSlotBits) - 1;
+        // (EDEN_SWAP_KEEPER_RUN_ADJACENT: the keeper's call for a run; keeper_run_pieces is the
+        // keeper's own, and 0 in every other call.)
+        if (keeper && keeper_run_pieces != 0) RunFirst(*range, keeper_run_pieces);
         // More of them for the requests that follow: every slot unwritten for a while is probed now
         // (once a second at most), not at the scanner's next pass.
         static std::uint32_t probed_at = 0;
@@ -5062,6 +5180,40 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     }
     swap_last_resort.fetch_add(last_resort, std::memory_order_relaxed);
     if (cut) recover_deadline_cuts.fetch_add(1, std::memory_order_relaxed);
+    // (EglantinePS5) EDEN_SWAP_LAST_RESORT_PROBE_S (0: off). Every step above takes Idle slots
+    // only, and a slot is made Idle only once the time it is left alone after a touch has run out
+    // (5 to 40 s: ProbeSlot). Ocarina of Time, 2026-12-08: requests found candidates=0 while the
+    // guest held 720 Own slots, the step for memory the game reuses had no slot to take, and a
+    // 64 MiB buffer failed. With the switch a request that got less than it asked makes Idle the
+    // Own slots unwritten for that many seconds and the Clean slots, whatever their last touch:
+    // twice what the request lacks, once a second at most, from where the last such call stopped.
+    // Nothing is taken here. A slot the game uses is touched and is its own again (one fault); one
+    // that stays untouched for UrgentIdleSeconds is a candidate of the tries that follow.
+    if (idle_mode && freed + given < bytes) {
+        static const std::size_t forced_cold = EnvOr("EDEN_SWAP_LAST_RESORT_PROBE_S", 0);
+        static std::uint32_t forced_at = 0; // (pack_mutex)
+        static std::size_t forced_rotor = 0;
+        if (forced_cold != 0 && forced_at != now) {
+            forced_at = now;
+            const std::size_t slots = cold_since.size();
+            if (forced_rotor >= slots) forced_rotor = 0; // (another game's range)
+            const std::size_t wanted = 2 * ((bytes - freed - given + SparseSlot - 1) / SparseSlot);
+            std::size_t made = 0, looked = 0;
+            for (; looked < slots && made < wanted; ++looked) {
+                made += ProbeSlot(*range, forced_rotor, now, forced_cold);
+                forced_rotor = forced_rotor + 1 < slots ? forced_rotor + 1 : 0;
+            }
+            static unsigned forced_lines = 0;
+            if (driver && made != 0 && forced_lines < 48) {
+                ++forced_lines;
+                char line[160];
+                const int length = std::snprintf(line, sizeof(line),
+                    "EDEN_CRAM_PACK forced_probe short=%zuMiB made_idle=%zuMiB looked=%zu cold_s=%zu\n",
+                    (bytes - freed - given) >> 20, made * (SparseSlot >> 20), looked, forced_cold);
+                if (length > 0) Report(line);
+            }
+        }
+    }
     const auto calls = recover_calls.fetch_add(1, std::memory_order_relaxed);
     recovered_bytes.fetch_add(freed, std::memory_order_relaxed);
     const bool fell_short = freed + given < bytes && recover_short.fetch_add(1, std::memory_order_relaxed) < 100;
@@ -5137,7 +5289,11 @@ void KeepFree() noexcept {
     if (total <= 0 || &sceKernelAvailableDirectMemorySize == nullptr ||
         sceKernelAvailableDirectMemorySize(0, total, SparseSlot, &start, &largest) != 0 || largest >= mark)
         return;
-    const std::size_t free_pieces = PoolFreePieces();
+    // (EglantinePS5) EDEN_SWAP_KEEPER_RUN_ADJACENT (0: off; each time: per-title default): with
+    // EDEN_SWAP_KEEPER_RUN_MIB, the same count also notes which pieces are free, for RunFirst.
+    const std::size_t run = EnvOr("EDEN_SWAP_KEEPER_RUN_MIB", 0) << 20;
+    const bool run_adjacent = run != 0 && largest < run && EnvOr("EDEN_SWAP_KEEPER_RUN_ADJACENT", 0) != 0;
+    const std::size_t free_pieces = run_adjacent ? PoolFreeMap() : PoolFreePieces();
     pool_free_seen.store(free_pieces, std::memory_order_relaxed);
     pool_free_seen_ns.store(SwapNow(), std::memory_order_release);
     static std::uint64_t below_since = 0; // the keeper's thread only
@@ -5146,7 +5302,6 @@ void KeepFree() noexcept {
     // (Ocarina of Time, 2026-12-08: largest free block 4 MiB, one frame of 15 s). With the switch
     // the keeper carries on while the largest free block is under that run, up to twice the mark
     // in free pieces: pieces given back do not have to be adjacent, so the work has an end.
-    const std::size_t run = EnvOr("EDEN_SWAP_KEEPER_RUN_MIB", 0) << 20;
     const bool run_short = run != 0 && largest < run && free_pieces < 2 * mark;
     if (free_pieces >= mark && !run_short) {
         below_since = 0;
@@ -5166,7 +5321,10 @@ void KeepFree() noexcept {
     // (Over the mark for the run's sake: one chunk a call, or 64 MiB with the chunk off.)
     std::size_t want = free_pieces >= mark ? std::size_t{64} << 20 : mark + (std::size_t{256} << 20) - free_pieces;
     if (chunk != 0) want = std::min(want, chunk);
+    // (The run the call works for: RunFirst puts the candidates that make it first.)
+    keeper_run_pieces = run_adjacent && run_short ? (run + SparseSlot - 1) / SparseSlot : 0;
     (void)RecoverMemory(want, false, true, write ? 2 : 1);
+    keeper_run_pieces = 0;
 #endif
 }
 } // namespace
