@@ -4631,7 +4631,8 @@ extern "C" std::size_t eden_memory_recover(std::size_t bytes) noexcept {
 // two sides need not share a clock.
 extern "C" std::size_t eden_memory_recover_for(std::size_t bytes, std::uint64_t budget_ms) noexcept {
     if (budget_ms == 0) return eden_memory_recover(bytes);
-    const std::uint64_t deadline_ns = SwapNow() + budget_ms * 1'000'000ull;
+    // (At most ten minutes: the product must not wrap, and a deadline of 0 would mean none.)
+    const std::uint64_t deadline_ns = SwapNow() + std::min<std::uint64_t>(budget_ms, 600'000) * 1'000'000ull;
     std::size_t freed = RecoverMemory(bytes, true, true, 0, deadline_ns);
     if (freed < bytes && &eden_heap_trim != nullptr) freed += eden_heap_trim();
     return freed;
