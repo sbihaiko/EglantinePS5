@@ -395,6 +395,8 @@ std::atomic<std::uint64_t> swap_denied_rate{0}, swap_full{0}, swap_missed{0};
 // ended, and the longest wait for pack_mutex by a thread that is not the keeper.
 std::atomic<std::uint64_t> swap_data_write_ns{0}, swap_data_writes{0}, swap_index_write_ns{0}, swap_index_writes{0};
 std::atomic<std::uint64_t> swap_compress_hash_ns{0}, swap_compress_hashes{0};
+// The hash's share of that stage, on its own: the stage's time less this is Zstd's.
+std::atomic<std::uint64_t> swap_hash_ns{0}, swap_hashes{0};
 std::atomic<std::uint64_t> swap_compare_read_ns{0}, swap_compare_reads{0};
 std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
 std::atomic<std::uint64_t> keeper_end_none_idle{0}, keeper_end_yield{0};
@@ -548,7 +550,9 @@ std::uint64_t SwapTimedHash(const std::uint8_t* bytes) noexcept {
     if (!SwapTimersOn()) return SwapUnitHash(bytes);
     const std::uint64_t start = SwapNow();
     const std::uint64_t hash = SwapUnitHash(bytes);
-    SwapStageAdd(swap_compress_hash_ns, swap_compress_hashes, SwapNow() - start);
+    const std::uint64_t took = SwapNow() - start;
+    SwapStageAdd(swap_compress_hash_ns, swap_compress_hashes, took);
+    SwapStageAdd(swap_hash_ns, swap_hashes, took);
     return hash;
 }
 // (The table is half empty at most, so a place is a few steps away. An index gone wrong, with one
@@ -3884,7 +3888,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "EDEN_SWAP_TIME %s data_write_ms=%llu data_writes=%llu index_write_ms=%llu index_writes=%llu "
                 "compress_hash_ms=%llu compress_hashes=%llu compare_read_ms=%llu compare_reads=%llu total_ms=%llu "
                 "end_target=%llu end_budget=%llu end_waiter=%llu end_room=%llu end_none_idle=%llu pack_wait_max_us=%llu "
-                "end_yield=%llu\n",
+                "end_yield=%llu hash_ms=%llu hashes=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -3896,7 +3900,9 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)keeper_end_room.load(std::memory_order_relaxed),
                 (unsigned long long)keeper_end_none_idle.load(std::memory_order_relaxed),
                 (unsigned long long)(pack_wait_max_ns.load(std::memory_order_relaxed) / 1000),
-                (unsigned long long)keeper_end_yield.load(std::memory_order_relaxed));
+                (unsigned long long)keeper_end_yield.load(std::memory_order_relaxed),
+                (unsigned long long)(swap_hash_ns.load(std::memory_order_relaxed) / 1000000),
+                (unsigned long long)swap_hashes.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
@@ -4543,7 +4549,14 @@ void KeepFree() noexcept {
     pool_free_seen.store(free_pieces, std::memory_order_relaxed);
     pool_free_seen_ns.store(SwapNow(), std::memory_order_release);
     static std::uint64_t below_since = 0; // the keeper's thread only
-    if (free_pieces >= mark) {
+    // (EglantinePS5) EDEN_SWAP_KEEPER_RUN_MIB (0: off): the pool can hold the mark in 2 MiB pieces
+    // and no run that long. A descriptor pool then fails and the thread that draws asks for memory
+    // (Ocarina of Time, 2026-12-08: largest free block 4 MiB, one frame of 15 s). With the switch
+    // the keeper carries on while the largest free block is under that run, up to twice the mark
+    // in free pieces: pieces given back do not have to be adjacent, so the work has an end.
+    const std::size_t run = EnvOr("EDEN_SWAP_KEEPER_RUN_MIB", 0) << 20;
+    const bool run_short = run != 0 && largest < run && free_pieces < 2 * mark;
+    if (free_pieces >= mark && !run_short) {
         below_since = 0;
         return;
     }
@@ -4558,7 +4571,8 @@ void KeepFree() noexcept {
     // a failed allocation's request waits for it. Asked for the whole 768 MiB at once, the keeper
     // wrote 596 MiB in one call and Ocarina of Time's GPU thread waited 6 s for it.
     static const std::size_t chunk = EnvOr("EDEN_SWAP_KEEPER_CHUNK_MIB", 64) << 20;
-    std::size_t want = mark + (std::size_t{256} << 20) - free_pieces;
+    // (Over the mark for the run's sake: one chunk a call, or 64 MiB with the chunk off.)
+    std::size_t want = free_pieces >= mark ? std::size_t{64} << 20 : mark + (std::size_t{256} << 20) - free_pieces;
     if (chunk != 0) want = std::min(want, chunk);
     (void)RecoverMemory(want, false, true, write ? 2 : 1);
 #endif
