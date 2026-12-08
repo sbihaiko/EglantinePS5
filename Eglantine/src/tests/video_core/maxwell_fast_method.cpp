@@ -2263,6 +2263,28 @@ TEST_CASE("Split front passes an acquire on a QMD release the back ran before it
     CHECK(acquire(5));
     CHECK(stats.by_queued.load() == by_queued + 1);
     CHECK(stats.drained.load() == drained);
+
+    // An equal acquire on a word the back settled short of its value waits without draining on
+    // the next poll (Lichii #3197): the first check still drains once, and the 1 ms valve carries
+    // the waits after it.
+    const u64 not_met = stats.trigger_not_met.load();
+    const u64 polls = stats.polls.load();
+    const u64 drained_short = stats.drained.load();
+    const std::array<std::pair<u32, u32>, 4> equal_methods{{
+        {0x4, static_cast<u32>(word >> 32)},
+        {0x5, static_cast<u32>(word)},
+        {0x6, 6},
+        {0x7, 1}, // AcquireEqual
+    }};
+    for (const auto& [method, argument] : equal_methods) {
+        dma_pusher.puller.CallMethod(dma_pusher, MethodCall{method, argument});
+    }
+    REQUIRE(dma_pusher.puller.HasPendingAcquire());
+    CHECK(stats.trigger_not_met.load() == not_met + 1);
+    CHECK(stats.drained.load() == drained_short + 1);
+    CHECK_FALSE(dma_pusher.puller.ResumeAcquire(dma_pusher));
+    CHECK(stats.polls.load() == polls + 1);
+    CHECK(stats.drained.load() == drained_short + 1);
 }
 
 TEST_CASE("Split front sends state writes to the back as register blocks that match single writes",
