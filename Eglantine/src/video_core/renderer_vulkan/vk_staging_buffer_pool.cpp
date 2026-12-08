@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <initializer_list>
 #include <utility>
 #include <vector>
@@ -54,7 +55,48 @@ constexpr VkDeviceSize MAX_STREAM_BUFFER_SIZE = 128_MiB;
 // length(65536)"). The tail is never handed out, so every binding has the full 64 KiB behind it.
 constexpr VkDeviceSize STREAM_BUFFER_TAIL = 64_KiB;
 
+// (EglantinePS5) EDEN_STREAM_BUFFER_MIB=<MiB> (unset or 0: off, the 128 MiB above): the size of
+// the stream buffer, from 16 to 128 MiB. The buffer is one allocation that stays for the whole
+// session in the pool the guest's memory shares. It is a ring of 16 regions, and an upload larger
+// than one region takes a staging buffer instead, so a smaller ring sends more uploads there
+// (64 MiB: uploads over 4 MiB; 128 MiB: over 8 MiB). The data and the draws stay the same.
+VkDeviceSize StreamBufferSizeSwitch() {
+    static const VkDeviceSize bytes = []() -> VkDeviceSize {
+        const char* const value = std::getenv("EDEN_STREAM_BUFFER_MIB");
+        const unsigned long long mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
+        if (mib == 0) {
+            return 0;
+        }
+        return static_cast<VkDeviceSize>((std::min)((std::max)(mib, 16ULL), 128ULL)) << 20;
+    }();
+    return bytes;
+}
+
+// (EglantinePS5) EDEN_STAGING_KEEP_MIB=<MiB> (unset or not a number: off; 0 is a valid cap): the
+// most memory the idle staging buffers of one pool may hold after a frame. TickFrame lets go of idle buffers,
+// largest first, until the rest is at or under the cap. Only buffers the GPU is done with go, as
+// in the sweeps above it; one in use or handed out deferred stays.
+constexpr u64 STAGING_KEEP_OFF = ~u64{0};
+u64 StagingKeepSwitch() {
+    static const u64 bytes = []() -> u64 {
+        const char* const value = std::getenv("EDEN_STAGING_KEEP_MIB");
+        if (value == nullptr) {
+            return STAGING_KEEP_OFF;
+        }
+        char* end = nullptr;
+        const unsigned long long mib = std::strtoull(value, &end, 10);
+        if (end == value) {
+            return STAGING_KEEP_OFF; // no digits: a cap of 0 would let every idle buffer go
+        }
+        return (std::min)(mib, 1ULL << 20) << 20;
+    }();
+    return bytes;
+}
+
 size_t GetStreamBufferSize(const Device& device) {
+    if (const VkDeviceSize asked = StreamBufferSizeSwitch(); asked != 0) {
+        return static_cast<size_t>(asked);
+    }
     if (!device.HasDebuggingToolAttached()) {
         if (device.IsIntegrated()) {
             // An integrated GPU's device-local host-visible heap can be no bigger than the stream
@@ -217,6 +259,55 @@ void StagingBufferPool::TickFrame() {
                 ::Eden::StagingBuffers::ReleaseFrom((*cache)[level], idle);
             }
         }
+    }
+    // EDEN_STAGING_KEEP_MIB (StagingKeepSwitch): the idle buffers the sweeps above left.
+    const u64 keep_bytes = StagingKeepSwitch();
+    if (keep_bytes == STAGING_KEEP_OFF) {
+        return;
+    }
+    u64 idle_bytes = 0;
+    for (StagingBuffersCache* const cache : {&device_local_cache, &upload_cache, &download_cache}) {
+        for (const StagingBuffers& level : *cache) {
+            for (const StagingBuffer& entry : level.entries) {
+                if (IsFree(entry.tick)) {
+                    idle_bytes += ::Eden::StagingBuffers::Holds(entry);
+                }
+            }
+        }
+    }
+    if (idle_bytes <= keep_bytes) {
+        return;
+    }
+    ::Eden::StagingBuffers::Released released;
+    const auto over = [this, &idle_bytes, keep_bytes](const StagingBuffer& entry) {
+        if (idle_bytes <= keep_bytes || !IsFree(entry.tick)) {
+            return false;
+        }
+        const u64 holds = ::Eden::StagingBuffers::Holds(entry);
+        idle_bytes -= (std::min)(idle_bytes, holds);
+        return true;
+    };
+    for (size_t level = NUM_LEVELS; level-- > 0 && idle_bytes > keep_bytes;) {
+        for (StagingBuffersCache* const cache :
+             {&device_local_cache, &upload_cache, &download_cache}) {
+            if (!(*cache)[level].entries.empty()) {
+                released += ::Eden::StagingBuffers::ReleaseFrom((*cache)[level], over);
+            }
+        }
+    }
+    // The 1st, 2nd, 4th, 8th ... frame that let buffers go, with the totals so far.
+    static std::atomic<unsigned long long> frames{0};
+    static std::atomic<unsigned long long> total_bytes{0};
+    const auto bytes_so_far =
+        total_bytes.fetch_add(released.bytes, std::memory_order_relaxed) + released.bytes;
+    const auto times = frames.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((times & (times - 1)) == 0) {
+        std::fprintf(stderr,
+                     "EDEN_STAGING_KEEP cap=%lluMiB released=%zu buffers %lluKiB this frame "
+                     "(%llu frames, %lluMiB so far)\n",
+                     static_cast<unsigned long long>(keep_bytes >> 20), released.buffers,
+                     static_cast<unsigned long long>(released.bytes >> 10), times,
+                     static_cast<unsigned long long>(bytes_so_far >> 20));
     }
 }
 
