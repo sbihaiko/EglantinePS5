@@ -28,8 +28,31 @@ static_assert(!PipelineBuildRetryable(VK_ERROR_OUT_OF_DEVICE_MEMORY, PipelineBui
 static_assert(!PipelineBuildRetryable(VK_ERROR_INITIALIZATION_FAILED, 0));
 static_assert(!PipelineBuildRetryable(VK_ERROR_DEVICE_LOST, 0));
 
+/// Milliseconds RecoverForPipelineRetry waits before the build runs again `attempt` + 1 times,
+/// when the guest memory service gave back less than it was asked for. The service finds more
+/// cold memory every second or two, so the waits grow and together are longer than that.
+[[nodiscard]] constexpr unsigned PipelineBuildRetryWaitMs(unsigned attempt) noexcept {
+    constexpr unsigned waits[PipelineBuildRetries]{100, 250, 500, 1250};
+    return attempt < PipelineBuildRetries ? waits[attempt] : 0;
+}
+/// The longest time the retries of one build wait, in milliseconds.
+[[nodiscard]] constexpr unsigned PipelineBuildRetryWindowMs() noexcept {
+    unsigned total = 0;
+    for (unsigned attempt = 0; attempt < PipelineBuildRetries; ++attempt) {
+        total += PipelineBuildRetryWaitMs(attempt);
+    }
+    return total;
+}
+// Two seconds at least: one full round of the service. Each wait is longer than the one before.
+static_assert(PipelineBuildRetryWindowMs() >= 2000);
+static_assert(PipelineBuildRetryWaitMs(0) > 0);
+static_assert(PipelineBuildRetryWaitMs(1) > PipelineBuildRetryWaitMs(0));
+static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries - 1) >
+              PipelineBuildRetryWaitMs(PipelineBuildRetries - 2));
+static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries) == 0);
+
 /// On the console, for a retryable failure: asks the guest memory service for memory back, waits
-/// when none came, and returns true: the caller builds again. False: the failure stands. The
+/// PipelineBuildRetryWaitMs when less came than asked, and returns true: the caller builds again. False: the failure stands. The
 /// driver fails a pipeline whose shader it could not make (tools/patch-radv-pipeline-shader-null.py);
 /// without another try its draws are dropped for the session (mesh emulation: doors and props).
 [[nodiscard]] bool RecoverForPipelineRetry(VkResult result, unsigned attempt);

@@ -24,14 +24,16 @@ bool RecoverForPipelineRetry(VkResult result, unsigned attempt) {
     }
     constexpr std::size_t want = std::size_t{64} << 20;
     const std::size_t back = eden_memory_recover(want);
+    // The service finds more cold memory every second or two: the waits of one build span more
+    // than that (PipelineBuildRetryWindowMs), so that a later try meets memory an early one did not.
+    const unsigned wait_ms = back < want ? PipelineBuildRetryWaitMs(attempt) : 0;
     LOG_WARNING(Render_Vulkan,
                 "Pipeline build failed for want of memory ({}): asked {} MiB back, got {} MiB, "
-                "building again (retry {} of {})",
-                static_cast<int>(result), want >> 20, back >> 20, attempt + 1,
+                "building again after {} ms (retry {} of {})",
+                static_cast<int>(result), want >> 20, back >> 20, wait_ms, attempt + 1,
                 PipelineBuildRetries);
-    if (back < want) {
-        // The service finds more cold memory every second or two.
-        std::this_thread::sleep_for(std::chrono::milliseconds(back == 0 ? 50 : 10));
+    if (wait_ms != 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
     }
     return true;
 #else // PS5

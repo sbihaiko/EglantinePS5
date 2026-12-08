@@ -2905,16 +2905,29 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
                             : device.GetLogical().CreateComputePipeline(compute_ci,
                                                                         *pipeline_cache);
         };
-        mesh_vertex_module = BuildShader(device, mesh_emulation->vertex_spirv);
-        mesh_compute_pipeline = make_compute(*spv_modules[mesh_emulation->mesh_stage],
-                                             pipeline_layout,
-                                             &stage_infos[mesh_emulation->mesh_stage], 1);
+        // Each object is made once. The build runs again when the driver ran out of memory
+        // (RecoverForPipelineRetry): an object an earlier try made is kept, so that the next try
+        // makes only what is missing and cannot fail on what it has.
+        if (!mesh_vertex_module) {
+            mesh_vertex_module = BuildShader(device, mesh_emulation->vertex_spirv);
+        }
+        if (!mesh_compute_pipeline) {
+            mesh_compute_pipeline = make_compute(*spv_modules[mesh_emulation->mesh_stage],
+                                                 pipeline_layout,
+                                                 &stage_infos[mesh_emulation->mesh_stage], 1);
+        }
         if (mesh_emulation->has_task) {
-            task_compute_pipeline =
-                make_compute(*spv_modules[0], pipeline_layout, &stage_infos[0], 2);
-            distribution_module = BuildShader(device, mesh_emulation->distribution_spirv);
-            distribution_pipeline =
-                make_compute(*distribution_module, *distribution_layout, nullptr, 3);
+            if (!task_compute_pipeline) {
+                task_compute_pipeline =
+                    make_compute(*spv_modules[0], pipeline_layout, &stage_infos[0], 2);
+            }
+            if (!distribution_module) {
+                distribution_module = BuildShader(device, mesh_emulation->distribution_spirv);
+            }
+            if (!distribution_pipeline) {
+                distribution_pipeline =
+                    make_compute(*distribution_module, *distribution_layout, nullptr, 3);
+            }
         }
     }
     FixedPipelineState::DynamicState dynamic{};
