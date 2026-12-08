@@ -9,6 +9,7 @@
 #include "development_input.h"
 #endif
 #include <utility>
+#include <atomic>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <cstdio>
 #include <algorithm>
@@ -25,6 +26,9 @@
 #include <cstring>
 #include <sys/stat.h>
 extern "C" size_t eden_heap_last_failure(unsigned*, size_t*);
+// The guest memory service (src/guest_memory_service.inc): packs cold guest memory, or writes it
+// to the swap store, and returns the bytes it gave back.
+extern "C" [[gnu::weak]] size_t eden_memory_recover(size_t bytes) noexcept;
 #endif
 #ifdef EDEN_DEV_VULKAN
 #include "sdk_audit.h"
@@ -370,6 +374,25 @@ int main(int argc, char** argv) {
             const size_t bytes = eden_heap_last_failure(&reason, &count);
             std::fprintf(stderr, "EDEN_HEAP_FAILURE requested=%zu reason=%u count=%zu\n", bytes,
                          reason, count);
+            // A handler that returns makes operator new try again. The pool is shared with the
+            // guest, so ask the guest memory service for memory back first: one round per burst,
+            // because a second failure within a second means the pool has nothing to give
+            // (2026-12-08: an area load left the largest free block at 2 MiB and a 10 MiB
+            // allocation ended the session).
+            static std::atomic<int64_t> last_failure_ms{0};
+            static std::atomic<unsigned> recoveries{0};
+            const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch())
+                                    .count();
+            const int64_t before_ms = last_failure_ms.exchange(now_ms, std::memory_order_relaxed);
+            const bool first_in_burst = before_ms == 0 || now_ms - before_ms > 1000;
+            if (first_in_burst && &eden_memory_recover != nullptr && recoveries.load() < 64) {
+                const size_t back = eden_memory_recover(bytes + (size_t{16} << 20));
+                if (back > 0 && recoveries.fetch_add(1) < 64) {
+                    std::fprintf(stderr, "EDEN_HEAP_RECOVER requested=%zu back=%zu\n", bytes, back);
+                    return; // operator new tries the allocation again
+                }
+            }
             ps5_opengl_heap_snapshot("allocation_failure", 0);
             std::fflush(stdout);
             Eden::Report("allocation failure", "operator new: heap exhausted");
