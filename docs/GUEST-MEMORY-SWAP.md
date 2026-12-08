@@ -120,6 +120,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_LAST_RESORT` | 1 | `0`: memory the game reuses is never sent, and such a request gets nothing |
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
 | `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
+| `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call that holds `pack_mutex` appends, instead of one for each slot. The data write of a slot still completes before the index write that names it. A crash between the data writes and the index write loses only those index entries: a slot with no index entry is never read |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
@@ -153,7 +154,9 @@ a game ran.
   log; it never reaches the game. (24,795 slots were read back in the test runs of the first
   design and 28,430 in those of this store; none failed.)
 - A write that fails or is cut short (storage full, an I/O error) leaves the slot as it was, with
-  its block, and ends swapping for the session.
+  its block, and ends swapping for the session. With `EDEN_SWAP_INDEX_BATCH=1` the index write comes
+  after the call's data writes: a failed index write leaves those slots readable from `store.bin` in
+  the session, but `index.bin` does not name them, so the next session does not read them.
 - No slot of the store is ever rewritten while a session runs, so what a fault handler reads is
   never being written: it reads without any lock against the one writer.
 - No slot of the guest's memory is ever readable half-written or half-read: it is locked while it
@@ -574,8 +577,9 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 ```
 
 - `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
-- `index_write_ms`, `index_writes`: the time and the count of the writes of hashes to `index.bin`.
-  `write_ms` above stays the sum of these two.
+- `index_write_ms`, `index_writes`: the time and the count of the writes of hashes to `index.bin`:
+  one for each slot appended, or one for each call that appends slots with
+  `EDEN_SWAP_INDEX_BATCH=1`. `write_ms` above stays the sum of these two.
 - `compress_hash_ms`, `compress_hashes`: the time and the count of zstd on a unit and of its hash.
 - `compare_read_ms`, `compare_reads`: the time and the count of the storage reads that compare a
   unit with a slot the index names.
