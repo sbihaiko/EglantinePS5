@@ -52,9 +52,10 @@ static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries - 1) >
 static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries) == 0);
 
 /// On the console, for a retryable failure: asks the guest memory service for memory back, waits
-/// PipelineBuildRetryWaitMs when less came than asked, and returns true: the caller builds again. False: the failure stands. The
-/// driver fails a pipeline whose shader it could not make (tools/patch-radv-pipeline-shader-null.py);
-/// without another try its draws are dropped for the session (mesh emulation: doors and props).
+/// PipelineBuildRetryWaitMs when less came than asked, and returns true: the caller builds again.
+/// False: the failure stands. The driver fails a pipeline whose shader it could not make
+/// (tools/patch-radv-pipeline-shader-null.py); without another try its draws are dropped for the
+/// session (mesh emulation: doors and props).
 [[nodiscard]] bool RecoverForPipelineRetry(VkResult result, unsigned attempt);
 
 /// Whether a graphics pipeline's stages hold the one that feeds the rasterizer: a vertex shader,
