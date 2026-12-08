@@ -196,6 +196,19 @@ Next steps:
 - Try one writer thread that takes the writes off the guest's path, and measure frames during a load.
 - The driver at 3.8 GiB stays the largest single holder; the Open items below apply.
 
+## Transfer buffers (2026-12-08)
+
+A session ended with `VK_ERROR_OUT_OF_DEVICE_MEMORY` after 7,096 s. At 6,744 s VMA held 3,911 MiB:
+2,756 MiB in 1,458 device-local allocations (2,876 MiB of blocks, so about 120 MiB of block slack),
+128 MiB in the stream buffer, and 897 MiB in 16 host-visible transfer buffers. The large transfers
+came from two callers: `TextureCache::RefreshContents` (uploads of 64 MiB) and
+`TextureCacheRuntime::DownloadStagingBuffer` (downloads of 288 MiB, the write-back of the
+12288x12288 D16 image).
+
+`EDEN_HUGE_DEPTH_NO_DOWNLOAD_MIB=<MiB>` (default 0, off) makes a depth image of that guest size or
+more not downloadable: the collector drops it with no write-back, and no flush reads it. Not yet
+measured on the console.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB

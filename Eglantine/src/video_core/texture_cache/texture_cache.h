@@ -3079,6 +3079,21 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
     if (!image.IsSafeGpuCopy() || True(image.flags & (ImageFlagBits::Unbacked | ImageFlagBits::TrimmedLevels))) {
         return false;
     }
+    // (EglantinePS5) EDEN_HUGE_DEPTH_NO_DOWNLOAD_MIB=<MiB> (0: off): a depth image this large is
+    // never written back to the guest's memory. Ocarina of Time keeps a 12288x12288 D16 shadow
+    // image (288 MiB): each time the collector dropped it, its write-back asked the shared pool
+    // for one 288 MiB staging buffer, while the pool's largest free block was 2 MiB (2026-12-08,
+    // 16 transfer buffers held 897 MiB). The game draws such an image again; it does not read it.
+    static const u64 huge_depth_bytes = [] {
+        const char* const value = std::getenv("EDEN_HUGE_DEPTH_NO_DOWNLOAD_MIB");
+        return value != nullptr ? std::strtoull(value, nullptr, 10) << 20 : 0ULL;
+    }();
+    if (huge_depth_bytes != 0 && image.guest_size_bytes >= huge_depth_bytes) {
+        const SurfaceType type = GetFormatType(image.info.format);
+        if (type == SurfaceType::Depth || type == SurfaceType::DepthStencil) {
+            return false;
+        }
+    }
     if (image.info.num_samples == 1) {
         return true;
     }
