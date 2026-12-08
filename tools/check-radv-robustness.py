@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The driver robustness patch (geometry-shader compute sinks) is wired in.
+"""The driver robustness patches are wired in: the geometry-shader compute sinks, and a pipeline
+with a shader missing failing its build instead of reading it (issue #15).
 
-Checks that build-radv-dependencies.sh applies and stamps it, that prepare-build.sh rebuilds the
-driver when a stamp is missing or stale, and, when the driver export is on this machine, that it
-applies to a copy of it and that running it again changes nothing.
+Checks that build-radv-dependencies.sh applies and stamps each, that prepare-build.sh rebuilds the
+driver when a stamp is missing or stale, and, when the driver export is on this machine, that
+each applies to a copy of it and that running it again changes nothing.
 """
 from pathlib import Path
 import shutil
@@ -15,7 +16,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 prepare = (root / 'tools/prepare-build.sh').read_text()
 build = (root / 'tools/build-radv-dependencies.sh').read_text()
-scripts = {'patch-radv-gs-compute.py': 'EDEN_GS_COMPUTE_SHA256'}
+scripts = {'patch-radv-gs-compute.py': 'EDEN_GS_COMPUTE_SHA256',
+           'patch-radv-pipeline-shader-null.py': 'EDEN_PIPELINE_SHADER_NULL_SHA256'}
 
 for name, stamp_name in scripts.items():
     script = root / 'tools' / name
@@ -49,6 +51,16 @@ if export.is_dir():
         vulkan = tree / 'src/amd/vulkan'
         assert 'const uint64_t null_sink = radv_gs_compute_upload' in (vulkan / 'radv_cmd_buffer.c').read_text()
         assert 'block->ro_sink;\n      p->count_buffer' in (vulkan / 'cl/radv_gs_compute.cl').read_text()
+        # Issue #15: no path hands a pipeline on with a shader missing.
+        graphics = (vulkan / 'radv_pipeline_graphics.c').read_text()
+        assert 'if (binaries[i] && !pipeline->base.shaders[i]) {' in graphics
+        assert graphics.index('!radv_get_shader(pipeline->base.shaders, MESA_SHADER_VERTEX)) {') < \
+            graphics.index('   radv_pipeline_init_dynamic_state(device, pipeline, &gfx_state.vk);')
+        compute = (vulkan / 'radv_pipeline_compute.c').read_text()
+        assert compute.index('if (!pipeline->base.shaders[MESA_SHADER_COMPUTE]) {') < \
+            compute.index('radv_pipeline_cache_insert(device, cache, &pipeline->base);')
+        for text in (graphics, compute):
+            assert 'if (!skip_shaders_cache) {\n      radv_pipeline_cache_insert' not in text
     print('RADV robustness: wired in, stamped, applies to the export and is idempotent')
 else:
     print('RADV robustness: wired in and stamped (no driver export here to apply to)')

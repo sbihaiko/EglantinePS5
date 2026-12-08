@@ -56,6 +56,7 @@ python3 "$root/tools/patch-radv-retire.py"
 python3 "$root/tools/patch-radv-gs-compute.py"
 python3 "$root/tools/patch-radv-free-log.py"
 python3 "$root/tools/patch-radv-shader-oom.py"
+python3 "$root/tools/patch-radv-pipeline-shader-null.py"
 # ProsperoEden's patch-radv-transfer-split.py (splitting before transfers and barriers) is not
 # taken: with it, Mario Kart World hung the GPU under memory pressure (PR #77).
 bash "$vulkan/tools/build-radv.sh" release
@@ -78,3 +79,5 @@ python3 "$root/tools/patch-radv-free-log.py" --digest \
     > "$vulkan/.deps/native/radv-release/EDEN_FREE_LOG_SHA256"
 python3 "$root/tools/patch-radv-shader-oom.py" --digest \
     > "$vulkan/.deps/native/radv-release/EDEN_SHADER_OOM_SHA256"
+python3 "$root/tools/patch-radv-pipeline-shader-null.py" --digest \
+    > "$vulkan/.deps/native/radv-release/EDEN_PIPELINE_SHADER_NULL_SHA256"
