@@ -22,6 +22,10 @@ namespace Eden::Recovery {
 // The guest memory service gives memory back to the pool (src/guest_memory_service.inc): cold
 // guest memory is packed, or goes to the swap store.
 extern "C" [[gnu::weak]] std::size_t eden_memory_recover(std::size_t bytes) noexcept;
+// The same with a time limit (EDEN_RECOVER_DEADLINE_MS): `budget_ms` from now the service stops
+// waiting for its lock and packs or writes no further slot, and returns what went back so far.
+extern "C" [[gnu::weak]] std::size_t eden_memory_recover_for(std::size_t bytes,
+                                                             std::uint64_t budget_ms) noexcept;
 // The swap store as numbers: MiB it holds, MiB it may hold, MiB written this session, slots the
 // budget and the size refused (src/guest_memory_service.inc; 1 when it is on).
 extern "C" [[gnu::weak]] int eden_swap_numbers(unsigned long long numbers[5]) noexcept;
@@ -60,6 +64,20 @@ std::uint64_t StoreWrittenMiB() noexcept {
     return eden_swap_numbers(numbers) == 1 ? numbers[2] : 0;
 }
 
+/// EDEN_RECOVER_DEADLINE_MS=<ms>: read once; 0 (the default) when the environment does not ask.
+/// At most 600,000 (ten minutes): a larger or a negative number would wrap the clock arithmetic.
+std::uint64_t RecoverDeadlineMs() noexcept {
+    static const std::uint64_t deadline_ms = [] {
+        const char* const value = std::getenv("EDEN_RECOVER_DEADLINE_MS");
+        if (value == nullptr || value[0] == '\0') {
+            return std::uint64_t{0};
+        }
+        const auto asked = static_cast<std::uint64_t>(std::strtoull(value, nullptr, 10));
+        return std::min<std::uint64_t>(asked, std::uint64_t{600'000});
+    }();
+    return deadline_ms;
+}
+
 const char* SiteName(Site site) noexcept {
     switch (site) {
     case Site::Image:
@@ -95,6 +113,13 @@ std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> given_up{}
 // what it needs (an alignment, a 32-bit window). The run is the rule a piece count misses: the
 // service can return 64 MiB in 2 MiB pieces, which is not the 64 MiB run a descriptor pool asks
 // for (2026-12-08, Ocarina of Time's first outdoor area).
+//
+// The 4 s are read only after the service returns, and one call of it can wait for the service's
+// lock and then write slots for longer than that. With EDEN_RECOVER_DEADLINE_MS=<ms> (0, the
+// default: as above) that number takes the place of the 4 s and the service gets what is left of
+// it with each call (eden_memory_recover_for): it stops waiting for the lock and takes no further
+// slot once the time is up. A call that ends early brings less back, so an allocation that a long
+// call would have saved can fail with the switch on.
 VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                const std::function<VkResult()>& allocate) noexcept {
     Eden::HugeImageFailFast::retry_calls.fetch_add(1, std::memory_order_relaxed);
@@ -105,17 +130,34 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
     const auto start = std::chrono::steady_clock::now();
     const std::size_t run_before = LargestRunBytes();
     const std::uint64_t written_before = StoreWrittenMiB();
+    const std::uint64_t deadline_ms =
+        &eden_memory_recover_for != nullptr ? RecoverDeadlineMs() : std::uint64_t{0};
+    const auto limit = deadline_ms != 0 ? std::chrono::milliseconds(deadline_ms)
+                                        : std::chrono::milliseconds(4000);
     int granted = 0;
     int covered = 0;
     for (int attempt = 0; &eden_memory_recover != nullptr; ++attempt) {
         const std::uint64_t want =
             std::clamp<std::uint64_t>(needed, std::uint64_t{16} << 20, std::uint64_t{128} << 20) +
             (std::uint64_t{16} << 20);
-        const std::size_t back = eden_memory_recover(static_cast<std::size_t>(want));
+        std::size_t back = 0;
+        if (deadline_ms != 0) {
+            // (At least 1 ms: 0 means no limit to the service.)
+            const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - start)
+                                   .count();
+            const std::uint64_t left =
+                spent >= 0 && static_cast<std::uint64_t>(spent) < deadline_ms
+                    ? deadline_ms - static_cast<std::uint64_t>(spent)
+                    : std::uint64_t{1};
+            back = eden_memory_recover_for(static_cast<std::size_t>(want), left);
+        } else {
+            back = eden_memory_recover(static_cast<std::size_t>(want));
+        }
         result = allocate();
         const std::size_t run_now = LargestRunBytes();
         const bool run_covers = run_now != 0 && run_now >= needed;
-        const bool last = std::chrono::steady_clock::now() - start >= std::chrono::seconds(4) ||
+        const bool last = std::chrono::steady_clock::now() - start >= limit ||
                           (back >= want && ++granted == 8) || (run_covers && ++covered == 3);
         // (The tries that gave up have a count of their own: the others must not use up their
         // lines.)
