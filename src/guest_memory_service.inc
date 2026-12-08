@@ -2819,7 +2819,7 @@ std::atomic<std::uint64_t> memory_waits_won{0}, memory_waits_lost{0};
 // after 23 minutes of play, faster than the caches free at the end of each frame, and the write
 // that found no block ended the session. So the writer waits here, in its fault handler, and tries
 // again every 20 ms for up to 2 s while the caches give memory back. Only then is it refused.
-std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver, int keeper) noexcept;
+std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver, int keeper, std::uint64_t deadline_ns) noexcept;
 template <typename Promote>
 bool WaitForBlock(Promote&& promote) noexcept {
     memory_waiters.fetch_add(1, std::memory_order_acq_rel);
@@ -2827,7 +2827,7 @@ bool WaitForBlock(Promote&& promote) noexcept {
     for (unsigned tries = 0; tries < 100 && !ok; ++tries) {
         // Slots nothing touches give their blocks up first (packed, or to the swap store): without
         // waiting for a pass that is packing, and without the driver (this is a fault handler).
-        if (RecoverMemory(2 * SparseSlot, false, false, 0) == 0) {
+        if (RecoverMemory(2 * SparseSlot, false, false, 0, 0) == 0) {
             const timespec pause{0, 20'000'000};
             nanosleep(&pause, nullptr);
         }
@@ -4814,13 +4814,21 @@ std::size_t GiveBackIdleBlocks(std::size_t bytes, bool quiet = false) noexcept {
 }
 #endif
 std::atomic<std::uint64_t> recover_short{0};
+// Calls the deadline ended early: at the wait for pack_mutex, or between two slots (EDEN_RECOVER_DEADLINE_MS).
+std::atomic<std::uint64_t> recover_deadline_cuts{0};
 constexpr unsigned RecoverSlotBits = 23;      // a slot's number in an entry of recover_order
 constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 // `driver`: the driver may be asked to trim (not from a fault handler: the thread may be in the driver).
 // `keeper`: the keeper's own call (KeepFree): no memory was refused yet; it never waits for the lock,
 // takes nothing from the blocks kept for the guest, and prints nothing. 1: it only packs; 2: it may
 // write to the swap store too.
-std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int keeper = 0) noexcept {
+// `deadline_ns` (EDEN_RECOVER_DEADLINE_MS, by way of eden_memory_recover_for; 0: none): a time on
+// SwapNow's clock. A call that waits for pack_mutex tries the lock until then, not without end; and
+// no slot is packed or written once it has passed: the call gives back the idle blocks (step 2,
+// which writes nothing) and returns what it freed so far. It is looked at between two slots: one
+// slot's packing or write, the store's start (SwapStart) and one UnitSweep are not cut short.
+std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int keeper = 0,
+                          std::uint64_t deadline_ns = 0) noexcept {
 #ifdef PS5_NATIVE
     SparseRange* const range = service_range.load(std::memory_order_acquire);
     // (A driver's call reports the store's room for the retry. It reads 0 until the end below: a
@@ -4853,7 +4861,21 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     } else if (wait) {
         const std::uint64_t wait_start = PackWaitStart();
         PackWaiter waiter{keeper != 0}; // (keeper is 0 here: the keeper branch above does not reach this)
-        pack_lock.lock();
+        if (deadline_ns == 0) {
+            pack_lock.lock();
+        } else {
+            // (EDEN_RECOVER_DEADLINE_MS) The lock is tried every millisecond until the deadline, as
+            // the heap's requests try it below. Without the lock the idle blocks still go back.
+            while (!pack_lock.try_lock()) {
+                if (SwapNow() >= deadline_ns) {
+                    PackWaitTook(wait_start);
+                    recover_deadline_cuts.fetch_add(1, std::memory_order_relaxed);
+                    return trimmed + GiveBackIdleBlocks(bytes, !driver);
+                }
+                const timespec pause{0, 1'000'000};
+                nanosleep(&pause, nullptr);
+            }
+        }
         waiter.Held();
         PackWaitTook(wait_start);
     } else {
@@ -4969,11 +4991,16 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     bool yielded = false; // the keeper gave the lock up to a waiter between two slots
     // (The store's own byte counter, the atomic SwapOutSlot's write grows: wrote_mib below is this
     // delta, so a call that pages 64 MiB reports 64 MiB, whatever to_file counted separately.)
+    bool cut = false;     // the deadline passed (EDEN_RECOVER_DEADLINE_MS): only step 2 is left
     const std::uint64_t written_before = swap_written.load(std::memory_order_relaxed);
     for (int step = 0; step < 4 && freed + given < bytes; ++step) {
         if (step == 2) {
             if (keeper) break;
             given = GiveBackIdleBlocks(bytes - freed, !driver);
+            continue;
+        }
+        if (cut || (deadline_ns != 0 && SwapNow() >= deadline_ns)) {
+            cut = true;
             continue;
         }
         if (step != 0 && (!idle_mode || keeper == 1 || swap_state.load(std::memory_order_acquire) == 2)) continue;
@@ -5000,6 +5027,11 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
                 yielded = true;
                 break;
             }
+            // Between two slots too: the caller's time is up, and it gets what went back so far.
+            if (deadline_ns != 0 && SwapNow() >= deadline_ns) {
+                cut = true;
+                break;
+            }
             if (PackSlot(*range, slot, swap)) {
                 if (pack_released) freed += SparseSlot;
                 if (!in_file && entries[slot].swap != 0) {
@@ -5012,7 +5044,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         }
         // Slots in units: their idle units go too, with what the store lacks of them written from
         // step 1 on. (Not when a thread waits: it gets the lock now.)
-        if (!yielded && freed + given < bytes && step < 2 && !(step != 0 && swap_refused) && UnitsReady())
+        if (!yielded && !cut && freed + given < bytes && step < 2 && !(step != 0 && swap_refused) && UnitsReady())
             freed += UnitSweep(*range, now, keeper ? IdleSeconds() : UrgentIdleSeconds(), false,
                                step == 0 ? SwapWrites::None : keeper ? SwapWrites::Budget : SwapWrites::Urgent,
                                bytes - freed - given);
@@ -5029,6 +5061,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         return trimmed + freed;
     }
     swap_last_resort.fetch_add(last_resort, std::memory_order_relaxed);
+    if (cut) recover_deadline_cuts.fetch_add(1, std::memory_order_relaxed);
     const auto calls = recover_calls.fetch_add(1, std::memory_order_relaxed);
     recovered_bytes.fetch_add(freed, std::memory_order_relaxed);
     const bool fell_short = freed + given < bytes && recover_short.fetch_add(1, std::memory_order_relaxed) < 100;
@@ -5044,10 +5077,11 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         const int length = std::snprintf(line, sizeof(line),
             "EDEN_CRAM_PACK recover%s asked=%zuMiB pool_free=%zuMiB packed=%zuMiB idle_blocks=%zuMiB to_swap=%zuMiB "
             "last_resort=%zuMiB swap_written=%lluMiB candidates=%zu ask_mib=%zuMiB run_before_mib=%zuMiB "
-            "run_after_mib=%zuMiB wrote_mib=%lluMiB\n",
+            "run_after_mib=%zuMiB wrote_mib=%lluMiB%s\n",
             wait ? "" : "_try", asked >> 20, pool_free >> 20, freed >> 20, given >> 20, to_file * (SparseSlot >> 20),
             last_resort * (SparseSlot >> 20), (unsigned long long)wrote, recover_order.size(),
-            asked >> 20, run_before >> 20, run_after >> 20, (unsigned long long)wrote);
+            asked >> 20, run_before >> 20, run_after >> 20, (unsigned long long)wrote,
+            cut ? " deadline=cut" : "");
         if (length > 0) Report(line);
     }
     if (report_store_room) {
@@ -5060,6 +5094,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
 #else
     (void)bytes;
     (void)wait;
+    (void)deadline_ns;
     return 0;
 #endif
 }
@@ -5143,6 +5178,18 @@ void KeepFree() noexcept {
 extern "C" [[gnu::weak]] std::size_t eden_heap_trim(void);
 extern "C" std::size_t eden_memory_recover(std::size_t bytes) noexcept {
     std::size_t freed = RecoverMemory(bytes, true);
+    if (freed < bytes && &eden_heap_trim != nullptr) freed += eden_heap_trim();
+    return freed;
+}
+// (EglantinePS5, EDEN_RECOVER_DEADLINE_MS) The same with a time limit, for a caller that has a
+// deadline of its own (Eden::Recovery::Retry, video_core/eden_recovery.cpp): `budget_ms` from now
+// the call stops waiting for pack_mutex and packs or writes no further slot, and returns what went
+// back so far. 0: no limit (eden_memory_recover). The limit is a length, not a time of day: the
+// two sides need not share a clock.
+extern "C" std::size_t eden_memory_recover_for(std::size_t bytes, std::uint64_t budget_ms) noexcept {
+    if (budget_ms == 0) return eden_memory_recover(bytes);
+    const std::uint64_t deadline_ns = SwapNow() + budget_ms * 1'000'000ull;
+    std::size_t freed = RecoverMemory(bytes, true, true, 0, deadline_ns);
     if (freed < bytes && &eden_heap_trim != nullptr) freed += eden_heap_trim();
     return freed;
 }
