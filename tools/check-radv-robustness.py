@@ -6,6 +6,11 @@ with a shader missing failing its build instead of reading it (issue #15).
 Checks that build-radv-dependencies.sh applies and stamps each, that prepare-build.sh rebuilds the
 driver when a stamp is missing or stale, and, when the driver export is on this machine, that
 each applies to a copy of it and that running it again changes nothing.
+
+Not tested here, and nowhere without a console: the failure paths themselves. No test makes
+radv_shader_create() return NULL and reads VK_ERROR_OUT_OF_DEVICE_MEMORY back, and no test makes
+GraphicsPipeline build again after RecoverForPipelineRetry. This script reads the patched text;
+pipeline_build_failure.h proves its retry count and its waits with static_assert in the build.
 """
 from pathlib import Path
 import shutil
@@ -54,6 +59,10 @@ if export.is_dir():
         # Issue #15: no path hands a pipeline on with a shader missing.
         graphics = (vulkan / 'radv_pipeline_graphics.c').read_text()
         assert 'if (binaries[i] && !pipeline->base.shaders[i]) {' in graphics
+        created = graphics.index('radv_shader_create(device, cache, gs_compute.binaries[i], true, &gs_compute.debug[i]);')
+        missing = graphics.index('if (!pipeline->base.gs_compute->shaders[i]) {')
+        assert created < missing < graphics.index('free(gs_compute.binaries[i]);'), 'gs_compute shaders unchecked'
+        assert 'result = VK_ERROR_OUT_OF_DEVICE_MEMORY;' in graphics[missing:graphics.index('free(gs_compute.binaries[i]);')]
         assert graphics.index('!radv_get_shader(pipeline->base.shaders, MESA_SHADER_VERTEX)) {') < \
             graphics.index('   radv_pipeline_init_dynamic_state(device, pipeline, &gfx_state.vk);')
         compute = (vulkan / 'radv_pipeline_compute.c').read_text()

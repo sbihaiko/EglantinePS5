@@ -15,8 +15,11 @@ shader goes to radv_compute_pipeline_init().
 Now a stage that has a binary and no shader fails the build with VK_ERROR_OUT_OF_DEVICE_MEMORY,
 and such a pipeline is not put in the shaders cache. A graphics pipeline with a vertex stage and
 no vertex shader, however it came to be (compiled, imported from binaries, found in the cache),
-fails the same way before anything reads the shader. Each failure writes one line to stderr with
-the pipeline's hash and the stage. Eden gets the error, asks for memory back and builds again
+fails the same way before anything reads the shader. A geometry shader that runs as compute
+(radv_gs_compute.h) has its own shaders, made by the same radv_shader_create(): one of them that
+has a binary and no shader fails the build too, and that pipeline is never in the shaders cache.
+Each failure writes one line to stderr with the pipeline's hash and the stage, or the index of
+the geometry compute shader. Eden gets the error, asks for memory back and builds again
 (GraphicsPipeline, RecoverForPipelineRetry). Patches the build export, never the Mesa checkout.
 """
 from pathlib import Path
@@ -67,6 +70,24 @@ CREATED_CHECKED = CREATED + '''
       result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
    }
 '''
+GS_COMPUTE = '''         if (gs_compute.binaries[i] && pipeline->base.gs_compute)
+            pipeline->base.gs_compute->shaders[i] =
+               radv_shader_create(device, cache, gs_compute.binaries[i], true, &gs_compute.debug[i]);
+         free(gs_compute.binaries[i]);
+'''
+GS_COMPUTE_CHECKED = '''         if (gs_compute.binaries[i] && pipeline->base.gs_compute) {
+            pipeline->base.gs_compute->shaders[i] =
+               radv_shader_create(device, cache, gs_compute.binaries[i], true, &gs_compute.debug[i]);
+            /* ''' + NOTE + ''': the build fails when a
+             * geometry compute shader could not be made; it used to return VK_SUCCESS. */
+            if (!pipeline->base.gs_compute->shaders[i]) {
+               fprintf(stderr, "radv: EglantinePS5: graphics pipeline %016llx: no geometry compute shader %u\\n",
+                       (unsigned long long)pipeline->base.pipeline_hash, i);
+               result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            }
+         }
+         free(gs_compute.binaries[i]);
+'''
 STATES = '''   radv_pipeline_init_multisample_state(device, pipeline, pCreateInfo, &gfx_state.vk);
 
    if (!radv_pipeline_has_stage(pipeline, MESA_SHADER_MESH))
@@ -103,7 +124,8 @@ COMPUTE_STATS = '''   if (radv_can_dump_shader_stats(&device->compiler_info, cs_
 COMPUTE_STATS_CHECKED = '''   if (pipeline->base.shaders[MESA_SHADER_COMPUTE] && radv_can_dump_shader_stats(&device->compiler_info, cs_stage.nir)) {
 '''
 EDITS = {
-    GRAPHICS: ((CREATED, CREATED_CHECKED), (INSERT, INSERT_CHECKED), (STATES, STATES_CHECKED)),
+    GRAPHICS: ((CREATED, CREATED_CHECKED), (GS_COMPUTE, GS_COMPUTE_CHECKED), (INSERT, INSERT_CHECKED),
+               (STATES, STATES_CHECKED)),
     COMPUTE: ((COMPUTE_CREATED, COMPUTE_CREATED_CHECKED), (INSERT, INSERT_CHECKED),
               (COMPUTE_STATS, COMPUTE_STATS_CHECKED)),
 }
