@@ -14,9 +14,9 @@ This is an early alpha. Video, audio, controller input, and saves have been conf
 
 ## Source code
 
-The complete EglantinePS5 source is in this repository: the PS5 frontend and launcher in `headless/`, and the build and packaging tools in `tools/`. To build it yourself, run `make` on Linux (Ubuntu 26.04; WSL works). It fetches every dependency at its pinned revision and writes the release files to `dist/`; `make help` lists the other targets. See [docs/BUILDING.md](docs/BUILDING.md). A release ZIP built by GitHub Actions can be checked with `gh attestation verify <ZIP> -R blackbearreloaded/ProsperoEden` (GitHub CLI); this covers releases built from now on (after v1.000.090), not earlier ones.
+The complete EglantinePS5 source is in this repository: the PS5 frontend and launcher in `headless/`, and the build and packaging tools in `tools/`. To build it yourself, run `make` on Linux (Ubuntu 26.04; WSL works). It fetches every dependency at its pinned revision and writes the release files to `dist/`; `make help` lists the other targets. See [docs/BUILDING.md](docs/BUILDING.md). A release ZIP built by GitHub Actions can be checked with `gh attestation verify <ZIP> -R heydemoura/EglantinePS5` (GitHub CLI); this covers releases built from now on (after v1.000.090), not earlier ones.
 
-Local-wireless multiplayer through Eden rooms is new in v1.000.000 and experimental. See the
+Local-wireless multiplayer through Eden rooms is new in v1.000.110 and experimental. See the
 [setup guide and current limitations](docs/MULTIPLAYER.md) and the
 [validation status](docs/MULTIPLAYER_IMPLEMENTATION.md); Tailscale forwarding is not yet qualified.
 
@@ -30,11 +30,11 @@ for dependencies, debugging tools, and the differences from the PS5 frontend.
 ## Project foundation
 
 > [!IMPORTANT]
-> **Built on the [PS5 Native App Boilerplate](https://github.com/blackbearreloaded/ps5-native-app-boilerplate), the same native foundation used by ProsperoLight.**
+> **Built on the [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate), the same native foundation used by ProsperoLight.**
 > It provides the native PS5 application structure, runtime, packaging, and homebrew deployment foundation.
 
 > [!IMPORTANT]
-> **Graphics are powered by [ps5-opengl](https://github.com/blackbearreloaded/ps5-opengl).**
+> **Graphics are powered by [ps5-opengl](https://github.com/darkxex/ps5-opengl).**
 > This OpenGL implementation provides the native PS5 rendering layer used by the Eden graphics backend.
 
 > [!IMPORTANT]
@@ -79,7 +79,7 @@ for dependencies, debugging tools, and the differences from the PS5 frontend.
 ## Install
 
 > [!TIP]
-> **Use [ShadowMountPlus 1.7beta4](https://github.com/drakmor/ShadowMountPlus/releases/tag/1.7beta4) or newer.** It mounts EglantinePS5 from the folder (or drive) you copy it to, and it also mounts `/data` and USB and extended storage drives into the app's sandbox, so EglantinePS5 reaches its data and your game files with nothing else to load. With an older ShadowMountPlus, EglantinePS5 falls back to its bundled [Lapy](https://github.com/blackbearreloaded/PS5-Lapy-JB-Daemon) helper (see [Elevation credits](#elevation-credits)).
+> **Use [ShadowMountPlus 1.7beta4](https://github.com/drakmor/ShadowMountPlus/releases/tag/1.7beta4) or newer.** It mounts EglantinePS5 from the folder (or drive) you copy it to, and it also mounts `/data` and USB and extended storage drives into the app's sandbox, so EglantinePS5 reaches its data and your game files with nothing else to load. With an older ShadowMountPlus, EglantinePS5 falls back to its bundled [Lapy](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon) helper (see [Elevation credits](#elevation-credits)).
 
 1. Download and extract the release ZIP.
 2. Copy the included `PPSA98515` folder to `/data/homebrew/PPSA98515` on the PS5 (or to another folder ShadowMountPlus scans, such as `/mnt/usb0/homebrew/PPSA98515`).
@@ -140,6 +140,7 @@ EglantinePS5 keeps its own data in `/data/eglantineps5`, separately from the gam
 │   └── save-sync/                      #   what the save sync keeps: the console as a device of
 │                                       #   each profile's server, the games still to be synced
 ├── backup/save-sync/                   # save data the save sync replaced, the last three per game
+├── backup/save-import/                 # save data an import replaced
 ├── covers/                             # cached game covers
 ├── logs/                               # current and previous session logs, crash reports
 ├── previous-version/PPSA98515-backup/  # the version the last self-update replaced
@@ -290,6 +291,8 @@ Each profile can keep its save data on a server, such as a [RomM](https://github
 
 A Switch 2 game (title IDs that start with `0400`) starts from the emulator core's own defaults for its games instead of the general values: **Faster GPU emulation** on and **Reactive flushing** off. Without them the core's second GPU thread stays off and every GPU fence waits for the console's GPU; Mario Kart World's title screen ran at about 11 FPS with the general defaults and about 24 FPS with these (see [docs/MKW-TITLE-FPS.md](docs/MKW-TITLE-FPS.md)). The game's own values, set in the Library, still win.
 
+The Legend of Zelda: Ocarina of Time starts with **Faster CPU emulation** on. That is this port's default for the game, and it gains about 2.5 to 3% more frames. The game's own switch in the Library still turns it off.
+
 A game can have its own values: in its settings, **Performance** (see [Settings per game](#settings-per-game)). In the settings file, `"performance"` at the top level is what the switches set, and one inside a game's entry under `"games"` is that game's, whose values go first:
 
 ```json
@@ -411,7 +414,7 @@ Pre-release. 21 pull requests since v1.000.002, most of them upstream Eglantine 
 - **Zelda: the dark grid on the water is gone** (the game's light-table shadow maps are bound correctly).
 - **Zelda: no more shader stutter in warm sessions.** The ~80 pipelines that were built mid-game each session (about 2 s of hitches) are now built from the cache at launch.
 - **Zelda: Ocarina of Time 2.0.0 (update v131072) no longer stops after the intro** (play-report session command 10500 is handled).
-- **Asynchronous shader building is on by default** (Settings > Video).
+- **Asynchronous shader building is on by default** (Settings > Performance).
 - **Fire Emblem: Fortune's Weave boots** instead of stopping on a black screen with a GPU fault, and its picture is upscaled with FSR 3.1 temporal by default, which removes the jagged, crawling edges around characters.
 - **Pokémon Pokopia:** the sky is no longer black; it no longer crashes with a GPU hang after 5–20 minutes of play; and starting it from a `.nup` no longer takes 30+ minutes on every launch (large decoded parts of the container are kept in the cache and reused).
 - **Less memory use:** about 250 MiB less heap in use (smaller JIT dispatch and GPU page tables), smaller starting descriptor queues, and about 4.7 GB less allocation churn per Mario Kart World session.
@@ -438,7 +441,7 @@ First pre-release of EglantinePS5 on the Eglantine core (version numbering start
 
 ## Changes in v1.000.110
 
-- **Multiplayer through Eden rooms (new, experimental).** EglantinePS5 can join an Eden room, so a game's Local Wireless mode reaches other players over the internet: other PS5 consoles running EglantinePS5, and Eden on a PC. Open **Settings > Multiplayer**, join a room, then start the game and choose its Local Wireless mode. The home screen shows when a room is connected, the game overlay shows the delay to the room in milliseconds, and when the connection is lost the game closes and the launcher says why. See the [setup guide](https://github.com/blackbearreloaded/ProsperoEden/blob/main/docs/MULTIPLAYER.md).
+- **Multiplayer through Eden rooms (new, experimental).** EglantinePS5 can join an Eden room, so a game's Local Wireless mode reaches other players over the internet: other PS5 consoles running EglantinePS5, and Eden on a PC. Open **Settings > Multiplayer**, join a room, then start the game and choose its Local Wireless mode. The home screen shows when a room is connected, the game overlay shows the delay to the room in milliseconds, and when the connection is lost the game closes and the launcher says why. See the [setup guide](docs/MULTIPLAYER.md).
 - **Private room.** Enter a room's address, UDP port, a nickname and its password. They are saved as you type them, and joining a public room does not replace them. Enter the room's IPv4 address: looking up a hostname does not work on the console yet.
 - **Public rooms.** A list of the rooms in Eden's public directory, with each room's game, how many players it has and whether it asks for a password. Rooms you can join come first, the busiest at the top; Left and Right move a page at a time and Triangle refreshes. Rooms that use another protocol version are marked and cannot be joined.
 - **For a stable multiplayer session**, everyone needs the same game and the same update of it, and the player who hosts the lobby should use 1x resolution with frame generation off. A host that cannot hold full speed ends the session for everyone.
@@ -589,7 +592,6 @@ The touchpad is pressed as a button. On its own, a tap of the touchpad presses t
 - **Game names in the menu's language** - a game carries a name for each language; the Library shows the first one that is text. Show the one in the menu's language, and the name from an installed update when it has one.
 - **Real Joy-Cons and Pro Controllers (investigation)** - play with the original controllers connected to the PS5. The PS5 does not pair them itself, so this first needs to find out whether a homebrew app can read them: a wired Pro Controller over USB looks more likely than Joy-Cons, which only connect over Bluetooth.
 - **Keyboard as a controller** - map a USB keyboard's keys to the game's buttons, like the DualSense's. Text entry itself is done: it uses the PS5's on-screen keyboard.
-- **Multiplayer with Eden on other systems (investigation)** - join Eden's multiplayer rooms from the PS5 and play with Eden players on PC, Linux and Android, entering a room's address by hand, including a room hosted on your local network (no PSN needed). Rooms only accept the same Eden version on every side, so each release would name the matching PC version.
 - **DualShock 4 controllers** - use DualShock 4 controllers as players too, next to the DualSense, so multiplayer games do not need four DualSense controllers.
 - **Controller type for each player** - choose, for each of the four connected controllers, which controller the game sees: a Pro Controller, a pair of Joy-Cons, a single left or right Joy-Con, a GameCube controller, or Handheld mode, as Eden does on other systems.
 - **Better OpenGL performance** - make the OpenGL renderer faster, and add tuning options for it.
@@ -597,7 +599,7 @@ The touchpad is pressed as a button. On its own, a tap of the touchpad presses t
 
 ## Issues and reports
 
-Problems and ideas go to [GitHub issues](https://github.com/blackbearreloaded/ProsperoEden/issues). Reports about a particular game are welcome: name the game, and say what happens and where.
+Problems and ideas go to [GitHub issues](https://github.com/heydemoura/EglantinePS5/issues). Reports about a particular game are welcome: name the game, and say what happens and where.
 
 A report that can be acted on has:
 
@@ -605,7 +607,7 @@ A report that can be acted on has:
 - the EglantinePS5 version, the PS5 model and system software version, and what the console runs (kstuff-lite or etaHEN, ShadowMountPlus version);
 - the renderer, resolution and Performance switches;
 - the debug logs, attached as a ZIP: turn on **Settings > Diagnostics > Detailed logging**, make the problem happen again, then zip `/data/eglantineps5/logs` (after a crash, the crash report and the logs beside it);
-- for a problem at a certain spot in a game, your save data from just before it, attached as a ZIP: Triangle on the game in the Library, **Save data**, **Export a copy**, then zip the folder it writes in `/data/eglantineps5/save-export`. With it the spot can be reached without playing the game up to there.
+- for a problem at a certain spot in a game, your save data from just before it, attached as a ZIP: Triangle on the game in the Library, **Save data**, **Export a copy**, then zip the `save-export/` folder in the game files folder. With it the spot can be reached without playing the game up to there.
 
 **No piracy.** EglantinePS5 is for games you own and dumped yourself. Do not ask for, post or link to game files, keys or firmware, here or in any of the project's channels, and do not ask where to find them. Such posts are removed.
 
@@ -613,7 +615,7 @@ A report that can be acted on has:
 
 Filesystem elevation uses [PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon),
 created by ArkSama. EglantinePS5 follows the cooperative owned-root design and implementation
-from [EglantinePS5's Lapy fork](https://github.com/blackbearreloaded/PS5-Lapy-JB-Daemon), based on
+from BlackBearReloaded's Lapy fork (since removed), based on
 [mpereiraesaa's cooperative helper](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon). The build
 pins that source, builds its exact-title one-shot helper without local payload changes,
 verifies the upstream-generated manifest, and includes the resulting ELF in the release.
