@@ -9,10 +9,17 @@ ended. This check reads a stderr.log pulled from the console and fails when:
 
   - an `EDEN_SWAP now` line has no `EDEN_SWAP_TIME` line,
   - a `EDEN_SWAP_TIME` line is malformed (a field missing, repeated, or not a count in ms),
-  - the four stage times differ from their total by more than 5%.
+  - the four stage times differ from their total by more than 5%,
+  - only some of the four memo fields are there (a line has all of them or none),
+  - `memo_stale` is not 0.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
+
+The memo fields (`memo_compress_skips`, `memo_hash_skips`, `memo_find_skips`, `memo_stale`) count the
+work `EDEN_SWAP_MEMO` saved. A log from a build before the memo has none of them and passes.
+`memo_stale` counts units whose memo did not agree with their bytes: any such unit is a defect of
+the memo, and with `EDEN_SWAP_MEMO=1` it can be damage to the guest's memory.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -46,6 +53,7 @@ REQUIRED = (
     "pack_wait_max_us",
 )
 STAGES = ("data_write_ms", "index_write_ms", "compress_hash_ms", "compare_read_ms")
+MEMO = ("memo_compress_skips", "memo_hash_skips", "memo_find_skips", "memo_stale")
 
 
 def check(text):
@@ -89,8 +97,16 @@ def check(text):
         if absent:
             problems.append("line %d: missing %s (malformed)" % (number, ", ".join(absent)))
             broken = True
+        memo = [key for key in MEMO if key in values]
+        if memo and len(memo) != len(MEMO):
+            problems.append("line %d: missing %s (malformed)"
+                            % (number, ", ".join(key for key in MEMO if key not in values)))
+            broken = True
         if broken:
             continue
+        if values.get("memo_stale", 0) != 0:
+            problems.append("line %d: memo_stale=%d, the memo did not agree with a unit's bytes"
+                            " (stale)" % (number, values["memo_stale"]))
         total = values["total_ms"]
         stage_sum = sum(values[key] for key in STAGES)
         if abs(stage_sum - total) > 0.05 * total:
