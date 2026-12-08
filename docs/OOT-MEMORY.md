@@ -136,6 +136,46 @@ no counts and no result until that session runs.
   kept as BC3 (`astc_textures=full` is a development-build setting), or draws skipped by
   `EDEN_NX2_NO_MESH=1` (the logged skips were 16×16 and 128×128 targets).
 
+## Session of 2026-12-08: the 16 GiB store works, its write path is the bottleneck
+
+Runtime: build `f634d8dc` (CI run 48083242981), `EDEN_SWAP_MIB=16384` in `env.txt`, OoT
+(0400486024DEC000), render 1x, output 1080p, frame generation off. The session lasted about 37
+minutes and drew 79,610 frames.
+
+| Quantity | Start (t=148,886) | End (t≈151,1xx) |
+|---|---|---|
+| Pool largest free block | 11,282 MiB | 1–20 MiB, `short=1` |
+| Store | 12,235 MiB | 15,909 MiB |
+| Guest memory held | 172 MiB | ~2,500 MiB |
+| Driver (`radv_ps5_allocated_bytes`) | 0 MiB | 3,965 MiB |
+
+Findings:
+
+1. The driver took 3,428 MiB at the first 3D scene (`t≈149,613`) and stayed near 3,800 MiB. This is
+   the 2026-11-15 profile: the game's images and buffers do not fit beside the guest's memory.
+2. The store stayed under its 16,384 MiB cap (`full=0`). The raise removed the OOM; no crash
+   report was written and the log ends with the normal exit.
+3. The swap wrote 3,674 MiB in the session and reused 4,141 MiB already in the store (`found`).
+   A found page costs no write.
+4. One data write cost 48.7 ms on average (3,400 writes, 1.08 MiB each, about 22 MB/s). One hash
+   cost 93 µs per 64 KiB unit (765,170 units, 71 s in total).
+5. The swap spent 251 s inside a session of about 2,220 s. The load windows fell to 0.4–0.9 FPS
+   with 2–3 s worst frames, and the last report shows 926 waiters.
+6. Guest pools: application span 9,809 MiB held about 2,100 MiB; `system_nonsecure` held about
+   150 MiB; the four spans total 14,275 MiB.
+7. CRAM held 2,733 MiB with 334,274 faults and 11,453 waits; its scanner spent 124 s.
+
+The 48.7 ms per write does not match the flash speed alone. The store's file grows while the
+machine's memory is exhausted, so a write may wait on the kernel's writeback. This cause is not
+measured yet.
+
+Next steps:
+
+- Measure the write cost at store sizes 4, 8 and 15 GiB while the pool has room, to separate file
+  growth from writeback pressure.
+- Try one writer thread that takes the writes off the guest's path, and measure frames during a load.
+- The driver at 3.8 GiB stays the largest single holder; the Open items below apply.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB
