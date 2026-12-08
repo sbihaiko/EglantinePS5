@@ -17,8 +17,8 @@ sessions at 31 FPS with 2.2 to 2.5 GiB written to the storage (3 of 3; the first
 3 longer sessions wrote 2 to 3 GiB). Without swap the same session ends after 10 minutes. Its first races
 (5 minutes), Ocarina of Time and Donkey Kong Bananza write nothing. An hour is at the pool's
 edge: one session ran it (7 GiB written, slower in its second half) and one ended at 53
-minutes. The store holds 8 GiB at most and starts over once a day at most, so 8 GiB a day is
-the most the storage takes: little more than an hour of Mario Kart World, after which its long
+minutes. The store holds 16 GiB at most and starts over once a day at most, so 16 GiB a day is
+the most the storage takes: more than two hours of Mario Kart World, after which its long
 sessions end early again for the rest of the day. The numbers are under [Results](#results).
 
 ## What it is for
@@ -49,7 +49,7 @@ reasons it is cheap on the storage are the same:
   again in every later session. (With Lichii's pass, see below: of the 501 MiB one Ocarina of
   Time session wrote, the next found 480.)
 - **Never rewritten.** A slot of the store is written once. The store only grows, up to
-  `EDEN_SWAP_MIB` (8 GiB), and what a session wrote is what the store grew by.
+  `EDEN_SWAP_MIB` (16 GiB), and what a session wrote is what the store grew by.
 - **A budget.** At most `EDEN_SWAP_BURST_MIB` at once, refilled at `EDEN_SWAP_RATE_MIB_HOUR`.
 - **Room left.** The store does not grow into the last `EDEN_SWAP_KEEP_FREE_MIB` of the storage.
 
@@ -82,7 +82,7 @@ Three things are not as in Lichii, each because of a measurement on this port:
   less than a quarter of its size left (`EDEN_SWAP_START_OVER_HOURS`; `started` in its folder
   holds when it last did). Lichii's takes nothing new once it is full. Mario Kart World's memory
   differs from session to session (a third of what a session sends is found again in the next),
-  so it fills 8 GiB in little more than an hour of play and would then have no store left to
+  so it fills 16 GiB in a couple of hours of play and would then have no store left to
   send anything new to. A session that starts with less than a quarter of the store left is one
   that ends at its next large need, which is why the store does not wait until it is full.
 
@@ -111,7 +111,7 @@ From this branch's first design, because they choose what goes:
 | Switch (`env.txt`) | Default | Meaning |
 |---|---|---|
 | `EDEN_SWAP` | `1` | `0`: no swap store (also `"swap_file": false` in the settings file) |
-| `EDEN_SWAP_MIB` | 8192 | Most the store may hold |
+| `EDEN_SWAP_MIB` | 8192 | Most the store may hold (16384 at most) |
 | `EDEN_SWAP_BURST_MIB` | 1024 | Most that may be written at once |
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |
 | `EDEN_SWAP_START_OVER_HOURS` | 24 | A store with less than a quarter of its size left starts over at a launch this long after it last did; `0`: never (Lichii's way) |
@@ -130,18 +130,18 @@ Deleting `cache/swap/` while no game runs is always safe: the next session start
 
 ### What that means for the storage
 
-The store is 8 GiB at most, each of its slots is written once, and it starts over once a day
-at most. So the storage takes at most 8 GiB for each time the store starts: 8 GiB a day over
-any stretch of days (16 GiB within one day when a store fills up, starts over and fills up
-again), 3.1 TB a year for a console that fills it every single day. The console's internal drive
+The store is 16 GiB at most, each of its slots is written once, and it starts over once a day
+at most. So the storage takes at most 16 GiB for each time the store starts: 16 GiB a day over
+any stretch of days (32 GiB within one day when a store fills up, starts over and fills up
+again), 6.3 TB a year for a console that fills it every single day. The console's internal drive
 is 825 GB to 2 TB of flash, depending on the model. Sony does not publish its endurance;
-consumer TLC drives of about 1 TB are commonly rated near 600 TBW, of which that is about 0.5%
+consumer TLC drives of about 1 TB are commonly rated near 600 TBW, of which that is about 1%
 a year.
 
 Measured: Mario Kart World writes nothing in its first five minutes, 2.2 to 2.5 GiB in 30
 minutes and about 7 GiB in an hour; Ocarina of Time and Donkey Kong Bananza write nothing. Half
 an hour of Mario Kart World every day is about 0.9 TB a year. The store itself takes up to
-8 GiB of the storage for good, where the first design's file took 2 GiB at most and only while
+16 GiB of the storage for good, where the first design's file took 2 GiB at most and only while
 a game ran.
 
 ## How it is kept safe
@@ -458,7 +458,7 @@ A longer session does not fit the budget in this mode. It had written 2.3 GiB af
 half minutes, the budget was used up (4,781 slots refused), a 128 MiB staging buffer found 28
 MiB free, and a read of the guest's memory that could get no block for its slot ended the
 session. `EDEN_SWAP_BURST_MIB` and `EDEN_SWAP_RATE_MIB_HOUR` buy it minutes at that price, 13
-GiB an hour, and the store's 8 GiB would be full after forty of them: on a PS5 without Pro
+GiB an hour, and the store's 16 GiB would be full after about seventy of them: on a PS5 without Pro
 memory Mario Kart World stays a game of short sessions until it needs less memory.
 
 ### A store that fills up, and a game started again
@@ -496,8 +496,8 @@ deleted.
   by its size where the ledger counted them.
 - **Lichii's pass as the default**, and **Lichii's budget**: both under [The store](#the-store),
   with the sessions that ended early in the table above.
-- **A store that starts over whenever it is full.** Mario Kart World fills 8 GiB in little more
-  than an hour of play, so a day of it would have written the store several times over. Once a day
+- **A store that starts over whenever it is full.** Mario Kart World fills 16 GiB in a couple of
+  hours of play, so a day of it would have written the store several times over. Once a day
   bounds what the storage takes; the price is that Mario Kart World's long sessions end early
   for the rest of a day in which the store has been filled.
 - **Writing ahead of need** in the first design (slots idle for 30 s went to the file while the

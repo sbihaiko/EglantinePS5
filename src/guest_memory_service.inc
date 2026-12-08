@@ -343,7 +343,7 @@ void StoreRelease(void* data, std::uint32_t size) noexcept {
 //     write.
 //   - Both files stay between sessions. A game's own data, loaded as it was the last time, is found
 //     there again in every later session.
-//   - A slot is never written twice, and the store only grows, up to EDEN_SWAP_MIB (8 GiB). What a
+//   - A slot is never written twice, and the store only grows, up to EDEN_SWAP_MIB (16 GiB). What a
 //     session writes is what the store grew by.
 //   - Writes are kept under 8 GiB an hour, with 1 GiB to start (EDEN_SWAP_RATE_MIB_HOUR,
 //     EDEN_SWAP_BURST_MIB), and the store leaves EDEN_SWAP_KEEP_FREE_MIB of the storage free.
@@ -365,7 +365,7 @@ void StoreRelease(void* data, std::uint32_t size) noexcept {
 // EDEN_SWAP=0 turns it off; it is off without storage access (no EDEN_SWAP_DIR).
 constexpr std::size_t SwapUnit = 64 * 1024;                              // a slot of the store
 constexpr std::size_t SwapUnits = SparseSlot / SwapUnit;                 // of them in a slot of the guest's memory
-constexpr std::size_t SwapMaxSlots = (std::size_t{8} << 30) / SwapUnit;  // the store: 8 GiB at most
+constexpr std::size_t SwapMaxSlots = (std::size_t{16} << 30) / SwapUnit; // the store: 16 GiB at most
 constexpr std::size_t SwapTableSize = SwapMaxSlots * 2;                  // (a power of two)
 constexpr std::uint32_t SwapZeroUnit = 0xFFFFFFFFu;                      // a unit of zeroes: no slot of the store
 int swap_store_fd = -1, swap_index_fd = -1;
@@ -591,7 +591,7 @@ bool SwapStart() noexcept {
     if (PackKeep()) return SwapOff("EDEN_CRAM_PACK_KEEP"), false;
     // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH, default off.)
     swap_index_batch_on = EnvOr("EDEN_SWAP_INDEX_BATCH", 0) != 0;
-    // (6 MiB of the heap. A request for memory may be the first to come here, with the pool empty
+    // (8 MiB of the heap. A request for memory may be the first to come here, with the pool empty
     // and the heap unable to grow: not for good then, the next pass or request tries again.)
     if (swap_table == nullptr) swap_table = new (std::nothrow) std::uint32_t[SwapTableSize];
     if (swap_hashes == nullptr) swap_hashes = new (std::nothrow) std::uint64_t[SwapMaxSlots];
@@ -641,7 +641,7 @@ bool SwapStart() noexcept {
     // it last did). Lichii's stays as it is once it is full and takes only what it holds already
     // (EDEN_SWAP_START_OVER_HOURS=0 here). A game whose memory differs from one session to the next
     // (Mario Kart World: a third of what a session sends is found again in the next, a 30-minute
-    // session adds about 2 GiB and an hour 7) fills 8 GiB in little more than an hour of play, and
+    // session adds about 2 GiB and an hour 7) fills 16 GiB in a couple of hours of play, and
     // would have no store left to send anything new to. A quarter, because a session that starts
     // with less room than that is one that ends at its next large need. So the storage takes at
     // most the store's size for each time it starts, and it starts once a day at most.
