@@ -21,6 +21,7 @@ namespace Eden { bool LoadingTick(VideoCore::RendererBase&, bool idle); }
 
 #include "common/assert.h"
 #include "common/dkb_cpu_trace.h"
+#include "common/eden_cpu_frame.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -117,6 +118,7 @@ void ThreadManager::RunWorker(VideoCore::RendererBase& renderer, Core::Frontend:
         using FrontState = BackIdleTrace::FrontState;
         while (!stop_token.stop_requested()) {
             Profile::Report();
+            ::Eden::CpuFrame::Tick(::Eden::CpuFrame::SlotGpu); // EDEN_CPU_FRAME=1
             split.MaybeStart(system);
             if (VideoCommon::g_acquire_counting) {
                 split.ReportAcquire();
