@@ -46,6 +46,13 @@ bash "$vulkan/tools/setup-native-dependencies.sh"
 # counted out twice, and the trim gave back memory live textures were on (white scenes, GPU
 # page faults in the device-memory region, the process ended).
 rm -f "$vulkan/.deps/work/radv-src/.revision" "$vulkan/.deps/native/radv-release/PROVENANCE.txt"
+# The RADV driver cache keeps the tree's headers only. A cancelled job saved the zlib
+# subproject's headers without its meson.build, and meson then refused the tree ("Subproject
+# exists but has no meson.build file"). Drop such a partial subproject; the wrap fetches it.
+zlib="$vulkan/.deps/work/radv-src/subprojects/zlib"
+if [[ -d "$zlib" && ! -f "$zlib/meson.build" ]]; then
+    rm -rf "$zlib"
+fi
 bash "$vulkan/tools/build-radv.sh" release
 python3 "$root/tools/patch-radv-wsi.py"
 python3 "$root/tools/patch-radv-disk-cache.py"

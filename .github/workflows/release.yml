@@ -145,6 +145,8 @@ jobs:
             ${{ env.RADV_WORK }}/radv-src/**/*.inc
             ${{ env.RADV_WORK }}/radv-build-ps5-release/**/*.h
             ${{ env.RADV_WORK }}/radv-build-ps5-release/**/*.inc
+            !${{ env.RADV_WORK }}/radv-src/subprojects/**
+            !${{ env.RADV_WORK }}/radv-build-ps5-release/subprojects/**
           key: radv-4-${{ hashFiles('tools/deps.json', 'tools/patch-radv-wsi.py', 'tools/build-radv-dependencies.sh', 'tools/isolate-radv.py', 'tools/ci/ubuntu-24.04-packages.txt', 'tools/ci/setup-ubuntu-24.04.sh') }}
 
       - name: Restore ccache
@@ -220,6 +222,8 @@ jobs:
             ${{ env.RADV_WORK }}/radv-src/**/*.inc
             ${{ env.RADV_WORK }}/radv-build-ps5-release/**/*.h
             ${{ env.RADV_WORK }}/radv-build-ps5-release/**/*.inc
+            !${{ env.RADV_WORK }}/radv-src/subprojects/**
+            !${{ env.RADV_WORK }}/radv-build-ps5-release/subprojects/**
           key: radv-4-${{ hashFiles('tools/deps.json', 'tools/patch-radv-wsi.py', 'tools/build-radv-dependencies.sh', 'tools/isolate-radv.py', 'tools/ci/ubuntu-24.04-packages.txt', 'tools/ci/setup-ubuntu-24.04.sh') }}
 
       - name: Match the tag to the package version
