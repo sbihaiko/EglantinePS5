@@ -209,10 +209,81 @@ came from two callers: `TextureCache::RefreshContents` (uploads of 64 MiB) and
 more not downloadable: the collector drops it with no write-back, and no flush reads it. Not yet
 measured on the console.
 
+## Guest code speed (2026-12-08)
+
+The frame takes 37-50 ms and the present does not wait for the GPU. That fact does not say which
+thread is the limit: a guest core, the GPU thread, the split's back thread and the Vulkan worker
+all run on the CPU. No log of the release build splits the frame between them.
+
+**`EDEN_CPU_FRAME=1`** (default off, PS5 only; `Eglantine/src/common/eden_cpu_frame.h`) prints one
+line on stderr about every 5 s:
+
+```
+EDEN_CPU_FRAME window_ms=<ms> frames=<n> frame_ms=<ms> core0=<cpu>/<jit>/<runs> ... core5=...
+    gpu=<cpu> gpuback=<cpu> vkworker=<cpu> busiest=<thread>:<percent>
+```
+
+- `coreN`: the host thread of guest core N. `<cpu>` is its CPU time and `<jit>` the wall time
+  inside the JIT, in ms per frame. `<runs>` is the JIT's entries per frame.
+- `gpu`, `gpuback`, `vkworker`: the CPU time of those threads in ms per frame.
+- `busiest`: the thread with the largest share of one CPU. A thread near 100 limits the frame.
+- `-`: no reading in that window. A line describes the window that ended one report earlier.
+- `<jit>` above `<cpu>`: the thread was off the CPU inside guest code (a fault that waits, a lock).
+- `<cpu>` above `<jit>`: host work outside the JIT (SVCs, services, the scheduler).
+
+The switch is not measured on the console. Its cost with the switch on is two TSC reads for each
+JIT entry and one clock read for each thread and report.
+
+How to read the result:
+
+| Result | Meaning | Next step |
+|---|---|---|
+| A guest core is the busiest, `<jit>` is near `<cpu>` | Guest code is the limit | `EDEN_FASTMEM64=1`; `EDEN_PS5_GUEST45_MASK` |
+| A guest core has `<jit>` well above `<cpu>` | The core waits inside guest code | The memory service (faults, pack lock) |
+| A guest core has `<cpu>` well above `<jit>` | Host services are the limit | `EDEN_NX2_GUEST_THREAD_STATS=1` names the SVCs and waits |
+| `gpuback`, `gpu` or `vkworker` is the busiest | The renderer's CPU work is the limit | `EDEN_NX2_GPU_PROFILE`; `EDEN_PS5_PLACE` |
+
+Facts from the code and from the console logs of 2026-12-08 (build `d64fedb7`):
+
+1. **No unused JIT option was found that is safe without a measurement.** Ocarina of Time runs
+   with unsafe CPU on, the direct page table on (`EDEN_JIT_TABLE direct=1`), the four fast paths
+   on, 320 MiB code caches, and 600,382 blocks compiled before play (`EDEN_JIT_LIST`). `MakeJit`
+   (`arm_dynarmic_64.cpp`) sets the fork's x86-64 code generation options; `compact_block_exits`
+   is off on purpose, because block links go through the JitGroup. No change was made there.
+2. **`EDEN_FASTMEM64=0` has no recorded reason.** Commit `afce5f34` made the window the default
+   for this game and measured 45.4-47.7 FPS against 41.4 through the page table (Kokiri Forest,
+   standing). The console's `env.txt` turns it off. Two known costs of the window: a saved
+   `fastmem64-sites` list made the first frame take more than 2 minutes, and a touch brings a
+   whole 2 MiB slot back instead of one 64 KiB unit (`docs/GUEST-MEMORY-UNITS.md`). The window is
+   not measured on this build with the pool short.
+3. **Guest cores 4 and 5 run on the SMT siblings of guest cores 0 to 3.** The log shows cores 0-3
+   on CPUs 0, 2, 4, 6, cores 4-5 on mask `aa` (CPUs 1, 3, 5, 7), the GPU thread on CPU 8, the back
+   on CPU 10, and every other thread on mask `1a00` (CPUs 9, 11, 12). CPUs 9 and 11 are the SMT
+   siblings of the GPU thread and of the back. The Vulkan worker shares those three CPUs with the
+   shader compilers, the texture decoder and the audio threads. `EDEN_PS5_ONE_CLUSTER=1` was
+   measured standing in Kokiri Forest only (40.7-41.3 FPS against 38.3-38.8).
+4. **Memory service work on guest cores is small on average.** The six guest cores took 237,175
+   unpack events in a log that covers 6,846 s (`EDEN_CRAM_UNPACKERS`): about 35 a second. `EDEN_UNITS` reports
+   139 us for one unit. If an unpack costs about that, the total is about 5 ms a second over six
+   cores. This is an estimate, and an average: it does not describe a load. The back thread took
+   195,049 events, more than any guest core.
+
+A console session must confirm:
+
+- The `EDEN_CPU_FRAME` lines appear, and `frames` agrees with `EDEN_VULKAN_FRAME`.
+- The busiest thread in the open field, and during a load.
+- `EDEN_FASTMEM64=1` against `0` on this build, with the saved sites list deleted first: FPS, the
+  pool's free memory, and `EDEN_UNITS backs`.
+- `EDEN_PS5_GUEST45_MASK` without the busiest core's sibling (for example `a8` when core 0 is the
+  busiest): FPS against the default `aa`.
+- `EDEN_PS5_PLACE=VulkanWorker=12` when `vkworker` is the busiest. The `EDEN_WORKER_PLACED` lines
+  show the masks in effect.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB
   blocks. Per-allocation tagging would say which (image alignment/padding, descriptor buffers,
   scratch and stream buffers are the candidates).
 - JIT: per-core caches for Switch 2 hold ~450 MiB; capping them costs recompiles.
-- Guest code speed for the 33 ms frame.
+- Guest code speed for the 33 ms frame: see "Guest code speed (2026-12-08)". No speed change is
+  made yet; `EDEN_CPU_FRAME=1` must name the limiting thread first.

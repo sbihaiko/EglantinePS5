@@ -23,6 +23,7 @@
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
 #endif
+#include "common/eden_cpu_frame.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
@@ -691,7 +692,10 @@ HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
         return TranslateHaltReason(m_jit->Run());
     }
     if (!Kernel::Nx2ThreadStats::g_enabled) {
+        // EDEN_CPU_FRAME=1 (common/eden_cpu_frame.h): this core's time in the JIT; 0 with it off.
+        const u64 cpu_frame_begin = ::Eden::CpuFrame::RunBegin();
         const Dynarmic::HaltReason hr = m_jit->Run();
+        ::Eden::CpuFrame::RunEnd(m_core_index, cpu_frame_begin);
         if (VideoCommon::StutterTrace::Enabled()) {
             TraceJit(m_core_index);
         }

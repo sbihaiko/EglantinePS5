@@ -29,6 +29,7 @@ extern "C" bool eden_vulkan_handoff_enabled();
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/dkb_cpu_trace.h"
+#include "common/eden_cpu_frame.h"
 #include "common/cpu_features.h"
 #include "common/thread.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -903,6 +904,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
     while (!stop_token.stop_requested()) {
         std::unique_ptr<CommandChunk> work;
+        ::Eden::CpuFrame::Tick(::Eden::CpuFrame::SlotVkWorker); // EDEN_CPU_FRAME=1
 
         {
             std::unique_lock lk{queue_mutex};
