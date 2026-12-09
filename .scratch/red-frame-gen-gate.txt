@@ -1,0 +1,5 @@
+headless/frame_gen_gate_check.cpp:5:10: fatal error: 'frame_gen_gate.h' file not found
+    5 | #include "frame_gen_gate.h"
+      |          ^~~~~~~~~~~~~~~~~~
+1 error generated.
+exit=1
