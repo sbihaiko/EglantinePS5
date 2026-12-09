@@ -7,6 +7,7 @@ extern "C" void eden_jit_compile(unsigned core, unsigned long long ns) __attribu
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -260,6 +261,21 @@ RunCodeCallbacks EdenRunCodeCallbacks(A64::UserCallbacks* cb, CodePtr (*lookup_b
     eden_state_arg_add(reinterpret_cast<u64>(arg), u32(offsetof(A64JitState, eden_jit)));
     return GenRunCodeCallbacks(cb, lookup_block, arg, conf);
 }
+
+// EDEN_JIT_NO_RUN_TIMER=1 (env.txt; default: not set, the timers run): MkwJitTimer reads no clock
+// and counts nothing. Nothing reads mkw_jit_ns and mkw_jit_calls, and a Run paid four clock reads
+// and four locked adds for them, on cache lines that the six cores of a Switch 2 title all write.
+// Read when the first JIT is made, after the app applied env.txt; each JIT keeps the answer.
+bool EdenRunTimerOff() {
+    static const bool off = [] {
+        const char* const value = std::getenv("EDEN_JIT_NO_RUN_TIMER");
+        const bool set = value != nullptr && value[0] == '1';
+        if (set)
+            std::fprintf(stderr, "EDEN_JIT_NO_RUN_TIMER=1\n");
+        return set;
+    }();
+    return off;
+}
 }  // namespace
 
 
@@ -351,7 +367,7 @@ public:
     }
 
     HaltReason Run() {
-        MkwJitTimer mkw_run{18 + unsigned(conf.processor_id)};
+        MkwJitTimer mkw_run{18 + unsigned(conf.processor_id), eden_run_timer};
         ASSERT(!is_executing);
         EdenCount(conf.processor_id, EdenRuns);
         PerformRequestedCacheInvalidation(static_cast<HaltReason>(Atomic::Load(&jit_state.halt_reason)));
@@ -532,9 +548,10 @@ private:
     static inline std::array<std::atomic<u64>, 24> mkw_jit_calls{};
     struct MkwJitTimer {
         unsigned slot;
-        u64 start = EdenClockNs();
+        bool on;  // false with EDEN_JIT_NO_RUN_TIMER=1: no clock read, nothing counted
+        u64 start = on ? EdenClockNs() : 0;
         ~MkwJitTimer() {
-            if (slot < mkw_jit_ns.size()) {
+            if (on && slot < mkw_jit_ns.size()) {
                 mkw_jit_ns[slot].fetch_add(EdenClockNs() - start, std::memory_order_relaxed);
                 mkw_jit_calls[slot].fetch_add(1, std::memory_order_relaxed);
             }
@@ -556,7 +573,7 @@ private:
     // Running; repeats if a clear started or finished in between.
     template<typename Lookup>
     CodePtr EdenEnter(Lookup&& lookup) {
-        MkwJitTimer mkw_timer{unsigned(conf.processor_id)};
+        MkwJitTimer mkw_timer{unsigned(conf.processor_id), eden_run_timer};
         for (;;) {
             eden_state.store(EdenLookup, std::memory_order_seq_cst);
             EdenWaitWhileClearing();
@@ -619,7 +636,7 @@ private:
             EdenReportCompile(descriptor, start, translated, optimized);
             eden_space.store(block_of_code.SpaceRemaining(), std::memory_order_relaxed);
 
-            MkwJitTimer mkw_registration{12 + unsigned(conf.processor_id)};
+            MkwJitTimer mkw_registration{12 + unsigned(conf.processor_id), eden_run_timer};
             std::lock_guard lock{group->mutex};
             if (group->epoch.load(std::memory_order_seq_cst) != epoch)
                 continue;  // every region was reset after the emission: compile again
@@ -779,7 +796,7 @@ private:
 
     // Resets every region of the group; called outside generated code (Outside or Lookup).
     void EdenClearGroup() {
-        MkwJitTimer mkw_timer{6 + unsigned(conf.processor_id)};
+        MkwJitTimer mkw_timer{6 + unsigned(conf.processor_id), eden_run_timer};
         bool expected = false;
         if (!group->clearing.compare_exchange_strong(expected, true, std::memory_order_seq_cst)) {
             EdenWaitWhileClearing();  // another member is clearing everything
@@ -904,6 +921,8 @@ private:
     std::mutex eden_flush_mutex;
     std::vector<u64> eden_flush_locations;
     bool eden_flush_all = false;
+    // EDEN_JIT_NO_RUN_TIMER as read when this JIT was made (EdenRunTimerOff).
+    const bool eden_run_timer = !EdenRunTimerOff();
 };
 
 
