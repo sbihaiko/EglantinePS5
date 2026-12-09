@@ -1922,8 +1922,10 @@ static void CheckReadTrapAreas() {
 // scattered new units in one write, a changed byte in the store, the budget and its refill, the
 // store's limit and the storage's, an index ahead of its store, one index write for the slots a
 // call appends (EDEN_SWAP_INDEX_BATCH), a unit found by its hash in the index before the store is
-// read (EDEN_SWAP_HASH_RESOLVE), and a store that starts over: nearly full only, once a day at
-// most, and never without its time on the storage. Its steps are numbered in eden_swap_check.
+// read (EDEN_SWAP_HASH_RESOLVE), one data write for their bytes (EDEN_SWAP_DATA_BATCH, with the
+// bytes readable from the buffer before that write), and a store that starts over: nearly full
+// only, once a day at most, and never without its time on the storage. Its steps are numbered in
+// eden_swap_check.
 extern "C" int eden_swap_check(const char* folder) noexcept;
 extern "C" int eden_swap_check_last_step; // (the step count comes from the run, not a literal)
 extern "C" int LZ4_versionNumber(void); // (a reference that links LZ4 in: the port's own are weak)
