@@ -435,6 +435,21 @@ int PlaceNamed(const char* name, unsigned long long cpus, unsigned long long was
                  result ? errno : 0, was);
     return result;
 }
+// (EglantinePS5) A thread the driver starts and never names, so it does not reach RegisterWorker:
+// RADV's kick thread, which makes sceAgcSuspendPoint after each submission. The driver calls
+// eden_radv_kick_place(cpu) from that thread when EDEN_RADV_KICK_CPU=<cpu> is set
+// (tools/patch-radv-kick-affinity.py); unset, it calls nothing and the thread keeps the CPUs of
+// the thread that made the first submission.
+void PlaceDriverThread(const char* name, int cpu) {
+    cpuset_t before{};
+    const unsigned long long was =
+        cpuset_getaffinity(CPU_LEVEL_WHICH, CPU_WHICH_TID, -1, 8, &before) == 0 ? CpuMask(before) : 0ULL;
+    if (cpu < 0 || cpu >= 64) {
+        std::fprintf(stderr, "EDEN_WORKER_PLACED name=%s mask=0 error=%d was=%llx\n", name, EINVAL, was);
+        return;
+    }
+    PlaceNamed(name, 1ULL << cpu, was);
+}
 void PinWorker(unsigned index, cpuset_t& affinity) {
     if (index >= worker_cpus.size()) {
         // (EglantinePS5) HostTiming and VSyncThread have no CPU of their own and are not secondary
@@ -1126,6 +1141,14 @@ void RegisterWorker(const char* name) {
     PlaceSecondary(name);
 #endif
 }
+
+#ifdef PS5_NATIVE
+// Called by the RADV driver's kick thread, once, as it starts, and only with EDEN_RADV_KICK_CPU
+// set (the driver reads the switch: tools/patch-radv-kick-affinity.py).
+extern "C" void eden_radv_kick_place(int cpu) {
+    PlaceDriverThread("RadvKick", cpu);
+}
+#endif
 
 void SampleCpu(unsigned core, unsigned long long thread, unsigned long long pc, unsigned svc, unsigned fpcr) {
     const auto epoch = sample_epoch.load(std::memory_order_relaxed);
