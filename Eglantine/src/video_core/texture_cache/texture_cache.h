@@ -89,6 +89,19 @@ inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
     return enabled;
 }
 
+/// (EglantinePS5) EDEN_ASTC_LAYER_UPLOAD_MIB=<MiB> (unset or 0: off), from 1 to 32: a GPU-decoded
+/// ASTC array whose upload is larger than this goes a group of layers at a time, each group through
+/// a staging request of at most this size (one layer when a layer is larger), not through one
+/// request of the whole image. Returns the value in bytes, 0 when off.
+[[nodiscard]] inline u64 AstcLayerUploadBytes() {
+    static const u64 bytes = []() -> u64 {
+        const char* const v = std::getenv("EDEN_ASTC_LAYER_UPLOAD_MIB");
+        const u64 mib = v != nullptr ? std::strtoull(v, nullptr, 10) : 0ULL;
+        return mib == 0 ? 0ULL : (std::min<u64>)(mib, 32) << 20;
+    }();
+    return bytes;
+}
+
 using Tegra::Texture::TICEntry;
 using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::GetFormatType;
@@ -4411,7 +4424,45 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     const u64 trace_faults = tc_trace ? Common::GetProcessPageFaults() : 0;
     auto trace_staged = trace_begin;
     upload_trace = {};
-    const bool chunked = stored || UploadInChunks(image);
+    // EDEN_ASTC_LAYER_UPLOAD_MIB: a GPU-decoded ASTC array takes the layer path for all of its
+    // layers (the decode of UploadWrittenLayers, one dispatch per layer and level), so no staging
+    // request is as large as the image. Not where the runtime transcodes the image to BC: the
+    // layer path does not run that pass.
+    bool by_layer = false;
+    if constexpr (requires { runtime.AstcDecodesByLayer(image); }) {
+        constexpr ImageFlagBits not_by_layer =
+            ImageFlagBits::Sparse | ImageFlagBits::Remapped | ImageFlagBits::Unbacked |
+            ImageFlagBits::TrimmedLevels | ImageFlagBits::CompactLayers |
+            ImageFlagBits::SparseLayers | ImageFlagBits::SparseTiles |
+            ImageFlagBits::UnwrittenSparse | ImageFlagBits::AsynchronousDecode;
+        if (!stored && AstcLayerUploadBytes() != 0 && image.info.type == ImageType::e2D &&
+            image.info.resources.layers > 1 && image.info.size.depth == 1 &&
+            True(image.flags & ImageFlagBits::AcceleratedUpload) &&
+            False(image.flags & not_by_layer) && MapSizeBytes(image) > AstcLayerUploadBytes() &&
+            runtime.AstcDecodesByLayer(image)) {
+            std::vector<u32> all_layers(static_cast<size_t>(image.info.resources.layers));
+            std::iota(all_layers.begin(), all_layers.end(), 0U);
+            try {
+                UploadLayers(image, all_layers);
+            } catch (const std::bad_alloc&) {
+                // As the whole-image path below: sampled as it is until it is uploaded again.
+                image.flags |= ImageFlagBits::CpuModified;
+                NoteSamplingChange();
+                image.load_tick = previous_load_tick;
+                image.storage_written_levels = previous_storage_written_levels;
+                if (False(image.flags & ImageFlagBits::Sparse) ||
+                    True(image.flags & ImageFlagBits::Registered)) {
+                    UntrackImage(image, image_id);
+                }
+                NoteHostOutOfMemory("upload", image);
+                LeaveWithoutContents(image, recycled, RecycledCase::UploadNoMemory, false);
+                return;
+            }
+            runtime.InsertUploadMemoryBarrier();
+            by_layer = true;
+        }
+    }
+    const bool chunked = stored || by_layer || UploadInChunks(image);
     if (!chunked) {
         auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image));
         if (tc_trace) {
@@ -4435,8 +4486,10 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         }
         runtime.InsertUploadMemoryBarrier();
     }
-    ++images_uploaded;
-    uploaded_bytes += image.guest_size_bytes;
+    if (!by_layer) { // UploadLayers counted each group
+        ++images_uploaded;
+        uploaded_bytes += image.guest_size_bytes;
+    }
     largest_upload = (std::max<u64>)(largest_upload, image.guest_size_bytes);
     if (stored) {
         runtime.InsertUploadMemoryBarrier();
@@ -4758,7 +4811,11 @@ void TextureCache<P>::UploadLayers(Image& image, std::span<const u32> layers) {
     if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
         // At most 32 MiB of layers per staging buffer, as UploadInChunks: all of a sparse array's
         // bound layers at once took a 128 MiB one an 8 GB laptop had no memory for (#262).
-        constexpr u64 ChunkBytes = 32_MiB;
+        // EDEN_ASTC_LAYER_UPLOAD_MIB lowers it for the GPU-decoded arrays (AstcLayerUploadBytes).
+        const u64 ChunkBytes =
+            AstcLayerUploadBytes() != 0 && True(image.flags & ImageFlagBits::AcceleratedUpload)
+                ? AstcLayerUploadBytes()
+                : u64{32_MiB};
         const bool compact = True(image.flags & ImageFlagBits::CompactLayers);
         const u32 first_level = compact ? image.host_level_offset : 0;
         const size_t mip_offset =

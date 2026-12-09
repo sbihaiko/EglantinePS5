@@ -23,7 +23,9 @@
 
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <string>
+#include <string_view>
 
 #include <fmt/format.h>
 
@@ -62,6 +64,132 @@ std::atomic<u64> admitted_image_bytes{};
 /// Marked on an admitted image's allocation, so freeing it returns its bytes to the share. Images
 /// are destroyed by their own wrapper, not by a MemoryCommit.
 void* const admitted_image_marker = &admitted_image_bytes;
+
+// (EglantinePS5) EDEN_VMA_OWNER_TAGS=1 (unset: off): each allocation made here gets a VMA name for
+// its owner class, and LogMemoryTrace adds a line that sums VMA's detailed map by type, name and
+// usage flags. Off, no name is set and the map is not built.
+bool VmaOwnerTags() noexcept {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_VMA_OWNER_TAGS");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+void TagAllocation(VmaAllocator allocator, VmaAllocation allocation, const char* name) noexcept {
+    if (VmaOwnerTags() && allocation != VK_NULL_HANDLE) {
+        vmaSetAllocationName(allocator, allocation, name);
+    }
+}
+
+const char* ImageOwnerTag(VkImageUsageFlags usage) noexcept {
+    if ((usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+        return "image-depth";
+    }
+    if ((usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0) {
+        return "image-color-target";
+    }
+    if ((usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0) {
+        return "image-storage";
+    }
+    return "image-sampled";
+}
+
+const char* BufferOwnerTag(MemoryUsage usage) noexcept {
+    switch (usage) {
+    case MemoryUsage::DeviceLocal:
+        return "buffer-device";
+    case MemoryUsage::Upload:
+        return "buffer-upload";
+    case MemoryUsage::Download:
+        return "buffer-download";
+    case MemoryUsage::Stream:
+        return "buffer-stream";
+    }
+    return "buffer";
+}
+
+/// The text of a string field of one allocation object of VMA's detailed map, or nothing.
+std::string_view OwnerMapString(std::string_view object, std::string_view key) noexcept {
+    size_t at = object.find(key);
+    if (at == std::string_view::npos) {
+        return {};
+    }
+    at = object.find('"', at + key.size());
+    if (at == std::string_view::npos) {
+        return {};
+    }
+    const size_t end = object.find('"', at + 1);
+    if (end == std::string_view::npos) {
+        return {};
+    }
+    return object.substr(at + 1, end - at - 1);
+}
+
+/// The value of a number field of one allocation object of VMA's detailed map, or 0.
+u64 OwnerMapNumber(std::string_view object, std::string_view key) noexcept {
+    size_t at = object.find(key);
+    if (at == std::string_view::npos) {
+        return 0;
+    }
+    at += key.size();
+    while (at < object.size() && (object[at] == ':' || object[at] == ' ')) {
+        ++at;
+    }
+    u64 value{};
+    while (at < object.size() && object[at] >= '0' && object[at] <= '9') {
+        value = value * 10 + static_cast<u64>(object[at] - '0');
+        ++at;
+    }
+    return value;
+}
+
+/// EDEN_VMA_OWNER_TAGS: one line with the bytes of each (type, name, usage flags) of the map.
+void LogOwnerTrace(VmaAllocator allocator) {
+    char* json = nullptr;
+    vmaBuildStatsString(allocator, &json, VK_TRUE);
+    if (json == nullptr) {
+        return;
+    }
+    struct Owner {
+        u64 count{};
+        u64 bytes{};
+    };
+    std::map<std::string, Owner> owners;
+    const std::string_view text{json};
+    constexpr std::string_view type_key{"\"Type\""};
+    for (size_t at = text.find(type_key); at != std::string_view::npos;
+         at = text.find(type_key, at + type_key.size())) {
+        const size_t end = text.find('}', at);
+        const std::string_view object =
+            text.substr(at, end == std::string_view::npos ? end : end - at);
+        const std::string_view type = OwnerMapString(object.substr(type_key.size()), ":");
+        const std::string_view name = OwnerMapString(object, "\"Name\"");
+        const u64 usage = OwnerMapNumber(object, "\"Usage\"");
+        Owner& owner = owners[fmt::format("{} {} usage {:#x}", type,
+                                          name.empty() ? std::string_view{"untagged"} : name,
+                                          usage)];
+        ++owner.count;
+        owner.bytes += OwnerMapNumber(object, "\"Size\"");
+    }
+    vmaFreeStatsString(allocator, json);
+    std::vector<std::pair<u64, std::string>> sorted;
+    sorted.reserve(owners.size());
+    for (const auto& [key, owner] : owners) {
+        sorted.emplace_back(owner.bytes,
+                            fmt::format("{}: {} allocs {} KiB", key, owner.count, owner.bytes >> 10));
+    }
+    std::sort(sorted.begin(), sorted.end(),
+              [](const auto& a, const auto& b) { return a.first > b.first; });
+    constexpr size_t MaxOwners = 32;
+    std::string line;
+    for (size_t i = 0; i < sorted.size() && i < MaxOwners; ++i) {
+        line += i == 0 ? "" : "; ";
+        line += sorted[i].second;
+    }
+    LOG_INFO(Render_Vulkan, "Memory trace: owners ({} of {}) {}",
+             (std::min)(sorted.size(), MaxOwners), sorted.size(), line);
+}
 
 } // Anonymous namespace
 
@@ -488,6 +616,7 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
     if (plan == LargeImagePlan::Admit) {
         NoteAdmittedImage(allocator, allocation);
     }
+    TagAllocation(allocator, allocation, ImageOwnerTag(ci.usage));
     NoteHostPlacement(allocation, alloc_info.size, true);
 
     // Log GPU memory allocation for images
@@ -624,6 +753,7 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
             pool_ci.pool = pool;
             if (vmaAllocateMemory(allocator, &requirements, &pool_ci, &allocation, &info) ==
                 VK_SUCCESS) {
+                TagAllocation(allocator, allocation, "sparse-pages");
                 memory = info.deviceMemory;
                 offset = info.offset;
                 return allocation;
@@ -633,6 +763,7 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
     if (vmaAllocateMemory(allocator, &requirements, &alloc_ci, &allocation, &info) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
+    TagAllocation(allocator, allocation, "sparse-pages");
     memory = info.deviceMemory;
     offset = info.offset;
     return allocation;
@@ -763,6 +894,7 @@ VkResult MemoryAllocator::AllocateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
         }
     }
     vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
+    TagAllocation(allocator, allocation, BufferOwnerTag(usage));
     if (usage == MemoryUsage::DeviceLocal) {
         NoteHostPlacement(allocation, alloc_info.size, false);
     }
@@ -833,6 +965,7 @@ MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsa
     }
 
     vk::Check(res);
+    TagAllocation(allocator, a, "commit-memory");
     return MemoryCommit(allocator, a, info);
 }
 
@@ -877,6 +1010,7 @@ MemoryCommit MemoryAllocator::Commit(const vk::Buffer &buffer, MemoryUsage usage
     }
 
     vk::Check(res);
+    TagAllocation(allocator, a, "commit-buffer");
     vk::Check(vmaBindBufferMemory2(allocator, a, 0, raw, nullptr));
     return MemoryCommit(allocator, a, info);
 }
@@ -985,6 +1119,9 @@ void LogMemoryTrace(const Device& device) {
                        s.allocationCount, s.allocationBytes >> 20, s.blockBytes >> 20);
     }
     LOG_INFO(Render_Vulkan, "Memory trace: types {}", types);
+    if (VmaOwnerTags()) {
+        LogOwnerTrace(allocator);
+    }
 }
 
 void LogMemoryStatistics(const Device& device) {
