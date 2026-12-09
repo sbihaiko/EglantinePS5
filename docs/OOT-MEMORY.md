@@ -469,6 +469,276 @@ dirty buffers; or the store's file grows with each append in that session (`stor
 `written`), while a store that started over keeps its length and its appends write over blocks it
 has. No switch was added: there is no clear fix without a measurement on the console.
 
+## Round 3 switches (2026-12-08)
+
+Five changes from the code review. Every switch is off by default. Nothing here is compiled by CI yet or measured on the console.
+
+### Queue submissions: two switches and their attribution
+
+Measured before this round, on the console, in the world: the driver logs 2,116 submissions a second, about 70 a frame at 30 FPS. Menus make 301 a second. Each submission costs about 50 microseconds on VulkanWorker and a full state rebind on GPUBack.
+
+Nothing in this section is measured. The code was not compiled locally; CI compiles it. A second agent reviewed the change by reading and found no defect.
+
+#### Switches
+
+| Switch | Default | What it does | Risk |
+| --- | --- | --- | --- |
+| `EDEN_NX2_IDLE_FLUSH_US=<us>` | unset = 100 | Sets the age the last submission must have before a draw or dispatch submits recorded work to an idle GPU. The same value spaces the checks while the GPU is busy. `0` turns the rule off. Range: 1 to 10000000. | A larger value, or `0`, sends work to the GPU later. The front's command list reads and the fence-delayed semaphore releases can wait longer. A value under 100 makes more submissions. |
+| `EDEN_NX2_DMA_DEFER=1` | unset or `0` = off | A DMA clear or copy that copied command list pages leaves its submission to the deferred flush. It defers only while the last submission is younger than `EDEN_NX2_FENCE_FLUSH_US` (default 500). | The front's read of that list waits for the back to submit, between two ring entries or when the back goes idle. Before, the GPU had the copy at once. |
+
+Each switch is read once. A switch that is on prints one stderr line with its name and value.
+
+- `EDEN_NX2_IDLE_FLUSH_US` prints its line at the first draw that reaches the rule, not at startup. The rule runs only with native tiling.
+- A value of `EDEN_NX2_IDLE_FLUSH_US` that is not a number in the range is ignored, and stderr says so.
+- `EDEN_NX2_IDLE_FLUSH_US=0` means "never". `EDEN_NX2_FENCE_FLUSH_US=0` means "submit at once". The two zeros are not the same.
+- `EDEN_NX2_DMA_DEFER` prints its line when the rasterizer is made. A value that is not a non-zero integer is off and prints nothing.
+
+`EDEN_NX2_DMA_DEFER` does nothing in three cases: the split GPU thread is off, `EDEN_NX2_FENCE_FLUSH_US=0`, or the title makes no DMA onto a command list page.
+
+Why the deferred DMA flush is safe: the flush exists only for the copies of command list pages. Their one reader is the front. The front never assumes the copy's tick is submitted; it asks the back for the submission. A dispatch's list copies already use this path.
+
+#### Attribution with `EDEN_NX2_GPU_PROFILE`
+
+The profile is on when the variable is set to any value. The 10 s report now tells these apart:
+
+- `Submits N/s at vk_rasterizer.cpp:<line> (draw budget)`, `(pass boundary)`, `(idle GPU)`, `(descriptor ring)`: the rules of `FlushWork`.
+- `Submits N/s at <caller> (idle hook)`, `(query flush)`, `(fence wait)`: who submitted deferred work.
+- `Submits N/s at <caller> (wait)`: who waited for a tick that was not submitted. The swapchain's wait shows at `vk_scheduler.h`.
+- `Submits N/s at vk_rasterizer.cpp:<line> (DMA clear)`, `(DMA copy)`.
+- `Flushes deferred N/s at <caller>`: the flushes each caller left to a later submission.
+
+The `Render pass ends` lines of the deferred flush and of the wait also show the caller now.
+
+The report lists the 16 busiest sites of each kind, as before. The profile costs CPU on the GPU threads (docs/MKW-TITLE-FPS.md): do not read final frame rates with it on.
+
+#### Not measured
+
+- Which rule makes the 2,116 submissions a second.
+- The effect of any `EDEN_NX2_IDLE_FLUSH_US` value on submissions, waits, or FPS in Ocarina of Time. The 50, 100, and 200 comparison in the code is from Mario Kart World.
+- How many DMA submissions Ocarina of Time makes. The count can be zero.
+- The wait `EDEN_NX2_DMA_DEFER=1` adds to the front's list reads.
+
+#### Not done
+
+- The idle hook is one cause. The report does not tell "the back went idle" from "another thread asked". That split needs a change in the back loop (gpu_split.cpp).
+- No CI check covers the two switches. The stub harness that exercised them stayed out of the tree.
+
+#### Order to test
+
+Use the same place in the world for every run. Change one switch at a time.
+
+1. Run with `EDEN_NX2_GPU_PROFILE=1` only. Read the `Submits` lines and the `Scheduler per second` line. This run decides the next steps.
+2. If `(idle GPU)` is a large share: test `EDEN_NX2_IDLE_FLUSH_US=250`, then `500`, then `1000`, then `0`. Watch the submissions, the `list GPU wait` and `GPU waits by zone` entries, and GPUBack's time per frame.
+3. If `(DMA clear)` or `(DMA copy)` is a visible share: test `EDEN_NX2_DMA_DEFER=1`. The DMA lines must drop, and `Flushes deferred` must show the DMA sites. Watch `list submit wait`.
+4. If `(draw budget)` leads: test the existing `EDEN_NX2_FLUSH_DRAWS`. If `(idle hook)` or the fence sites lead: test the existing `EDEN_NX2_FENCE_FLUSH_US`.
+5. Measure FPS for each candidate again with the profile off.
+6. Test the best values together.
+
+### Less host work per JIT entry
+
+Each of the six guest cores enters the JIT 560-720 times per frame. Every entry paid host work that produced nothing. Three changes in `Eglantine/src/dynarmic/src/dynarmic/backend/x64/a64_interface.cpp` cut it. Two are switches in env.txt, both off by default. The first JIT made reads each switch once, and each JIT keeps the answer.
+
+**`EDEN_JIT_NO_RUN_TIMER=1`**
+
+- What it does: `MkwJitTimer` reads no clock and counts nothing.
+- Why: the timer adds to `mkw_jit_ns` and `mkw_jit_calls`. They are private members of `Jit::Impl`, and no code in the repository reads them (searched: the whole tree, `headless/` and `tools/` included). A Run paid four clock reads and four locked adds for them. A dispatcher lookup paid two of each. The six cores' slots share cache lines, so the adds also moved those lines between cores.
+- Default: off. Unset is the code as it was.
+- Log: `EDEN_JIT_NO_RUN_TIMER=1` on stderr, once.
+- Risk: none known. No consumer exists, so no other switch needs the timer. `EDEN_CPU_FRAME` does not use it: its hooks sit around `Jit::Run` in `arm_dynarmic_64.cpp` and are unchanged.
+
+**`EDEN_JIT_REENTRY_CACHE=<n>`**
+
+- What it does: each JIT keeps `n` entries of its own Run lookups. `1` is one entry: the last lookup. After an SVC the return stack misses, and Run took the group's spin lock, shared by the six cores, and did a hash find. A hit skips both.
+- Values: 1 to 64, taken down to a power of two. A larger value is 64. Unset, 0, a negative number, or text is off.
+- Why it is safe: an entry is `{location, code, epoch}`. The epoch is `JitGroup::forget_epoch`, new. `Invalidate`, `InvalidateLocation`, and `Clear` are the only calls that take a block out of the group (`blocks` is private), and each advances the epoch, under the group lock, before it takes any. `Register` only adds. An entry carries the epoch read before its lookup. A hit needs the same location and the same epoch, so a hit is the pointer a find made at that moment would return.
+  - Cache clear and a full region: both go through `EdenClearGroup`, which calls `Clear`. The hit happens inside `EdenEnter`, whose test for a clear follows it as it follows a find.
+  - Range invalidation and fastmem demotion: `Invalidate` and `InvalidateLocation`. Block unlink happens inside them, after the advance.
+  - JitGroup changes: a JIT never changes its group, and the cache dies with its JIT. Joining and leaving do not touch the blocks.
+  - `EDEN_JIT_PAGE_REUSE`: a compile-time pass. It takes no block out of the group.
+  - The lazy code cache: it takes no memory back while a cache lives. A cache starts again only in `EdenClearGroup`.
+- Default: off. Unset is the code as it was, with one exception: the three calls above each advance `forget_epoch` once, and nothing reads it then. Assumption, not measured: this cost is far below the cost of the invalidation itself.
+- Log: `EDEN_JIT_REENTRY_CACHE=<entries>` once. Then each JIT prints `EDEN_JIT_REENTRY_CACHE core=N lookups=L hits=H` every 262144 lookups. The counts belong to a JIT: a second guest process prints its own lines with the same core numbers.
+- Risk: a stale pointer would run wrong guest code with no sign. The argument above was made by reading. `tools/check-jit-reentry-cache.py` holds the sources to it and runs the two functions, as written, against a model. No build script runs that check yet. It was not run on the console. An invalidation anywhere empties every JIT's cache, so a title that invalidates code often gets few hits. One entry misses when the re-entry locations alternate. On a hit the development report's `lookups` and `hits` do not count that entry.
+
+**No switch: a path counter slot for each core**
+
+`eden_path` had four slots, so cores 3, 4, and 5 added to the same atomics. That is not false sharing and not a guest correctness issue: the adds are atomic. It is one cache line that three cores wrote on every Run. There are eight slots now. `eden_jit_path_counters` reports as before: cores 0-3 only, and core 3 is the sum of itself and every core above it.
+
+**Review (2026-12-08)**
+
+- The edited text compiled against stubs with the host compiler (Apple clang 21, `-Wall -Wextra -Wshadow -pedantic`): no diagnostics. The whole file was not compiled.
+- With no switch, the stub gave the same clock reads, counts, and path counter report as the code before.
+- A host stress ran `JitGroup` and the cache lookup, as written, on four threads against random invalidations and clears: 260 million lookups judged, 138 million hits, none stale. ThreadSanitizer reported no race. The same stress without the three epoch advances reported stale pointers. The stress is not in the repository.
+- One fix: the value of `EDEN_JIT_REENTRY_CACHE` is read with `strtol`, not `atoi`.
+
+**Not measured**
+
+- The time saved per entry, and any change in frame time. Nothing was compiled as a whole or run on the console.
+- The hit rate of the re-entry cache in Ocarina of Time. The stderr line gives it.
+- How often the title invalidates code in play.
+- Assumption: the gain is small. A clock read is about 26 ns, so four per Run at about 20,000 Runs a second is about 2 ms per second for each core, before the cost of the shared cache lines. This round does not address the memory pool.
+
+**Order to test**
+
+1. Host, before the console: run `eden-memory-check` with `EDEN_JIT_REENTRY_CACHE=16` in its environment (`tools/build-headless-host.sh` builds it). Its shared-JIT rounds run four cores against range invalidations, clears, and a precompiler, and check each core's result. Expect few hits there: each re-entry follows an invalidation.
+2. Console, no switch. Check that the boot and the frame rate match the build before. This covers the path counter slots.
+3. `EDEN_JIT_NO_RUN_TIMER=1` with `EDEN_CPU_FRAME=1`. Compare each core's `<jit>` and `<cpu>` per frame at equal `<runs>`.
+4. Add `EDEN_JIT_REENTRY_CACHE=1`. Read `hits` over `lookups` for each core.
+5. If the share of hits is low, try `EDEN_JIT_REENTRY_CACHE=16`, then `64`.
+6. Keep a switch on only if a session shows no new crash or hang and the frame time does not get worse.
+
+### Staging keep cap: an age rule
+
+Evidence (console, cap 32): `EDEN_STAGING_KEEP cap=32MiB released=2 buffers 24576KiB this frame (1024 frames, 22618MiB so far)`. The count of frames with releases went from 512 to 1024 in about 21 s at 30 FPS. The cap freed 16-28 MiB at the end of nearly every frame, and the next frame made the same buffers again. The cap took the largest idle buffers and did not look at their last use.
+
+- `EDEN_STAGING_KEEP_FRAMES=<n>` (default unset, off; 0 or a value that is not a number is off; 1 to 600; a larger value is 600, and so is a negative number). It acts only with `EDEN_STAGING_KEEP_MIB`. The cap lets go of an idle buffer only when n whole frames left it unused. A frame is one `StagingBufferPool::TickFrame` call of that pool; the renderer makes one call for each composite. A buffer used in the frame that ends counts 0 frames. With n=1 it stays at that frame's end and can go at the next one.
+- Each pool entry carries the frame of its last use. The pool sets it when it makes a buffer, when it hands a kept buffer out again, and when a deferred buffer comes back (`FreeDeferred`). A deferred buffer counts from its return, not from its hand-out.
+- A buffer the rule keeps still counts in the idle total. The cap then goes on to the older buffers, largest first. So the idle buffers can hold more than the cap: what the last n frames used stays.
+- Unchanged: the sweep of buffers over 32 MiB, the sweep of a short pool, the level sweeps (one level a frame, each level every 64 frames), and the out-of-memory path. None of them looks at the age. An age over 64 therefore changes little for download and device-local buffers.
+- With the switch unset, the cap's choices and its log line are the same as before. The pool still writes the last-use frame: one store for each buffer it hands out, 8 bytes more in each entry, and one counter step in each `TickFrame`.
+
+Log. With the switch set, stderr names it once, at the first `TickFrame`: `EDEN_STAGING_KEEP_FRAMES=<n>`. If the cap is off the line ends with `(no effect: EDEN_STAGING_KEEP_MIB is off)`. The `EDEN_STAGING_KEEP` line then ends with ` age=<n>frames kept=<k> buffers <KiB>KiB (released in <r> frames, kept in <q>)`. `kept` is the idle buffers the cap passed over for their age this frame. With the age rule, the first count `(<N> frames, ...)` is the frames over the cap, also those that let nothing go. Use `released in <r> frames` and `<MiB> so far` to compare with the evidence above. The counters sum the two pools when the buffer arena is on, as before.
+
+Choice of n. A buffer is idle only when the GPU is done with it. If the GPU is L frames behind, a buffer used in frame k is idle from the end of frame k+L, and its age is then L. The rule keeps it for its next use only when n is larger than L. L is not measured on the console.
+
+Risk.
+
+- The rule only holds back the cap. It never keeps a buffer that the pool without `EDEN_STAGING_KEEP_MIB` lets go. The idle memory can exceed the cap by every buffer of 32 MiB or less that the last n frames used. That amount is not measured.
+- When the buffers of the last n frames alone reach the cap, every older idle buffer goes at each frame's end, where the cap alone stops at the cap. That includes the two idle uploads a level that the level sweep keeps. A buffer whose uses are more than n frames apart is then made again at each use. So a small n can make more buffers than the cap alone.
+- The short-pool sweep and the out-of-memory path still free every idle buffer.
+
+Not measured. The switch is not compiled for the console and not run there. No gain is measured. The checks ran on the host only, with Apple clang; CI compiles `tools/check-staging-keep.py` with g++ for the first time.
+
+- `tools/check-staging-keep.py` models two 16 MiB uploads a frame with the GPU one frame behind. There n=1 does not keep two sets that take turns, and n=2 does. The cap alone made 66 buffers in 40 frames and n=2 made 12.
+- A review run with random sizes, kinds and GPU delay (40 workloads of 400 frames, cap 32; not in the repository) made 3 to 9 % more buffers at n=1, 2 and 4 than the cap alone, and 54 % fewer at n=16. With the switch unset, the same run gave equal results for the code before and after the change, for 8 cap values.
+- Neither model is the game.
+
+Order to test, each with `EDEN_STAGING_KEEP_MIB=32`:
+
+1. `EDEN_STAGING_KEEP_FRAMES=4`. Check that `released in <r> frames` and `<MiB> so far` stop growing in play, and read `kept=` for the memory the rule holds.
+2. If the loss stops: `EDEN_STAGING_KEEP_FRAMES=2`, then `1`, to hold less. Keep the smallest value that stops the loss.
+3. If the loss goes on at 4, or `<MiB> so far` grows faster than with the cap alone: `8`, then `16`.
+4. At the chosen value, compare `EDEN_MEMORY` (largest free block) and the frame rate with the run without the switch.
+
+### Placement of HostTiming, VSyncThread and the driver's kick thread
+
+Nothing in this section is compiled for the console, run or measured yet. Both switches are off by default. Off leaves every thread where it was.
+
+**`EDEN_PS5_PLACE=HostTiming=<cpus>/VSyncThread=<cpus>`** (default: not named; `PinWorker` in `headless/performance.cpp`). `EDEN_PS5_PLACE` is the existing switch. Until now it could not name these two threads. They are tracked workers: `RegisterWorker` returned before `PlaceSecondary`, and `PinWorker` returned for them. They kept the CPUs of the thread that started them. Now an entry for either name puts that thread on every CPU listed, as for a secondary thread. The thread prints `EDEN_WORKER_PLACED name=<name> mask=<hex> error=<errno> was=<hex>`. `was` is the set the thread had before. The app reads the entry each time the thread starts. The four guest cores and the GPU thread keep their rule: one CPU, the lowest one listed. Type digits only: the parser counts a CPU entry that does not start with a digit as CPU 0, for every name.
+
+Risk: HostTiming runs the core's timed events, and VSyncThread signals each vsync. On a CPU that other threads keep busy they run late, and frame pacing and audio can stutter. On CPU 9 or 11 they take time from the core of the GPU thread or of the back. An `error` other than 0 means the kernel refused the set, and the thread stays.
+
+**`EDEN_RADV_KICK_CPU=<cpu>`** (default: not set; `tools/patch-radv-kick-affinity.py`, `eden_radv_kick_place` in `headless/performance.cpp`). The driver makes `sceAgcSuspendPoint` on a thread of its own, the kick thread, after each submission. The driver starts that thread at the first submission, without a name, and detaches it. It never reaches `RegisterWorker`, so no switch of the app could place it. It keeps the CPUs of the thread that made the first submission. With the switch set, the kick thread reads it once as it starts, prints `radv/ps5: EDEN_RADV_KICK_CPU=<cpu>`, and calls the app. The app puts the thread on that one CPU and prints `EDEN_WORKER_PLACED name=RadvKick mask=<hex> error=<errno> was=<hex>`. The value holds for the whole process. A value that does not start with a digit counts as not set and prints nothing. The app refuses 64 and above and prints `mask=0 error=22`. The driver makes no affinity call of its own: the app's function is a weak name, as `eden_memory_recover` is.
+
+Risk: the driver's source says that a late suspend point starts a submission up to a refresh late. A kick thread on a busy CPU can cost frames. This is a new driver patch, so the next CI build makes the driver again. If the log has `EDEN_ENV EDEN_RADV_KICK_CPU=...` and no `radv/ps5: EDEN_RADV_KICK_CPU` line once frames are shown, the value does not start with a digit or the build has a driver without the patch. The line `this link has no eden_radv_kick_place, not placed` means the app and the driver disagree: report it.
+
+Not measured:
+
+- The CPUs that HostTiming, VSyncThread and the kick thread have today. The `was` field of the first run answers this.
+- Whether the 5.4 ms a frame inside `sceAgcSuspendPoint` is CPU time or waiting. If it is waiting, the kick thread's CPU matters little.
+- Whether the console lets the app change the CPUs of a thread the driver started. The `error` field answers this.
+- FPS and frame pacing with any layout below.
+
+env.txt lines. The CPU numbers fit the layout in this file's log: guest cores on CPUs 0 to 7, the GPU thread on 8, the back on 10, the other threads on mask `1a00` (9, 11, 12). CPU 12 is the only one of those that is not an SMT sibling of the GPU thread or of the back. `EDEN_PS5_PLACE` is one variable: put all its entries on one line, separated by `/`. A second `EDEN_PS5_PLACE` line replaces the first.
+
+| Layout | env.txt line |
+| --- | --- |
+| K12: kick thread on the shared CPU | `EDEN_RADV_KICK_CPU=12` |
+| K11: kick thread on the back's sibling | `EDEN_RADV_KICK_CPU=11` |
+| K9: kick thread on the GPU thread's sibling | `EDEN_RADV_KICK_CPU=9` |
+| T12: both timing threads on CPU 12 | `EDEN_PS5_PLACE=HostTiming=12/VSyncThread=12` |
+| T-shared: both on the set of the other threads | `EDEN_PS5_PLACE=HostTiming=9,11,12/VSyncThread=9,11,12` |
+| T-split: one CPU each | `EDEN_PS5_PLACE=HostTiming=12/VSyncThread=11` |
+| One thread only | `EDEN_PS5_PLACE=HostTiming=12` or `EDEN_PS5_PLACE=VSyncThread=12` |
+
+Order to test. Use the same spot each time, and change one line per run.
+
+1. No new line. Record FPS and the `EDEN_CPU_FRAME` numbers.
+2. K12. Read `was` on the `name=RadvKick` line. `was=100` means the kick thread shared the GPU thread's one CPU. `was=400` means it shared the back's one CPU.
+3. K11, then K9. Keep the best kick line, or none.
+4. T12. Read `was` on the `name=HostTiming` and `name=VSyncThread` lines.
+5. T-shared, then T-split.
+6. If a T layout helps, test each name alone to find the thread that matters.
+
+If the other threads' `EDEN_WORKER_PLACED` lines show mask `10aa` and not `1a00`, the title does not use the one-cluster layout. Then CPUs 9 and 11 are kept idle on purpose, and only the CPU 12 lines apply as written.
+
+### Pipeline memory: kept limit, prebuild limit, failure memo
+
+Three switches. All are off by default. None is measured on the console. Unset, each leaves the code as it was. Branch `perf3/pipelines`, head `4c7ce5cc`. Nothing was compiled: CI's PS5 build is the first compile of `vk_pipeline_cache.cpp` and `vk_graphics_pipeline.cpp`.
+
+Evidence (build 48279184, Ocarina of Time). The boot load built 828 compute and 1,883 of 1,885 graphics pipelines. The background prebuild then built 4,243 more, and no draw had taken them. Host heap in use went from 294 to 1,618 MiB during that load, and driver memory rose 445 MiB. The kept limit was 55,978 (prebuild limit 54,093 plus 1,885 boot builds), so the console never evicted a pipeline. Two graphics pipelines failed at every try. The boot logged 10 such failures.
+
+#### `EDEN_PIPELINE_KEEP=<n>`
+
+- Default: unset (off). `0` or a value that does not start with a digit is off. The most is 1,000,000.
+- It replaces the kept limit that `KeptPipelines()` returns.
+- The prebuild limit follows it: `n` minus the boot builds. Example: `3000` with 1,885 boot builds gives 1,115.
+- `EvictUnusedPipelines` evicts when more than `n` pipelines are built in the cache. It takes the least recently used first. It takes only pipelines unused for 9,000 frames. It checks every 600 frames, and never before frame 9,000. At 30 FPS, 9,000 frames are 5 minutes. At a lower frame rate the wait is longer.
+- The boot builds are not limited by `n`.
+- Prebuilt pipelines that no draw has taken are outside the count. They are never evicted. The prebuild limit bounds them. The built total can reach about `n` plus the prebuild limit.
+- With the switch on, a pipeline whose build failed is not evicted. Such a pipeline kept no SPIR-V, and a rebuild from its kept stages has no shaders.
+- Risk: eviction has never run on the console. An evicted pipeline that is used again is built again. A place that needs many of them at once can stutter or freeze. Evicted pipelines are destroyed on the GPU thread.
+
+#### `EDEN_PIPELINE_PREBUILD=<n>`
+
+- Default: unset (off). `0` is a valid value. A value that does not start with a digit is off.
+- It caps the cached pipelines that a boot load admits to the background prebuild. It only lowers the limit that the kept limit gives.
+- With `0` no pipeline is admitted. At the evidence boot, 4,225 older-session pipelines and 18 other cached ones stay for their first draw.
+- The pipelines that the last two sessions used still build at boot (`AwaitedUsedSessions`).
+- With `0` the load no longer waits for older sessions' pipelines.
+- Read from the code: a pipeline built at its first draw joins this session's used list, so the next two boots build it at boot.
+- Risk: each pipeline left out is translated on the GPU thread and built at its first draw. The code comments say that building on first use stalled frames 4 times as often (title 1). They also say that Ocarina built pipelines for 1-2 s of every 10 s early in play when only two sessions were built ahead.
+
+#### `EDEN_PIPELINE_FAIL_MEMO=1`
+
+- Default: unset (off). Console build only.
+- Cause: the build loop in `vk_graphics_pipeline.cpp` calls `RecoverForPipelineRetry` (`pipeline_build_failure.cpp`) after a failed `CreateGraphicsPipeline`. Each retry asks the guest memory service for 64 MiB. One build runs one try and four retries. The 10 boot failures are two pipelines with five tries each. The driver returns `VK_ERROR_OUT_OF_DEVICE_MEMORY` for a stage without a shader, short of memory or not. `vulkan_wrapper.cpp` and `eden_recovery.cpp` are not part of this path.
+- With the switch on, a failure reads the pool's largest free block first.
+  - 256 MiB or more: the build asks for no memory and runs once more. If that try fails with room too, the failure stands. The key is remembered (4,096 keys at most, for the life of the process). A remembered key's build fails before the driver is called.
+  - Less than 256 MiB, or the block cannot be read: the build recovers and retries as before. The key is not remembered.
+- Expected at the evidence boot, if the largest free block is 256 MiB or more at those builds: 4 failures in place of 10, and no recovery request for those two pipelines. The block size there is not measured.
+- Limit: a pipeline that can never build and first fails while the pool is short still makes its 4 recovery requests.
+- Risk: 256 MiB is a first guess. A failure from a resource other than pool memory that would clear within the 2.1 s of retry waits is no longer waited for. That pipeline then draws nothing for the rest of the process.
+- The RADV patch is unchanged.
+
+#### Log lines (tags, not switches)
+
+- `EDEN_PIPELINE_KEEP=<n>: ...`, `EDEN_PIPELINE_PREBUILD=<n>: ...`, `EDEN_PIPELINE_FAIL_MEMO=1: ...`: one line when a switch is on, at its first read.
+- `EDEN_PIPELINE_LIMITS kept=... boot_builds=... prebuild_limit=... older_sessions=... prebuild_admitted=... left_for_first_draw=...`: one line per boot load when KEEP or PREBUILD is on.
+- `EDEN_PIPELINE_EVICT evicted=... built_before=... built_after=... kept=... kept_for_rebuild=... rebuilt_from_kept=... translated_again=...`: one line per eviction when KEEP or PREBUILD is on.
+- `EDEN_PIPELINE_FAIL_MEMO pipeline=<hash> ...`: one line when a build gives up, when a remembered key is skipped, and when a failure found the pool short. At most 32 lines of each kind.
+
+#### What a rebuild costs (code comments, desktop figures)
+
+- A built pipeline keeps its SPIR-V compressed with zstd, about a tenth of its size. Eviction moves it to `kept_stages` with the stage infos, about 25 KB per evicted pipeline.
+- That store holds at most 1/64 of the reported RAM. The console's kept limit of 55,978 implies about 64 GiB reported, so the bound there is about 1 GiB. This is an inference from the boot log, not a reading.
+- A rebuild from kept stages does not translate. It decompresses the SPIR-V and runs the driver build as a shader job.
+- If the store dropped the entry, the pipeline is translated again on the GPU thread (about 8.5 ms) and built from the driver's pipeline cache (2-3 ms on NVIDIA, a full compile on some AMD drivers).
+- The same comment reports 8,158 rebuilds in 80 minutes of Ocarina of Time, with multi-second freezes.
+- The comments give no figure for RADV on the console.
+
+#### Not measured
+
+- The memory that each switch returns on the console, for the heap and for the driver. The 0.3 MiB per pipeline in `pipeline_eviction_policy.h` is an NVIDIA desktop figure.
+- How much of the 1,324 MiB of heap and the 445 MiB of driver memory belongs to the 4,243 prebuilt pipelines.
+- Whether RADV returns a pipeline's memory when the pipeline is destroyed. The driver's pipeline cache may keep the shaders.
+- The cost of a first-draw build and of a rebuild after eviction on the console.
+- The largest free block at the two failing builds. The log's `pool_free=9420MiB` is the sum of free pieces.
+- Eviction together with the PS5-only draw paths. The holders of pipeline pointers were read, not tested.
+- The boot load time with `EDEN_PIPELINE_PREBUILD=0`.
+
+#### Checks
+
+- `python3 -B tools/check-pipeline-fail-memo.py` compiles `pipeline_build_failure.cpp` for the console and for a host, and passes. It is not wired into `tools/build-headless-host.sh`.
+- The new Catch2 cases in `Eglantine/src/tests/video_core/pipeline_eviction_policy.cpp` do not build. The same facts are `static_assert`s in `pipeline_eviction_policy.h`.
+
+#### Order to test (one switch per session first)
+
+1. `EDEN_PIPELINE_FAIL_MEMO=1`. Look for two `failed 2 times` lines and no `EDEN_CRAM_PACK recover asked=64MiB` after those failures. If `memory asked back as before` appears, the line gives the block size that was under 256 MiB.
+2. `EDEN_PIPELINE_PREBUILD=0`. Compare heap and driver memory after the load with 1,618 MiB and +445 MiB. Compare the boot load with 50.4 s. Watch the first minutes of play and each new area for stutter. If the stutter is too much, try `1000`.
+3. `EDEN_PIPELINE_KEEP=4000`. Play 10 minutes or more across areas. Read the `EDEN_PIPELINE_EVICT` lines: `rebuilt_from_kept` and `translated_again` count the rebuilds. Then try `3000`.
+4. The three together.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB
