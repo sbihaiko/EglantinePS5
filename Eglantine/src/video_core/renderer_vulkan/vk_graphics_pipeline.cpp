@@ -965,6 +965,11 @@ GraphicsPipeline::GraphicsPipeline(
                                          : nullptr,
                 emit_stages = std::move(emit_stages)] {
         const auto begin = std::chrono::steady_clock::now();
+        // (EglantinePS5) EDEN_PIPELINE_FAIL_MEMO=1: a key whose build gave up with memory to spare
+        // (RecoverForPipelineRetry) fails here, and the driver is not called for it again.
+        if (PipelineBuildKnownToFail(static_cast<u64>(key.Hash()))) {
+            throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
+        }
         try {
             if (emit_stages) {
                 spirv = emit_stages();
@@ -981,12 +986,16 @@ GraphicsPipeline::GraphicsPipeline(
             // The driver fails a build whose shader it could not make (#15). On the console
             // memory is asked back and the build runs again, before the pipeline counts as
             // failed and its draws are dropped (mesh emulation: doors and props).
+            // EDEN_PIPELINE_FAIL_MEMO=1: a try that fails with memory to spare asks for none
+            // (tries_with_room counts those of this build).
+            unsigned tries_with_room = 0;
             for (unsigned attempt = 0;; ++attempt) {
                 try {
                     MakePipeline(render_pass, fragment_workers);
                     break;
                 } catch (const vk::Exception& exception) {
-                    if (!RecoverForPipelineRetry(exception.GetResult(), attempt)) {
+                    if (!RecoverForPipelineRetry(exception.GetResult(), attempt,
+                                                 static_cast<u64>(key.Hash()), tries_with_room)) {
                         throw;
                     }
                 }
