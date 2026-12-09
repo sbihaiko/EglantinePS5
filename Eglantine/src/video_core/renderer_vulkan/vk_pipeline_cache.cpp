@@ -1019,14 +1019,61 @@ u64 IrBytes(std::span<const Shader::IR::Program> programs) {
 // A graphics pipeline unused for this many frames (~2.5 min at 60 FPS) may be destroyed.
 constexpr u64 EvictAfterFrames = 9000;
 
-/// Built graphics pipelines kept before unused ones are destroyed (KeptPipelinesForMemory). 0 on
-/// Android, where driver memory is short: every pipeline unused for EvictAfterFrames is destroyed
-/// there, except up to MaxUnusedPrebuiltPipelines prebuilt ones no draw has used.
+// (EglantinePS5) EDEN_PIPELINE_KEEP=<n> (unset, 0 or not a number: off), read once: the kept limit
+// below, in place of the one the RAM gives. On the console that one was 55,978 (a boot log of
+// 2026-12-08: prebuild limit 54,093 past 1,885 boot builds), so no pipeline was ever evicted there
+// and the prebuild admitted every cached one (4,243 at that boot of Ocarina of Time), while the
+// guest's memory, the heap and the driver share one pool. A lower limit lowers the prebuild limit
+// with it (PrebuildLimit) and has EvictUnusedPipelines evict past it. An evicted pipeline used
+// again is built again (see EvictUnusedPipelines for what that costs).
+size_t KeptPipelinesSwitch() {
+#ifdef __ANDROID__
+    return 0; // No kept limit there (KeptPipelines)
+#else
+    static const size_t asked = [] {
+        const size_t value = PipelineSwitchValue(std::getenv("EDEN_PIPELINE_KEEP")).value_or(0);
+        if (value != 0) {
+            std::fprintf(stderr,
+                         "EDEN_PIPELINE_KEEP=%zu: unused graphics pipelines are evicted past %zu "
+                         "built, and the prebuild holds what that leaves past the boot builds\n",
+                         value, value);
+        }
+        return value;
+    }();
+    return asked;
+#endif
+}
+
+// (EglantinePS5) EDEN_PIPELINE_PREBUILD=<n> (unset or not a number: off; 0 is a valid limit), read
+// once: the most cached pipelines a boot load admits to the background prebuild, the older
+// sessions' first as before. It only lowers the limit the kept limit gives. With 0 none is
+// admitted: the pipelines the last AwaitedUsedSessions sessions used still build at boot, and
+// every other cached one is translated and built at its first draw, as one the cache lacks is.
+std::optional<size_t> PrebuildSwitch() {
+    static const std::optional<size_t> asked = [] {
+        const std::optional<size_t> value =
+            PipelineSwitchValue(std::getenv("EDEN_PIPELINE_PREBUILD"));
+        if (value) {
+            std::fprintf(stderr,
+                         "EDEN_PIPELINE_PREBUILD=%zu: a boot load admits at most %zu cached "
+                         "pipelines to the background prebuild\n",
+                         *value, *value);
+        }
+        return value;
+    }();
+    return asked;
+}
+
+/// Built graphics pipelines kept before unused ones are destroyed (KeptPipelinesForMemory, or
+/// EDEN_PIPELINE_KEEP). 0 on Android, where driver memory is short: every pipeline unused for
+/// EvictAfterFrames is destroyed there, except up to MaxUnusedPrebuiltPipelines prebuilt ones no
+/// draw has used.
 size_t KeptPipelines() {
 #ifdef __ANDROID__
     return 0;
 #else
-    static const size_t kept = KeptPipelinesForMemory(Common::GetMemInfo().TotalPhysicalMemory);
+    static const size_t kept = KeptPipelinesWithSwitch(
+        KeptPipelinesForMemory(Common::GetMemInfo().TotalPhysicalMemory), KeptPipelinesSwitch());
     return kept;
 #endif
 }
@@ -1912,7 +1959,9 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
     };
     std::ranges::reverse(older_used);
     std::ranges::stable_sort(older_used, {}, &OlderUsed::age);
-    const size_t prebuild_limit = PrebuildLimit(kept_pipelines, queued_graphics);
+    // EDEN_PIPELINE_PREBUILD (PrebuildSwitch) lowers the limit; unset, it is the kept limit's.
+    const size_t kept_prebuild_limit = PrebuildLimit(kept_pipelines, queued_graphics);
+    const size_t prebuild_limit = PrebuildLimitWithSwitch(kept_prebuild_limit, PrebuildSwitch());
     const size_t older_admitted = std::min(older_used.size(), prebuild_limit);
     const size_t older_left = older_used.size() - older_admitted;
     std::vector<PrebuildRecord> prebuild;
@@ -2140,6 +2189,18 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
     }
 
     LOG_INFO(Render_Vulkan, "Total Pipeline Count: {}", state.total);
+    if (KeptPipelinesSwitch() != 0 || PrebuildSwitch()) {
+        // EDEN_PIPELINE_KEEP, EDEN_PIPELINE_PREBUILD: the limits this load runs with.
+        std::fprintf(stderr,
+                     "EDEN_PIPELINE_LIMITS kept=%zu (%zu by memory) boot_builds=%zu "
+                     "prebuild_limit=%zu (%zu by the kept limit) older_sessions=%zu "
+                     "prebuild_admitted=%zu left_for_first_draw=%zu\n",
+                     kept_pipelines,
+                     KeptPipelinesForMemory(Common::GetMemInfo().TotalPhysicalMemory),
+                     queued_graphics, prebuild_limit, kept_prebuild_limit,
+                     older_admitted + older_left, deferred_pipelines,
+                     older_left + skipped_pipelines - (deferred_pipelines - older_admitted));
+    }
     if (kept_pipelines != 0) {
         LOG_INFO(Render_Vulkan,
                  "Unused graphics pipelines are destroyed only past {} built{}", kept_pipelines,
@@ -2838,9 +2899,14 @@ void PipelineCache::EvictUnusedPipelines() {
         }
         std::vector<GraphicsPipelineCacheKey> keys;
         std::vector<u64> last_uses;
+        // EDEN_PIPELINE_KEEP: a pipeline whose build failed stays, as it did on the console while
+        // nothing was evicted there. It kept no SPIR-V (GraphicsPipeline keeps it once built), so
+        // RebuildGraphicsPipeline would build it without shaders: no vertex stage, and a mesh
+        // emulation's compute pipelines from null modules.
+        const bool failed_stay = KeptPipelinesSwitch() != 0;
         for (const auto& [key, pipeline] : graphics_cache) {
             if (pipeline != nullptr && pipeline.get() != current_pipeline && pipeline->IsBuilt() &&
-                pipeline->LastUse() < cutoff) {
+                pipeline->LastUse() < cutoff && !(failed_stay && pipeline->Failed())) {
                 keys.push_back(key);
                 last_uses.push_back(pipeline->WasUsed() ? pipeline->LastUse() : 0);
             }
@@ -2889,6 +2955,21 @@ void PipelineCache::EvictUnusedPipelines() {
              "for a rebuild ({} KiB), {} rebuilt from them and {} translated again since the last",
              evict.size(), EvictAfterFrames, graphics_cache.size(), kept_stages.Size(),
              kept_stages.Bytes() >> 10, rebuilt_from_kept, translated_again);
+    if (KeptPipelinesSwitch() != 0 || PrebuildSwitch()) {
+        // EDEN_PIPELINE_KEEP, EDEN_PIPELINE_PREBUILD: every pipeline evicted above was built.
+        const size_t built_after = static_cast<size_t>(
+            std::ranges::count_if(graphics_cache, [](const auto& entry) {
+                return entry.second != nullptr && entry.second->IsBuilt();
+            }));
+        std::fprintf(stderr,
+                     "EDEN_PIPELINE_EVICT evicted=%zu built_before=%zu built_after=%zu kept=%zu "
+                     "kept_for_rebuild=%zu (%lluKiB) rebuilt_from_kept=%llu translated_again=%llu "
+                     "since the last\n",
+                     evict.size(), built_after + evict.size(), built_after, KeptPipelines(),
+                     kept_stages.Size(), static_cast<unsigned long long>(kept_stages.Bytes() >> 10),
+                     static_cast<unsigned long long>(rebuilt_from_kept),
+                     static_cast<unsigned long long>(translated_again));
+    }
     rebuilt_from_kept = 0;
     translated_again = 0;
 }
