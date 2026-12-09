@@ -24,6 +24,7 @@
 #include <functional>
 #include <tuple>
 #include <set>
+#include <source_location>
 #include <span>
 #include <fstream>
 #include <mutex>
@@ -767,13 +768,14 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             Scheduler* const owner = &rasterizer->scheduler;
             if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
                 if (rasterizer->PostRenderOp(VideoCommon::GpuSplit::PostedOp::IdleHook,
-                                             [owner] { owner->FlushDeferred(); })) {
+                                             [owner] { owner->FlushDeferred("idle hook"); })) {
                     return;
                 }
-                VideoCommon::GpuSplit::Get().LendRender([owner] { owner->FlushDeferred(); });
+                VideoCommon::GpuSplit::Get().LendRender(
+                    [owner] { owner->FlushDeferred("idle hook"); });
                 return;
             }
-            owner->FlushDeferred();
+            owner->FlushDeferred("idle hook");
         },
         this);
     VideoCommon::GpuSplit::Get().SetLendHooks(&LendEnter, &LendLeave, this);
@@ -5089,7 +5091,7 @@ void RasterizerVulkan::FlushQueryResults(DAddr addr, u64 size) {
         wait_cv.notify_all();
     });
     fence_manager.SignalFence([] {});
-    scheduler.FlushDeferred();
+    scheduler.FlushDeferred("query flush");
     std::unique_lock lock{wait_mutex};
     wait_cv.wait(lock, [&written] { return written; });
 }
@@ -6278,9 +6280,10 @@ void RasterizerVulkan::FlushWork(bool ends_pass) {
     static constexpr bool android = false;
 #endif // __ANDROID__
     const bool native = gpu_memory->UsesNativeTiling();
+    // The causes below are for EDEN_NX2_GPU_PROFILE: its "Submits" lines name the rule.
     if (descriptor_buffer_ring.NeedsSubmit(scheduler)) {
         draw_counter = 0;
-        scheduler.Flush();
+        scheduler.Flush({}, {}, std::source_location::current(), "descriptor ring");
         pending_native_work = native && !android;
         return;
     }
@@ -6316,10 +6319,12 @@ void RasterizerVulkan::FlushWork(bool ends_pass) {
     }
     auto action = SubmissionPolicy::Advance(draw_counter, native, android, budget, legacy_budget,
                                             pass_boundary);
+    bool idle_gpu = false;
     if (action != SubmissionPolicy::Action::Flush && native && !android &&
         scheduler.IdleGpuAwaitsWork()) {
         draw_counter = 0;
         action = SubmissionPolicy::Action::Flush;
+        idle_gpu = true;
     }
     switch (action) {
     case SubmissionPolicy::Action::None:
@@ -6328,7 +6333,9 @@ void RasterizerVulkan::FlushWork(bool ends_pass) {
         scheduler.DispatchWork();
         break;
     case SubmissionPolicy::Action::Flush:
-        scheduler.Flush();
+        // pass_boundary is only set where the policy submits for it (half the budget is used).
+        scheduler.Flush({}, {}, std::source_location::current(),
+                        idle_gpu ? "idle GPU" : pass_boundary ? "pass boundary" : "draw budget");
         pending_native_work = false;
         break;
     }
@@ -6347,7 +6354,7 @@ bool AccelerateDMA::BufferClear(GPUVAddr src_address, u64 amount, u32 value) {
     buffer_cache.Nx2CollectListCopies(true);
     const bool cleared = buffer_cache.DMAClear(src_address, amount, value);
     if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick())) {
-        scheduler.Flush();
+        scheduler.Flush({}, {}, std::source_location::current(), "DMA clear");
     }
     buffer_cache.Nx2CollectListCopies(false);
     return cleared;
@@ -6360,7 +6367,7 @@ bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 
     boost::container::small_vector<std::pair<DAddr, size_t>, 4> gpu_written;
     const bool copied = buffer_cache.DMACopy(src_address, dest_address, amount, &gpu_written);
     if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick())) {
-        scheduler.Flush();
+        scheduler.Flush({}, {}, std::source_location::current(), "DMA copy");
     }
     buffer_cache.Nx2CollectListCopies(false);
     // DMACopy copies guest memory without telling the texture cache. Images over the destination

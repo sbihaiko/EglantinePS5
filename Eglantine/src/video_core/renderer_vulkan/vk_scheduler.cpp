@@ -204,10 +204,13 @@ std::atomic<u64> g_profile_skipped_flushes{};
 std::atomic<u64> g_profile_finish_ns{};
 std::atomic<u64> g_profile_window_start{};
 std::mutex g_profile_end_mutex;
-/// By kind (render pass ends, submits, in-frame copies), then by recording site.
+/// By kind (render pass ends, submits, flushes deferred, in-frame copies), then by recording
+/// site.
 std::map<std::string_view, std::map<std::string, u64>> g_profile_ends;
 
-void CountProfileSite(std::string_view kind, const char* file, u32 line, u64 amount = 1) {
+/// `cause`: what one site does for several reasons (a submission's rule), logged beside it.
+void CountProfileSite(std::string_view kind, const char* file, u32 line, u64 amount = 1,
+                      const char* cause = nullptr) {
     if (!VideoCommon::Nx2Profile::Enabled()) {
         return;
     }
@@ -215,8 +218,10 @@ void CountProfileSite(std::string_view kind, const char* file, u32 line, u64 amo
     if (const auto slash = name.find_last_of('/'); slash != std::string_view::npos) {
         name.remove_prefix(slash + 1);
     }
+    std::string site = cause != nullptr ? fmt::format("{}:{} ({})", name, line, cause)
+                                        : fmt::format("{}:{}", name, line);
     std::scoped_lock lock{g_profile_end_mutex};
-    g_profile_ends[kind][fmt::format("{}:{}", name, line)] += amount;
+    g_profile_ends[kind][std::move(site)] += amount;
 }
 
 void CountRenderPassEnd(const char* file, u32 line) {
@@ -369,7 +374,7 @@ Scheduler::~Scheduler() {
 }
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
-                     std::source_location location) {
+                     std::source_location location, const char* cause) {
     GpuSubmitOriginScope origin{__builtin_return_address(0), false, true};
     JoinRecorders();
     if (state.renderpass) {
@@ -378,7 +383,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
     if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
         VideoCommon::GpuSplit::CheckOwner("Scheduler::Flush");
     }
-    CountProfileSite("Submits", location.file_name(), location.line());
+    CountProfileSite("Submits", location.file_name(), location.line(), 1, cause);
     // When flushing, we only send data to the worker thread; no waiting is necessary.
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
     if (::Eden::DevVulkan::sync_submissions) {
@@ -405,7 +410,7 @@ void Scheduler::CountSkippedFlush() {
     }
 }
 
-bool Scheduler::DeferFlush() {
+bool Scheduler::DeferFlush(std::source_location location) {
     JoinRecorders();
     // Fences come one per compute release: ~11,500 a second in Hyrule Warriors: Age of
     // Imprisonment fights, each a queue submission (~22,000 a second with the others), which
@@ -424,13 +429,15 @@ bool Scheduler::DeferFlush() {
         return false;
     }
     flush_pending = true;
+    // With the "Submits" sites: how many flushes each caller left to a later submission.
+    CountProfileSite("Flushes deferred", location.file_name(), location.line());
     return true;
 }
 
-void Scheduler::FlushDeferred() {
+void Scheduler::FlushDeferred(const char* cause, std::source_location location) {
     JoinRecorders();
     if (flush_pending) {
-        Flush();
+        Flush({}, {}, location, cause);
     }
 }
 
