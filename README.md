@@ -27,7 +27,9 @@ The differences from the upstream EglantinePS5:
 
 ## What changed in this build
 
-This build adds four changes to the memory work of v1.000.004. Each one sits behind a switch in the app's `env.txt` (`/data/homebrew/PPSA98515/env.txt`). All four are off unless the file sets them.
+This build carries the memory work of v1.000.004 and nine more switches added on 9 December 2026. Each one sits behind a switch in the app's `env.txt` (`/data/homebrew/PPSA98515/env.txt`). All of them are off unless the file sets them, and with every switch off the app behaves as it did before.
+
+The four swap switches:
 
 - **`EDEN_SWAP_TIMERS=1`** logs the time of each swap stage: writing the data, writing the index, hashing and comparing pieces. In one session 225,725 hashes took 21.9 s; in another, 155,230 took 16.0 s.
 - **`EDEN_SWAP_INDEX_BATCH=1`** writes `index.bin` once per swap call, not once per slot. In one session 515 data writes needed 17 index writes.
@@ -42,6 +44,23 @@ Results of the sessions of 8 December 2026, with Ocarina of Time on a PS5 Pro:
 - **Two pipelines fail in every session.** The driver guard rejected 20 builds of two pipelines (`537eb5f0f09111fb` and `48507a6e03d19fab`): the vertex stage is active and no vertex shader exists, compiled or cached. Eden never retried them, and no crash came from them. Issue [#16](https://github.com/sbihaiko/EglantinePS5/issues/16) tracks why the vertex shader is missing.
 
 Settings of these sessions: the four switches above, `EDEN_SWAP_MIB=12288`, `EDEN_SWAP_BURST_MIB=4096`, `EDEN_SWAP_RATE_MIB_HOUR=32768`, `EDEN_SWAP_KEEPER=1`, `EDEN_NX2_ASTC_ARRAY_MIB=256`, `EDEN_NX2_DLSS_REPLACEMENT=native` and `EDEN_FASTMEM64=0`. `EDEN_NX2_NO_MESH` was not set.
+
+### Switches added on 9 December 2026
+
+These nine switches bound the memory a session keeps and the work a frame pays for. They came from a review of the code; none of them is measured enough to be on by default.
+
+- **`EDEN_PIPELINE_KEEP=<n>`** sets how many built graphics pipelines a session keeps. Past `n`, the least recently used ones are evicted, and their SPIR-V stays for a cheap rebuild. A boot load builds about 3,600 of them, so a value near 3,000 evicts from the start. `EDEN_PIPELINE_PREBUILD=<n>` caps the pipelines a boot load admits to its background prebuild; `0` admits none and builds each at its first draw. `EDEN_PIPELINE_FAIL_MEMO=1` stops the retry loop of a pipeline whose build fails while the pool has 256 MiB free in one block.
+- **`EDEN_STAGING_KEEP_FRAMES=<n>`** gives the staging-buffer cap an age rule: buffers the last `n` frames used stay.
+- **`EDEN_NX2_IDLE_FLUSH_US=<us>`** sets how long an idle GPU may wait before the deferred work is flushed. `EDEN_NX2_DMA_DEFER=1` leaves a DMA's command-list copies to the deferred flush.
+- **`EDEN_PS5_PLACE`** now also places the `HostTiming` and `VSyncThread` threads by name. `EDEN_RADV_KICK_CPU=<cpu>` has the app place the driver's kick thread on one CPU.
+- **`EDEN_JIT_NO_RUN_TIMER=1`** skips the run timers of the JIT, whose counters nothing reads. `EDEN_JIT_REENTRY_CACHE=<n>` keeps a core's own cache of re-entry lookups.
+
+Results of the sessions of 9 December 2026, with Ocarina of Time on a PS5 Pro:
+
+- **The pipeline bound works.** With `EDEN_PIPELINE_KEEP=3000` the boot load built 3,595 pipelines, and the cache then held at 3,000, evicting 5 to 59 at a time. Driver memory fell from 3,699 MiB in one session to 1,502 MiB in the next, and no evicted pipeline was translated again. The session held about 33 FPS at 15 minutes, where the session before it was at 15 FPS.
+- **A full store at boot leaves no swap at all.** A session started with `store.bin` at 16,384 of 16,384 MiB, written by earlier sessions. It wrote 0 MiB and refused 9,166 pages, and the app stopped itself with `VK_ERROR_OUT_OF_DEVICE_MEMORY` after 30 minutes. Deleting `cache/swap/` with no game running gave the next session the whole store, and it then wrote 2,327 pages.
+- **Writing the store is the price.** In that session, 2,327 writes took 250 s in all, about 107 ms each, and the frames stalled from 0.9 to 8.5 s around a burst. Between bursts the game held 32 to 33 FPS.
+- **The guest's memory still fills.** With every switch that was set, the guest still reached 4.1 to 4.4 GiB and the pool fell to a few MiB. The switches delay the fall; they do not remove it.
 
 The changes of the earlier releases are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -327,6 +346,22 @@ Some switches have no place in the launcher. They are lines in `/data/homebrew/P
 | `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call appends |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
+
+The switches that bound memory and frame work:
+
+| Switch | Default | Meaning |
+|---|---|---|
+| `EDEN_PIPELINE_KEEP` | off | 1 to 1000000: most built graphics pipelines a session keeps; past it the least recently used are evicted. The boot builds are not limited |
+| `EDEN_PIPELINE_PREBUILD` | off | 0 to 1000000: most cached pipelines a boot load admits to the background prebuild; `0` builds each at its first draw |
+| `EDEN_PIPELINE_FAIL_MEMO` | off | `1`: a pipeline whose build fails with 256 MiB free in one block is remembered and not built again |
+| `EDEN_STAGING_KEEP_FRAMES` | off | Number of recent frames whose staging buffers the cap does not free |
+| `EDEN_NX2_IDLE_FLUSH_US` | 100 | Microseconds an idle GPU may wait before the deferred work is flushed |
+| `EDEN_NX2_DMA_DEFER` | off | `1`: a DMA's command-list copies go to the deferred flush |
+| `EDEN_RADV_KICK_CPU` | off | CPU number for the driver's kick thread |
+| `EDEN_JIT_NO_RUN_TIMER` | off | `1`: the JIT skips the run timers whose counters nothing reads |
+| `EDEN_JIT_REENTRY_CACHE` | off | Entries per core in the JIT's own re-entry cache |
+
+`EDEN_PS5_PLACE` takes `Name=cpu` pairs for the threads the app places, now including `HostTiming` and `VSyncThread`.
 
 The other switches of this fork are described in their documents under `docs/`.
 
