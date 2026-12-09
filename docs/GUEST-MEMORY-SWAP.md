@@ -151,6 +151,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait. With the writer on, `queue_waits`, `queue_wait_ms` and `queue_wait_max_us` say how long appends waited for a free job. With the memo on, `memo_compress_skips`, `memo_hash_skips`, `memo_find_skips` and `memo_stale` say what the memo saved and caught |
 | `EDEN_SWAP_MEMO` | 0 | `1`: a unit that was looked at and that nothing can have written since is not given to zstd, hashed, or looked up in the store again (see "The memo" below). `2`: the memo is kept but not used; every unit is worked out as with `0` and compared with its memo, and `memo_stale` counts the units that differed. PS5 only. Costs 8 bytes of the heap for each 64 KiB unit of the guest's range, and 12 for each slot |
+| `EDEN_SWAP_MEMO_SLOT` | 0 | `1`, with `EDEN_SWAP_MEMO` at `1` or `2`: an Idle slot that is looked at to go to the store whole (`SwapOutSlot`: units off, or the fastmem window in use) keeps and uses the hash and the store slot of each of its units too. Without `EDEN_SWAP_MEMO` it does nothing. Risk: with `EDEN_SWAP_MEMO=1`, a memo kept across a write would name a store slot with other bytes; the slot's whole hash is still taken from its bytes when it goes, so its read back fails instead of giving wrong bytes silently. Run `EDEN_SWAP_MEMO=2` first (`memo_stale` must stay 0). Gain not measured. PS5 only. |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 | `EDEN_CRAM_RECOVER_PIECES` | 0 | `1`: a recovery takes the whole ask, in any pieces, and goes on to the store when packing falls short; the failed allocation is retried at most three times (`issue #18`) |
@@ -705,12 +706,28 @@ lock while it is not mapped.
 
 Not covered, and worked out each time as before:
 
-- A slot that goes to the store whole (`SwapOutSlot`: units off, or the fastmem window in use).
+- A slot that goes to the store whole (`SwapOutSlot`: units off, or the fastmem window in use),
+  unless `EDEN_SWAP_MEMO_SLOT=1` (below). A slot that is Own when it is looked at (idle slots off)
+  never has a memo.
 - A Clean slot that one write made Own. Its other units are still in the store, but no write is
   tracked for each unit, so all 32 are hashed and compared again.
 - A unit that came back from the store or the packed store and was only read. It is mapped
   read-write, so it cannot be told from a written one.
 - A unit zstd can pack. It is packed again at each look, because the packed bytes are not kept.
+
+**The whole slot (`EDEN_SWAP_MEMO_SLOT=1`).** `SwapOutSlot` hashes each unit of the slot and looks
+it up with a compare read. A request's step without writes leaves the slot at its first unit the
+store does not hold, and the budget or the store's room can refuse it: the slot stays Idle and the
+next look does the same work. With the switch, `PackSlot` gives `SwapOutSlot` the memo of a slot
+that is Idle, and only of such a slot. It is the same memo as above (`hashed` and `found`; zstd is
+not asked there), with the same rules: every writer in the table above reaches the slot through
+`UnlockSlot` to a state other than Idle or Packed, through `MakeIdle`, or through
+`eden_guest_gpu_cached`, and each forgets the slot. A slot that goes whole forgets its memo
+(`PackSlot`). `EDEN_SWAP_MEMO=2` compares each unit's memo here as it does in `UnitsOut`, and
+counts in `memo_stale`. The slot's own hash (`FullHash`) is taken from its bytes each time it goes,
+so a slot that went with a stale memo fails its read back (`SwapReadSlot`) and is not given to the
+game as it is. The memo's tables are then made also where slots do not go in units. No new field:
+the skips count in `memo_hash_skips` and `memo_find_skips`.
 
 Not measured on the console yet. Run a session with `EDEN_SWAP_MEMO=2` first: `memo_stale` must
 stay 0. Then `EDEN_SWAP_MEMO=1` shows what was saved in the three `memo_*_skips` fields.
