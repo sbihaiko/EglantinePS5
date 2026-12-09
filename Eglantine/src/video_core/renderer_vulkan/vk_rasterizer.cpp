@@ -6344,16 +6344,39 @@ void RasterizerVulkan::FlushWork(bool ends_pass) {
     }
 }
 
+namespace {
+/// EDEN_NX2_DMA_DEFER=1: a DMA clear or copy that wrote command list pages leaves the submission
+/// of their copies to the deferred flush (Scheduler::DeferFlush), as a dispatch does
+/// (RasterizerVulkan::SubmitNx2ListCopies). Only the split's front reads those copies, and it
+/// never takes their tick for submitted: it asks the back for the submission (IsGpuTickDone,
+/// BufferCacheRuntime::WaitSubmittedTick). Unset or 0: the DMA submits at once.
+[[nodiscard]] bool DmaDefersFlush() {
+    static const bool defers = [] {
+        const char* const value = std::getenv("EDEN_NX2_DMA_DEFER");
+        const bool on = value != nullptr && std::strtol(value, nullptr, 10) != 0;
+        if (on) {
+            std::fprintf(stderr, "EDEN_NX2_DMA_DEFER=%s\n", value);
+        }
+        return on;
+    }();
+    return defers;
+}
+} // Anonymous namespace
+
 AccelerateDMA::AccelerateDMA(BufferCache& buffer_cache_, TextureCache& texture_cache_,
                              Scheduler& scheduler_)
-    : buffer_cache{buffer_cache_}, texture_cache{texture_cache_}, scheduler{scheduler_} {}
+    : buffer_cache{buffer_cache_}, texture_cache{texture_cache_}, scheduler{scheduler_} {
+    // Read here: the switch's stderr line must not wait for the first DMA that copies a page.
+    (void)DmaDefersFlush();
+}
 
 bool AccelerateDMA::BufferClear(GPUVAddr src_address, u64 amount, u32 value) {
     RENDER_LEND_RESULT(BufferClear(src_address, amount, value))
     std::scoped_lock lock{buffer_cache.mutex};
     buffer_cache.Nx2CollectListCopies(true);
     const bool cleared = buffer_cache.DMAClear(src_address, amount, value);
-    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick())) {
+    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick()) &&
+        !(DmaDefersFlush() && scheduler.DeferFlush())) {
         scheduler.Flush({}, {}, std::source_location::current(), "DMA clear");
     }
     buffer_cache.Nx2CollectListCopies(false);
@@ -6366,7 +6389,8 @@ bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 
     buffer_cache.Nx2CollectListCopies(true);
     boost::container::small_vector<std::pair<DAddr, size_t>, 4> gpu_written;
     const bool copied = buffer_cache.DMACopy(src_address, dest_address, amount, &gpu_written);
-    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick())) {
+    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick()) &&
+        !(DmaDefersFlush() && scheduler.DeferFlush())) {
         scheduler.Flush({}, {}, std::source_location::current(), "DMA copy");
     }
     buffer_cache.Nx2CollectListCopies(false);
