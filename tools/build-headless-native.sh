@@ -112,6 +112,7 @@ if [[ "$graphics" == ON ]]; then
     python3 -B "$root/tools/check-native-gpu-thread.py"
     if [[ "${EDEN_PS5_VULKAN:-OFF}" == ON ]]; then
         python3 -B "$root/tools/check-staging-pressure.py"
+        python3 -B "$root/tools/check-staging-keep.py"
     fi
     python3 -B "$root/tools/check-gpu-sync-stop.py"
     python3 -B "$root/tools/check-nvdrv-process-lifetime.py"
