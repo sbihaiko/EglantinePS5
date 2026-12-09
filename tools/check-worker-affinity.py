@@ -61,7 +61,12 @@ int main(){
  setenv("EDEN_PS5_PLACE","HostTiming=12/GPU=10,12",1);
  allowed=current;PinWorker(4,allowed);assert(current==0x400 && allowed==0x400);
  unsetenv("EDEN_PS5_PLACE");
- current=0x1fff;assert(CpuMask(current)==0x1fff);
+ // A thread the driver starts (RADV's kick thread) goes to the one CPU it is given, or stays.
+ current=0x1fff;PlaceDriverThread("RadvKick",11);assert(current==0x800);
+ current=0x1fff;PlaceDriverThread("RadvKick",64);assert(current==0x1fff);
+ PlaceDriverThread("RadvKick",-1);assert(current==0x1fff);
+ fail_mask=0x800;PlaceDriverThread("RadvKick",11);assert(current==0x1fff);
+ fail_mask=0;assert(CpuMask(current)==0x1fff);
  for(unsigned i=0;i<7;++i) apics[i]=i*2;
  for(unsigned i=7;i<13;++i) apics[i]=(i-7)*2+1;
  worker_topology_ready=false;CheckWorkerTopology();assert((worker_cpus==std::array<unsigned,5>{0,1,2,3,4}) && current==0x1fff);
@@ -95,4 +100,4 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'affinity'
     subprocess.run(['c++','-std=c++20','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-x','c++','-','-o',str(exe)],input=code,text=True,check=True)
     subprocess.run([str(exe)],check=True)
-print('Worker topology: PASS physical sibling exclusion, OS/APIC permutations, allowed masks, the layout by timing, fallback and restoration failures, one probe per process, HostTiming and VSyncThread by name')
+print('Worker topology: PASS physical sibling exclusion, OS/APIC permutations, allowed masks, the layout by timing, fallback and restoration failures, one probe per process, HostTiming and VSyncThread by name, a driver thread on one CPU')
