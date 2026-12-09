@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// env.txt (env_file.h): what a file's lines apply, and what EDEN_ENV_NOTICE=1 says about the two
+// env.txt (env_file.h): what a file's lines apply, and what EDEN_ENV_NOTICE=1 says about the
 // files the app reads.
 #include "env_file.h"
 #include <cassert>
@@ -27,76 +27,90 @@ int main() {
         assert(entries[1].name == "EDEN_B" && entries[1].value.empty());
         assert(entries[2].name == "EDEN_C" && entries[2].value == "2=3");
     }
-    // One line for each file found and read, with its full path: the config folder first, then
-    // the app folder (which is read after it and wins).
+    // Read opens files only: the current folder is not a file, and neither is a missing path.
+    {
+        std::vector<Entry> entries;
+        assert(!Read(".", entries));
+        assert(!Read("/nonexistent/eglantineps5/env.txt", entries));
+    }
+    // One line for each file read, in the order the app read them: the config folder, the app
+    // folder, and the data root, which is read last and wins.
     {
         Notice notice;
         notice.enabled = true;
         notice.config_path = "/data/eglantineps5/config/env.txt";
-        notice.app_path = "/data/homebrew/PPSA98515/env.txt";
         notice.data_root_path = "/data/eglantineps5/env.txt";
-        notice.config_read = true;
-        notice.app_read = true;
+        notice.searched = {notice.config_path, "/data/homebrew/PPSA98515/env.txt",
+                           notice.data_root_path};
+        notice.read = notice.searched;
+        notice.data_root_exists = true;
         const auto lines = NoticeLines(notice);
-        assert(lines.size() == 2);
+        assert(lines.size() == 3);
         assert(lines[0] == "EDEN_ENV_FILE /data/eglantineps5/config/env.txt");
         assert(lines[1] == "EDEN_ENV_FILE /data/homebrew/PPSA98515/env.txt");
+        assert(lines[2] == "EDEN_ENV_FILE /data/eglantineps5/env.txt");
     }
-    // A file that opens but has no line to apply is still found and read.
+    // A data-root file that was read is reported as read, not as a warning: main applies it.
     {
         Notice notice;
         notice.enabled = true;
         notice.config_path = "/data/eglantineps5/config/env.txt";
-        notice.app_path = "/data/homebrew/PPSA98515/env.txt";
-        notice.config_read = true;
-        const auto lines = NoticeLines(notice);
-        assert(lines.size() == 1 && lines[0] == "EDEN_ENV_FILE /data/eglantineps5/config/env.txt");
-    }
-    // No file found: a warning names both places looked in.
-    {
-        Notice notice;
-        notice.enabled = true;
-        notice.config_path = "/data/eglantineps5/config/env.txt";
-        notice.app_path = "/data/homebrew/PPSA98515/env.txt";
         notice.data_root_path = "/data/eglantineps5/env.txt";
+        notice.searched = {notice.config_path, notice.data_root_path};
+        notice.read = {notice.data_root_path};
+        notice.data_root_exists = true;
+        const auto lines = NoticeLines(notice);
+        assert(lines.size() == 1 && lines[0] == "EDEN_ENV_FILE /data/eglantineps5/env.txt");
+    }
+    // No file found: a warning names every place looked in, in order.
+    {
+        Notice notice;
+        notice.enabled = true;
+        notice.config_path = "/data/eglantineps5/config/env.txt";
+        notice.data_root_path = "/data/eglantineps5/env.txt";
+        notice.searched = {notice.config_path, "/data/homebrew/PPSA98515/env.txt",
+                           notice.data_root_path};
         const auto lines = NoticeLines(notice);
         assert(lines.size() == 1);
         assert(lines[0] == "EDEN_ENV_FILE warning: no env.txt found in "
-                           "/data/eglantineps5/config/env.txt or /data/homebrew/PPSA98515/env.txt");
+                           "/data/eglantineps5/config/env.txt or /data/homebrew/PPSA98515/env.txt "
+                           "or /data/eglantineps5/env.txt");
     }
-    // A file in the data root is not read; the line gives the config path instead.
+    // A data-root path that is there but could not be read (a folder, say) gets a line that
+    // gives the config path instead.
     {
         Notice notice;
         notice.enabled = true;
         notice.config_path = "/data/eglantineps5/config/env.txt";
-        notice.app_path = "/data/homebrew/PPSA98515/env.txt";
         notice.data_root_path = "/data/eglantineps5/env.txt";
-        notice.data_root_present = true;
+        notice.searched = {notice.config_path, "/data/homebrew/PPSA98515/env.txt",
+                           notice.data_root_path};
+        notice.data_root_exists = true;
         const auto lines = NoticeLines(notice);
         assert(lines.size() == 2);
-        assert(lines[0] == "EDEN_ENV_FILE warning: no env.txt found in "
-                           "/data/eglantineps5/config/env.txt or /data/homebrew/PPSA98515/env.txt");
         assert(lines[1] == "EDEN_ENV_FILE warning: /data/eglantineps5/env.txt is not read; "
                            "env.txt belongs at /data/eglantineps5/config/env.txt");
+    }
+    // The config path and the app path can name one file. main reads it once, so the report has
+    // one entry and one line.
+    {
+        Notice notice;
+        notice.enabled = true;
+        notice.config_path = "/data/eglantineps5/config/env.txt";
+        notice.data_root_path = "/data/eglantineps5/env.txt";
+        notice.searched = {notice.config_path, notice.config_path, notice.data_root_path};
+        notice.read = {notice.config_path};
+        const auto lines = NoticeLines(notice);
+        assert(lines.size() == 1 && lines[0] == "EDEN_ENV_FILE /data/eglantineps5/config/env.txt");
     }
     // The switch is off by default: the session says nothing.
     {
         Notice notice;
         notice.config_path = "/data/eglantineps5/config/env.txt";
-        notice.app_path = "/data/homebrew/PPSA98515/env.txt";
         notice.data_root_path = "/data/eglantineps5/env.txt";
-        notice.data_root_present = true;
+        notice.searched = {notice.config_path, notice.data_root_path};
+        notice.data_root_exists = true;
         assert(NoticeLines(notice).empty());
-    }
-    // A file that was read reports as read whether or not the other was.
-    {
-        Notice notice;
-        notice.enabled = true;
-        notice.config_path = "/data/eglantineps5/config/env.txt";
-        notice.app_path = "/data/homebrew/PPSA98515/env.txt";
-        notice.app_read = true;
-        const auto lines = NoticeLines(notice);
-        assert(lines.size() == 1 && lines[0] == "EDEN_ENV_FILE /data/homebrew/PPSA98515/env.txt");
     }
     return 0;
 }

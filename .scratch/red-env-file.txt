@@ -1,5 +1,0 @@
-headless/env_file_check.cpp:4:10: fatal error: 'env_file.h' file not found
-    4 | #include "env_file.h"
-      |          ^~~~~~~~~~~~
-1 error generated.
-exit=1
