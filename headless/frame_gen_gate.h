@@ -6,11 +6,17 @@
 // the reason is a line far from the settings that asked for it.
 //
 // EDEN_FRAMEGEN_REQUIRE_LOSSLESS=1 refuses frame generation for such a session instead, before the
-// renderer starts, and the session says "Lossless.dll not installed". The switch is off unless set;
-// it applies only to Lossless Scaling's own generator (LSFG), not to the built-in optical flow.
+// renderer starts, and the session says "Lossless.dll not installed". The switch is off unless set,
+// because every new behaviour in this port is opt-in; with it off the session still says the line,
+// so the half rate is never silent. The refusal applies only to Lossless Scaling's own generator
+// (LSFG), not to the built-in optical flow.
 #pragma once
 
 namespace Eden::FrameGenGate {
+
+// Where the session asked for frame generation. The settings file always asks; the app folder's
+// framegen.txt asks for a session whose settings did not (headless/main.cpp).
+enum class Source { None, Settings, Override };
 
 // The user's Lossless.dll, as far as this decision needs it. A dictionary that is present but
 // cannot be read is not "not installed": the core already reports that state in its own line.
@@ -25,7 +31,8 @@ constexpr Dll DllFromStatus(unsigned status) {
 }
 
 struct Request {
-    bool asked;            // the settings file or an override asked for frame generation
+    Source source;         // who asked for frame generation
+    bool supported;        // the renderer can run it (Vulkan)
     bool needs_lossless;   // the chosen generator is Lossless Scaling's LSFG
     Dll dll;               // the user's Lossless.dll, as the core found it
     bool require_lossless; // EDEN_FRAMEGEN_REQUIRE_LOSSLESS=1
@@ -37,11 +44,12 @@ struct Decision {
 };
 
 constexpr Decision Decide(const Request& request) {
-    if (request.require_lossless && request.asked && request.needs_lossless &&
+    const bool asked = request.source != Source::None && request.supported;
+    if (request.require_lossless && asked && request.needs_lossless &&
         request.dll == Dll::NotInstalled) {
         return Decision{false, true};
     }
-    return Decision{request.asked, false};
+    return Decision{asked, false};
 }
 
 } // namespace Eden::FrameGenGate

@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // env.txt: the app's development switch file, NAME=VALUE per line, applied with setenv before the
-// core starts. The app reads two: /data/eglantineps5/config/env.txt and then <app folder>/env.txt
-// (the app folder's file is read after it and wins). A file in the data root,
-// /data/eglantineps5/env.txt, is not one of them.
+// core starts. The app reads three, in this order, and a later file wins:
+//   /data/eglantineps5/config/env.txt   (the documented place; TestSwitches::Path())
+//   <app folder>/env.txt                (/app0 while mounted, read-only over FTP)
+//   /data/eglantineps5/env.txt          (the data root, writable, so it wins)
 //
 // EDEN_ENV_NOTICE=1 reports what was read: one line for each file found and read, with its full
-// path, a warning when neither was found, and a line that names a data root file as not read.
-// The switch is read from the process environment, never from env.txt: the report of env.txt
-// cannot depend on a file it reports on. It is off unless set, so a release build says nothing.
+// path, and a warning when none was found. The switch is read from the process environment, never
+// from env.txt: the report of env.txt cannot depend on a file it reports on. It only adds those
+// lines; the same files are read and applied with it off. A file in the data root that cannot be
+// read (a directory, say) gets a line that names the config path instead.
 #pragma once
+#include <algorithm>
 #include <fstream>
 #include <istream>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 namespace Eden::EnvFile {
@@ -35,8 +39,11 @@ inline void Parse(std::istream& input, std::vector<Entry>& entries) {
     }
 }
 
-// True when the file opened; entries hold its lines (none when it is empty).
+// True when path is a regular file that opened; entries hold its lines (none when it is empty).
+// A directory is not a file: an open of one succeeds on some platforms, and it applies nothing.
 inline bool Read(const std::string& path, std::vector<Entry>& entries) {
+    struct stat info {};
+    if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) return false;
     std::ifstream file(path);
     if (!file) return false;
     Parse(file, entries);
@@ -47,26 +54,30 @@ inline bool Read(const std::string& path, std::vector<Entry>& entries) {
 // names where it looked and not where it was expected to look.
 struct Notice {
     bool enabled = false;
-    std::string config_path;
-    std::string app_path;
-    std::string data_root_path;
-    bool config_read = false;
-    bool app_read = false;
-    bool data_root_present = false;
+    std::vector<std::string> searched; // every path the app tried, in order
+    std::vector<std::string> read;     // every path the app found and read, in order
+    std::string config_path;           // the documented place, for the data-root warning
+    std::string data_root_path;        // the data root's file among the searched paths
+    bool data_root_exists = false;     // a file or a folder sits at that path
 };
 
-// The EDEN_ENV_FILE lines, in order: one per file read (config first, then the app folder), a
-// warning when neither was found, and a warning for a data root file, which is not read.
+// The EDEN_ENV_FILE lines: one per file read, in the order the app read them, a warning when none
+// was found, and a warning for a data-root file that is there but could not be read.
 inline std::vector<std::string> NoticeLines(const Notice& notice) {
     std::vector<std::string> lines;
     if (!notice.enabled) return lines;
-    if (notice.config_read) lines.push_back("EDEN_ENV_FILE " + notice.config_path);
-    if (notice.app_read) lines.push_back("EDEN_ENV_FILE " + notice.app_path);
-    if (!notice.config_read && !notice.app_read) {
-        lines.push_back("EDEN_ENV_FILE warning: no env.txt found in " + notice.config_path + " or " +
-                        notice.app_path);
+    for (const std::string& path : notice.read) lines.push_back("EDEN_ENV_FILE " + path);
+    if (notice.read.empty()) {
+        std::string places;
+        for (const std::string& path : notice.searched) {
+            if (!places.empty()) places += " or ";
+            places += path;
+        }
+        lines.push_back("EDEN_ENV_FILE warning: no env.txt found in " + places);
     }
-    if (notice.data_root_present) {
+    const bool data_root_read =
+        std::find(notice.read.begin(), notice.read.end(), notice.data_root_path) != notice.read.end();
+    if (notice.data_root_exists && !data_root_read) {
         lines.push_back("EDEN_ENV_FILE warning: " + notice.data_root_path +
                         " is not read; env.txt belongs at " + notice.config_path);
     }
