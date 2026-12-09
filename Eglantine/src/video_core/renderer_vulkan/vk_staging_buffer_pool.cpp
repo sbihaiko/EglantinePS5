@@ -93,6 +93,30 @@ u64 StagingKeepSwitch() {
     return bytes;
 }
 
+// (EglantinePS5) EDEN_STAGING_KEEP_FRAMES=<n> (unset, 0 or not a number: off; 1 to 600), for the
+// cap above: it lets go of an idle buffer only when the pool's last n frames neither handed it out
+// nor took it back from a deferred use. With no age rule the cap freed 16-28 MiB at the end of
+// nearly every frame, which the next frame made again (Ocarina of Time, cap 32). The buffers the
+// last n frames used count in the idle total but stay, so the idle ones can hold more than the
+// cap. The sweeps before the cap, and the ones of a short pool, do not look at the age.
+u64 StagingKeepFramesSwitch() {
+    static const u64 keep_frames = []() -> u64 {
+        const char* const value = std::getenv("EDEN_STAGING_KEEP_FRAMES");
+        const unsigned long long asked =
+            value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
+        if (asked == 0) {
+            return 0;
+        }
+        const unsigned long long age = (std::min)(asked, 600ULL);
+        std::fprintf(stderr, "EDEN_STAGING_KEEP_FRAMES=%llu%s\n", age,
+                     StagingKeepSwitch() == STAGING_KEEP_OFF
+                         ? " (no effect: EDEN_STAGING_KEEP_MIB is off)"
+                         : "");
+        return age;
+    }();
+    return keep_frames;
+}
+
 size_t GetStreamBufferSize(const Device& device) {
     if (const VkDeviceSize asked = StreamBufferSizeSwitch(); asked != 0) {
         return static_cast<size_t>(asked);
@@ -222,6 +246,11 @@ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) noexcept {
     StagingBuffers& cache_level = GetCache(ref.usage)[ref.log2_level];
     const bool retired = cache_level.RetireDeferred(ref.index, Now());
     ASSERT(retired);
+    // EDEN_STAGING_KEEP_FRAMES: it was in use until now, however long ago it was handed out.
+    if (auto& entries = cache_level.entries;
+        !entries.empty() && entries.back().index == ref.index) {
+        entries.back().last_use_frame = frame_count;
+    }
 }
 
 void StagingBufferPool::ReleaseCompleted() {
@@ -237,6 +266,9 @@ void StagingBufferPool::ReleaseCompleted() {
 
 void StagingBufferPool::TickFrame() {
     const auto lock = LockSharedPool();
+    // The frame this call ends. A buffer handed out from here on belongs to the next one.
+    const u64 ended_frame = frame_count++;
+    const u64 keep_frames = StagingKeepFramesSwitch();
     current_delete_level = (current_delete_level + 1) % NUM_LEVELS;
 
     ReleaseCache(MemoryUsage::DeviceLocal);
@@ -279,11 +311,22 @@ void StagingBufferPool::TickFrame() {
         return;
     }
     ::Eden::StagingBuffers::Released released;
-    const auto over = [this, &idle_bytes, keep_bytes](const StagingBuffer& entry) {
+    // EDEN_STAGING_KEEP_FRAMES (StagingKeepFramesSwitch): an idle buffer the last frames used
+    // stays and still counts in the idle total, so the cap goes on to the older ones. `young`
+    // is what the cap passed over for its age.
+    ::Eden::StagingBuffers::Released young;
+    const auto over = [this, &idle_bytes, &young, keep_bytes, keep_frames,
+                       ended_frame](const StagingBuffer& entry) {
         if (idle_bytes <= keep_bytes || !IsFree(entry.tick)) {
             return false;
         }
         const u64 holds = ::Eden::StagingBuffers::Holds(entry);
+        if (!::Eden::StagingBuffers::IdleLongEnough(ended_frame, entry.last_use_frame,
+                                                    keep_frames)) {
+            ++young.buffers;
+            young.bytes += holds;
+            return false;
+        }
         idle_bytes -= (std::min)(idle_bytes, holds);
         return true;
     };
@@ -301,13 +344,35 @@ void StagingBufferPool::TickFrame() {
     const auto bytes_so_far =
         total_bytes.fetch_add(released.bytes, std::memory_order_relaxed) + released.bytes;
     const auto times = frames.fetch_add(1, std::memory_order_relaxed) + 1;
+    // With the age rule a frame over the cap can let nothing go, and still counts in `times`:
+    // the line then adds the age, what the rule kept this frame, and how many of those frames
+    // let a buffer go and how many kept one.
+    unsigned long long frames_released = 0;
+    unsigned long long frames_kept = 0;
+    if (keep_frames != 0) {
+        static std::atomic<unsigned long long> let_go{0};
+        static std::atomic<unsigned long long> held{0};
+        const unsigned long long went = released.buffers != 0 ? 1 : 0;
+        const unsigned long long stayed = young.buffers != 0 ? 1 : 0;
+        frames_released = let_go.fetch_add(went, std::memory_order_relaxed) + went;
+        frames_kept = held.fetch_add(stayed, std::memory_order_relaxed) + stayed;
+    }
     if ((times & (times - 1)) == 0) {
+        char age_note[192] = ""; // 162 bytes with every number at its longest
+        if (keep_frames != 0) {
+            std::snprintf(age_note, sizeof(age_note),
+                          " age=%lluframes kept=%zu buffers %lluKiB "
+                          "(released in %llu frames, kept in %llu)",
+                          static_cast<unsigned long long>(keep_frames), young.buffers,
+                          static_cast<unsigned long long>(young.bytes >> 10), frames_released,
+                          frames_kept);
+        }
         std::fprintf(stderr,
                      "EDEN_STAGING_KEEP cap=%lluMiB released=%zu buffers %lluKiB this frame "
-                     "(%llu frames, %lluMiB so far)\n",
+                     "(%llu frames, %lluMiB so far)%s\n",
                      static_cast<unsigned long long>(keep_bytes >> 20), released.buffers,
                      static_cast<unsigned long long>(released.bytes >> 10), times,
-                     static_cast<unsigned long long>(bytes_so_far >> 20));
+                     static_cast<unsigned long long>(bytes_so_far >> 20), age_note);
     }
 }
 
@@ -366,6 +431,7 @@ std::optional<StagingBufferRef> StagingBufferPool::TryGetReservedBuffer(size_t s
     }
     const size_t position = static_cast<size_t>(std::distance(entries.begin(), it));
     const StagingBufferRef ref = it->Ref();
+    it->last_use_frame = frame_count; // EDEN_STAGING_KEEP_FRAMES; the deferred entry carries it
     if (!deferred) {
         cache_level.iterate_index = position + 1;
         it->tick = Now();
@@ -506,6 +572,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         .log2_level = log2_size,
         .index = unique_ids++,
         .tick = Now(),
+        .last_use_frame = frame_count,
     };
     const StagingBufferRef ref = entry.Ref();
     StagingBuffers& cache_level = GetCache(usage)[log2_size];
