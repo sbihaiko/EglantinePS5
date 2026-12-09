@@ -142,6 +142,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_SWAP_MEMO` | 0 | `1`: a unit that was looked at and that nothing can have written since is not given to zstd, hashed, or looked up in the store again (see "The memo" below). `2`: the memo is kept but not used; every unit is worked out as with `0` and compared with its memo, and `memo_stale` counts the units that differed. PS5 only. Costs 8 bytes of the heap for each 64 KiB unit of the guest's range, and 12 for each slot |
 | `EDEN_SWAP_MEMO_SLOT` | 0 | `1`, with `EDEN_SWAP_MEMO` at `1` or `2`: an Idle slot that is looked at to go to the store whole (`SwapOutSlot`: units off, or the fastmem window in use) keeps and uses the hash and the store slot of each of its units too. Without `EDEN_SWAP_MEMO` it does nothing. Risk: with `EDEN_SWAP_MEMO=1`, a memo kept across a write would name a store slot with other bytes; the slot's whole hash is still taken from its bytes when it goes, so its read back fails instead of giving wrong bytes silently. Run `EDEN_SWAP_MEMO=2` first (`memo_stale` must stay 0). Gain not measured. PS5 only. |
+| `EDEN_SWAP_MEMO_PACK` | 0 | `1`, with `EDEN_SWAP_MEMO` at `1` or `2`: the memo keeps the packed size of a unit zstd packs. With `EDEN_SWAP_MEMO=1` such a unit is not given to zstd while its slot is only looked at; zstd packs it from its bytes when the slot or the unit does go, and a size that differs from the memo's leaves the slot as it is (`memo_stale`). With `2` the size is only compared. Memory: 48 KiB, once. Risk: none to the guest's bytes by reading (the stored bytes always come from zstd on the unit's bytes at the time it goes); a stale size could only change which slots are left. Gain not measured. PS5 only. |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 
@@ -684,7 +685,9 @@ Not covered, and worked out each time as before:
   tracked for each unit, so all 32 are hashed and compared again.
 - A unit that came back from the store or the packed store and was only read. It is mapped
   read-write, so it cannot be told from a written one.
-- A unit zstd can pack. It is packed again at each look, because the packed bytes are not kept.
+- A unit zstd can pack, unless `EDEN_SWAP_MEMO_PACK=1` (below). It is packed again at each look,
+  because the packed bytes are not kept.
+- A slot that goes (the last look) is worked out in full once: only looks that leave it are saved.
 
 **The whole slot (`EDEN_SWAP_MEMO_SLOT=1`).** `SwapOutSlot` hashes each unit of the slot and looks
 it up with a compare read. A request's step without writes leaves the slot at its first unit the
@@ -696,9 +699,39 @@ not asked there), with the same rules: every writer in the table above reaches t
 `eden_guest_gpu_cached`, and each forgets the slot. A slot that goes whole forgets its memo
 (`PackSlot`). `EDEN_SWAP_MEMO=2` compares each unit's memo here as it does in `UnitsOut`, and
 counts in `memo_stale`. The slot's own hash (`FullHash`) is taken from its bytes each time it goes,
-so a slot that went with a stale memo fails its read back (`SwapReadSlot`) and is not given to the
-game as it is. The memo's tables are then made also where slots do not go in units. No new field:
+so a slot that went with a stale memo fails its read back (`SwapReadSlot`): the session ends there
+with a message, and the game does not run on with wrong bytes. The memo's tables are then made also where slots do not go in units. No new field:
 the skips count in `memo_hash_skips` and `memo_find_skips`.
+
+**A unit zstd packs (`EDEN_SWAP_MEMO_PACK=1`).** The packed bytes are not kept: they are up to
+48 KiB a unit, 1.5 MiB a slot, and the looks that repeat are those of a pool with no memory left.
+The memo keeps the packed size only (the `packs` bit and the unit's value; a unit has a size, a
+hash or a store slot, never two). With `EDEN_SWAP_MEMO=1`, `UnitsOut` gives such a unit its place
+and its size in the slot's packed piece without calling zstd, and tells the caller which units
+those are. Where the slot is then left (too little would go, no slab for a unit that stays, no
+unit can go, no room for the piece in the packed store) zstd was never called. Where it goes,
+`UnitsPackLate` packs those units from the same bytes before the piece is used: in `PackSlotUnits`
+while the slot is still readable and can be left, in `UnitsEvict` after the piece has its room. A
+unit that does not come out at the memo's size counts in `memo_stale`, the memo is forgotten, and
+the slot or the units stay as they were. So the bytes that are stored are always zstd's answer for
+the bytes that are there, whatever the memo said: this use cannot damage the guest's memory, and
+it needs no proof of the writers beyond the one above. `EDEN_SWAP_MEMO=2` puts nothing off and
+compares the size zstd gives with the memo's (`memo_stale`). The writers that forget `raw`,
+`hashed`, and `found` forget `packs` by the same calls (`UnitMemoForget`, `UnitMemoForgetUnits`).
+
+- `memo_pack_defers`: units that were not given to zstd because the memo had their size.
+- `memo_pack_late`: those of them that were packed after all. The difference is what was saved.
+
+**A Clean slot made Own by one write (not done).** The slot's 31 other units are still in the
+store, and all 32 are hashed and compared again. To keep them, a write must be known for each
+unit. The service knows writes for each slot only: a Clean slot is mapped read-only as one 2 MiB
+mapping of one block, its first write fault makes the whole slot Own and writable
+(`MakeDirty`), and later writes do not fault. Protection for each 64 KiB would need the write
+fault to open one unit and leave 31 read-only, which splits the slot's mapping in the kernel
+(up to 32 pieces a slot, where one piece a slot is the rule: `docs/GUEST-MEMORY-UNITS.md`), a
+fault for each unit written, and the fastmem window's aliases to follow the same protection. Units
+of a slot in units (`UnitBack`) are mapped one by one, but one that comes back from the store or
+the packed store is mapped read-write at once, so a read cannot be told from a write there either. Neither is cheap or provable by reading, and neither was changed.
 
 Not measured on the console yet. Run a session with `EDEN_SWAP_MEMO=2` first: `memo_stale` must
 stay 0. Then `EDEN_SWAP_MEMO=1` shows what was saved in the three `memo_*_skips` fields.
