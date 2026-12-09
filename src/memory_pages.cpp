@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <sched.h>
@@ -30,6 +31,7 @@
 // guest_memory_service.inc, included below (line 824), which must name them `::Eden::GuestMemory`
 // from inside namespace Common. Include the header here, at global scope.
 #include "guest_recovery_plan.h"
+#include "swap_writer.h"
 // Linked in the app (common, lz4); absent in the host checks that build this file alone.
 // The driver gives back device memory no bound resource uses (tools/patch-radv-trim.py; the RADV
 // archive's symbols carry the isolation prefix). Absent in the host checks and other drivers.
