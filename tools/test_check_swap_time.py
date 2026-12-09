@@ -52,6 +52,20 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("malformed", done.stderr + done.stdout)
 
+    def test_pack_fields_pass(self):
+        done = run("memo-pack.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_one_pack_field_missing_fails(self):
+        done = run("memo-pack-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("memo_pack_late", done.stderr + done.stdout)
+
+    def test_more_late_than_defers_fails(self):
+        done = run("memo-pack-more.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("more than", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

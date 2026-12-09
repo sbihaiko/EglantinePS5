@@ -11,7 +11,8 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - a `EDEN_SWAP_TIME` line is malformed (a field missing, repeated, or not a count in ms),
   - the four stage times differ from their total by more than 5%,
   - only some of the four memo fields are there (a line has all of them or none),
-  - `memo_stale` is not 0.
+  - `memo_stale` is not 0,
+  - only one of the two pack fields is there, or `memo_pack_late` is more than `memo_pack_defers`.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
@@ -20,6 +21,9 @@ The memo fields (`memo_compress_skips`, `memo_hash_skips`, `memo_find_skips`, `m
 work `EDEN_SWAP_MEMO` saved. A log from a build before the memo has none of them and passes.
 `memo_stale` counts units whose memo did not agree with their bytes: any such unit is a defect of
 the memo, and with `EDEN_SWAP_MEMO=1` it can be damage to the guest's memory.
+
+The pack fields (`memo_pack_defers`, `memo_pack_late`) come with `EDEN_SWAP_MEMO_PACK`: units whose
+zstd was put off, and those of them that were packed after all. A line has both or neither.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -54,6 +58,7 @@ REQUIRED = (
 )
 STAGES = ("data_write_ms", "index_write_ms", "compress_hash_ms", "compare_read_ms")
 MEMO = ("memo_compress_skips", "memo_hash_skips", "memo_find_skips", "memo_stale")
+PACK = ("memo_pack_defers", "memo_pack_late")
 
 
 def check(text):
@@ -102,8 +107,16 @@ def check(text):
             problems.append("line %d: missing %s (malformed)"
                             % (number, ", ".join(key for key in MEMO if key not in values)))
             broken = True
+        pack = [key for key in PACK if key in values]
+        if pack and len(pack) != len(PACK):
+            problems.append("line %d: missing %s (malformed)"
+                            % (number, ", ".join(key for key in PACK if key not in values)))
+            broken = True
         if broken:
             continue
+        if values.get("memo_pack_late", 0) > values.get("memo_pack_defers", 0):
+            problems.append("line %d: memo_pack_late=%d is more than memo_pack_defers=%d (malformed)"
+                            % (number, values["memo_pack_late"], values["memo_pack_defers"]))
         if values.get("memo_stale", 0) != 0:
             problems.append("line %d: memo_stale=%d, the memo did not agree with a unit's bytes"
                             " (stale)" % (number, values["memo_stale"]))
