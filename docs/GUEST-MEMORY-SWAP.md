@@ -101,6 +101,12 @@ From this branch's first design, because they choose what goes:
 - **Only what the pool lacks.** A request names all its taker needs: the driver asks for the
   whole 560 MiB of one texture array when Mario Kart World loads a track, and again at each of
   its tries. Only what the pool does not have free is taken from the guest (no less than 64 MiB).
+- **The whole ask in pieces, with the switch.** `EDEN_CRAM_RECOVER_PIECES=1` makes a recovery take
+  the whole ask even when the pool already holds part of it in 2 MiB pieces. Packing that falls
+  short then goes on to the store, and the failed allocation is retried at most three times. The
+  driver's allocator takes those pieces (`tools/patch-radv-pieces.py` prints its pieces line after
+  a successful allocation), so no one run must cover the allocation. The recover line then names
+  the ask, the largest free run before and after, and the MiB written (`issue #18`).
 - **Memory the game reuses goes last.** The scanner counts each time a slot is written again
   after 30 s or more unwritten. Slots never counted go first, the longest unwritten first; the
   others only when a request would otherwise get nothing (`EDEN_SWAP_LAST_RESORT=0`: never).
@@ -127,6 +133,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
+| `EDEN_CRAM_RECOVER_PIECES` | 0 | `1`: a recovery takes the whole ask, in any pieces, and goes on to the store when packing falls short; the failed allocation is retried at most three times (`issue #18`) |
 
 Deleting `cache/swap/` while no game runs is always safe: the next session starts an empty store.
 
