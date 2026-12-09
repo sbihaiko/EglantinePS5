@@ -259,6 +259,10 @@ console yet; no gain is measured.
   format); it is not compared on the console. Cost: one image view per layer and level (990 for a
   90-layer, 11-level array), and more dispatches. With the switch on, the layer uploads that exist
   today (arrays of 64 MiB or more) also use the value in place of 32 MiB.
+  Each group ends with a submit to the host GPU (the decode's flush), so a 57.8 MiB array at
+  the value 8 makes about 8 submits where the whole upload makes one: a stall risk on loads.
+  The layer path does not prefault the guest memory as the whole upload does. Sparse, compact,
+  trimmed, stored, and background-decoded arrays keep their own paths.
 - `EDEN_BUFFER_UPLOAD_CHUNK_MIB=<MiB>` (default 0, off; 1 to 64). `BufferCache::MappedUploadMemory`
   asks for one staging buffer of the whole upload (98 MiB was seen). With the switch, an upload
   larger than the value goes in pieces of the value, each with a staging request of its own. The
@@ -266,6 +270,8 @@ console yet; no gain is measured.
   taken once for the whole upload, as before. Risk: a staging request that fails after the first
   piece leaves the buffer partly uploaded; with the switch off the whole upload fails. A piece no
   larger than a stream buffer region comes from the ring, so its copy takes the stream copy path.
+  The pieces of one upload all stay in use until their command buffer is submitted, so the total
+  staged memory is the same: the gain is only that no single block of the whole size is needed.
 - `EDEN_VMA_BLOCK_MIB=<MiB>` (default 0, off: 16 MiB; 1 to 256). The `preferredLargeHeapBlockSize`
   of the VMA allocator. VMA gives an allocation over half a block memory of its own, so the value
   moves that limit too. A smaller block can fit a fragmented pool (the largest free block was
