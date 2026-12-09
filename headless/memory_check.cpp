@@ -1939,7 +1939,7 @@ static void CheckSwapFile() {
     if (failed != 0) std::fprintf(stderr, "Swap store: step %d failed\n", failed);
     require(failed == 0);
     require(rmdir(folder) == 0); // (the check removes its store)
-    std::printf("Swap store PASS: 74 steps\n");
+    std::printf("Swap store PASS: 82 steps\n");
 }
 
 int main(int argc, char** argv) {

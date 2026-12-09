@@ -122,8 +122,9 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
 | `EDEN_SWAP_KEEPER_RUN_MIB` | 0 | A run in MiB. While the pool's largest free block is under it, the keeper carries on over its free mark, 64 MiB a call at most, until the pool has twice the mark free in 2 MiB pieces. `0`: the keeper stops at the mark |
 | `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call that holds `pack_mutex` appends, instead of one for each slot. The data write of a slot still completes before the index write that names it. A crash between the data writes and the index write loses only those index entries: a slot with no index entry is never read |
+| `EDEN_SWAP_WRITER` | 0 | `1`: one writer thread does every wait for the storage a swap-out costs. The thread that needs the memory queues the append and gives its slot up instead of waiting for the writes. The block goes back only after both writes, and the data write always comes before the index write: a crash loses at most index entries, never data a slot names. A reader of a slot the writer still holds waits for its data write |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
-| `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
+| `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait. With the writer on, `queue_waits`, `queue_wait_ms` and `queue_wait_max_us` say how long appends waited for a free job |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 
