@@ -73,9 +73,12 @@ public:
         return buffer_arena;
     }
 
-    /// Sends the current execution context to the GPU.
+    /// Sends the current execution context to the GPU. `cause` (a string literal) names the rule
+    /// that submits: EDEN_NX2_GPU_PROFILE logs it beside the site ("Submits ... at file:line
+    /// (cause)"), so one line can hold several rules apart.
     u64 Flush(VkSemaphore signal_semaphore = {}, VkSemaphore wait_semaphore = {},
-              std::source_location location = std::source_location::current());
+              std::source_location location = std::source_location::current(),
+              const char* cause = nullptr);
 
     /// Sends the current execution context to the GPU and waits for it to complete.
     void Finish(VkSemaphore signal_semaphore = {}, VkSemaphore wait_semaphore = {},
@@ -85,11 +88,15 @@ public:
     /// submission is older than a window (EDEN_NX2_FENCE_FLUSH_US, default 500 us, 0 submits at
     /// once); otherwise it goes with the next one. The back submits deferred work before it
     /// sleeps and when another thread asks (WaitSubmitted). True when the flush was deferred.
-    bool DeferFlush();
-    /// Submits deferred work (the split's back, from its idle hook).
-    void FlushDeferred();
+    /// EDEN_NX2_GPU_PROFILE counts the deferred ones by `location` ("Flushes deferred ... at").
+    bool DeferFlush(std::source_location location = std::source_location::current());
+    /// Submits deferred work (the split's back, from its idle hook). The submission is counted at
+    /// the caller's `location` with `cause` (see Flush), not at one line of the scheduler.
+    void FlushDeferred(const char* cause = nullptr,
+                       std::source_location location = std::source_location::current());
     /// Whether the last submit is old enough, the GPU has completed it, and work is waiting
     /// outside a render pass. Called by the recording thread before starting a draw or dispatch.
+    /// EDEN_NX2_IDLE_FLUSH_US=<us> sets the age (unset: 100 us; 0: never).
     bool IdleGpuAwaitsWork();
     /// Threads other than the split's back: waits until tick is submitted, asking the back to
     /// submit deferred work (logged every 2 s while it waits). False only when the back thread
@@ -368,12 +375,13 @@ public:
         return master_semaphore->IsFree(tick);
     }
 
-    void Wait(u64 tick) {
+    /// `location`: where EDEN_NX2_GPU_PROFILE counts the submission of a tick not submitted yet.
+    void Wait(u64 tick, std::source_location location = std::source_location::current()) {
         if (tick == 0) {
             return;
         }
         if (tick >= master_semaphore->CurrentTick()) {
-            Flush();
+            Flush({}, {}, location, "wait");
         }
         master_semaphore->Wait(tick);
     }
