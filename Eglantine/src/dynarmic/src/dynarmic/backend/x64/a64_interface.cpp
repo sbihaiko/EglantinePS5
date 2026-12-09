@@ -7,6 +7,7 @@ extern "C" void eden_jit_compile(unsigned core, unsigned long long ns) __attribu
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -114,7 +115,11 @@ enum EdenPath : unsigned { EdenRuns, EdenThunks, EdenLookups, EdenHits, EdenCont
 struct alignas(64) EdenPathCounters {
     std::array<std::atomic<unsigned long long>, EdenPathCount> values{};
 };
-std::array<EdenPathCounters, 4> eden_path{};
+// A slot for each core, so that no two cores write one cache line (cores 3-5 of a six-core title
+// shared the fourth). The report still knows four cores: its last one stands for itself and for
+// every core above it, as it did when those shared its slot.
+constexpr unsigned EdenPathReported = 4;
+std::array<EdenPathCounters, 8> eden_path{};
 void EdenCount(u32 core, EdenPath what, unsigned long long amount = 1) {
     eden_path[core < eden_path.size() ? core : eden_path.size() - 1].values[what].fetch_add(amount, std::memory_order_relaxed);
 }
@@ -236,9 +241,14 @@ extern "C" std::size_t eden_jit_history(void* handle, unsigned long long* out, s
 }
 
 extern "C" void eden_jit_path_counters(unsigned core, unsigned long long* out) {
-    if (core >= eden_path.size()) return;
-    for (unsigned i = 0; i < EdenPathCount; ++i)
-        out[i] = eden_path[core].values[i].load(std::memory_order_relaxed);
+    if (core >= EdenPathReported) return;
+    const std::size_t end = core + 1 == EdenPathReported ? eden_path.size() : core + 1;
+    for (unsigned i = 0; i < EdenPathCount; ++i) {
+        unsigned long long sum = 0;
+        for (std::size_t slot = core; slot < end; ++slot)
+            sum += eden_path[slot].values[i].load(std::memory_order_relaxed);
+        out[i] = sum;
+    }
     out[EdenPathCount] = JitGroup::far_links.load(std::memory_order_relaxed);
 }
 
@@ -250,6 +260,42 @@ RunCodeCallbacks EdenRunCodeCallbacks(A64::UserCallbacks* cb, CodePtr (*lookup_b
     eden_state_arg_add(reinterpret_cast<u64>(cb), u32(offsetof(A64JitState, eden_callbacks)));
     eden_state_arg_add(reinterpret_cast<u64>(arg), u32(offsetof(A64JitState, eden_jit)));
     return GenRunCodeCallbacks(cb, lookup_block, arg, conf);
+}
+
+// EDEN_JIT_NO_RUN_TIMER=1 (env.txt; default: not set, the timers run): MkwJitTimer reads no clock
+// and counts nothing. Nothing reads mkw_jit_ns and mkw_jit_calls, and a Run paid four clock reads
+// and four locked adds for them, on cache lines that the six cores of a Switch 2 title all write.
+// Read when the first JIT is made, after the app applied env.txt; each JIT keeps the answer.
+bool EdenRunTimerOff() {
+    static const bool off = [] {
+        const char* const value = std::getenv("EDEN_JIT_NO_RUN_TIMER");
+        const bool set = value != nullptr && value[0] == '1';
+        if (set)
+            std::fprintf(stderr, "EDEN_JIT_NO_RUN_TIMER=1\n");
+        return set;
+    }();
+    return off;
+}
+
+// EDEN_JIT_REENTRY_CACHE=<n> (env.txt; default: not set, no cache): the entries of each core's
+// re-entry cache (Impl::EdenReentryLookup), 1 to 64, taken down to a power of two. 1 is one
+// entry: the core's last lookup at Run. Read like the switch above.
+u32 EdenReentryEntries() {
+    static const u32 entries = [] {
+        const char* const value = std::getenv("EDEN_JIT_REENTRY_CACHE");
+        // strtol, not atoi: a value too large for the type is then the largest one, not undefined.
+        const long asked = value != nullptr ? std::strtol(value, nullptr, 10) : 0;
+        u32 size = 0;
+        if (asked >= 1) {
+            size = 1;
+            while (size < 64 && size * 2 <= static_cast<unsigned long>(asked))
+                size *= 2;
+        }
+        if (size != 0)
+            std::fprintf(stderr, "EDEN_JIT_REENTRY_CACHE=%u\n", unsigned(size));
+        return size;
+    }();
+    return entries;
 }
 }  // namespace
 
@@ -285,6 +331,9 @@ extern "C" __attribute__((weak)) void mkw_native_block(unsigned long long, const
 //   The core comes first: it announces itself in eden_compile_waiters before it takes the mutex,
 //   and the precompiler only tries the mutex, and only while no core is announced, so a core
 //   waits for at most the one block being emitted.
+// - EDEN_JIT_REENTRY_CACHE: Run may take its code pointer from the core's own cache instead of the
+//   group (EdenReentryLookup). It does so in Lookup, inside EdenEnter, so the rule above for a
+//   pointer obtained in Lookup holds for it unchanged; group->forget_epoch covers the rest.
 // The Impl running guest code on this thread, for the fastmem fault callback
 // (headless/dynarmic/fastmem-callback.cmake). A function pointer, as the callback cannot name Impl.
 static thread_local void* eden_running_impl = nullptr;
@@ -342,7 +391,7 @@ public:
     }
 
     HaltReason Run() {
-        MkwJitTimer mkw_run{18 + unsigned(conf.processor_id)};
+        MkwJitTimer mkw_run{18 + unsigned(conf.processor_id), eden_run_timer};
         ASSERT(!is_executing);
         EdenCount(conf.processor_id, EdenRuns);
         PerformRequestedCacheInvalidation(static_cast<HaltReason>(Atomic::Load(&jit_state.halt_reason)));
@@ -354,6 +403,8 @@ public:
                 jit_state.rsb_ptr = new_rsb_ptr;
                 return CodePtr(jit_state.rsb_codeptrs[new_rsb_ptr]);
             }
+            if (eden_reentry_entries != 0)
+                return EdenReentryLookup();
             return CodePtr((uintptr_t(GetCurrentBlock()) + 15) & ~uintptr_t(15));
         });
         eden_running_impl = this;
@@ -523,9 +574,10 @@ private:
     static inline std::array<std::atomic<u64>, 24> mkw_jit_calls{};
     struct MkwJitTimer {
         unsigned slot;
-        u64 start = EdenClockNs();
+        bool on;  // false with EDEN_JIT_NO_RUN_TIMER=1: no clock read, nothing counted
+        u64 start = on ? EdenClockNs() : 0;
         ~MkwJitTimer() {
-            if (slot < mkw_jit_ns.size()) {
+            if (on && slot < mkw_jit_ns.size()) {
                 mkw_jit_ns[slot].fetch_add(EdenClockNs() - start, std::memory_order_relaxed);
                 mkw_jit_calls[slot].fetch_add(1, std::memory_order_relaxed);
             }
@@ -543,11 +595,50 @@ private:
         return GetBlock(A64::LocationDescriptor{GetCurrentLocation()}.SetSingleStepping(true));
     }
 
+    // EDEN_JIT_REENTRY_CACHE: Run's lookup after its return stack missed (the usual case after an
+    // SVC), without the group's lock and its find when this core already looked this location up
+    // and the group forgot no block since. Only this core's thread reads and writes the cache.
+    //
+    // An entry is {location, code, epoch}: `epoch` is group->forget_epoch as read BEFORE the lookup
+    // that gave `code`. A hit needs the same location and the same epoch now. The epoch advances
+    // before any block leaves the group (jit_group.h), so with it unchanged since before that
+    // lookup, Find(location) still returns the block the lookup returned: a hit is the answer a
+    // lookup made at the moment of this epoch read would give. What happens after that moment
+    // (a range invalidation, a clear) meets a pointer from the cache as it meets one from Find:
+    // EdenEnter repeats the lookup when a clear started or ended, and an invalidated block's
+    // code stays in place until a clear.
+    struct EdenReentry {
+        u64 location;
+        CodePtr code;  // null: empty
+        u64 epoch;
+    };
+    CodePtr EdenReentryLookup() {
+        const u64 location = jit_state.GetUniqueHash();
+        EdenReentry& entry = eden_reentry[((location >> 2) ^ (location >> 7)) & (eden_reentry_entries - 1)];
+        const u64 epoch = group->forget_epoch.load(std::memory_order_seq_cst);
+        const bool hit = entry.code != nullptr && entry.location == location && entry.epoch == epoch;
+        ++eden_reentry_lookups;
+        eden_reentry_hits += hit ? 1 : 0;
+        if ((eden_reentry_lookups & 0x3FFFF) == 0)
+            std::fprintf(stderr, "EDEN_JIT_REENTRY_CACHE core=%u lookups=%llu hits=%llu\n", unsigned(conf.processor_id),
+                         static_cast<unsigned long long>(eden_reentry_lookups),
+                         static_cast<unsigned long long>(eden_reentry_hits));
+        if (hit) {
+            if (conf.counters) {
+                ++conf.counters->block_lookups;
+            }
+            return entry.code;
+        }
+        const CodePtr code = CodePtr((uintptr_t(GetCurrentBlock()) + 15) & ~uintptr_t(15));
+        entry = EdenReentry{location, code, epoch};
+        return code;
+    }
+
     // Looks up (or compiles) the code to enter while no clear can reset it, then marks the core
     // Running; repeats if a clear started or finished in between.
     template<typename Lookup>
     CodePtr EdenEnter(Lookup&& lookup) {
-        MkwJitTimer mkw_timer{unsigned(conf.processor_id)};
+        MkwJitTimer mkw_timer{unsigned(conf.processor_id), eden_run_timer};
         for (;;) {
             eden_state.store(EdenLookup, std::memory_order_seq_cst);
             EdenWaitWhileClearing();
@@ -610,7 +701,7 @@ private:
             EdenReportCompile(descriptor, start, translated, optimized);
             eden_space.store(block_of_code.SpaceRemaining(), std::memory_order_relaxed);
 
-            MkwJitTimer mkw_registration{12 + unsigned(conf.processor_id)};
+            MkwJitTimer mkw_registration{12 + unsigned(conf.processor_id), eden_run_timer};
             std::lock_guard lock{group->mutex};
             if (group->epoch.load(std::memory_order_seq_cst) != epoch)
                 continue;  // every region was reset after the emission: compile again
@@ -770,7 +861,7 @@ private:
 
     // Resets every region of the group; called outside generated code (Outside or Lookup).
     void EdenClearGroup() {
-        MkwJitTimer mkw_timer{6 + unsigned(conf.processor_id)};
+        MkwJitTimer mkw_timer{6 + unsigned(conf.processor_id), eden_run_timer};
         bool expected = false;
         if (!group->clearing.compare_exchange_strong(expected, true, std::memory_order_seq_cst)) {
             EdenWaitWhileClearing();  // another member is clearing everything
@@ -895,6 +986,13 @@ private:
     std::mutex eden_flush_mutex;
     std::vector<u64> eden_flush_locations;
     bool eden_flush_all = false;
+    // The switches as read when this JIT was made (EdenRunTimerOff, EdenReentryEntries).
+    const bool eden_run_timer = !EdenRunTimerOff();
+    const u32 eden_reentry_entries = EdenReentryEntries();
+    // The re-entry cache and its counts, this core's thread only; empty with the switch off.
+    std::vector<EdenReentry> eden_reentry = std::vector<EdenReentry>(eden_reentry_entries, EdenReentry{0, nullptr, 0});
+    u64 eden_reentry_lookups = 0;
+    u64 eden_reentry_hits = 0;
 };
 
 

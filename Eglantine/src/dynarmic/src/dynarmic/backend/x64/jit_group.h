@@ -154,6 +154,7 @@ public:
     // next full clear.
     std::vector<u64> Invalidate(const boost::icl::interval_set<u64>& invalid) {
         std::vector<u64> invalidated;
+        forget_epoch.fetch_add(1, std::memory_order_seq_cst);
         ++invalidations;
         for (const auto& location : ranges.InvalidateRanges(invalid)) {
             if (blocks.erase(location) == 0)
@@ -169,6 +170,7 @@ public:
     // Forgets the block compiled for `location` (a demoted fastmem site's block, whose PC range
     // may no longer find it) and unlinks the sites that target it.
     std::vector<u64> InvalidateLocation(IR::LocationDescriptor location) {
+        forget_epoch.fetch_add(1, std::memory_order_seq_cst);
         ++invalidations;
         if (blocks.erase(location) == 0)
             return {};
@@ -180,6 +182,7 @@ public:
 
     // With every member quiescent: forget all blocks and sites (their regions are reset too).
     void Clear() {
+        forget_epoch.fetch_add(1, std::memory_order_seq_cst);
         ++invalidations;
         blocks.clear();
         sites.clear();
@@ -203,6 +206,13 @@ public:
     std::vector<void*> members;
     std::atomic<bool> clearing{false};
     std::atomic<u64> epoch{0};
+    // The re-entry cache's epoch (a64_interface.cpp, EDEN_JIT_REENTRY_CACHE). Invalidate,
+    // InvalidateLocation and Clear are the only calls that take a location out of `blocks`, and a
+    // location's entry never changes while it stays (Register only adds). Each of the three
+    // advances this, under `mutex`, before it takes anything. So a core that read a value here,
+    // then found a block, and later reads the same value knows that Find still returns that block.
+    // Read without the lock. tools/check-jit-reentry-cache.py holds the three to that.
+    std::atomic<u64> forget_epoch{0};
     std::mutex park_mutex;
     std::condition_variable parked;
     const void* key = nullptr;
