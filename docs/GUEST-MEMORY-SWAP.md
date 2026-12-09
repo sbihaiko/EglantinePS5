@@ -170,7 +170,9 @@ a game ran.
   `EDEN_SWAP_DATA_BATCH=1` a fault handler may read a slot from the service's gather buffer
   instead, before its write. A run of the buffer starts after the slots already in it, so their
   bytes are never written again; and the writer waits for the readers in the buffer before it
-  starts a run at the buffer's start.
+  starts a run at the buffer's start. The compare path (`SwapHeld`, which checks a slot the index
+  names) copies a pending slot out of the buffer while it holds such a reader count, so a pointer it
+  hands out cannot be written over by the writer's next run.
 - No slot of the guest's memory is ever readable half-written or half-read: it is locked while it
   changes, has no access until its data is complete, and is filled in a mapping of its own before
   it is shown.
@@ -585,13 +587,16 @@ kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0`
 the swap's work into four timed stages and counts why each keeper call ended:
 
 ```
-EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0 hash_ms=1900 hashes=49792 data_slots=99704
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0 hash_ms=1900 hashes=49792 data_slots=99704 data_slots_failed=0
 ```
 
 - `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
 - `data_slots`: the store slots (64 KiB each) carried by those data writes. `data_write_ms` divided
   by `data_slots` is the data write time per slot; `EDEN_SWAP_DATA_BATCH=1` lowers it by putting
   several slots that land side by side in one write.
+- `data_slots_failed`: the store slots a failed data write did not carry to `store.bin`. They stay
+  readable in the service's buffer for the session, and `index.bin` does not name them. This count
+  keeps them out of the per-slot time, which only `data_slots` divides.
 - `index_write_ms`, `index_writes`: the time and the count of the writes of hashes to `index.bin`:
   one for each slot appended, or one for each call that appends slots with
   `EDEN_SWAP_INDEX_BATCH=1`. `write_ms` above stays the sum of these two.
