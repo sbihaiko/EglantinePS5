@@ -478,3 +478,21 @@ has. No switch was added: there is no clear fix without a measurement on the con
 - Guest code speed for the 33 ms frame: see "Guest code speed (2026-12-08)" and "JIT speed
   switches (2026-12-08, round 2)". `EDEN_JIT_OPT` is not measured; `EDEN_CPU_FRAME=1` must name
   the limiting thread first.
+
+  made yet; `EDEN_CPU_FRAME=1` must name the limiting thread first.
+
+## Failure path, round 2 (2026-12-08)
+
+Four changes in `src/guest_memory_service.inc`, none measured on the console. Rows in
+`docs/GUEST-MEMORY-SWAP.md`.
+
+- `EDEN_SWAP_RECOVER_RUN_ADJACENT=1`: a failed driver allocation's request orders its candidates
+  toward one run of the size asked (the keeper's `RunFirst`, with a free map of its own).
+- `EDEN_SWAP_KEEPER_RUN_MIB` above `EDEN_CRAM_KEEP_FREE_MIB` now has an effect: the keeper no
+  longer returns once the largest free block reaches the mark.
+- `EDEN_SWAP_KEEPER_RUN_ADJACENT`: a keeper that may not write leaves out the candidates known
+  to give nothing without a write.
+- `EDEN_SWAP_LAST_RESORT_OWN_S=<s>`: the answer to `candidates=0` with 720 Own slots held. The
+  request takes slots unwritten for that long at once. A slow frame is accepted in place of
+  `VK_ERROR_OUT_OF_DEVICE_MEMORY`. Suggested first value: 30, with
+  `EDEN_SWAP_LAST_RESORT_PROBE_S` as before.
