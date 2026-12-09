@@ -59,7 +59,7 @@ Results of the sessions of 9 December 2026, with Ocarina of Time on a PS5 Pro:
 
 - **The pipeline bound works.** With `EDEN_PIPELINE_KEEP=3000` the boot load built 3,595 pipelines, and the cache then held at 3,000, evicting 5 to 59 at a time. Driver memory fell from 3,699 MiB in one session to 1,502 MiB in the next, and no evicted pipeline was translated again. The session held about 33 FPS at 15 minutes, where the session before it was at 15 FPS.
 - **A full store at boot leaves no swap at all.** A session started with `store.bin` at 16,384 of 16,384 MiB, written by earlier sessions. It wrote 0 MiB and refused 9,166 pages, and the app stopped itself with `VK_ERROR_OUT_OF_DEVICE_MEMORY` after 30 minutes. Deleting `cache/swap/` with no game running gave the next session the whole store, and it then wrote 2,327 pages.
-- **A smaller swap burst is much cheaper.** With `EDEN_SWAP_BURST_MIB=4096`, 2,327 writes took 250 s in all, about 107 ms each, and the frames stalled from 0.9 to 8.5 s around a burst; two frames took 11.9 s at 20 minutes. With `EDEN_SWAP_BURST_MIB=1024`, 1,128 writes took 7.4 s in all, about 6.6 ms each. That session held 33.8 FPS of average over 154 windows, with 4 windows below 20 FPS and a worst frame of 2.9 s. The store then gave the memory back: the guest fell from 3,923 to 2,555 MiB and the pool from 27 to 672 MiB free.
+- **A smaller swap burst is much cheaper.** With `EDEN_SWAP_BURST_MIB=4096`, 2,327 writes took 250 s in all, about 107 ms each, and the frames stalled from 0.9 to 8.5 s around a burst; two frames took 11.9 s at 20 minutes. With `EDEN_SWAP_BURST_MIB=1024`, 2,027 writes took 18 s in all over 12 minutes, about 9 ms each. The store gave the memory back: the guest fell from 4,394 to 3,865 MiB, the driver held 1.5 to 3.3 GiB with the pipeline bound on, and the pool kept 200 to 600 MiB free.
 - **The guest's memory still fills.** With every switch that was set, the guest still reached 3.9 to 4.4 GiB before the store took it back, and the pool fell to a few MiB. The switches delay the fall, and the store now gives memory back without ending the session; they do not remove the fall.
 
 The changes of the earlier releases are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
@@ -325,7 +325,14 @@ The store is the one [PS5_Lichii](https://codeberg.org/mihawk/PS5_Lichii) uses: 
 
 On a PS5 Pro, Mario Kart World wrote 0.5 to 0.9 GiB in a 30-minute session (without the store its session ends after 10 minutes); The Legend of Zelda: Ocarina of Time and Donkey Kong Bananza wrote nothing. Before memory went in 64 KiB pieces the same 30 minutes wrote 2.2 to 2.5 GiB and an hour about 7 GiB, so that a store of 8 GiB was little more than an hour of Mario Kart World; at the 16 GiB bound it is about two hours, and an hour has not been measured since. Once the store is full, long sessions end early again until it starts over at a launch the next day.
 
-Deleting `cache/swap/` while no game runs is always safe. It is only worth doing when the store has stopped taking pages: a store that already holds the memory a game needs saves the writes, while an empty one makes the game write all of it again. Measured on 9 December 2026 with Ocarina of Time: an empty store wrote 1,728 pages and 72 s in the first 5 minutes, with 16 of 43 windows below 20 FPS and a worst frame of 18.5 s; a store kept from the session before it wrote 1,128 pages in 14 minutes, with 4 of 154 windows below 20 FPS and a worst frame of 129 ms.
+Deleting `cache/swap/` while no game runs is always safe. It is only worth doing when the store has stopped taking pages: a store that already holds the memory a game needs saves the writes, while an empty one makes the game write all of it again. Measured with Ocarina of Time on 9 December 2026:
+
+| Store at the start of the session | Session | Writes | Write time | Windows below 20 FPS | Worst frame |
+|---|---|---|---|---|---|
+| Empty | 5 minutes | 1,728 | 72 s | 16 of 43 (37%) | 18.5 s |
+| Kept from the session before | 12 minutes | 2,027 | 18 s | 8 of 133 (6%) | 3.1 s |
+
+The kept session averaged 37.7 FPS.
 
 `"swap_file": false` under `"performance"` in the settings file switches it off for every game. The other limits and the measured results are in [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
 
