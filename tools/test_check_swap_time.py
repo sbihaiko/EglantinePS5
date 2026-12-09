@@ -52,6 +52,15 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("malformed", done.stderr + done.stdout)
 
+    def test_recover_fields_pass(self):
+        done = run("recover.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_some_recover_fields_missing_fails(self):
+        done = run("recover-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("recover_lock_cuts", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

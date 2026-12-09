@@ -444,6 +444,12 @@ std::atomic<std::uint64_t> swap_resolve_hits{0}, swap_resolve_absent{0};
 std::atomic<std::uint64_t> swap_memo_compress_skips{0}, swap_memo_hash_skips{0}, swap_memo_find_skips{0}, swap_memo_stale{0};
 std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
 std::atomic<std::uint64_t> keeper_end_none_idle{0}, keeper_end_yield{0};
+// Requests for memory that ended early (RecoverMemory), counted with or without EDEN_SWAP_TIMERS.
+// recover_deadline_cuts: the deadline (EDEN_RECOVER_DEADLINE_MS) passed with pack_mutex held, and
+// no further slot was taken. recover_lock_cuts: the deadline passed while the call waited for
+// pack_mutex. recover_try_timeouts: a call that never waits without end (the heap, a fault
+// handler) tried the lock for its half second and did not get it.
+std::atomic<std::uint64_t> recover_deadline_cuts{0}, recover_lock_cuts{0}, recover_try_timeouts{0};
 // EDEN_SWAP_INDEX_BATCH (default off, read when the store starts): the call that holds pack_mutex
 // gathers the hashes of every slot it appends, and writes them to index.bin in one write when it
 // lets the lock go, instead of one write for each slot. The data write of each slot still
@@ -3388,8 +3394,11 @@ void SlabCompact(SparseRange& range) noexcept {
 // after `idle_for` seconds go; and, for the pass (`cool`), the units of a slot left alone for its
 // time lose their access, in one reservation over the slot. Stops once `want` bytes of slabs went
 // back (0: no such end). Returns the bytes of slabs that went back to the pool.
+// `deadline_ns` (EDEN_RECOVER_DEADLINE_MS; 0: none): a time on SwapNow's clock, looked at between
+// two slots that were worked on. Once it has passed no further slot is taken and `*cut` is set;
+// the slabs are still compacted for what went.
 std::size_t UnitSweep(SparseRange& range, std::uint32_t now, std::size_t idle_for, bool cool, SwapWrites writes,
-                      std::size_t want) noexcept {
+                      std::size_t want, std::uint64_t deadline_ns = 0, bool* cut = nullptr) noexcept {
     PackedSlot* const table = packed_slots.load(std::memory_order_acquire);
     if (table == nullptr || !UnitsReady()) return 0;
     const std::size_t slots = (range.end - range.begin.load(std::memory_order_relaxed)) / SparseSlot;
@@ -3444,6 +3453,10 @@ std::size_t UnitSweep(SparseRange& range, std::uint32_t now, std::size_t idle_fo
         UnlockSlot(range, slot, found);
         if (swap_refused && writes != SwapWrites::None) break;
         if (want != 0 && blocks * SparseSlot >= want) break;
+        if (deadline_ns != 0 && SwapNow() >= deadline_ns) {
+            if (cut != nullptr) *cut = true;
+            break;
+        }
     }
     if (evicted != 0) SlabCompact(range);
     // Less what the packed store took for the units that went into it.
@@ -4161,7 +4174,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
         const std::uint64_t reads = swap_reads.load(std::memory_order_relaxed);
         const std::uint64_t written = swap_written.load(std::memory_order_relaxed);
         const std::uint64_t writes = written / SwapUnit;
-        char swap_line[800];
+        char swap_line[1024];
         const int swap_length = std::snprintf(swap_line, sizeof(swap_line),
             "EDEN_SWAP %s on=%d (%s) store=%lluMiB out=%zuMiB clean=%zuMiB written=%lluMiB found=%lluMiB zeroes=%lluMiB "
             "write_ms=%llu writes=%llu reused=%llu dirtied=%llu reads=%llu read_avg_us=%llu read_max_us=%llu denied_rate=%llu full=%llu "
@@ -4202,7 +4215,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "compress_hash_ms=%llu compress_hashes=%llu compare_read_ms=%llu compare_reads=%llu total_ms=%llu "
                 "end_target=%llu end_budget=%llu end_waiter=%llu end_room=%llu end_none_idle=%llu pack_wait_max_us=%llu "
                 "end_yield=%llu hash_ms=%llu hashes=%llu resolve_hits=%llu resolve_absent=%llu "
-                "memo_compress_skips=%llu memo_hash_skips=%llu memo_find_skips=%llu memo_stale=%llu\n",
+                "memo_compress_skips=%llu memo_hash_skips=%llu memo_find_skips=%llu memo_stale=%llu "
+                "recover_deadline_cuts=%llu recover_lock_cuts=%llu recover_try_timeouts=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -4222,7 +4236,10 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)swap_memo_compress_skips.load(std::memory_order_relaxed),
                 (unsigned long long)swap_memo_hash_skips.load(std::memory_order_relaxed),
                 (unsigned long long)swap_memo_find_skips.load(std::memory_order_relaxed),
-                (unsigned long long)swap_memo_stale.load(std::memory_order_relaxed));
+                (unsigned long long)swap_memo_stale.load(std::memory_order_relaxed),
+                (unsigned long long)recover_deadline_cuts.load(std::memory_order_relaxed),
+                (unsigned long long)recover_lock_cuts.load(std::memory_order_relaxed),
+                (unsigned long long)recover_try_timeouts.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
@@ -4607,8 +4624,6 @@ std::size_t GiveBackIdleBlocks(std::size_t bytes, bool quiet = false) noexcept {
 }
 #endif
 std::atomic<std::uint64_t> recover_short{0};
-// Calls the deadline ended early: at the wait for pack_mutex, or between two slots (EDEN_RECOVER_DEADLINE_MS).
-std::atomic<std::uint64_t> recover_deadline_cuts{0};
 constexpr unsigned RecoverSlotBits = 23;      // a slot's number in an entry of recover_order
 #ifdef PS5_NATIVE
 // (EglantinePS5) EDEN_SWAP_KEEPER_RUN_ADJACENT, the keeper's call while the pool's largest free
@@ -4696,8 +4711,10 @@ constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 // `deadline_ns` (EDEN_RECOVER_DEADLINE_MS, by way of eden_memory_recover_for; 0: none): a time on
 // SwapNow's clock. A call that waits for pack_mutex tries the lock until then, not without end; and
 // no slot is packed or written once it has passed: the call gives back the idle blocks (step 2,
-// which writes nothing) and returns what it freed so far. It is looked at between two slots: one
-// slot's packing or write, the store's start (SwapStart) and one UnitSweep are not cut short.
+// which writes nothing) and returns what it freed so far. It is looked at between two slots, of
+// the list and of UnitSweep, every 64 slots of the two probe loops, and before the store's start
+// (SwapStart). One slot's packing or write, a SwapStart that has begun, the listing and sort of
+// the candidates and SlabCompact are not cut short.
 std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int keeper = 0,
                           std::uint64_t deadline_ns = 0) noexcept {
 #ifdef PS5_NATIVE
@@ -4733,7 +4750,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             while (!pack_lock.try_lock()) {
                 if (SwapNow() >= deadline_ns) {
                     PackWaitTook(wait_start);
-                    recover_deadline_cuts.fetch_add(1, std::memory_order_relaxed);
+                    recover_lock_cuts.fetch_add(1, std::memory_order_relaxed);
                     return trimmed + GiveBackIdleBlocks(bytes, !driver);
                 }
                 const timespec pause{0, 1'000'000};
@@ -4755,6 +4772,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         for (unsigned tries = 0; !pack_lock.try_lock(); ++tries) {
             if (tries == 500) {
                 PackWaitTook(wait_start);
+                recover_try_timeouts.fetch_add(1, std::memory_order_relaxed);
                 return trimmed + GiveBackIdleBlocks(bytes, !driver);
             }
             const timespec pause{0, 1'000'000};
@@ -4824,8 +4842,11 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         if (probed_at != now) {
             probed_at = now;
             std::size_t made = 0;
-            for (std::size_t slot = 0; slot < cold_since.size() && made < 4 * IdlePerPass; ++slot)
+            for (std::size_t slot = 0; slot < cold_since.size() && made < 4 * IdlePerPass; ++slot) {
+                // (EDEN_RECOVER_DEADLINE_MS, every 64 slots: the slots left wait for the next second's call.)
+                if (deadline_ns != 0 && (slot & 63) == 63 && SwapNow() >= deadline_ns) break;
                 made += ProbeSlot(*range, slot, now);
+            }
         }
     } else {
         // Without Idle slots (EDEN_CRAM_IDLE=0), as before them: Own slots unwritten for 10 s.
@@ -4835,7 +4856,9 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     }
     // A load can take the pool from comfortable to empty between two scanner passes: the swap store
     // is made ready here then (the driver's call: a thread that may allocate and print).
-    if (driver && (wait || keeper) && idle_mode) (void)SwapStart();
+    // (EDEN_RECOVER_DEADLINE_MS: not begun once the time is up; the next call or pass starts it.
+    // Once begun it is not cut short.)
+    if (driver && (wait || keeper) && idle_mode && !(deadline_ns != 0 && SwapNow() >= deadline_ns)) (void)SwapStart();
     // (EDEN_SWAP_INDEX_BATCH: one index.bin write for every slot this call appends, before it lets
     // pack_mutex go.)
     SwapIndexBatch index_batch;
@@ -4907,7 +4930,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         if (!yielded && !cut && freed + given < bytes && step < 2 && !(step != 0 && swap_refused) && UnitsReady())
             freed += UnitSweep(*range, now, keeper ? IdleSeconds() : UrgentIdleSeconds(), false,
                                step == 0 ? SwapWrites::None : keeper ? SwapWrites::Budget : SwapWrites::Urgent,
-                               bytes - freed - given);
+                               bytes - freed - given, deadline_ns, &cut);
         recovering = false;
         if (yielded) break;
     }
@@ -4942,6 +4965,8 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             const std::size_t wanted = 2 * ((bytes - freed - given + SparseSlot - 1) / SparseSlot);
             std::size_t made = 0, looked = 0;
             for (; looked < slots && made < wanted; ++looked) {
+                // (EDEN_RECOVER_DEADLINE_MS, every 64 slots: the rotor keeps where this call stopped.)
+                if (deadline_ns != 0 && (looked & 63) == 63 && SwapNow() >= deadline_ns) break;
                 made += ProbeSlot(*range, forced_rotor, now, forced_cold);
                 forced_rotor = forced_rotor + 1 < slots ? forced_rotor + 1 : 0;
             }
