@@ -23,12 +23,15 @@
 #ifdef PS5_NATIVE
 #include "elevation/elevation.hpp"
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <sys/stat.h>
 extern "C" size_t eden_heap_last_failure(unsigned*, size_t*);
 // The guest memory service (src/guest_memory_service.inc): packs cold guest memory, or writes it
 // to the swap store, and returns the bytes it gave back.
 extern "C" [[gnu::weak]] size_t eden_memory_recover(size_t bytes) noexcept;
+// The same with a time limit in ms (0: none), for EDEN_HEAP_RECOVER_MS.
+extern "C" [[gnu::weak]] size_t eden_memory_recover_for(size_t bytes, std::uint64_t budget_ms) noexcept;
 #endif
 #ifdef EDEN_DEV_VULKAN
 #include "sdk_audit.h"
@@ -396,7 +399,18 @@ int main(int argc, char** argv) {
             const int64_t before_ms = last_failure_ms.exchange(now_ms, std::memory_order_relaxed);
             const bool first_in_burst = before_ms == 0 || now_ms - before_ms > 1000;
             if (first_in_burst && &eden_memory_recover != nullptr && recoveries.load() < 64) {
-                const size_t back = eden_memory_recover(bytes + (size_t{16} << 20));
+                // EDEN_HEAP_RECOVER_MS=<ms> (0, the default: no limit): the request stops waiting
+                // for the service's lock and takes no further slot after that time. A request
+                // that is cut brings less back, and with nothing back the allocation fails.
+                // (Read each time: getenv does not allocate, and this runs once a burst.)
+                const char* const limit = std::getenv("EDEN_HEAP_RECOVER_MS");
+                const std::uint64_t limit_ms =
+                    limit != nullptr && &eden_memory_recover_for != nullptr
+                        ? static_cast<std::uint64_t>(std::strtoull(limit, nullptr, 10))
+                        : std::uint64_t{0};
+                const size_t back = limit_ms != 0
+                                        ? eden_memory_recover_for(bytes + (size_t{16} << 20), limit_ms)
+                                        : eden_memory_recover(bytes + (size_t{16} << 20));
                 if (back > 0 && recoveries.fetch_add(1) < 64) {
                     std::fprintf(stderr, "EDEN_HEAP_RECOVER requested=%zu back=%zu\n", bytes, back);
                     return; // operator new tries the allocation again

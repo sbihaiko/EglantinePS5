@@ -449,6 +449,26 @@ alias would not be silent in one case only: `VoidWindowRegion` aborts when it ca
 Sessions 2 to 6 are worth their time only if session 1 names a guest core with `<jit>` near
 `<cpu>`. `tools/check-cpu-frame.py` prints `jit/cpu` for each core.
 
+## Slow store writes when the pool is empty (2026-12-08, read from the code)
+
+The session's `EDEN_SWAP_TIME` lines show `data_write_ms / data_writes` rise from 7 to 24 ms a
+write to 120 to 630 ms a write once the pool is empty. `index_write_ms` stays at a few ms.
+
+What the code rules out:
+
+- The `data_write` stage times only `SwapWriteAt` on `store.bin` (`SwapAppend`): one `pwrite` loop
+  of about 1 MiB. No allocation, no lock, and no index write is inside the timer.
+- `store.bin` is opened `O_RDWR | O_CREAT`, without `O_SYNC`. The only `fsync` is on the `started`
+  file at the store's start.
+- The wait for `pack_mutex` is not in the stage. It is `pack_wait_max_us`.
+- The index write is a stage of its own, and with `EDEN_SWAP_INDEX_BATCH=1` it is one write a call.
+
+So the time passes inside the kernel's `pwrite`. The cause there is not known. Two hypotheses, not
+checked: the kernel holds a buffered write back while the system is short of memory or has many
+dirty buffers; or the store's file grows with each append in that session (`store` equals
+`written`), while a store that started over keeps its length and its appends write over blocks it
+has. No switch was added: there is no clear fix without a measurement on the console.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB
