@@ -114,7 +114,11 @@ enum EdenPath : unsigned { EdenRuns, EdenThunks, EdenLookups, EdenHits, EdenCont
 struct alignas(64) EdenPathCounters {
     std::array<std::atomic<unsigned long long>, EdenPathCount> values{};
 };
-std::array<EdenPathCounters, 4> eden_path{};
+// A slot for each core, so that no two cores write one cache line (cores 3-5 of a six-core title
+// shared the fourth). The report still knows four cores: its last one stands for itself and for
+// every core above it, as it did when those shared its slot.
+constexpr unsigned EdenPathReported = 4;
+std::array<EdenPathCounters, 8> eden_path{};
 void EdenCount(u32 core, EdenPath what, unsigned long long amount = 1) {
     eden_path[core < eden_path.size() ? core : eden_path.size() - 1].values[what].fetch_add(amount, std::memory_order_relaxed);
 }
@@ -236,9 +240,14 @@ extern "C" std::size_t eden_jit_history(void* handle, unsigned long long* out, s
 }
 
 extern "C" void eden_jit_path_counters(unsigned core, unsigned long long* out) {
-    if (core >= eden_path.size()) return;
-    for (unsigned i = 0; i < EdenPathCount; ++i)
-        out[i] = eden_path[core].values[i].load(std::memory_order_relaxed);
+    if (core >= EdenPathReported) return;
+    const std::size_t end = core + 1 == EdenPathReported ? eden_path.size() : core + 1;
+    for (unsigned i = 0; i < EdenPathCount; ++i) {
+        unsigned long long sum = 0;
+        for (std::size_t slot = core; slot < end; ++slot)
+            sum += eden_path[slot].values[i].load(std::memory_order_relaxed);
+        out[i] = sum;
+    }
     out[EdenPathCount] = JitGroup::far_links.load(std::memory_order_relaxed);
 }
 
