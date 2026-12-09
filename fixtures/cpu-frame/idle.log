@@ -1,0 +1,2 @@
+EDEN_CPU_FRAME window_ms=5380 frames=0 frame_ms=5380.00 core0=-1.00/10.00/5 core1=- core2=- core3=- core4=- core5=- gpu=- gpuback=- vkworker=- busiest=-
+EDEN_CPU_FRAME window_ms=5380 frames=185 frame_ms=29.08 core0=27.10/25.90/310 core1=4.00/5.00/20 core2=1.00/0.50/3 core3=0.50/0.40/2 core4=- core5=- gpu=9.80 gpuback=24.30 vkworker=6.10 busiest=core0:93
