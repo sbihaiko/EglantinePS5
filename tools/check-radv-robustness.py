@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The driver robustness patches are wired in: the geometry-shader compute sinks, and a pipeline
-with a shader missing failing its build instead of reading it (issue #15).
+with a shader missing failing its build instead of reading it (issue #15). So is the kick thread's
+placement switch (patch-radv-kick-affinity.py), and the app defines the function it calls.
 
 Checks that build-radv-dependencies.sh applies and stamps each, that prepare-build.sh rebuilds the
 driver when a stamp is missing or stale, and, when the driver export is on this machine, that
@@ -22,7 +23,12 @@ root = Path(__file__).resolve().parents[1]
 prepare = (root / 'tools/prepare-build.sh').read_text()
 build = (root / 'tools/build-radv-dependencies.sh').read_text()
 scripts = {'patch-radv-gs-compute.py': 'EDEN_GS_COMPUTE_SHA256',
-           'patch-radv-pipeline-shader-null.py': 'EDEN_PIPELINE_SHADER_NULL_SHA256'}
+           'patch-radv-pipeline-shader-null.py': 'EDEN_PIPELINE_SHADER_NULL_SHA256',
+           'patch-radv-kick-affinity.py': 'EDEN_KICK_AFFINITY_SHA256'}
+# The driver calls the app by a weak name: a name the app does not define is a switch that does nothing.
+KICK_HOOK = 'void eden_radv_kick_place(int cpu)'
+assert f'extern {KICK_HOOK} __attribute__((weak));' in (root / 'tools/patch-radv-kick-affinity.py').read_text()
+assert f'extern "C" {KICK_HOOK} {{' in (root / 'headless/performance.cpp').read_text(), 'the app does not define the kick hook'
 
 for name, stamp_name in scripts.items():
     script = root / 'tools' / name
@@ -70,6 +76,12 @@ if export.is_dir():
             compute.index('radv_pipeline_cache_insert(device, cache, &pipeline->base);')
         for text in (graphics, compute):
             assert 'if (!skip_shaders_cache) {\n      radv_pipeline_cache_insert' not in text
+        # The kick thread reads its switch and calls the app before its first wait.
+        platform = (vulkan / 'winsys/ps5/radv_ps5_platform.c').read_text()
+        body = platform.index('radv_ps5_kick_body(void *unused)')
+        assert platform.index(f'extern {KICK_HOOK} __attribute__((weak));') < body
+        assert body < platform.index('getenv("EDEN_RADV_KICK_CPU")') < platform.index('eden_radv_kick_place(cpu);') < \
+            platform.index('   mtx_lock(&radv_ps5_kick_lock);\n   for (;;) {')
     print('RADV robustness: wired in, stamped, applies to the export and is idempotent')
 else:
     print('RADV robustness: wired in and stamped (no driver export here to apply to)')
