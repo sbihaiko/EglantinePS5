@@ -78,6 +78,20 @@ std::uint64_t RecoverDeadlineMs() noexcept {
     return deadline_ms;
 }
 
+/// EDEN_RECOVER_FIRST_HEADROOM_MIB=<MiB>: read once; 0 (the default) when the environment does
+/// not ask. At most 4096.
+std::uint64_t FirstHeadroomBytes() noexcept {
+    static const std::uint64_t headroom = [] {
+        const char* const value = std::getenv("EDEN_RECOVER_FIRST_HEADROOM_MIB");
+        if (value == nullptr || value[0] == '\0') {
+            return std::uint64_t{0};
+        }
+        const auto asked = static_cast<std::uint64_t>(std::strtoull(value, nullptr, 10));
+        return std::min<std::uint64_t>(asked, std::uint64_t{4096}) << 20;
+    }();
+    return headroom;
+}
+
 const char* SiteName(Site site) noexcept {
     switch (site) {
     case Site::Image:
@@ -120,6 +134,13 @@ std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> given_up{}
 // it with each call (eden_memory_recover_for): it stops waiting for the lock and takes no further
 // slot once the time is up. A call that ends early brings less back, so an allocation that a long
 // call would have saved can fail with the switch on.
+//
+// Each try asks for what the allocation needs (16 to 128 MiB) and 16 MiB more, and the service
+// gives that back as 2 MiB pieces anywhere in the pool. With EDEN_RECOVER_FIRST_HEADROOM_MIB=<MiB>
+// (0, the default: as above) the first try alone asks for the whole need (up to 1 GiB) and that
+// many MiB more, in one call: more pieces at once, so a run is more likely among them, at the
+// cost of one longer call that takes more of the guest's idle memory and may write more to the
+// swap store. The tries after the first are as before.
 VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                const std::function<VkResult()>& allocate) noexcept {
     Eden::HugeImageFailFast::retry_calls.fetch_add(1, std::memory_order_relaxed);
@@ -137,9 +158,13 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
     int granted = 0;
     int covered = 0;
     for (int attempt = 0; &eden_memory_recover != nullptr; ++attempt) {
-        const std::uint64_t want =
+        std::uint64_t want =
             std::clamp<std::uint64_t>(needed, std::uint64_t{16} << 20, std::uint64_t{128} << 20) +
             (std::uint64_t{16} << 20);
+        if (attempt == 0 && FirstHeadroomBytes() != 0) {
+            want = std::max(want, std::min<std::uint64_t>(needed, std::uint64_t{1} << 30) +
+                                      FirstHeadroomBytes());
+        }
         std::size_t back = 0;
         if (deadline_ms != 0) {
             // (At least 1 ms: 0 means no limit to the service.)
