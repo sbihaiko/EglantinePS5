@@ -51,7 +51,11 @@ radv_ps5_kick_body(void *unused)
    {
       const char *const wanted = getenv("EDEN_RADV_KICK_CPU");
       if (wanted != NULL && wanted[0] >= '0' && wanted[0] <= '9') {
-         const int cpu = atoi(wanted);
+         /* Digits are read while the number is below 64, so it cannot overflow; the app refuses
+          * 64 and above (EDEN_WORKER_PLACED error=22). */
+         int cpu = 0;
+         for (const char *digit = wanted; *digit >= '0' && *digit <= '9' && cpu < 64; digit++)
+            cpu = cpu * 10 + (*digit - '0');
          if (!eden_radv_kick_place) {
             fprintf(stderr, "radv/ps5: EDEN_RADV_KICK_CPU=%d: this link has no eden_radv_kick_place, not placed\\n",
                     cpu);
