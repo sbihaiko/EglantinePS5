@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "fastmem.h"
+#include "guest_recovery_plan.h"
 // Linked in the app (common, lz4); absent in the host checks that build this file alone.
 // The driver gives back device memory no bound resource uses (tools/patch-radv-trim.py; the RADV
 // archive's symbols carry the isolation prefix). Absent in the host checks and other drivers.

@@ -78,6 +78,17 @@ const char* SiteName(Site site) noexcept {
 std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> logged{};
 std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> given_up{};
 
+/// EDEN_CRAM_RECOVER_PIECES=1 (src/guest_memory_service.inc, Eden::GuestMemory::RecoverTarget):
+/// the recovery returns the whole ask in 2 MiB pieces, which the driver's allocator takes, so no
+/// one run must cover the allocation. Read once; off unless it is 1.
+bool RecoverPieces() noexcept {
+    static const bool on = [] {
+        const char* value = std::getenv("EDEN_CRAM_RECOVER_PIECES");
+        return value != nullptr && value[0] == '1';
+    }();
+    return on;
+}
+
 } // namespace
 
 // Out of device memory on the console, where the guest, the heap and the driver share one pool:
@@ -95,12 +106,18 @@ std::array<std::atomic<unsigned>, static_cast<unsigned>(Site::Count)> given_up{}
 // what it needs (an alignment, a 32-bit window). The run is the rule a piece count misses: the
 // service can return 64 MiB in 2 MiB pieces, which is not the 64 MiB run a descriptor pool asks
 // for (2026-12-08, Ocarina of Time's first outdoor area).
+//
+// EDEN_CRAM_RECOVER_PIECES=1 (issue #18) changes the ending: the service returns the whole ask in
+// pieces, the driver's allocator takes pieces, so no run must cover the allocation and the run
+// rule does not apply. The allocation is then tried at most three times, and each call asks for
+// no less than the allocation's own size.
 VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                const std::function<VkResult()>& allocate) noexcept {
     Eden::HugeImageFailFast::retry_calls.fetch_add(1, std::memory_order_relaxed);
     if (result != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
         return result;
     }
+    const bool pieces = RecoverPieces();
     const auto index = static_cast<unsigned>(site);
     const auto start = std::chrono::steady_clock::now();
     const std::size_t run_before = LargestRunBytes();
@@ -108,15 +125,20 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
     int granted = 0;
     int covered = 0;
     for (int attempt = 0; &eden_memory_recover != nullptr; ++attempt) {
-        const std::uint64_t want =
+        std::uint64_t want =
             std::clamp<std::uint64_t>(needed, std::uint64_t{16} << 20, std::uint64_t{128} << 20) +
             (std::uint64_t{16} << 20);
+        // (The recovery gives back the whole ask now: it must hold all the allocation needs.)
+        if (pieces) {
+            want = std::max(want, needed);
+        }
         const std::size_t back = eden_memory_recover(static_cast<std::size_t>(want));
         result = allocate();
         const std::size_t run_now = LargestRunBytes();
         const bool run_covers = run_now != 0 && run_now >= needed;
         const bool last = std::chrono::steady_clock::now() - start >= std::chrono::seconds(4) ||
-                          (back >= want && ++granted == 8) || (run_covers && ++covered == 3);
+                          (pieces ? attempt + 1 >= 3
+                                  : (back >= want && ++granted == 8) || (run_covers && ++covered == 3));
         // (The tries that gave up have a count of their own: the others must not use up their
         // lines.)
         const bool gave_up_now = last && result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
