@@ -1,0 +1,5 @@
+tools/check-swap-writer.cpp:6:10: fatal error: 'swap_writer.h' file not found
+    6 | #include "swap_writer.h"
+      |          ^~~~~~~~~~~~~~~
+1 error generated.
+exit=0
