@@ -13,6 +13,7 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - only some of the four memo fields are there (a line has all of them or none),
   - `memo_stale` is not 0,
   - only some of the three recover fields are there (a line has all of them or none).
+  - only one of the two pack fields is there, or `memo_pack_late` is more than `memo_pack_defers`.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
@@ -27,6 +28,9 @@ the requests for memory that ended early: at the deadline of `EDEN_RECOVER_DEADL
 lock held, at that deadline while waiting for the lock, and at the half second a request that never
 waits tries the lock for. A count above 0 is not a defect. A log from a build before them has none
 and passes.
+
+The pack fields (`memo_pack_defers`, `memo_pack_late`) come with `EDEN_SWAP_MEMO_PACK`: units whose
+zstd was put off, and those of them that were packed after all. A line has both or neither.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -62,6 +66,7 @@ REQUIRED = (
 STAGES = ("data_write_ms", "index_write_ms", "compress_hash_ms", "compare_read_ms")
 MEMO = ("memo_compress_skips", "memo_hash_skips", "memo_find_skips", "memo_stale")
 RECOVER = ("recover_deadline_cuts", "recover_lock_cuts", "recover_try_timeouts")
+PACK = ("memo_pack_defers", "memo_pack_late")
 
 
 def check(text):
@@ -105,7 +110,7 @@ def check(text):
         if absent:
             problems.append("line %d: missing %s (malformed)" % (number, ", ".join(absent)))
             broken = True
-        for group in (MEMO, RECOVER):
+        for group in (MEMO, RECOVER, PACK):
             found = [key for key in group if key in values]
             if found and len(found) != len(group):
                 problems.append("line %d: missing %s (malformed)"
@@ -113,6 +118,9 @@ def check(text):
                 broken = True
         if broken:
             continue
+        if values.get("memo_pack_late", 0) > values.get("memo_pack_defers", 0):
+            problems.append("line %d: memo_pack_late=%d is more than memo_pack_defers=%d (malformed)"
+                            % (number, values["memo_pack_late"], values["memo_pack_defers"]))
         if values.get("memo_stale", 0) != 0:
             problems.append("line %d: memo_stale=%d, the memo did not agree with a unit's bytes"
                             " (stale)" % (number, values["memo_stale"]))
