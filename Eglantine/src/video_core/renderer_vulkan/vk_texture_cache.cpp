@@ -6240,6 +6240,13 @@ void TextureCacheRuntime::AccelerateImageUpload(
     ASSERT(false);
 }
 
+bool TextureCacheRuntime::AstcDecodesByLayer(const Image& image) const {
+    // WillUseAcceleratedAstcDecode: the image's storage views are A8B8G8R8_UNORM, as the layer
+    // views always are (Image::StorageImageLayerView), so both paths write the same texels.
+    return astc_decoder_pass.has_value() && WillUseAcceleratedAstcDecode(device, image.info) &&
+           !(bc_encoder_pass && WillUseGpuBcnTranscode(device, image.info));
+}
+
 void TextureCacheRuntime::AccelerateImageUploadLayers(
     Image& image, const StagingBufferRef& map,
     std::span<const VideoCommon::SwizzleParameters> swizzles, std::span<const u32> layers) {

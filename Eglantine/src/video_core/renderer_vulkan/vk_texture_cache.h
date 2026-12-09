@@ -249,6 +249,10 @@ public:
                                      std::span<const VideoCommon::SwizzleParameters>,
                                      std::span<const u32> layers);
 
+    /// EDEN_ASTC_LAYER_UPLOAD_MIB: whether AccelerateImageUploadLayers decodes this image as
+    /// AccelerateImageUpload does (the ASTC decoder pass into RGBA8 views; not the BC transcode).
+    [[nodiscard]] bool AstcDecodesByLayer(const Image& image) const;
+
     void InsertUploadMemoryBarrier() {}
 
     void TransitionImageLayout(Image& image);
