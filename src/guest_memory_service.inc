@@ -352,7 +352,9 @@ void StoreRelease(void* data, std::uint32_t size) noexcept {
 // full. Slots go to it when an allocation has failed, not before (PackPass has why). And the budget
 // is twice Lichii's (SwapStart has why).
 // A slot of the guest's memory is 2 MiB here, where a unit is 64 KiB there. It goes as 32 units,
-// each found or appended on its own, and a unit of zeroes takes no slot of the store.
+// each found or appended on its own, and a unit of zeroes takes no slot of the store. The new units
+// of a slot go in one write; with EDEN_SWAP_DATA_BATCH the bytes of several slots one call appends
+// go in one write too, because the store only appends and they land side by side (SwapDataBatch).
 // A request for memory after a failed allocation sends the slots nothing touches and that will not
 // pack there (RecoverMemory); the scanner's pass can do so ahead of any, as Lichii's does (PackPass,
 // EDEN_SWAP_PASS).
@@ -382,6 +384,15 @@ std::uint64_t* swap_hashes = nullptr;                           // each slot's c
 std::uint8_t* swap_check = nullptr;
 // A slot's new units, side by side for their one write (SwapOutSlot).
 std::uint8_t* swap_gather = nullptr;
+// EDEN_SWAP_DATA_BATCH: the data of the slots one call appends, side by side in store.bin, for its
+// one write (SwapDataBatch, below). Made on the store's first use; null leaves each append its own.
+// 8 MiB is one write's share: when the buffer fills in a call, it goes out and the call gathers
+// more in it for the next write (the store only appends, so each run lands side by side).
+constexpr std::size_t SwapBatchBytes = 8 << 20;                  // gathered at once: one write
+constexpr std::uint32_t SwapBatchSlots = SwapBatchBytes / SwapUnit;
+std::uint8_t* swap_batch_gather = nullptr;
+std::atomic<std::uint32_t> swap_data_first{0};  // the first store slot whose bytes are in the buffer
+std::atomic<std::uint32_t> swap_data_slots{0};  // how many, side by side from swap_data_first
 std::uint32_t swap_check_first = 0, swap_check_slots = 0, swap_check_last = 0xFFFFFFFFu;
 // The budget (pack_mutex held).
 std::int64_t swap_tokens = 0, swap_burst = 0, swap_rate = 0; // bytes; bytes a second
@@ -397,6 +408,9 @@ std::atomic<std::uint64_t> swap_denied_rate{0}, swap_full{0}, swap_missed{0};
 // The EDEN_SWAP_TIME line (EDEN_SWAP_TIMERS=1): each stage's time and count, why each keeper call
 // ended, and the longest wait for pack_mutex by a thread that is not the keeper.
 std::atomic<std::uint64_t> swap_data_write_ns{0}, swap_data_writes{0}, swap_index_write_ns{0}, swap_index_writes{0};
+// The store slots (64 KiB each) those data writes carried: data_write_ms per slot is
+// data_write_ms / data_slots, which EDEN_SWAP_DATA_BATCH lowers for the same bytes.
+std::atomic<std::uint64_t> swap_data_slots_written{0};
 std::atomic<std::uint64_t> swap_compress_hash_ns{0}, swap_compress_hashes{0};
 // The hash's share of that stage, on its own: the stage's time less this is Zstd's.
 std::atomic<std::uint64_t> swap_hash_stage_ns{0}, swap_hash_stage_count{0};
@@ -422,6 +436,21 @@ unsigned swap_batch_depth = 0;
 bool swap_batch_pending = false;      // hashes from swap_batch_first on are not in index.bin yet
 std::uint32_t swap_batch_first = 0;   // the first store slot whose index entry is still pending
 bool SwapIndexBatchOpen() noexcept { return swap_batch_depth != 0; }
+// EDEN_SWAP_DATA_BATCH (default off, read when the store starts): the call that holds pack_mutex
+// gathers the bytes of every store slot it appends and writes them to store.bin in one pwrite when
+// it lets the lock go, instead of one for each append. The store only appends, so those slots land
+// side by side and one write carries them all: a write costs about 5 ms whatever its size. The
+// data write still completes before the index write that names its slots (with this switch on the
+// call's index entries wait for it even with EDEN_SWAP_INDEX_BATCH off), so the crash rule holds.
+bool swap_data_batch_on = false;
+unsigned swap_data_batch_depth = 0;   // (the call's outermost batch does the write)
+bool swap_data_kept = false;          // a write failed: the buffer's slots stay there for readers
+// Readers of the buffer (a fault handler: no lock) count themselves here while they copy a slot
+// out; the writer waits for them before it writes over the buffer. Once an append has published a
+// slot, no one writes that slot's bytes again: the writer appends after it.
+std::atomic<unsigned> swap_batch_readers{0};
+std::atomic<bool> swap_batch_writing{false};
+bool SwapDataBatchOpen() noexcept { return swap_data_batch_depth != 0; }
 bool SwapTimersOn() noexcept;
 enum class KeeperEnd { Target, Budget, Waiter, Room, NoneIdle, Yield };
 void KeeperEnded(KeeperEnd end) noexcept {
@@ -536,6 +565,85 @@ bool SwapReadAt(int fd, void* to, std::size_t size, std::uint64_t offset) noexce
     return done == size;
 }
 
+// EDEN_SWAP_DATA_BATCH: `swap_batch_gather` holds the bytes of the `swap_data_slots` store slots
+// that start at `swap_data_first`; they are not in store.bin yet. A reader (a fault handler: no
+// lock) takes one from there, so a slot's bytes are readable from the moment the call that took it
+// lets its block go. False when the slot's bytes are not in the buffer.
+//
+// The writer appends every new slot after the ones already in the buffer, so the bytes of a
+// published slot are never rewritten. It does write over the buffer when it starts a run at its
+// start again, after a write; swap_batch_writing says so, and the writer waits for the readers
+// already in there. A reader that sees the flag goes back for the slot in store.bin instead.
+bool SwapPendingRead(void* to, std::uint32_t slot) noexcept {
+    // (No run published: every slot a caller can name is on the storage. A slot of a run that is
+    // being gathered cannot be named yet.)
+    if (swap_data_slots.load(std::memory_order_seq_cst) == 0) return false;
+    for (;;) {
+        swap_batch_readers.fetch_add(1, std::memory_order_seq_cst);
+        if (swap_batch_writing.load(std::memory_order_seq_cst)) {
+            swap_batch_readers.fetch_sub(1, std::memory_order_seq_cst);
+            sched_yield();
+            continue;
+        }
+        const std::uint32_t first = swap_data_first.load(std::memory_order_seq_cst);
+        const std::uint32_t slots = swap_data_slots.load(std::memory_order_seq_cst);
+        // (slot < first: the unsigned subtraction wraps far above slots, so the range check stays false.)
+        const bool pending = slots != 0 && slot >= first && slot - first < slots;
+        if (pending) std::memcpy(to, swap_batch_gather + std::size_t{slot - first} * SwapUnit, SwapUnit);
+        swap_batch_readers.fetch_sub(1, std::memory_order_seq_cst);
+        return pending;
+    }
+}
+// Whether the slot's bytes are still in the buffer (EDEN_SWAP_DATA_BATCH): a run of slots read from
+// the storage must stop before them. While the writer is at the buffer's start, it answers true for
+// any slot (the caller then reads them one by one through SwapPendingRead), so no run takes bytes
+// that are about to move.
+bool SwapDataPending(std::uint32_t slot) noexcept {
+    if (swap_data_slots.load(std::memory_order_seq_cst) == 0) return false;
+    swap_batch_readers.fetch_add(1, std::memory_order_seq_cst);
+    if (swap_batch_writing.load(std::memory_order_seq_cst)) {
+        swap_batch_readers.fetch_sub(1, std::memory_order_seq_cst);
+        return true;
+    }
+    const std::uint32_t first = swap_data_first.load(std::memory_order_seq_cst);
+    const std::uint32_t slots = swap_data_slots.load(std::memory_order_seq_cst);
+    swap_batch_readers.fetch_sub(1, std::memory_order_seq_cst);
+    return slots != 0 && slot >= first && slot - first < slots;
+}
+// The writer's side of that rule (pack_mutex held): no reader is in the buffer, and none starts
+// until SwapBatchEndWrite. The readers are fault handlers on other threads: they take no lock, so
+// they finish the copy they are in.
+void SwapBatchBeginWrite() noexcept {
+    swap_batch_writing.store(true, std::memory_order_seq_cst);
+    while (swap_batch_readers.load(std::memory_order_seq_cst) != 0) sched_yield();
+}
+void SwapBatchEndWrite() noexcept { swap_batch_writing.store(false, std::memory_order_seq_cst); }
+// The one write the call's gathered slots wait for (pack_mutex held). On a failed write the buffer
+// stays as it is: the slots were already given up in memory, and their bytes stay readable there for
+// the rest of the session (EDEN_SWAP off).
+void SwapWritePending() noexcept {
+    const std::uint32_t slots = swap_data_slots.load(std::memory_order_acquire);
+    if (slots == 0) return;
+    const std::uint32_t first = swap_data_first.load(std::memory_order_relaxed);
+    const std::uint64_t start = SwapNow();
+    const bool wrote = SwapWriteAt(swap_store_fd, swap_batch_gather, std::size_t{slots} * SwapUnit,
+                                   std::uint64_t{first} * SwapUnit);
+    const std::uint64_t took = SwapNow() - start;
+    swap_data_writes.fetch_add(1, std::memory_order_relaxed);
+    if (SwapTimersOn()) swap_data_write_ns.fetch_add(took, std::memory_order_relaxed);
+    swap_write_ns.fetch_add(took, std::memory_order_relaxed);
+    if (!wrote) {
+        swap_data_kept = true;
+        SwapOff("a write failed");
+        return;
+    }
+    swap_data_slots_written.fetch_add(slots, std::memory_order_relaxed);
+    swap_data_first.store(first + slots, std::memory_order_seq_cst);
+    // (No reader is in the buffer now: each of them took the slots it read before this call's
+    // appends went in, and the bytes of those slots stay where they are until the next run.)
+    swap_data_slots.store(0, std::memory_order_seq_cst);
+}
+
 // A unit's content hash: Lichii's Ps5Hash, so that a store reads the same there and here.
 std::uint64_t SwapUnitHash(const std::uint8_t* bytes) noexcept {
     std::uint64_t hash = 0x9E3779B97F4A7C15ull;
@@ -603,16 +711,22 @@ bool SwapStart() noexcept {
     if (off != nullptr && off[0] == '0') return SwapOff("switched off"), false;
     if (folder == nullptr || folder[0] == 0 || std::strlen(folder) >= sizeof(swap_folder)) return SwapOff("no folder (no storage access)"), false;
     if (PackKeep()) return SwapOff("EDEN_CRAM_PACK_KEEP"), false;
-    // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH and EDEN_SWAP_HASH_RESOLVE,
-    // default off.)
+    // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH, EDEN_SWAP_HASH_RESOLVE and
+    // EDEN_SWAP_DATA_BATCH, default off.)
     swap_index_batch_on = EnvOr("EDEN_SWAP_INDEX_BATCH", 0) != 0;
     swap_hash_resolve_on = EnvOr("EDEN_SWAP_HASH_RESOLVE", 0) != 0;
-    // (8 MiB of the heap. A request for memory may be the first to come here, with the pool empty
-    // and the heap unable to grow: not for good then, the next pass or request tries again.)
+    swap_data_batch_on = EnvOr("EDEN_SWAP_DATA_BATCH", 0) != 0;
+    // (About 8 MiB of the heap, and 8 more with EDEN_SWAP_DATA_BATCH. A request for memory may be
+    // the first to come here, with the pool empty and the heap unable to grow: not for good then,
+    // the next pass or request tries again. If the batch's buffer cannot be made, each append is
+    // written on its own and the switch does nothing.)
     if (swap_table == nullptr) swap_table = new (std::nothrow) std::uint32_t[SwapTableSize];
     if (swap_hashes == nullptr) swap_hashes = new (std::nothrow) std::uint64_t[SwapMaxSlots];
     if (swap_check == nullptr) swap_check = new (std::nothrow) std::uint8_t[SparseSlot];
     if (swap_gather == nullptr) swap_gather = new (std::nothrow) std::uint8_t[SparseSlot];
+    // (EDEN_SWAP_DATA_BATCH only. Without it every append is written as before, one write each.)
+    if (swap_data_batch_on && swap_batch_gather == nullptr)
+        swap_batch_gather = new (std::nothrow) std::uint8_t[SwapBatchBytes];
     if (swap_table == nullptr || swap_hashes == nullptr || swap_check == nullptr || swap_gather == nullptr) return false;
     std::memset(swap_table, 0, SwapTableSize * sizeof(std::uint32_t));
     std::snprintf(swap_folder, sizeof(swap_folder), "%s", folder);
@@ -733,9 +847,17 @@ bool SwapBudget(std::size_t bytes, bool urgent) noexcept {
 // slot is read, or the run that follows once the slot after the last one is asked for (the units of
 // a slot of the guest's memory that went together lie in a row: the store only appends).
 const std::uint8_t* SwapHeld(std::uint32_t slot) noexcept {
+    // (EDEN_SWAP_DATA_BATCH: slots the call has not written yet are in the buffer, not on storage.)
+    const std::uint32_t pending_first = swap_data_first.load(std::memory_order_relaxed);
+    const std::uint32_t pending_slots = swap_data_slots.load(std::memory_order_acquire);
+    if (pending_slots != 0 && slot >= pending_first && slot - pending_first < pending_slots)
+        return swap_batch_gather + std::size_t{slot - pending_first} * SwapUnit;
     if (slot < swap_check_first || slot - swap_check_first >= swap_check_slots) {
-        const std::uint32_t slots =
+        std::uint32_t slots =
             slot == swap_check_last + 1 ? std::min<std::uint32_t>(static_cast<std::uint32_t>(SwapUnits), swap_count - slot) : 1;
+        // (A run that would reach the slots not yet on storage stops before them: the store.bin file
+        // ends where they begin, and a read of them would come back short.)
+        if (pending_slots != 0 && pending_first > slot && pending_first - slot < slots) slots = pending_first - slot;
         swap_check_slots = 0;
         // (The storage read to compare against, one stage of the EDEN_SWAP_TIME line. Its count is
         // kept whether or not the timers are on, and it counts only a read that returned data: the
@@ -801,6 +923,27 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
     }
     return 0;
 }
+// The call's index entries, in one write (pack_mutex held; the caller is the outer batch). Every
+// data write the call made comes before it, so a slot's bytes are on the storage before index.bin
+// names it; a crash between the two loses only those entries, and no slot is read without one.
+void SwapFlushIndex() noexcept {
+    if (!swap_batch_pending) return;
+    swap_batch_pending = false;
+    // (EDEN_SWAP_DATA_BATCH: a failed data write leaves its slots' bytes out of store.bin. The
+    // index does not name them then: a slot with no entry is never read.)
+    if (swap_data_kept) return;
+    const std::uint32_t count = swap_count - swap_batch_first;
+    if (count == 0) return;
+    const std::uint64_t start = SwapNow();
+    const bool wrote = SwapWriteAt(swap_index_fd, swap_hashes + swap_batch_first, std::size_t{count} * sizeof(std::uint64_t),
+                                   std::uint64_t{swap_batch_first} * sizeof(std::uint64_t));
+    const std::uint64_t took = SwapNow() - start;
+    // (The count is kept whether or not the timers are on: the check reads it.)
+    swap_write_ns.fetch_add(took, std::memory_order_relaxed);
+    swap_index_write_ns.fetch_add(took, std::memory_order_relaxed);
+    swap_index_writes.fetch_add(1, std::memory_order_relaxed);
+    if (!wrote) SwapOff("a write failed");
+}
 // One call's batch (EDEN_SWAP_INDEX_BATCH): closed, and so flushed, before the lock it was opened
 // under is released.
 class SwapIndexBatch {
@@ -819,48 +962,94 @@ private:
         if (!open) return;
         open = false;
         if (--swap_batch_depth != 0) return; // (an outer batch writes the entries)
-        if (!swap_batch_pending) return;
-        swap_batch_pending = false;
-        const std::uint32_t count = swap_count - swap_batch_first;
-        if (count == 0) return;
-        const std::uint64_t start = SwapNow();
-        const bool wrote = SwapWriteAt(swap_index_fd, swap_hashes + swap_batch_first, std::size_t{count} * sizeof(std::uint64_t),
-                                       std::uint64_t{swap_batch_first} * sizeof(std::uint64_t));
-        const std::uint64_t took = SwapNow() - start;
-        // (The count is kept whether or not the timers are on: the check reads it.)
-        swap_write_ns.fetch_add(took, std::memory_order_relaxed);
-        swap_index_write_ns.fetch_add(took, std::memory_order_relaxed);
-        swap_index_writes.fetch_add(1, std::memory_order_relaxed);
-        if (!wrote) SwapOff("a write failed");
+        SwapFlushIndex();
     }
     bool open = false;
 };
+// One call's data batch (EDEN_SWAP_DATA_BATCH): the bytes of every store slot the call appends are
+// gathered and written to store.bin in one pwrite when the outermost batch closes, before the lock
+// it was opened under is released. It is opened after SwapIndexBatch where both are used, so its
+// write comes before the index write (destruction is in reverse order). With EDEN_SWAP_INDEX_BATCH
+// off the entries still wait for this write: a slot's data comes before the index that names it.
+class SwapDataBatch {
+public:
+    SwapDataBatch() noexcept {
+        if (!swap_data_batch_on) return;
+        ++swap_data_batch_depth;
+        open = true;
+    }
+    ~SwapDataBatch() noexcept { Finish(); }
+    SwapDataBatch(const SwapDataBatch&) = delete;
+    SwapDataBatch& operator=(const SwapDataBatch&) = delete;
+
+private:
+    void Finish() noexcept {
+        if (!open) return;
+        open = false;
+        if (--swap_data_batch_depth != 0) return; // (an outer batch writes the data)
+        SwapWritePending();
+        if (!SwapIndexBatchOpen()) SwapFlushIndex();
+    }
+    bool open = false;
+};
+
 // `count` units in a row, appended as as many slots: the first slot + 1, or 0 when the write failed
 // (pack_mutex held; the budget and the store's room were asked before).
 std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes, std::size_t count) noexcept {
     const std::uint32_t first = swap_count;
-    const std::uint64_t start = SwapNow();
-    // The bytes, then their hashes: a slot counts when both are there. With a batch open the
-    // hashes wait for the call's one index write (SwapIndexBatch), which comes after every data
-    // write of the call and before the lock is released.
+    // The bytes, then their hashes: a slot counts when both are there. With a batch open the hashes
+    // wait for the call's one index write (SwapIndexBatch), which comes after every data write of
+    // the call and before the lock is released. A data batch (EDEN_SWAP_DATA_BATCH) writes the bytes
+    // at the call's end, so it defers the index entries too, even with EDEN_SWAP_INDEX_BATCH off.
     const bool timers = SwapTimersOn();
-    const bool batch = SwapIndexBatchOpen();
-    bool bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
-    const std::uint64_t bytes_done = SwapNow();
-    // (The counts are kept whether or not the timers are on: the check reads them; only the times
-    // are conditional.)
-    swap_data_writes.fetch_add(1, std::memory_order_relaxed);
-    if (timers) swap_data_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
-    bool index_written = true;
-    if (bytes_written && !batch) {
-        index_written = SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
-                                    std::uint64_t{first} * sizeof(std::uint64_t));
-        const std::uint64_t end = SwapNow();
-        swap_index_writes.fetch_add(1, std::memory_order_relaxed);
-        if (timers) swap_index_write_ns.fetch_add(end - bytes_done, std::memory_order_relaxed);
-        swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
-    } else {
-        swap_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
+    const bool data_batch = SwapDataBatchOpen();
+    const bool batch = SwapIndexBatchOpen() || data_batch;
+    bool bytes_written = true, index_written = true;
+    // The slots the call appends land side by side: gather this append's bytes for the call's one
+    // write (EDEN_SWAP_DATA_BATCH). When the buffer fills before this append, its slots go out in
+    // their write, and the call gathers this append (and those after it) as the next run.
+    bool gathered = false;
+    if (data_batch && !swap_data_kept && swap_batch_gather != nullptr) {
+        std::uint32_t held = swap_data_slots.load(std::memory_order_acquire);
+        if (held + count > SwapBatchSlots) {
+            SwapWritePending(); // (the buffer is full: its slots go out now)
+            held = swap_data_slots.load(std::memory_order_acquire); // (0 once written)
+        }
+        if (!swap_data_kept && count <= SwapBatchSlots) {
+            held = swap_data_slots.load(std::memory_order_acquire);
+            // (A run at the buffer's start writes over slots the last run published, so no reader
+            // may be in the buffer while it does. A run after them leaves their bytes alone.)
+            const bool at_start = held == 0;
+            if (at_start) {
+                SwapBatchBeginWrite();
+                swap_data_first.store(first, std::memory_order_seq_cst);
+            }
+            std::memcpy(swap_batch_gather + std::size_t{held} * SwapUnit, bytes, count * SwapUnit);
+            swap_data_slots.store(held + static_cast<std::uint32_t>(count), std::memory_order_seq_cst);
+            if (at_start) SwapBatchEndWrite();
+            gathered = true;
+        }
+    }
+    if (!gathered) {
+        if (data_batch && !swap_data_kept && swap_batch_gather != nullptr) SwapWritePending(); // (the buffer is full)
+        const std::uint64_t start = SwapNow();
+        bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
+        const std::uint64_t bytes_done = SwapNow();
+        // (The counts are kept whether or not the timers are on: the check reads them; only the times
+        // are conditional.)
+        swap_data_writes.fetch_add(1, std::memory_order_relaxed);
+        if (bytes_written) swap_data_slots_written.fetch_add(count, std::memory_order_relaxed);
+        if (timers) swap_data_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
+        if (bytes_written && !batch) {
+            index_written = SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
+                                        std::uint64_t{first} * sizeof(std::uint64_t));
+            const std::uint64_t end = SwapNow();
+            swap_index_writes.fetch_add(1, std::memory_order_relaxed);
+            if (timers) swap_index_write_ns.fetch_add(end - bytes_done, std::memory_order_relaxed);
+            swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
+        } else {
+            swap_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
+        }
     }
     if (!(bytes_written && index_written)) return 0;
     if (batch && !swap_batch_pending) {
@@ -986,11 +1175,19 @@ bool SwapReadSlot(void* view, const std::uint32_t* units, std::uint64_t hash) no
             ++unit;
             continue;
         }
-        // Units that went together lie in a row in the store: read in one call.
+        ok = units[unit] != 0;
+        // (EDEN_SWAP_DATA_BATCH: a slot the call has not written yet is in the buffer.)
+        if (ok && SwapPendingRead(to + unit * SwapUnit, units[unit] - 1)) {
+            ++unit;
+            continue;
+        }
+        // Units that went together lie in a row in the store: read in one call. (A run stops where
+        // the slots the call has not written start.)
         std::size_t end = unit + 1;
-        while (end < SwapUnits && units[end] != SwapZeroUnit && units[end] == units[end - 1] + 1) ++end;
-        ok = units[unit] != 0 &&
-             SwapReadAt(swap_store_fd, to + unit * SwapUnit, (end - unit) * SwapUnit, std::uint64_t{units[unit] - 1} * SwapUnit);
+        while (end < SwapUnits && units[end] != SwapZeroUnit && units[end] == units[end - 1] + 1 &&
+               !SwapDataPending(units[end] - 1))
+            ++end;
+        ok = ok && SwapReadAt(swap_store_fd, to + unit * SwapUnit, (end - unit) * SwapUnit, std::uint64_t{units[unit] - 1} * SwapUnit);
         unit = end;
     }
     ok = ok && FullHash(reinterpret_cast<std::uintptr_t>(view), SparseSlot) == hash;
@@ -1039,11 +1236,17 @@ void SwapCheckReset() noexcept {
     swap_store_fd = swap_index_fd = -1;
     swap_count = swap_limit = swap_cap = swap_carried = 0;
     swap_batch_pending = false;
+    swap_data_first.store(0, std::memory_order_relaxed);
+    swap_data_slots.store(0, std::memory_order_relaxed);
+    swap_batch_depth = swap_data_batch_depth = 0;
+    swap_data_kept = false;
+    swap_batch_readers.store(0, std::memory_order_relaxed);
+    swap_batch_writing.store(false, std::memory_order_relaxed);
     swap_hash_resolve_on = false;
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
     for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units, &swap_compare_reads, &swap_resolve_hits,
-                          &swap_resolve_absent})
+                          &swap_resolve_absent, &swap_data_slots_written})
         counter->store(0, std::memory_order_relaxed);
 }
 } // namespace
@@ -1077,6 +1280,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     const std::lock_guard lock{pack_mutex};
     unsetenv("EDEN_SWAP_INDEX_BATCH"); // (default off: the steps before its own set it themselves)
     unsetenv("EDEN_SWAP_HASH_RESOLVE"); // (likewise)
+    unsetenv("EDEN_SWAP_DATA_BATCH");  // (the same)
     int failed = 0;
     auto expect = [&failed, step = 1](bool value) mutable noexcept {
         ++step;
@@ -1359,13 +1563,84 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     if (!expect(session("1024", "64"))) return failed;                                            // 83
     expect(SwapOutSlot(seen_at, again, SwapWrites::None) && again[SwapUnits - 1] == first + 3 &&
            swap_compare_reads.load() == 2);                                                       // 84
+    // EDEN_SWAP_DATA_BATCH (default off): the slots one call appends side by side go to store.bin
+    // in one data write, and each slot's bytes are on the storage before index.bin names them. Off
+    // (its default) a SwapDataBatch changes nothing: each append is its own write. The store the
+    // batched call wrote reads back with the switch off, so the on-disk format did not change.
+    unsetenv("EDEN_SWAP_INDEX_BATCH");
+    unsetenv("EDEN_SWAP_DATA_BATCH");
+    if (!expect(session("128", "64"))) return failed;                                             // 85
+    {
+        // (The switch is off: a batch scope is inert, so each slot's append writes as before.)
+        const std::uint64_t data_before = swap_data_writes.load();
+        const std::uint64_t index_before = swap_index_writes.load();
+        batched_one[3 * SwapUnit + 6] ^= 0x01; // (a unit the store does not have yet)
+        batched_two[3 * SwapUnit + 6] ^= 0x01;
+        bool one = false, two = false;
+        {
+            SwapDataBatch batch;
+            one = SwapOutSlot(batched_one_at, units, SwapWrites::Urgent);
+            two = SwapOutSlot(batched_two_at, units, SwapWrites::Urgent);
+        }
+        expect(one && two && swap_data_writes.load() == data_before + 2 &&
+               swap_index_writes.load() == index_before + 2);                                      // 86
+    }
+    setenv("EDEN_SWAP_DATA_BATCH", "1", 1);
+    if (!expect(session("128", "64"))) return failed;                                             // 87
+    std::uint32_t units_one[SwapUnits], units_two[SwapUnits];
+    {
+        const std::uint64_t data_before = swap_data_writes.load();
+        const std::uint64_t index_before = swap_index_writes.load();
+        const std::uint64_t slots_before = swap_data_slots_written.load();
+        const long long store_before = file_size(store);
+        const long long index_size_before = file_size(index);
+        const std::uint32_t count_before = swap_count;
+        batched_one[3 * SwapUnit + 7] ^= 0x01; // (another byte of the same unit: one fresh unit)
+        batched_two[3 * SwapUnit + 7] ^= 0x01;
+        const std::uint64_t one_hash = FullHash(batched_one_at, SparseSlot);
+        const std::uint64_t two_hash = FullHash(batched_two_at, SparseSlot);
+        bool one = false, two = false;
+        {
+            SwapDataBatch batch;
+            one = SwapOutSlot(batched_one_at, units_one, SwapWrites::Urgent);
+            two = SwapOutSlot(batched_two_at, units_two, SwapWrites::Urgent);
+            // (Nothing is on the storage yet: the call's one write comes at the batch's end. A unit
+            // the call had not written yet is readable from the buffer all the same, and the
+            // pending slot is found again without a write.)
+            expect(file_size(store) == store_before && file_size(index) == index_size_before);         // 88
+            expect(swap_data_writes.load() == data_before && swap_index_writes.load() == index_before); // 89
+            std::uint32_t probe[SwapUnits];
+            expect(SwapReadSlot(back.data(), units_one, one_hash) && std::memcmp(batched_one.data(), back.data(), SparseSlot) == 0 &&
+                   SwapReadSlot(back.data(), units_two, two_hash) && std::memcmp(batched_two.data(), back.data(), SparseSlot) == 0 &&
+                   SwapOutSlot(batched_one_at, probe, SwapWrites::None) && std::memcmp(probe, units_one, sizeof(probe)) == 0 &&
+                   swap_count == count_before + 2);                                                   // 90
+        }
+        // (One write carried the two slots' new units; its entries came after it, in one write.)
+        expect(swap_data_writes.load() == data_before + 1 &&
+               swap_data_slots_written.load() == slots_before + 2 &&
+               swap_index_writes.load() == index_before + 1 &&
+               file_size(store) == static_cast<long long>(swap_count) * static_cast<long long>(SwapUnit) &&
+               file_size(index) == static_cast<long long>(swap_count) * 8);                          // 91
+        // (The same bytes from the storage, now that the call's write is there.)
+        expect(SwapReadSlot(back.data(), units_one, one_hash) && std::memcmp(batched_one.data(), back.data(), SparseSlot) == 0 &&
+               SwapReadSlot(back.data(), units_two, two_hash) && std::memcmp(batched_two.data(), back.data(), SparseSlot) == 0); // 92
+    }
+    // The store the data-batched call wrote reads back with the switch off.
+    setenv("EDEN_SWAP_DATA_BATCH", "0", 1);
+    if (!expect(session("128", "64"))) return failed;                                             // 93
+    const std::uint64_t batched_one_now = FullHash(batched_one_at, SparseSlot);
+    const std::uint64_t batched_two_now = FullHash(batched_two_at, SparseSlot);
+    expect(SwapOutSlot(batched_one_at, units, SwapWrites::None) && SwapReadSlot(back.data(), units, batched_one_now) &&
+           std::memcmp(batched_one.data(), back.data(), SparseSlot) == 0 &&
+           SwapOutSlot(batched_two_at, units, SwapWrites::None) && SwapReadSlot(back.data(), units, batched_two_now) &&
+           std::memcmp(batched_two.data(), back.data(), SparseSlot) == 0);                         // 94 (the format did not change)
     unlink(mark);
     SwapCheckReset();
     unlink(store);
     unlink(index);
     rmdir(path);
     for (const char* name : {"EDEN_SWAP_DIR", "EDEN_SWAP_MIB", "EDEN_SWAP_KEEP_FREE_MIB", "EDEN_SWAP_RATE_MIB_HOUR", "EDEN_SWAP_BURST_MIB",
-                             "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH", "EDEN_SWAP_HASH_RESOLVE"})
+                             "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH", "EDEN_SWAP_HASH_RESOLVE", "EDEN_SWAP_DATA_BATCH"})
         unsetenv(name);
     return failed;
 }
@@ -1782,6 +2057,8 @@ bool UnitFill(std::uint8_t* to, std::uint32_t record, std::uint16_t size, const 
     }
     if (record & UnitPacked) return piece != nullptr && UnitUnzstd(to, piece + (record & UnitIndex), size);
     if (record == 0 || record > SwapMaxSlots) return false;
+    // (EDEN_SWAP_DATA_BATCH: a slot the call has not written yet is in the buffer.)
+    if (SwapPendingRead(to, record - 1)) return SwapUnitHash(to) == swap_hashes[record - 1];
     return SwapReadAt(swap_store_fd, to, SwapUnit, std::uint64_t{record - 1} * SwapUnit) &&
            SwapUnitHash(to) == swap_hashes[record - 1];
 }
@@ -3779,8 +4056,9 @@ void PackPass(SparseRange& range, std::size_t slots, std::vector<std::size_t>& c
     // The pool is short: the swap store is opened (and what its storage has free looked at again).
     if (IdleEnabled() && idle_since != nullptr && SwapStart()) SwapRoom();
     // (EDEN_SWAP_INDEX_BATCH: one index.bin write for every slot this pass appends, before the
-    // pass lets pack_mutex go.)
+    // pass lets pack_mutex go. EDEN_SWAP_DATA_BATCH: one store.bin write for their bytes.)
     SwapIndexBatch index_batch;
+    SwapDataBatch data_batch;
     // The longest idle first; without Idle slots the coldest, each needing ColdSeconds << (times packed) unwritten.
     const bool idle_mode = IdleEnabled() && idle_since != nullptr;
     const std::uint32_t now = ColdNow();
@@ -4015,7 +4293,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "EDEN_SWAP_TIME %s data_write_ms=%llu data_writes=%llu index_write_ms=%llu index_writes=%llu "
                 "compress_hash_ms=%llu compress_hashes=%llu compare_read_ms=%llu compare_reads=%llu total_ms=%llu "
                 "end_target=%llu end_budget=%llu end_waiter=%llu end_room=%llu end_none_idle=%llu pack_wait_max_us=%llu "
-                "end_yield=%llu hash_ms=%llu hashes=%llu resolve_hits=%llu resolve_absent=%llu\n",
+                "end_yield=%llu hash_ms=%llu hashes=%llu resolve_hits=%llu resolve_absent=%llu data_slots=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -4031,7 +4309,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)(swap_hash_stage_ns.load(std::memory_order_relaxed) / 1000000),
                 (unsigned long long)swap_hash_stage_count.load(std::memory_order_relaxed),
                 (unsigned long long)swap_resolve_hits.load(std::memory_order_relaxed),
-                (unsigned long long)swap_resolve_absent.load(std::memory_order_relaxed));
+                (unsigned long long)swap_resolve_absent.load(std::memory_order_relaxed),
+                (unsigned long long)swap_data_slots_written.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
@@ -4551,8 +4830,9 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // is made ready here then (the driver's call: a thread that may allocate and print).
     if (driver && (wait || keeper) && idle_mode) (void)SwapStart();
     // (EDEN_SWAP_INDEX_BATCH: one index.bin write for every slot this call appends, before it lets
-    // pack_mutex go.)
+    // pack_mutex go. EDEN_SWAP_DATA_BATCH: one store.bin write for their bytes.)
     SwapIndexBatch index_batch;
+    SwapDataBatch data_batch;
     // Four steps, each only if the ones before did not give enough:
     //   0. What costs no write: slots that compress go to the packed store, and slots whose bytes
     //      the swap store holds (all of them: found by their contents) give their blocks up.
