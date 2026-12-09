@@ -127,7 +127,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_KEEPER` | 0 | `1`: the keeper may write too, once the pool has stayed short for 3 s |
 | `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
 | `EDEN_SWAP_KEEPER_RUN_MIB` | 0 | A run in MiB. While the pool's largest free block is under it, the keeper carries on over its free mark, 64 MiB a call at most, until the pool has twice the mark free in 2 MiB pieces. `0`: the keeper stops at the mark |
-| `EDEN_RECOVER_DEADLINE_MS` | 0 | A time in ms for one failed allocation's whole recovery (`Eden::Recovery::Retry`), in place of its 4 s. The service gets what is left of it with each call (`eden_memory_recover_for`): it tries `pack_mutex` until then instead of blocking on it, and takes no further slot once the time is up. It then gives back its idle blocks and returns what it freed so far (`deadline=cut` on the `EDEN_CRAM_PACK recover` line). The driver's trim, the candidate scan and probe, one slot's packing or write, the store's start, one unit sweep, and the heap's trim after the call are not cut short, so the number is not a hard bound. A call that gives up at the lock prints no `recover` line. The lock is polled every 1 ms, with no place in a queue: under contention the call can lose the lock where a blocking wait would have won it. Values above 600000 count as 600000. A call that ends early frees less, so an allocation that a long call would have saved can fail. `0`: the 4 s are read only after each call returns. Not measured on the console yet |
+| `EDEN_RECOVER_DEADLINE_MS` | 0 | A time in ms for one failed allocation's whole recovery (`Eden::Recovery::Retry`), in place of its 4 s. The service gets what is left of it with each call (`eden_memory_recover_for`): it tries `pack_mutex` until then instead of blocking on it, and takes no further slot once the time is up. It then gives back its idle blocks and returns what it freed so far (`deadline=cut` on the `EDEN_CRAM_PACK recover` line; `recover_deadline_cuts` and `recover_lock_cuts` on the `EDEN_SWAP_TIME` line). The time is read between two slots of the candidate list and of the unit sweep, every 64 slots of the two probe loops, and before the store's start. The driver's trim, the candidate scan and sort, one slot's packing or write, a store's start that has begun, the slab compaction after a unit sweep, and the heap's trim after the call are not cut short, so the number is not a hard bound. A call that gives up at the lock prints no `recover` line. The lock is polled every 1 ms, with no place in a queue: under contention the call can lose the lock where a blocking wait would have won it. Values above 600000 count as 600000. A call that ends early frees less, so an allocation that a long call would have saved can fail. `0`: the 4 s are read only after each call returns. Not measured on the console yet |
 | `EDEN_SWAP_KEEPER_RUN_ADJACENT` | 0 | `1`, with `EDEN_SWAP_KEEPER_RUN_MIB`: the keeper's call for a run takes first the Idle slots whose blocks, with the free pieces between them, make the cheapest stretch of that length in the pool (the longest stretch when none is that long). Only the order of the candidates changes. A run forms only if no other taker gets the freed pieces first, and a slot that compresses may take a piece for the packed store. Not measured on the console yet |
 | `EDEN_SWAP_LAST_RESORT_PROBE_S` | 0 | Seconds. A request that got less than it asked makes Idle the slots unwritten for that long, whatever their last touch: twice what the request lacks, once a second at most. Nothing is taken at once; a slot that stays untouched for `EDEN_CRAM_URGENT_IDLE_S` (2) is a candidate of the tries that follow. `0`: only the scanner's rule (5 to 40 s after a touch). The cost: a probed slot the game reads takes one fault and counts as one more touch (the scanner then leaves it alone longer), and a slot taken this way and read later must be unpacked. Not measured on the console yet |
 | `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call that holds `pack_mutex` appends, instead of one for each slot. The data write of a slot still completes before the index write that names it. A crash between the data writes and the index write loses only those index entries: a slot with no index entry is never read |
@@ -607,6 +607,12 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
   at `0` or `2`.
 - `memo_stale`: units whose memo did not agree with their bytes. `EDEN_SWAP_MEMO=2` compares every
   unit that has a memo. `EDEN_SWAP_MEMO=1` sees only a unit of zeroes that has a memo. It must be 0.
+- `recover_deadline_cuts`: requests that held `pack_mutex` and took no further slot because the
+  time of `EDEN_RECOVER_DEADLINE_MS` was up. Counted with or without `EDEN_SWAP_TIMERS`.
+- `recover_lock_cuts`: requests whose time was up while they waited for `pack_mutex`. They got the
+  idle blocks only.
+- `recover_try_timeouts`: requests that never wait without end (the heap, a fault handler) and did
+  not get `pack_mutex` in their half second. This count does not depend on a switch.
 - `end_room`: keeper calls that stopped because the store had no room.
 - `end_none_idle`: keeper calls that found no Idle slot to take.
 - `pack_wait_max_us`: the longest wait for `pack_mutex` seen by a thread that is not the keeper.
@@ -615,8 +621,8 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 
 `tools/check-swap-time.py` reads a pulled `stderr.log` and exits non-zero when a `EDEN_SWAP now`
 line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, when the four stages
-differ from `total_ms` by more than 5%, when only some of the four memo fields are there, or when
-`memo_stale` is not 0.
+differ from `total_ms` by more than 5%, when only some of the four memo fields or of the three recover fields are
+there, or when `memo_stale` is not 0.
 
 ### The memo (`EDEN_SWAP_MEMO`)
 
