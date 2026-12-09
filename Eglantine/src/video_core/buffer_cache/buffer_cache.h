@@ -4401,6 +4401,61 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
                                         [[maybe_unused]] u64 total_size_bytes,
                                         [[maybe_unused]] std::span<BufferCopy> copies) {
     if constexpr (USE_MEMORY_MAPS) {
+        // (EglantinePS5) EDEN_BUFFER_UPLOAD_CHUNK_MIB=<MiB> (unset or 0: off), from 1 to 64: an
+        // upload larger than this goes in pieces of this many bytes, each through a staging
+        // request of its own, not through one request of the whole size (98 MiB was seen). The
+        // same guest bytes reach the same offsets of the buffer in the same order, and the
+        // reorder decision is taken once for all the copies, as below.
+        static const u64 chunk_bytes = []() -> u64 {
+            const char* const value = std::getenv("EDEN_BUFFER_UPLOAD_CHUNK_MIB");
+            const u64 mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
+            return mib == 0 ? 0ULL : (std::min<u64>)((std::max<u64>)(mib, 1), 64) << 20;
+        }();
+        if (chunk_bytes != 0 && total_size_bytes > chunk_bytes) {
+            const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
+            std::vector<BufferCopy> piece;
+            u64 piece_bytes = 0;
+            const auto flush = [&] {
+                if (piece.empty()) {
+                    return;
+                }
+                auto piece_staging = runtime.UploadStagingBuffer(piece_bytes);
+                u64 at = 0;
+                for (BufferCopy& copy : piece) {
+                    device_memory.ReadBlockUnsafe(buffer.CpuAddr() + copy.dst_offset,
+                                                  piece_staging.mapped_span.data() + at,
+                                                  copy.size);
+                    copy.src_offset = piece_staging.offset + at;
+                    at += copy.size;
+                }
+                runtime.CopyBuffer(buffer, piece_staging.buffer,
+                                   std::span<BufferCopy>{piece.data(), piece.size()}, true,
+                                   can_reorder);
+                piece.clear();
+                piece_bytes = 0;
+            };
+            for (const BufferCopy& whole : copies) {
+                if (whole.size >= 256_KiB) {
+                    uploaded_buffer_ranges.emplace_back(buffer.CpuAddr() + whole.dst_offset,
+                                                        whole.size);
+                }
+                for (u64 done = 0; done < whole.size;) {
+                    const u64 take = (std::min<u64>)(whole.size - done, chunk_bytes - piece_bytes);
+                    piece.push_back(BufferCopy{
+                        .src_offset = 0,
+                        .dst_offset = whole.dst_offset + done,
+                        .size = take,
+                    });
+                    piece_bytes += take;
+                    done += take;
+                    if (piece_bytes == chunk_bytes) {
+                        flush();
+                    }
+                }
+            }
+            flush();
+            return;
+        }
         auto upload_staging = runtime.UploadStagingBuffer(total_size_bytes);
         const std::span<u8> staging_pointer = upload_staging.mapped_span;
         for (BufferCopy& copy : copies) {
