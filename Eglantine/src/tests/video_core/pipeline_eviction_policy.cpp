@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstddef>
+#include <optional>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 
@@ -7,9 +9,13 @@
 
 using Vulkan::DefaultKeptPipelines;
 using Vulkan::KeptPipelinesForMemory;
+using Vulkan::KeptPipelinesWithSwitch;
+using Vulkan::MaxPipelineSwitchValue;
 using Vulkan::MaxUnusedPrebuiltPipelines;
 using Vulkan::PipelinesToEvict;
+using Vulkan::PipelineSwitchValue;
 using Vulkan::PrebuildLimit;
+using Vulkan::PrebuildLimitWithSwitch;
 using Vulkan::PrebuildStartsWithBootBuilds;
 
 TEST_CASE("Nothing is evicted at or under the kept limit", "[video_core][pipeline_eviction]") {
@@ -67,6 +73,36 @@ TEST_CASE("The prebuild holds what the kept limit leaves past the boot builds",
     REQUIRE(PrebuildLimit(DefaultKeptPipelines, 0) == DefaultKeptPipelines);
     // Without a kept limit (Android), as many as eviction keeps unused
     REQUIRE(PrebuildLimit(0, 1500) == MaxUnusedPrebuiltPipelines);
+}
+
+TEST_CASE("EDEN_PIPELINE_KEEP and EDEN_PIPELINE_PREBUILD count only from a leading digit",
+          "[video_core][pipeline_eviction]") {
+    REQUIRE_FALSE(PipelineSwitchValue(nullptr).has_value());
+    REQUIRE_FALSE(PipelineSwitchValue("").has_value());
+    REQUIRE_FALSE(PipelineSwitchValue(" 12").has_value());
+    REQUIRE_FALSE(PipelineSwitchValue("-5").has_value());
+    REQUIRE(PipelineSwitchValue("0").value() == 0);
+    REQUIRE(PipelineSwitchValue("3000").value() == 3000);
+    REQUIRE(PipelineSwitchValue("3000 pipelines").value() == 3000);
+    REQUIRE(PipelineSwitchValue("18446744073709551616").value() == MaxPipelineSwitchValue);
+}
+
+TEST_CASE("EDEN_PIPELINE_KEEP takes the place of the kept limit, and the prebuild follows it",
+          "[video_core][pipeline_eviction]") {
+    // Off (0): the limit the memory gives
+    REQUIRE(KeptPipelinesWithSwitch(55'978, 0) == 55'978);
+    REQUIRE(KeptPipelinesWithSwitch(55'978, 3000) == 3000);
+    // The console's boot built 1,885 pipelines: 3,000 kept leave the prebuild 1,115
+    REQUIRE(PrebuildLimit(KeptPipelinesWithSwitch(55'978, 3000), 1885) == 1115);
+    REQUIRE(PrebuildLimit(KeptPipelinesWithSwitch(55'978, 1000), 1885) == 0);
+}
+
+TEST_CASE("EDEN_PIPELINE_PREBUILD only lowers the prebuild limit",
+          "[video_core][pipeline_eviction]") {
+    REQUIRE(PrebuildLimitWithSwitch(54'093, std::nullopt) == 54'093);
+    REQUIRE(PrebuildLimitWithSwitch(54'093, size_t{0}) == 0);
+    REQUIRE(PrebuildLimitWithSwitch(54'093, size_t{500}) == 500);
+    REQUIRE(PrebuildLimitWithSwitch(300, size_t{500}) == 300);
 }
 
 TEST_CASE("The prebuild waits for the load's driver cache saves where reads race builds",
