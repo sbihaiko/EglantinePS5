@@ -55,6 +55,15 @@ constexpr std::uint64_t Holds(const Entry& entry) noexcept {
     }
 }
 
+// EDEN_STAGING_KEEP_FRAMES: whether the keep cap may let go of a kept buffer when the pool's frame
+// `frame` ends. `last_use` is the frame that last handed the buffer out, or took it back from a
+// deferred use; a buffer used in the frame that ends has gone 0 frames unused. The cap lets go
+// only of a buffer that `keep_frames` frames left unused, so 0 is the cap with no age rule.
+constexpr bool IdleLongEnough(std::uint64_t frame, std::uint64_t last_use,
+                              std::uint64_t keep_frames) noexcept {
+    return frame - (std::min)(frame, last_use) >= keep_frames;
+}
+
 struct Released {
     std::size_t buffers = 0;
     std::uint64_t bytes = 0;
