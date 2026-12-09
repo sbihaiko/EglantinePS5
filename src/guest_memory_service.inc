@@ -4694,7 +4694,8 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // free. Only what the pool lacks is taken now (and no less than LargeRequest, for the takers
     // that come in between).
     // (EglantinePS5) EDEN_SWAP_RECOVER_RUN_ADJACENT (0: off; each time: per-title default): the
-    // request of a failed driver allocation (it waits: Eden::Recovery::Retry) orders its candidates
+    // request of a failed allocation (every call that waits: Eden::Recovery::Retry, and the heap's,
+    // a pipeline build's and the code area's eden_memory_recover) orders its candidates
     // toward one run of what was asked, as the keeper's call does (RunFirst). The pool is walked
     // once either way: the same walk fills recover_free_map in place of only counting.
     const bool recover_run = driver && wait && !keeper && EnvOr("EDEN_SWAP_RECOVER_RUN_ADJACENT", 0) != 0;
@@ -4897,7 +4898,12 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // that long. What does not pack in memory is written to the store down to the budget's last
     // byte (Swap::Urgent), or not at all when the store is off or has failed.
     // Bounds: what the request still lacks, once a second, the caller's deadline between two slots,
-    // and the budget (swap_refused).
+    // and the budget (swap_refused). A slot can be taken and give no block back (the packed store
+    // or the units' slabs kept it: pack_released), so the slots taken are bounded too: twice what
+    // the request lacks, as the forced probe above.
+    // (Every waiting request comes here, not the driver's alone: eden_memory_recover is also what
+    // a failed heap allocation, a pipeline build and the code area's growth call. Each of them ends
+    // the session when it gets nothing.)
     std::size_t own_taken = 0;
     if (idle_mode && driver && wait && !cut && freed + given < bytes) {
         static const std::size_t own_cold = EnvOr("EDEN_SWAP_LAST_RESORT_OWN_S", 0);
@@ -4910,11 +4916,12 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             const Swap swap = swap_state.load(std::memory_order_acquire) == 2 ? Swap::Reuse : Swap::Urgent;
             PackedSlot* const entries = packed_slots.load(std::memory_order_acquire);
             const std::size_t short_before = bytes - freed - given;
+            const std::size_t own_most = 2 * ((short_before + SparseSlot - 1) / SparseSlot);
             std::size_t looked = 0, own_file = 0;
             recovering = true;
             swap_refused = false;
             swap_refused_room = false;
-            for (; looked < slots && freed + given < bytes && !swap_refused; ++looked) {
+            for (; looked < slots && freed + given < bytes && own_taken < own_most && !swap_refused; ++looked) {
                 if (deadline_ns != 0 && SwapNow() >= deadline_ns) {
                     cut = true;
                     recover_deadline_cuts.fetch_add(1, std::memory_order_relaxed);
