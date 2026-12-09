@@ -439,7 +439,30 @@ bool Scheduler::IdleGpuAwaitsWork() {
     // sits idle, then what waits on that work (a command list copy, a fence-delayed semaphore
     // release) waits for the GPU to run all of it. 100 us left the least of that wait among 50,
     // 100 and 200 us.
-    static constexpr auto age = std::chrono::microseconds{100};
+    // EDEN_NX2_IDLE_FLUSH_US=<us>: another age, 1 to 10,000,000 (it also spaces the checks of a
+    // busy GPU); 0: this rule never submits. Unset, or not such a number: 100.
+    static const std::chrono::microseconds age = [] {
+        constexpr long long default_us = 100;
+        const char* const value = std::getenv("EDEN_NX2_IDLE_FLUSH_US");
+        if (value == nullptr) {
+            return std::chrono::microseconds{default_us};
+        }
+        char* end = nullptr;
+        const long long us = std::strtoll(value, &end, 10);
+        if (end == value || *end != '\0' || us < 0 || us > 10'000'000) {
+            std::fprintf(stderr,
+                         "EDEN_NX2_IDLE_FLUSH_US=%s ignored (0 to 10000000 expected): the "
+                         "idle-GPU flush keeps %lld us\n",
+                         value, default_us);
+            return std::chrono::microseconds{default_us};
+        }
+        std::fprintf(stderr, "EDEN_NX2_IDLE_FLUSH_US=%lld%s\n", us,
+                     us == 0 ? " (the idle-GPU flush is off)" : "");
+        return std::chrono::microseconds{us};
+    }();
+    if (age == std::chrono::microseconds::zero()) {
+        return false;
+    }
     // Don't wait for a follower packet just to probe. A deferred clear belongs to the next pass.
     if ((render_recorders && VideoCommon::GpuSplit::BackHasPendingRender()) || state.renderpass ||
         deferred_clear.framebuffer || !RecordedSinceSubmit()) {
