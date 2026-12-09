@@ -506,6 +506,12 @@ std::size_t UnitMemoMode() noexcept {
     static const std::size_t mode = EnvOr("EDEN_SWAP_MEMO", 0);
     return mode == 1 || mode == 2 ? mode : 0;
 }
+// EDEN_SWAP_MEMO_SLOT (default 0, off): with EDEN_SWAP_MEMO at 1 or 2, an Idle slot that is looked
+// at to go to the store whole (SwapOutSlot) uses the memo too, in the mode EDEN_SWAP_MEMO says.
+[[maybe_unused]] bool UnitMemoSlot() noexcept {
+    static const bool on = EnvOr("EDEN_SWAP_MEMO_SLOT", 0) != 0;
+    return on && UnitMemoMode() != 0;
+}
 // A stage of the EDEN_SWAP_TIME line: its time in nanoseconds and the count of what it timed.
 void SwapStageAdd(std::atomic<std::uint64_t>& nanoseconds, std::atomic<std::uint64_t>& count,
                   std::uint64_t took) noexcept {
@@ -951,29 +957,90 @@ bool UnitFill(std::uint8_t* to, std::uint32_t record, std::uint16_t size, const 
 // slot + 1 of each of its 64 KiB, SwapZeroUnit for those of zeroes. False when the slot stays as
 // it is: it needs writes that `writes`, the budget or the store's room do not allow, or one failed
 // (swapping then ends). pack_mutex held.
-bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes) noexcept {
+// `memo`, `memo_values` (EDEN_SWAP_MEMO with EDEN_SWAP_MEMO_SLOT; null without them): the memo of the
+// slot at `at` and its 32 values, as UnitsOut has them. The caller holds the slot's lock and the
+// slot is Idle: it was Idle, under that memo's rules, since the memo was made. Only `hashed` and
+// `found` are made and used here (zstd is not asked); a unit of zeroes loses its memo.
+bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, UnitMemo* memo = nullptr,
+                 std::uint64_t* memo_values = nullptr) noexcept {
     const auto* const bytes = reinterpret_cast<const std::uint8_t*>(at);
     std::uint64_t hashes[SwapUnits];
     std::size_t fresh = 0, found = 0, zeroes = 0;
+    if (memo_values == nullptr) memo = nullptr;
+    const bool trust = memo != nullptr && UnitMemoMode() == 1;
+    const bool check = memo != nullptr && UnitMemoMode() == 2;
+    std::uint64_t hash_skips = 0, find_skips = 0, stale = 0;
+    const auto count_memo = [&]() noexcept {
+        if (memo == nullptr) return;
+        swap_memo_hash_skips.fetch_add(hash_skips, std::memory_order_relaxed);
+        swap_memo_find_skips.fetch_add(find_skips, std::memory_order_relaxed);
+        swap_memo_stale.fetch_add(stale, std::memory_order_relaxed);
+    };
     for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
+        const std::uint32_t bit = 1u << unit;
         const std::uint8_t* const here = bytes + unit * SwapUnit;
+        const bool known_hash = memo != nullptr && (memo->hashed & bit) != 0;
+        const bool known_found = memo != nullptr && (memo->found & bit) != 0;
         if (SwapUnitZero(here)) {
             units[unit] = SwapZeroUnit;
             ++zeroes;
+            if (memo != nullptr) {
+                // (The memo never knows a unit of zeroes: one that it knows has been written.)
+                if (known_hash || known_found || (memo->raw & bit) != 0) ++stale;
+                memo->raw &= ~bit;
+                memo->hashed &= ~bit;
+                memo->found &= ~bit;
+            }
             continue;
         }
-        hashes[unit] = SwapTimedHash(here);
+        const std::uint64_t value = known_hash || known_found ? memo_values[unit] : 0;
+        const bool value_is_slot = known_found && value != 0 && value <= swap_count;
+        if (trust && value_is_slot) {
+            // The store holds these bytes there: they were compared, or appended, when the memo was made.
+            units[unit] = static_cast<std::uint32_t>(value);
+            ++found;
+            ++hash_skips;
+            ++find_skips;
+            continue;
+        }
+        if (trust && known_hash) {
+            hashes[unit] = value;
+            ++hash_skips;
+        } else {
+            hashes[unit] = SwapTimedHash(here);
+        }
         units[unit] = SwapFind(here, hashes[unit]);
+        if (check) {
+            if (known_hash && value != hashes[unit]) ++stale;
+            if (known_found) {
+                // (By its bytes: the store may hold them in two slots, and the lookup names the other.)
+                const std::uint8_t* const held = value_is_slot ? SwapHeld(static_cast<std::uint32_t>(value - 1)) : nullptr;
+                if (held == nullptr || std::memcmp(held, here, SwapUnit) != 0) ++stale;
+            }
+        }
+        if (memo != nullptr) {
+            if (units[unit] != 0) {
+                memo_values[unit] = units[unit];
+                memo->found |= bit;
+                memo->hashed &= ~bit;
+            } else {
+                memo_values[unit] = hashes[unit];
+                memo->hashed |= bit;
+                memo->found &= ~bit;
+            }
+        }
         if (units[unit] != 0) {
             ++found;
             continue;
         }
         if (writes == SwapWrites::None) {
             swap_missed.fetch_add(1, std::memory_order_relaxed);
+            count_memo();
             return false;
         }
         ++fresh;
     }
+    count_memo();
     if (fresh != 0) {
         if (swap_count + fresh > swap_limit) {
             swap_full.fetch_add(1, std::memory_order_relaxed);
@@ -1017,9 +1084,21 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes) noe
             return false;
         }
         for (std::size_t unit = 0; unit < SwapUnits; ++unit)
-            if (units[unit] == 0 && twin[unit] == 0xFF) units[unit] = first + place[unit];
+            if (units[unit] == 0 && twin[unit] == 0xFF) {
+                units[unit] = first + place[unit];
+                twin[unit] = 0xFE; // (appended now: for the memo below)
+            }
         for (std::size_t unit = 0; unit < SwapUnits; ++unit)
-            if (twin[unit] != 0xFF) units[unit] = units[twin[unit]];
+            if (twin[unit] < SwapUnits) units[unit] = units[twin[unit]];
+        if (memo != nullptr) {
+            // The store holds them now: appended, or the same bytes as one that was (compared above).
+            for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
+                if (twin[unit] == 0xFF) continue;
+                memo_values[unit] = units[unit];
+                memo->found |= 1u << unit;
+                memo->hashed &= ~(1u << unit);
+            }
+        }
     }
     swap_found.fetch_add(found, std::memory_order_relaxed);
     swap_zero_units.fetch_add(zeroes, std::memory_order_relaxed);
@@ -3537,7 +3616,10 @@ bool PackSlot(SparseRange& range, std::size_t slot, Swap swap = Swap::No) noexce
             const std::uint64_t written = swap_written.load(std::memory_order_relaxed);
             const SwapWrites writes =
                 swap == Swap::Reuse ? SwapWrites::None : swap == Swap::Urgent ? SwapWrites::Urgent : SwapWrites::Budget;
-            if (!SwapOutSlot(at, units, writes)) {
+            // (EDEN_SWAP_MEMO_SLOT) Only for a slot that is Idle: where it stays Idle (leave), the memo
+            // made now is for the next look. An Own slot can be written between two looks: no memo.
+            UnitMemo* const memo = before == SlotIdle && UnitMemoSlot() ? UnitMemoFor(slot) : nullptr;
+            if (!SwapOutSlot(at, units, writes, memo, memo != nullptr ? unit_memo_values + slot * SwapUnits : nullptr)) {
                 if (swap == Swap::Reuse && swap_absent != nullptr) swap_absent[slot] = 1;
                 return leave(true);
             }
@@ -3954,21 +4036,22 @@ void PackPass(SparseRange& range, std::size_t slots, std::vector<std::size_t>& c
             if (unit_poor == nullptr) unit_poor = new (std::nothrow) std::uint8_t[slots]();
             if (unit_scratch == nullptr) unit_scratch = new (std::nothrow) std::uint8_t[SparseSlot];
             if (unit_stage == nullptr) unit_stage = new (std::nothrow) std::uint8_t[SparseSlot];
-            // (EDEN_SWAP_MEMO: 8 bytes a unit and 12 a slot, only with the switch. Without them
-            // there is no memo, and every unit is worked out each time.)
-            if (UnitMemoMode() != 0 && unit_memo == nullptr) {
-                auto* const values = new (std::nothrow) std::uint64_t[slots * SwapUnits]();
-                auto* const memos = values != nullptr ? new (std::nothrow) UnitMemo[slots]() : nullptr;
-                if (memos != nullptr) {
-                    unit_memo_values = values;
-                    unit_memo_slots = slots;
-                    unit_memo = memos;
-                } else {
-                    delete[] values;
-                }
-            }
             (void)UnitZstdStart();
             (void)SlabStart();
+        }
+        // (EDEN_SWAP_MEMO: 8 bytes a unit and 12 a slot, only with the switch. Without them there
+        // is no memo, and every unit is worked out each time. EDEN_SWAP_MEMO_SLOT: also where
+        // slots do not go in units.)
+        if (UnitMemoMode() != 0 && unit_memo == nullptr && (UnitsWanted() || UnitMemoSlot())) {
+            auto* const values = new (std::nothrow) std::uint64_t[slots * SwapUnits]();
+            auto* const memos = values != nullptr ? new (std::nothrow) UnitMemo[slots]() : nullptr;
+            if (memos != nullptr) {
+                unit_memo_values = values;
+                unit_memo_slots = slots;
+                unit_memo = memos;
+            } else {
+                delete[] values;
+            }
         }
 #endif
         packed_slots.store(table, std::memory_order_release);
