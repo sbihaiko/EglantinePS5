@@ -356,6 +356,9 @@ void StoreRelease(void* data, std::uint32_t size) noexcept {
 // A request for memory after a failed allocation sends the slots nothing touches and that will not
 // pack there (RecoverMemory); the scanner's pass can do so ahead of any, as Lichii's does (PackPass,
 // EDEN_SWAP_PASS).
+// A unit is found by its hash: the index that index.bin fills at the start names the slot, and only
+// that slot is read and compared. With EDEN_SWAP_HASH_RESOLVE=1 the resolve happens before the read,
+// so a hash the index does not name costs no read of store.bin and one it names costs one.
 // Safe: a lookup compares bytes, so neither two contents with one hash nor an index that a power
 // cut left ahead of its store can pass for a slot's data. A slot of the guest's memory is hashed
 // whole when it goes and checked when it comes back (Lichii trusts the store there); data that does
@@ -398,6 +401,9 @@ std::atomic<std::uint64_t> swap_compress_hash_ns{0}, swap_compress_hashes{0};
 // The hash's share of that stage, on its own: the stage's time less this is Zstd's.
 std::atomic<std::uint64_t> swap_hash_stage_ns{0}, swap_hash_stage_count{0};
 std::atomic<std::uint64_t> swap_compare_read_ns{0}, swap_compare_reads{0};
+// EDEN_SWAP_HASH_RESOLVE: units the index named (one compare read at most) and units it did not
+// (no read). Kept whether or not the timers are on.
+std::atomic<std::uint64_t> swap_resolve_hits{0}, swap_resolve_absent{0};
 std::atomic<std::uint64_t> keeper_end_target{0}, keeper_end_budget{0}, keeper_end_waiter{0}, keeper_end_room{0};
 std::atomic<std::uint64_t> keeper_end_none_idle{0}, keeper_end_yield{0};
 // EDEN_SWAP_INDEX_BATCH (default off, read when the store starts): the call that holds pack_mutex
@@ -407,6 +413,10 @@ std::atomic<std::uint64_t> keeper_end_none_idle{0}, keeper_end_yield{0};
 // write loses only those slots' index entries: SwapStart counts the slots index.bin names, so a
 // slot with no entry there is never read, and the store stays consistent.
 bool swap_index_batch_on = false;
+// EDEN_SWAP_HASH_RESOLVE (default off, read when the store starts): a unit's hash is resolved in
+// the index before store.bin is read. A hash the index does not name costs no read; one it names
+// costs one read, and the bytes are compared before the slot is reused (SwapFind).
+bool swap_hash_resolve_on = false;
 // The batch the call holds (SwapIndexBatch, below). All of it is pack_mutex held.
 unsigned swap_batch_depth = 0;
 bool swap_batch_pending = false;      // hashes from swap_batch_first on are not in index.bin yet
@@ -593,8 +603,10 @@ bool SwapStart() noexcept {
     if (off != nullptr && off[0] == '0') return SwapOff("switched off"), false;
     if (folder == nullptr || folder[0] == 0 || std::strlen(folder) >= sizeof(swap_folder)) return SwapOff("no folder (no storage access)"), false;
     if (PackKeep()) return SwapOff("EDEN_CRAM_PACK_KEEP"), false;
-    // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH, default off.)
+    // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH and EDEN_SWAP_HASH_RESOLVE,
+    // default off.)
     swap_index_batch_on = EnvOr("EDEN_SWAP_INDEX_BATCH", 0) != 0;
+    swap_hash_resolve_on = EnvOr("EDEN_SWAP_HASH_RESOLVE", 0) != 0;
     // (8 MiB of the heap. A request for memory may be the first to come here, with the pool empty
     // and the heap unable to grow: not for good then, the next pass or request tries again.)
     if (swap_table == nullptr) swap_table = new (std::nothrow) std::uint32_t[SwapTableSize];
@@ -725,10 +737,13 @@ const std::uint8_t* SwapHeld(std::uint32_t slot) noexcept {
         const std::uint32_t slots =
             slot == swap_check_last + 1 ? std::min<std::uint32_t>(static_cast<std::uint32_t>(SwapUnits), swap_count - slot) : 1;
         swap_check_slots = 0;
-        // (The storage read to compare against, one stage of the EDEN_SWAP_TIME line.)
+        // (The storage read to compare against, one stage of the EDEN_SWAP_TIME line. Its count is
+        // kept whether or not the timers are on: the host's check reads it; only the time is
+        // conditional.)
         const std::uint64_t read_start = SwapTimersOn() ? SwapNow() : 0;
         const bool read = SwapReadAt(swap_store_fd, swap_check, std::size_t{slots} * SwapUnit, std::uint64_t{slot} * SwapUnit);
-        if (read_start != 0) SwapStageAdd(swap_compare_read_ns, swap_compare_reads, SwapNow() - read_start);
+        swap_compare_reads.fetch_add(1, std::memory_order_relaxed);
+        if (read_start != 0) swap_compare_read_ns.fetch_add(SwapNow() - read_start, std::memory_order_relaxed);
         if (!read) return nullptr;
         swap_check_first = slot;
         swap_check_slots = slots;
@@ -736,8 +751,33 @@ const std::uint8_t* SwapHeld(std::uint32_t slot) noexcept {
     swap_check_last = slot;
     return swap_check + std::size_t{slot - swap_check_first} * SwapUnit;
 }
+// The store slot the index names for `hash`, + 1; 0 when it names none (pack_mutex held). It reads
+// the index in memory only, never store.bin.
+std::uint32_t SwapResolve(std::uint64_t hash) noexcept {
+    for (std::size_t at = hash & (SwapTableSize - 1); swap_table[at] != 0; at = (at + 1) & (SwapTableSize - 1)) {
+        const std::uint32_t slot = swap_table[at] - 1;
+        if (swap_hashes[slot] == hash) return slot + 1;
+    }
+    return 0;
+}
 // The slot of the store that holds these 64 KiB, + 1; 0 when none does (pack_mutex held).
 std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
+    if (swap_hash_resolve_on) {
+        // EDEN_SWAP_HASH_RESOLVE: the hash is resolved before the store is read. A hash the index
+        // does not name costs no read; one it names costs one, and the bytes are compared before
+        // the slot is reused.
+        const std::uint32_t slot = SwapResolve(hash);
+        if (slot == 0) {
+            swap_resolve_absent.fetch_add(1, std::memory_order_relaxed);
+            return 0;
+        }
+        // (The first slot the hash names is the one read. Bytes that differ there end the lookup:
+        // an index gone wrong leaves the unit to be appended anew, as SwapTableInsert's slots are.)
+        const std::uint8_t* const held = SwapHeld(slot - 1);
+        if (held == nullptr || std::memcmp(held, bytes, SwapUnit) != 0) return 0;
+        swap_resolve_hits.fetch_add(1, std::memory_order_relaxed);
+        return slot;
+    }
     unsigned others = 0;
     for (std::size_t at = hash & (SwapTableSize - 1); swap_table[at] != 0; at = (at + 1) & (SwapTableSize - 1)) {
         const std::uint32_t slot = swap_table[at] - 1;
@@ -988,9 +1028,12 @@ void SwapCheckReset() noexcept {
     swap_store_fd = swap_index_fd = -1;
     swap_count = swap_limit = swap_cap = swap_carried = 0;
     swap_batch_pending = false;
+    swap_hash_resolve_on = false;
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
-    for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units}) counter->store(0, std::memory_order_relaxed);
+    for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units, &swap_compare_reads, &swap_resolve_hits,
+                          &swap_resolve_absent})
+        counter->store(0, std::memory_order_relaxed);
 }
 } // namespace
 
@@ -1017,6 +1060,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     };
     const std::lock_guard lock{pack_mutex};
     unsetenv("EDEN_SWAP_INDEX_BATCH"); // (default off: the steps before its own set it themselves)
+    unsetenv("EDEN_SWAP_HASH_RESOLVE"); // (likewise)
     int failed = 0;
     auto expect = [&failed, step = 1](bool value) mutable noexcept {
         ++step;
@@ -1251,13 +1295,60 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         expect(one && two && swap_data_writes.load() == data_before + 2 &&
                swap_index_writes.load() == index_before + 2);                                      // 74
     }
+    // EDEN_SWAP_HASH_RESOLVE (default off): the unit's hash is resolved in the index that
+    // index.bin fills at the start, before store.bin is read. A hash the index does not name
+    // costs no compare read; a hash it names costs one, and the bytes are compared before the
+    // slot is reused. Two slots that claim one hash stand for a bad index: the switch reads one
+    // of them, the default reads both.
+    const auto one_unit = [&](std::vector<std::uint8_t>& slot_bytes) noexcept {
+        for (std::uint8_t& byte : slot_bytes)
+            byte = static_cast<std::uint8_t>((seed = seed * 6364136223846793005ull + 1442695040888963407ull) >> 56);
+        std::memset(slot_bytes.data(), 0, SwapUnit * (SwapUnits - 1));
+        slot_bytes[SparseSlot - 1] |= 1; // (one unit that is not zeroes: no twins to follow)
+    };
+    std::vector<std::uint8_t> unseen(SparseSlot), seen(SparseSlot), liar(SparseSlot);
+    one_unit(unseen);
+    const auto unseen_at = reinterpret_cast<std::uintptr_t>(unseen.data());
+    setenv("EDEN_SWAP_HASH_RESOLVE", "1", 1);
+    if (!expect(session("1024", "64"))) return failed;                                            // 75
+    // A unit the index does not name: no compare read, and it goes in with a write.
+    const std::uint32_t first = swap_count;
+    expect(SwapOutSlot(unseen_at, units, SwapWrites::Urgent) && swap_count == first + 1 &&
+           swap_compare_reads.load() == 0);                                                       // 76
+    // The same bytes again: the index names them, one compare read, and the bytes are compared.
+    expect(SwapOutSlot(unseen_at, again, SwapWrites::None) && swap_count == first + 1 &&
+           again[SwapUnits - 1] == units[SwapUnits - 1] && swap_compare_reads.load() == 1);        // 77
+    // Two more slots. The index entry of the first is then made to name the second's hash, so
+    // that both name it while only the second holds those bytes.
+    one_unit(liar);
+    one_unit(seen);
+    const auto liar_at = reinterpret_cast<std::uintptr_t>(liar.data());
+    const auto seen_at = reinterpret_cast<std::uintptr_t>(seen.data());
+    expect(SwapOutSlot(liar_at, units, SwapWrites::Urgent) && SwapOutSlot(seen_at, again, SwapWrites::Urgent) &&
+           swap_count == first + 3);                                                              // 78
+    const std::uint64_t seen_hash = SwapUnitHash(seen.data() + (SwapUnits - 1) * SwapUnit);
+    const int bad = open(index, O_WRONLY);
+    expect(bad >= 0 && pwrite(bad, &seen_hash, sizeof(seen_hash), static_cast<off_t>((first + 1) * sizeof(std::uint64_t))) ==
+           static_cast<ssize_t>(sizeof(seen_hash)));                                              // 79
+    if (bad >= 0) close(bad);
+    if (!expect(session("1024", "64"))) return failed;                                            // 80
+    // The hash resolves to the first slot the index names: one read, the bytes differ, no reuse.
+    expect(swap_count == first + 3 && !SwapOutSlot(seen_at, again, SwapWrites::None) &&
+           swap_compare_reads.load() == 1);                                                       // 81
+    expect(SwapOutSlot(seen_at, again, SwapWrites::Urgent) && swap_count == first + 4 &&
+           again[SwapUnits - 1] == first + 4);                                                    // 82
+    // Off (its default): the lookup reads both slots the hash names, and the second matches.
+    unsetenv("EDEN_SWAP_HASH_RESOLVE");
+    if (!expect(session("1024", "64"))) return failed;                                            // 83
+    expect(SwapOutSlot(seen_at, again, SwapWrites::None) && again[SwapUnits - 1] == first + 3 &&
+           swap_compare_reads.load() == 2);                                                       // 84
     unlink(mark);
     SwapCheckReset();
     unlink(store);
     unlink(index);
     rmdir(path);
     for (const char* name : {"EDEN_SWAP_DIR", "EDEN_SWAP_MIB", "EDEN_SWAP_KEEP_FREE_MIB", "EDEN_SWAP_RATE_MIB_HOUR", "EDEN_SWAP_BURST_MIB",
-                             "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH"})
+                             "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH", "EDEN_SWAP_HASH_RESOLVE"})
         unsetenv(name);
     return failed;
 }
@@ -3888,7 +3979,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "EDEN_SWAP_TIME %s data_write_ms=%llu data_writes=%llu index_write_ms=%llu index_writes=%llu "
                 "compress_hash_ms=%llu compress_hashes=%llu compare_read_ms=%llu compare_reads=%llu total_ms=%llu "
                 "end_target=%llu end_budget=%llu end_waiter=%llu end_room=%llu end_none_idle=%llu pack_wait_max_us=%llu "
-                "end_yield=%llu hash_ms=%llu hashes=%llu\n",
+                "end_yield=%llu hash_ms=%llu hashes=%llu resolve_hits=%llu resolve_absent=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -3902,7 +3993,9 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)(pack_wait_max_ns.load(std::memory_order_relaxed) / 1000),
                 (unsigned long long)keeper_end_yield.load(std::memory_order_relaxed),
                 (unsigned long long)(swap_hash_stage_ns.load(std::memory_order_relaxed) / 1000000),
-                (unsigned long long)swap_hash_stage_count.load(std::memory_order_relaxed));
+                (unsigned long long)swap_hash_stage_count.load(std::memory_order_relaxed),
+                (unsigned long long)swap_resolve_hits.load(std::memory_order_relaxed),
+                (unsigned long long)swap_resolve_absent.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
