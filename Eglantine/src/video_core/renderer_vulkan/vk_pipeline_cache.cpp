@@ -2899,9 +2899,14 @@ void PipelineCache::EvictUnusedPipelines() {
         }
         std::vector<GraphicsPipelineCacheKey> keys;
         std::vector<u64> last_uses;
+        // EDEN_PIPELINE_KEEP: a pipeline whose build failed stays, as it did on the console while
+        // nothing was evicted there. It kept no SPIR-V (GraphicsPipeline keeps it once built), so
+        // RebuildGraphicsPipeline would build it without shaders: no vertex stage, and a mesh
+        // emulation's compute pipelines from null modules.
+        const bool failed_stay = KeptPipelinesSwitch() != 0;
         for (const auto& [key, pipeline] : graphics_cache) {
             if (pipeline != nullptr && pipeline.get() != current_pipeline && pipeline->IsBuilt() &&
-                pipeline->LastUse() < cutoff) {
+                pipeline->LastUse() < cutoff && !(failed_stay && pipeline->Failed())) {
                 keys.push_back(key);
                 last_uses.push_back(pipeline->WasUsed() ? pipeline->LastUse() : 0);
             }
