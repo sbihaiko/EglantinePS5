@@ -417,8 +417,39 @@ void PlaceSecondary(const char* name) {
     if (secondary_reports.fetch_add(1, std::memory_order_relaxed) < 64)
         std::fprintf(stderr, "EDEN_WORKER_PLACED name=%s mask=%llx error=%d\n", name, cpus, result ? errno : 0);
 }
+// By value: CPU_ISSET is used here as everywhere in this file, on a set that is not const.
+unsigned long long CpuMask(cpuset_t set) {
+    unsigned long long mask = 0;
+    for (unsigned cpu = 0; cpu < 64; ++cpu)
+        if (CPU_ISSET(cpu, &set)) mask |= 1ULL << cpu;
+    return mask;
+}
+// (EglantinePS5) The calling thread on `cpus`, with the usual report line. `was` is the set the
+// thread had before: nothing else says where a thread that nobody placed was running.
+int PlaceNamed(const char* name, unsigned long long cpus, unsigned long long was) {
+    cpuset_t mask{};
+    for (unsigned cpu = 0; cpu < 64; ++cpu)
+        if (cpus & (1ULL << cpu)) CPU_SET(cpu, &mask);
+    const int result = cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_TID, -1, 8, &mask);
+    std::fprintf(stderr, "EDEN_WORKER_PLACED name=%s mask=%llx error=%d was=%llx\n", name, cpus,
+                 result ? errno : 0, was);
+    return result;
+}
 void PinWorker(unsigned index, cpuset_t& affinity) {
-    if (!worker_topology_ready || index >= worker_cpus.size()) return;
+    if (index >= worker_cpus.size()) {
+        // (EglantinePS5) HostTiming and VSyncThread have no CPU of their own and are not secondary
+        // threads: they keep the CPUs they start with (their creator's) unless EDEN_PS5_PLACE
+        // names them ("HostTiming=12/VSyncThread=9,11": every CPU listed, as for a secondary
+        // thread). Unnamed, nothing is called.
+        const unsigned long long over = index < names.size() ? PlacementOverride(names[index]) : 0ULL;
+        if (over == 0) return;
+        cpuset_t placed{};
+        if (PlaceNamed(names[index], over, CpuMask(affinity)) == 0 &&
+            cpuset_getaffinity(CPU_LEVEL_WHICH, CPU_WHICH_TID, -1, 8, &placed) == 0)
+            affinity = placed;
+        return;
+    }
+    if (!worker_topology_ready) return;
     unsigned cpu = worker_cpus[index];
     if (const unsigned long long over = PlacementOverride(names[index]); over != 0) {
         cpu = static_cast<unsigned>(__builtin_ctzll(over));

@@ -10,7 +10,10 @@ code=r'''
 #include <atomic>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <cerrno>
+#include <string>
+#include <string_view>
 #include <stdexcept>
 #include <cassert>
 #include <cstdint>
@@ -25,7 +28,7 @@ static uint64_t current=0x1fff, fail_mask=0;
 static unsigned max_leaf=0xb, level_type=1, apics[64];
 static bool fail_restore=false, timing_share=false;
 static bool AdjacentCpusShareCore(){return timing_share;}
-static constexpr std::array names{"CPUCore_0","CPUCore_1","CPUCore_2","CPUCore_3","GPU"};
+static constexpr std::array names{"CPUCore_0","CPUCore_1","CPUCore_2","CPUCore_3","GPU","HostTiming","VSyncThread"};
 static unsigned __get_cpuid_max(unsigned,void*) {return max_leaf;}
 #define __cpuid_count(l,s,a,b,c,d) do {a=1;b=2;c=level_type<<8;d=apics[__builtin_ctzll(current)];} while(0)
 static int cpuset_getaffinity(int,int,int,size_t n,cpuset_t* out){assert(n==8);*out=current;return 0;}
@@ -44,6 +47,21 @@ int main(){
  current=0x1fff;allowed=3;PinWorker(4,allowed);assert(current==256 && allowed==256);
  current=0x1fff;
  PinWorker(5,allowed);assert(current==0x1fff);
+ // HostTiming and VSyncThread move only when EDEN_PS5_PLACE names them, to every CPU listed.
+ allowed=current;PinWorker(6,allowed);assert(current==0x1fff && allowed==0x1fff);
+ setenv("EDEN_PS5_PLACE","GPUBack=10/VSyncThread=9,11",1);
+ PinWorker(5,allowed);assert(current==0x1fff && allowed==0x1fff);
+ PinWorker(6,allowed);assert(current==0xa00 && allowed==0xa00);
+ current=0x1fff;setenv("EDEN_PS5_PLACE","HostTiming=12;VSyncThread=9,11",1);
+ allowed=current;PinWorker(5,allowed);assert(current==0x1000 && allowed==0x1000);
+ // A set the kernel refuses leaves the thread and its record where they were.
+ current=0x1fff;allowed=current;fail_mask=0x1000;PinWorker(5,allowed);assert(current==0x1fff && allowed==0x1fff);
+ fail_mask=0;
+ // The four guest cores and the GPU thread keep their rule: one CPU, the lowest one listed.
+ setenv("EDEN_PS5_PLACE","HostTiming=12/GPU=10,12",1);
+ allowed=current;PinWorker(4,allowed);assert(current==0x400 && allowed==0x400);
+ unsetenv("EDEN_PS5_PLACE");
+ current=0x1fff;assert(CpuMask(current)==0x1fff);
  for(unsigned i=0;i<7;++i) apics[i]=i*2;
  for(unsigned i=7;i<13;++i) apics[i]=(i-7)*2+1;
  worker_topology_ready=false;CheckWorkerTopology();assert((worker_cpus==std::array<unsigned,5>{0,1,2,3,4}) && current==0x1fff);
@@ -77,4 +95,4 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'affinity'
     subprocess.run(['c++','-std=c++20','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-x','c++','-','-o',str(exe)],input=code,text=True,check=True)
     subprocess.run([str(exe)],check=True)
-print('Worker topology: PASS physical sibling exclusion, OS/APIC permutations, allowed masks, the layout by timing, fallback and restoration failures, one probe per process')
+print('Worker topology: PASS physical sibling exclusion, OS/APIC permutations, allowed masks, the layout by timing, fallback and restoration failures, one probe per process, HostTiming and VSyncThread by name')
