@@ -11,7 +11,9 @@
 // tries: 50 ms when nothing came back, 10 ms when less than was asked did. It stops after 4 s by
 // the clock, after 8 tries that brought all they asked for (an allocation that still fails then
 // does not fail for want of memory in the pool), or after 3 tries once the pool's largest free
-// run covers the allocation. The full reasoning is on the definition.
+// run covers the allocation. With EDEN_CRAM_RECOVER_PIECES=1 the service returns the whole ask
+// in 2 MiB pieces, so the run rule does not apply and the retry stops after 3 tries. The full
+// reasoning is on the definition.
 
 #include <cstdint>
 #include <functional>

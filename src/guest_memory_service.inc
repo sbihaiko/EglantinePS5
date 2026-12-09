@@ -2762,6 +2762,19 @@ bool PackEnabled() noexcept {
     const char* value = std::getenv("EDEN_CRAM_PACK");
     return lz4 && (value == nullptr || value[0] != '0');
 }
+// EDEN_CRAM_RECOVER_PIECES=1: a recovery takes the whole ask, even when the pool already holds
+// part of it in 2 MiB pieces, and pages the guest's memory to the swap store when packing falls
+// short (issue #18; Eden::GuestMemory::RecoverTarget). The driver's allocator takes those pieces
+// (tools/patch-radv-pieces.py prints its pieces line after a successful allocation), so the
+// pieces the recovery returns add up to the allocation and no one run must cover it. Read once: a
+// session's switch, not a game's. Off: the recovery takes only what the pool lacks, as before.
+bool RecoverPieces() noexcept {
+    static const bool on = [] {
+        const char* value = std::getenv("EDEN_CRAM_RECOVER_PIECES");
+        return value != nullptr && value[0] == '1';
+    }();
+    return on;
+}
 constexpr std::size_t PackPerPass = 256;                       // 512 MiB of slots
 // EDEN_CRAM_PACK_BELOW_MIB / EDEN_CRAM_PACK_COLD_S: when packing starts (largest free block) and how long
 // a slot must stay unwritten (tuning; defaults 3072 MiB and 30 s: MKW without Pro memory needs packing
@@ -2825,6 +2838,20 @@ std::size_t PoolFreePieces() noexcept {
     }
     if (regions < 16384) free_bytes += pieces(offset, total);
     return free_bytes;
+#else
+    return 0;
+#endif
+}
+// The pool's largest free run in bytes (0 when the call is absent or fails): the recover line
+// reports it before and after the recovery, beside the pieces that line counts.
+std::size_t LargestRunBytes() noexcept {
+#ifdef PS5_NATIVE
+    const std::int64_t total = sceKernelGetDirectMemorySize();
+    if (total <= 0 || &sceKernelAvailableDirectMemorySize == nullptr) return 0;
+    std::int64_t start = 0;
+    std::size_t largest = 0;
+    return sceKernelAvailableDirectMemorySize(0, total, SparseSlot, &start, &largest) == 0 ? largest
+                                                                                           : 0;
 #else
     return 0;
 #endif
@@ -4285,7 +4312,6 @@ std::size_t GiveBackIdleBlocks(std::size_t bytes, bool quiet = false) noexcept {
 #endif
 std::atomic<std::uint64_t> recover_short{0};
 constexpr unsigned RecoverSlotBits = 23;      // a slot's number in an entry of recover_order
-constexpr std::size_t LargeRequest = std::size_t{64} << 20; // see RecoverMemory
 constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 // `driver`: the driver may be asked to trim (not from a fault handler: the thread may be in the driver).
 // `keeper`: the keeper's own call (KeepFree): no memory was refused yet; it never waits for the lock,
@@ -4294,6 +4320,9 @@ constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int keeper = 0) noexcept {
 #ifdef PS5_NATIVE
     SparseRange* const range = service_range.load(std::memory_order_acquire);
+    // (The recover line's first new field: the largest free run the pool had before this call
+    // changed anything. The pieces it may hold are counted apart, in pool_free.)
+    const std::size_t run_before = LargestRunBytes();
     // Device memory no resource uses goes back first: it costs nothing later (packing makes the
     // guest fault its data back).
     std::size_t trimmed = 0;
@@ -4359,10 +4388,14 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // track's load), again at each of its tries, and 574 MiB of the guest's memory gave their
     // blocks up each time, up to 250 MiB of them by way of the swap store, whatever the pool had
     // free. Only what the pool lacks is taken now (and no less than LargeRequest, for the takers
-    // that come in between).
+    // that come in between): src/guest_recovery_plan.h, which the switch EDEN_CRAM_RECOVER_PIECES
+    // also reads.
     const std::size_t pool_free = driver && !keeper ? PoolFreePieces() : 0;
     const std::size_t asked = bytes;
-    if (bytes > LargeRequest && pool_free != 0 && pool_free < bytes) bytes = std::max(bytes - pool_free, LargeRequest);
+    // EDEN_CRAM_RECOVER_PIECES=1: the whole ask, in any pieces (the driver's allocator takes 2 MiB
+    // pieces), so packing that falls short goes on to the swap store instead of ending there. Off:
+    // only what the pool lacks, as before. (The keeper takes nothing for a failed allocation.)
+    bytes = ::Eden::GuestMemory::RecoverTarget(asked, pool_free, RecoverPieces() && keeper == 0);
     // Only slots nothing touches are taken: Idle for UrgentIdleSeconds or more, the longest idle
     // first. It used to take Own slots unwritten for 10 s as well, and when those ran out, for 3 s.
     // Unwritten is not unread: at a race start of Mario Kart World such slots were the game's own
@@ -4490,13 +4523,22 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     recovered_bytes.fetch_add(freed, std::memory_order_relaxed);
     const bool fell_short = freed + given < bytes && recover_short.fetch_add(1, std::memory_order_relaxed) < 100;
     if (driver && (calls < 24 || fell_short || (to_file != 0 && calls < 400))) {
-        char line[320];
+        // (The four fields after candidates are new (issue #18): the ask, the largest free run
+        // before and after this call, and the MiB it wrote to the swap store. The fields before
+        // them keep their names and places. A store that started over mid-call takes its count
+        // back down: never a wrap.)
+        const std::uint64_t written_now = swap_written.load(std::memory_order_relaxed);
+        const std::uint64_t wrote =
+            (written_now >= written_before ? written_now - written_before : 0) >> 20;
+        const std::size_t run_after = LargestRunBytes();
+        char line[512];
         const int length = std::snprintf(line, sizeof(line),
             "EDEN_CRAM_PACK recover%s asked=%zuMiB pool_free=%zuMiB packed=%zuMiB idle_blocks=%zuMiB to_swap=%zuMiB "
-            "last_resort=%zuMiB swap_written=%lluMiB candidates=%zu\n",
+            "last_resort=%zuMiB swap_written=%lluMiB candidates=%zu ask_mib=%zuMiB run_before_mib=%zuMiB "
+            "run_after_mib=%zuMiB wrote_mib=%lluMiB\n",
             wait ? "" : "_try", asked >> 20, pool_free >> 20, freed >> 20, given >> 20, to_file * (SparseSlot >> 20),
-            last_resort * (SparseSlot >> 20),
-            (unsigned long long)((swap_written.load(std::memory_order_relaxed) - written_before) >> 20), recover_order.size());
+            last_resort * (SparseSlot >> 20), (unsigned long long)wrote, recover_order.size(),
+            asked >> 20, run_before >> 20, run_after >> 20, (unsigned long long)wrote);
         if (length > 0) Report(line);
     }
     return trimmed + freed + given;
