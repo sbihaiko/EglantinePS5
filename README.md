@@ -325,7 +325,7 @@ The store is the one [PS5_Lichii](https://codeberg.org/mihawk/PS5_Lichii) uses: 
 
 On a PS5 Pro, Mario Kart World wrote 0.5 to 0.9 GiB in a 30-minute session (without the store its session ends after 10 minutes); The Legend of Zelda: Ocarina of Time and Donkey Kong Bananza wrote nothing. Before memory went in 64 KiB pieces the same 30 minutes wrote 2.2 to 2.5 GiB and an hour about 7 GiB, so that a store of 8 GiB was little more than an hour of Mario Kart World; at the 16 GiB bound it is about two hours, and an hour has not been measured since. Once the store is full, long sessions end early again until it starts over at a launch the next day.
 
-Deleting `cache/swap/` while no game runs is always safe.
+Deleting `cache/swap/` while no game runs is always safe. It is only worth doing when the store has stopped taking pages: a store that already holds the memory a game needs saves the writes, while an empty one makes the game write all of it again. Measured on 9 December 2026 with Ocarina of Time: an empty store wrote 1,728 pages and 72 s in the first 5 minutes, with 16 of 43 windows below 20 FPS and a worst frame of 18.5 s; a store kept from the session before it wrote 1,128 pages in 14 minutes, with 4 of 154 windows below 20 FPS and a worst frame of 129 ms.
 
 `"swap_file": false` under `"performance"` in the settings file switches it off for every game. The other limits and the measured results are in [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
 
