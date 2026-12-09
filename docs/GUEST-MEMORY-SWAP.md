@@ -56,10 +56,12 @@ reasons it is cheap on the storage are the same:
 A slot of the guest's memory is 2 MiB here, where a unit of Lichii's is 64 KiB. It goes as 32
 units, each found or appended on its own, and a unit of zeroes takes no slot of the store. The
 new ones go in one write, side by side: a write costs about 5 ms on the console's storage
-whatever its size (see [an hour of Mario Kart World](#mario-kart-world-an-hour)). A slot that
-comes back is *Clean*: read-only, and where its units are stays known, so giving its block up
-again needs neither a lookup nor a write. Only a write to it forgets that, and then the units
-the write left alone are found again by their contents.
+whatever its size (see [an hour of Mario Kart World](#mario-kart-world-an-hour)). With
+`EDEN_SWAP_DATA_BATCH=1` the bytes of several slots that one call appends go in one write as well
+(up to 8 MiB a call): they are side by side in `store.bin`, so the fixed cost of the write is
+divided between them. A slot that comes back is *Clean*: read-only, and where its units are stays
+known, so giving its block up again needs neither a lookup nor a write. Only a write to it forgets
+that, and then the units the write left alone are found again by their contents.
 
 Three things are not as in Lichii, each because of a measurement on this port:
 
@@ -122,6 +124,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
 | `EDEN_SWAP_KEEPER_RUN_MIB` | 0 | A run in MiB. While the pool's largest free block is under it, the keeper carries on over its free mark, 64 MiB a call at most, until the pool has twice the mark free in 2 MiB pieces. `0`: the keeper stops at the mark |
 | `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call that holds `pack_mutex` appends, instead of one for each slot. The data write of a slot still completes before the index write that names it. A crash between the data writes and the index write loses only those index entries: a slot with no index entry is never read |
+| `EDEN_SWAP_DATA_BATCH` | 0 | `1`: one `store.bin` write for the bytes of the slots a call that holds `pack_mutex` appends, up to 8 MiB; when the buffer fills, that write goes out and the call gathers more in it for the next write. The store only appends, so those slots land side by side. The call's data write completes before its index write, so the crash rule holds; with this switch on the index entries wait for it even with `EDEN_SWAP_INDEX_BATCH=0`. The on-disk format does not change |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
@@ -157,9 +160,16 @@ a game ran.
 - A write that fails or is cut short (storage full, an I/O error) leaves the slot as it was, with
   its block, and ends swapping for the session. With `EDEN_SWAP_INDEX_BATCH=1` the index write comes
   after the call's data writes: a failed index write leaves those slots readable from `store.bin` in
-  the session, but `index.bin` does not name them, so the next session does not read them.
+  the session, but `index.bin` does not name them, so the next session does not read them. With
+  `EDEN_SWAP_DATA_BATCH=1` the call's data write comes first: a failed data write leaves its slots'
+  bytes in the service's own buffer, readable for the rest of the session, and `index.bin` does not
+  name them.
 - No slot of the store is ever rewritten while a session runs, so what a fault handler reads is
-  never being written: it reads without any lock against the one writer.
+  never being written: it reads without any lock against the one writer. With
+  `EDEN_SWAP_DATA_BATCH=1` a fault handler may read a slot from the service's gather buffer
+  instead, before its write. A run of the buffer starts after the slots already in it, so their
+  bytes are never written again; and the writer waits for the readers in the buffer before it
+  starts a run at the buffer's start.
 - No slot of the guest's memory is ever readable half-written or half-read: it is locked while it
   changes, has no access until its data is complete, and is filled in a mapping of its own before
   it is shown.
@@ -574,10 +584,13 @@ kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0`
 the swap's work into four timed stages and counts why each keeper call ended:
 
 ```
-EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 end_yield=0 hash_ms=1900 hashes=49792 data_slots=99704
 ```
 
 - `data_write_ms`, `data_writes`: the time and the count of the writes of slot bytes to `store.bin`.
+- `data_slots`: the store slots (64 KiB each) carried by those data writes. `data_write_ms` divided
+  by `data_slots` is the data write time per slot; `EDEN_SWAP_DATA_BATCH=1` lowers it by putting
+  several slots that land side by side in one write.
 - `index_write_ms`, `index_writes`: the time and the count of the writes of hashes to `index.bin`:
   one for each slot appended, or one for each call that appends slots with
   `EDEN_SWAP_INDEX_BATCH=1`. `write_ms` above stays the sum of these two.

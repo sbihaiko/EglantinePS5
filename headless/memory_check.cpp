@@ -1921,7 +1921,8 @@ static void CheckReadTrapAreas() {
 // units found again without a write in the same session and in the next, units of zeroes and twins,
 // scattered new units in one write, a changed byte in the store, the budget and its refill, the
 // store's limit and the storage's, an index ahead of its store, one index write for the slots a
-// call appends (EDEN_SWAP_INDEX_BATCH), and a store that starts over:
+// call appends (EDEN_SWAP_INDEX_BATCH), one data write for their bytes (EDEN_SWAP_DATA_BATCH, with
+// the bytes readable from the buffer before that write), and a store that starts over:
 // nearly full only, once a day at most, and never without its time on the storage. Its steps are
 // numbered in eden_swap_check.
 extern "C" int eden_swap_check(const char* folder) noexcept;
@@ -1939,7 +1940,7 @@ static void CheckSwapFile() {
     if (failed != 0) std::fprintf(stderr, "Swap store: step %d failed\n", failed);
     require(failed == 0);
     require(rmdir(folder) == 0); // (the check removes its store)
-    std::printf("Swap store PASS: 74 steps\n");
+    std::printf("Swap store PASS: 84 steps\n");
 }
 
 int main(int argc, char** argv) {
