@@ -19,7 +19,9 @@
 
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -667,6 +669,85 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         config.host_call_return = !config.enable_cycle_counting;
     }
 #endif
+#if defined(__PROSPERO__) // PS5
+    // EDEN_JIT_OPT=<comma list> (env.txt; default: not set, nothing changes): experimental JIT
+    // options for a measurement with EDEN_CPU_FRAME=1 (docs/OOT-MEMORY.md, "JIT speed switches").
+    //   unfuse_fma, reduced_fp, inaccurate_nan, ignore_monitor: the unsafe option of that name,
+    //     whatever the CPU accuracy is. The Unsafe accuracy has all four on already; Auto has
+    //     unfuse_fma and ignore_monitor.
+    //   ignore_fpcr: Unsafe_IgnoreStandardFPCRValue, which no accuracy turns on for 64-bit titles.
+    //   fd=<bits>: the fast dispatch table has 2^bits entries, from 12 to 20 (16 without it).
+    //   fd_direct: the table is direct-mapped instead of 4-way set associative.
+    // An unknown word is reported and ignored. Paranoid accuracy and the null JIT ignore the list.
+    if (page_table && Settings::values.cpu_accuracy.GetValue() != Settings::CpuAccuracy::Paranoid) {
+        struct JitOpt {
+            Dynarmic::OptimizationFlag unsafe = Dynarmic::no_optimizations;
+            u32 fd_bits = 0;
+            bool fd_direct = false;
+            bool set = false;
+        };
+        static const JitOpt jit_opt = [] {
+            JitOpt out;
+            const char* const value = std::getenv("EDEN_JIT_OPT");
+            if (value == nullptr || value[0] == 0) {
+                return out;
+            }
+            out.set = true;
+            std::string_view rest{value};
+            while (!rest.empty()) {
+                const std::size_t comma = rest.find(',');
+                const std::string_view word = rest.substr(0, comma);
+                rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+                if (word == "unfuse_fma") {
+                    out.unsafe |= Dynarmic::OptimizationFlag::Unsafe_UnfuseFMA;
+                } else if (word == "reduced_fp") {
+                    out.unsafe |= Dynarmic::OptimizationFlag::Unsafe_ReducedErrorFP;
+                } else if (word == "inaccurate_nan") {
+                    out.unsafe |= Dynarmic::OptimizationFlag::Unsafe_InaccurateNaN;
+                } else if (word == "ignore_monitor") {
+                    out.unsafe |= Dynarmic::OptimizationFlag::Unsafe_IgnoreGlobalMonitor;
+                } else if (word == "ignore_fpcr") {
+                    out.unsafe |= Dynarmic::OptimizationFlag::Unsafe_IgnoreStandardFPCRValue;
+                } else if (word == "fd_direct") {
+                    out.fd_direct = true;
+                } else if (word.size() > 3 && word.size() <= 5 && word.substr(0, 3) == "fd=") {
+                    u32 bits = 0;
+                    bool digits = true;
+                    for (const char c : word.substr(3)) {
+                        digits = digits && c >= '0' && c <= '9';
+                        bits = bits * 10 + static_cast<u32>(c - '0');
+                    }
+                    if (digits) {
+                        out.fd_bits = std::clamp<u32>(bits, 12, 20);
+                    } else {
+                        std::fprintf(stderr, "EDEN_JIT_OPT unknown=%.*s\n", static_cast<int>(word.size()), word.data());
+                    }
+                } else if (!word.empty()) {
+                    std::fprintf(stderr, "EDEN_JIT_OPT unknown=%.*s\n", static_cast<int>(word.size()), word.data());
+                }
+            }
+            return out;
+        }();
+        if (jit_opt.set) {
+            if (jit_opt.unsafe != Dynarmic::no_optimizations) {
+                config.unsafe_optimizations = true;
+                config.optimizations |= jit_opt.unsafe;
+            }
+            if (jit_opt.fd_bits != 0) {
+                config.fast_dispatch_table_bits = jit_opt.fd_bits;
+            }
+            if (jit_opt.fd_direct) {
+                config.fast_dispatch_set_associative = false;
+            }
+            if (m_core_index == 0) {
+                std::fprintf(stderr, "EDEN_JIT_OPT optimizations=%08x unsafe=%d fd_bits=%u fd_assoc=%d\n",
+                             static_cast<unsigned>(config.optimizations), config.unsafe_optimizations ? 1 : 0,
+                             static_cast<unsigned>(config.fast_dispatch_table_bits),
+                             config.fast_dispatch_set_associative ? 1 : 0);
+            }
+        }
+    }
+#endif // PS5
     m_jit.emplace(config);
 }
 
