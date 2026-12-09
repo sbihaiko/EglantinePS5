@@ -1051,6 +1051,17 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
             }
         }
     }
+    // (EglantinePS5) EDEN_VMA_BLOCK_MIB=<MiB> (unset or 0: off, the 16 MiB below), from 1 to 256:
+    // the size of a block of VMA's default pools. An allocation over half a block gets memory of
+    // its own, so the value also moves that limit. The separate pools keep their own block sizes.
+    static const VkDeviceSize large_heap_block_size = []() -> VkDeviceSize {
+        const char* const value = std::getenv("EDEN_VMA_BLOCK_MIB");
+        const unsigned long long mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
+        if (mib == 0) {
+            return VkDeviceSize{16u * 1024u * 1024u};
+        }
+        return static_cast<VkDeviceSize>((std::min)((std::max)(mib, 1ULL), 256ULL)) << 20;
+    }();
     const VmaAllocatorCreateInfo allocator_info{
             .flags = flags,
             .physicalDevice = physical,
@@ -1062,7 +1073,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
             // after ten minutes, with 32 MiB ones ~0.5 GB: a block drains only once all of its
             // images are gone, and fewer per block drain sooner. VMA gives allocations over half a
             // block (8 MiB) their own memory, which goes back to the driver when they are freed.
-            .preferredLargeHeapBlockSize = 16u * 1024u * 1024u,
+            .preferredLargeHeapBlockSize = large_heap_block_size,
             .pAllocationCallbacks = nullptr,
             .pDeviceMemoryCallbacks = nullptr,
             .pHeapSizeLimit = heap_size_limit != 0 ? heap_size_limits.data() : nullptr,
