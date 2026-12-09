@@ -59,8 +59,8 @@ Results of the sessions of 9 December 2026, with Ocarina of Time on a PS5 Pro:
 
 - **The pipeline bound works.** With `EDEN_PIPELINE_KEEP=3000` the boot load built 3,595 pipelines, and the cache then held at 3,000, evicting 5 to 59 at a time. Driver memory fell from 3,699 MiB in one session to 1,502 MiB in the next, and no evicted pipeline was translated again. The session held about 33 FPS at 15 minutes, where the session before it was at 15 FPS.
 - **A full store at boot leaves no swap at all.** A session started with `store.bin` at 16,384 of 16,384 MiB, written by earlier sessions. It wrote 0 MiB and refused 9,166 pages, and the app stopped itself with `VK_ERROR_OUT_OF_DEVICE_MEMORY` after 30 minutes. Deleting `cache/swap/` with no game running gave the next session the whole store, and it then wrote 2,327 pages.
-- **Writing the store is the price.** In that session, 2,327 writes took 250 s in all, about 107 ms each, and the frames stalled from 0.9 to 8.5 s around a burst. Between bursts the game held 32 to 33 FPS.
-- **The guest's memory still fills.** With every switch that was set, the guest still reached 4.1 to 4.4 GiB and the pool fell to a few MiB. The switches delay the fall; they do not remove it.
+- **A smaller swap burst is much cheaper.** With `EDEN_SWAP_BURST_MIB=4096`, 2,327 writes took 250 s in all, about 107 ms each, and the frames stalled from 0.9 to 8.5 s around a burst; two frames took 11.9 s at 20 minutes. With `EDEN_SWAP_BURST_MIB=1024`, 1,128 writes took 7.4 s in all, about 6.6 ms each. That session held 33.8 FPS of average over 154 windows, with 4 windows below 20 FPS and a worst frame of 2.9 s. The store then gave the memory back: the guest fell from 3,923 to 2,555 MiB and the pool from 27 to 672 MiB free.
+- **The guest's memory still fills.** With every switch that was set, the guest still reached 3.9 to 4.4 GiB before the store took it back, and the pool fell to a few MiB. The switches delay the fall, and the store now gives memory back without ending the session; they do not remove the fall.
 
 The changes of the earlier releases are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
