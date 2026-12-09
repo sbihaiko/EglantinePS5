@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 // vulkan_core.h only: video_core/vulkan_common/vulkan.h pulls in Xlib on Linux, whose
 // `#define Success 0` breaks headers included after this one (nvdata.h's NvResult::Success).
 #include <vulkan/vulkan_core.h>
@@ -51,12 +54,76 @@ static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries - 1) >
               PipelineBuildRetryWaitMs(PipelineBuildRetries - 2));
 static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries) == 0);
 
+// (EglantinePS5) EDEN_PIPELINE_FAIL_MEMO=1 (unset or another value: off), read once. The driver
+// answers VK_ERROR_OUT_OF_DEVICE_MEMORY for every pipeline whose shader it does not have
+// (tools/patch-radv-pipeline-shader-null.py), short of memory or not. Two cached pipelines of
+// Ocarina of Time fail that way at every try ("vertex stage without a shader"): a boot logged 10
+// such failures, the try and the four retries of each, and every retry first asked the guest
+// memory service for 64 MiB, with 9.4 GiB of the pool free (2026-12-08). With the switch a
+// failure that finds the pool with room is not taken for a want of memory: the build asks for
+// nothing, runs once more, and when that fails with room too its key is remembered and never goes
+// to the driver again in this process. A failure that finds the pool short is retried as without
+// the switch, and is not remembered.
+
+/// The pool's largest free block from which a failed build did not fail for want of memory: four
+/// times the 64 MiB a retry asks back, free in one block already. A first guess, not measured.
+inline constexpr std::uint64_t PipelineFailRoomBytes = std::uint64_t{256} << 20;
+
+/// Tries of one build that fail with that room before the failure stands. Two: the room is read
+/// after the failure, and another thread may have freed it in between.
+inline constexpr unsigned PipelineFailTriesWithRoom = 2;
+
+/// Key hashes remembered at most (8 bytes each). Past that a failure with room still ends its
+/// build without a request for memory; its key is only not remembered.
+inline constexpr std::size_t PipelineFailMemoKeys = 4096;
+
+/// What a retryable failure does with EDEN_PIPELINE_FAIL_MEMO on.
+enum class PipelineFailAction {
+    Recover,    ///< The pool is short, or its room is unknown: memory is asked back, as without it
+    BuildAgain, ///< The pool has room: the build runs again and asks for nothing
+    GiveUp,     ///< The build failed with room PipelineFailTriesWithRoom times: the failure stands
+};
+
+/// @param room_known      Whether the pool's largest free block could be read.
+/// @param room            That block, in bytes.
+/// @param tries_with_room Earlier tries of this build that failed with room.
+[[nodiscard]] constexpr PipelineFailAction PipelineFailActionFor(
+    bool room_known, std::uint64_t room, unsigned tries_with_room) noexcept {
+    if (!room_known || room < PipelineFailRoomBytes) {
+        return PipelineFailAction::Recover;
+    }
+    return tries_with_room + 1 >= PipelineFailTriesWithRoom ? PipelineFailAction::GiveUp
+                                                            : PipelineFailAction::BuildAgain;
+}
+// A short pool, or one that cannot be read, is asked for memory whatever came before.
+static_assert(PipelineFailActionFor(false, 0, 0) == PipelineFailAction::Recover);
+static_assert(PipelineFailActionFor(false, ~std::uint64_t{0}, 1) == PipelineFailAction::Recover);
+static_assert(PipelineFailActionFor(true, PipelineFailRoomBytes - 1, 1) ==
+              PipelineFailAction::Recover);
+// With room: one more try that asks for nothing, then the failure stands.
+static_assert(PipelineFailActionFor(true, PipelineFailRoomBytes, 0) ==
+              PipelineFailAction::BuildAgain);
+static_assert(PipelineFailActionFor(true, PipelineFailRoomBytes, 1) == PipelineFailAction::GiveUp);
+static_assert(PipelineFailActionFor(true, std::uint64_t{9420} << 20, 1) ==
+              PipelineFailAction::GiveUp);
+// The tries with room are fewer than the retries: a build that gives up does so within them.
+static_assert(PipelineFailTriesWithRoom <= PipelineBuildRetries);
+
 /// On the console, for a retryable failure: asks the guest memory service for memory back, waits
 /// PipelineBuildRetryWaitMs when less came than asked, and returns true: the caller builds again.
 /// False: the failure stands. The driver fails a pipeline whose shader it could not make
 /// (tools/patch-radv-pipeline-shader-null.py); without another try its draws are dropped for the
 /// session (mesh emulation: doors and props).
-[[nodiscard]] bool RecoverForPipelineRetry(VkResult result, unsigned attempt);
+/// With EDEN_PIPELINE_FAIL_MEMO it follows PipelineFailActionFor first. `key_hash` is the graphics
+/// pipeline's key, remembered when the build gives up; `tries_with_room` belongs to one build,
+/// starts at 0 and counts its tries that failed with room.
+[[nodiscard]] bool RecoverForPipelineRetry(VkResult result, unsigned attempt,
+                                           std::uint64_t key_hash, unsigned& tries_with_room);
+
+/// EDEN_PIPELINE_FAIL_MEMO: whether a build of this graphics pipeline key gave up earlier in this
+/// process (RecoverForPipelineRetry). Its build fails without a call to the driver. Always false
+/// with the switch off, and outside the console.
+[[nodiscard]] bool PipelineBuildKnownToFail(std::uint64_t key_hash);
 
 /// Whether a graphics pipeline's stages hold the one that feeds the rasterizer: a vertex shader,
 /// or a mesh shader. Vulkan requires it, and RADV read the vertex shader of a pipeline without
