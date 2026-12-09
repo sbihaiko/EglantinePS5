@@ -75,6 +75,9 @@ private:
         u32 log2_level;
         u64 index;
         u64 tick = 0;
+        /// The pool frame (frame_count) that last handed it out, or took it back from a deferred
+        /// use. EDEN_STAGING_KEEP_FRAMES reads it; nothing else does.
+        u64 last_use_frame = 0;
         bool retired{};
 
         StagingBufferRef Ref() const noexcept {
@@ -142,6 +145,8 @@ private:
     StagingBuffersCache download_cache;
 
     size_t current_delete_level = 0;
+    /// TickFrame calls so far: the frame the buffers handed out now belong to.
+    u64 frame_count = 0;
     u64 buffer_index = 0;
     u64 unique_ids{};
 };
