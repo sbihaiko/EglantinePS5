@@ -90,6 +90,7 @@ public:
     void FlushDeferred();
     /// Whether the last submit is old enough, the GPU has completed it, and work is waiting
     /// outside a render pass. Called by the recording thread before starting a draw or dispatch.
+    /// EDEN_NX2_IDLE_FLUSH_US=<us> sets the age (unset: 100 us; 0: never).
     bool IdleGpuAwaitsWork();
     /// Threads other than the split's back: waits until tick is submitted, asking the back to
     /// submit deferred work (logged every 2 s while it waits). False only when the back thread
