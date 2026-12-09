@@ -4733,8 +4733,13 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             probed_at = now;
             std::size_t made = 0;
             for (std::size_t slot = 0; slot < cold_since.size() && made < 4 * IdlePerPass; ++slot) {
-                // (EDEN_RECOVER_DEADLINE_MS, every 64 slots: the slots left wait for the next second's call.)
-                if (deadline_ns != 0 && (slot & 63) == 63 && SwapNow() >= deadline_ns) break;
+                // (EDEN_RECOVER_DEADLINE_MS, every 64 slots. The next call probes again, in this
+                // second too: a slot that is Idle already costs it one look, and without that a
+                // call that arrives late each second would leave the slots after the cut unprobed.)
+                if (deadline_ns != 0 && (slot & 63) == 63 && SwapNow() >= deadline_ns) {
+                    probed_at = now - 1;
+                    break;
+                }
                 made += ProbeSlot(*range, slot, now);
             }
         }
