@@ -244,6 +244,47 @@ measured on the console yet. None changes what is drawn: the same bytes reach th
   to staging buffers, so the memory saved can come back there. The volume streamed per frame is
   not measured.
 
+Four more switches (2026-12-08, round 2). Each is off by default. None is compiled or run on the
+console yet; no gain is measured.
+
+- `EDEN_ASTC_LAYER_UPLOAD_MIB=<MiB>` (default 0, off; 1 to 32). A GPU-decoded ASTC 2D array whose
+  upload is larger than the value goes through the layer path (`TextureCache::UploadLayers`,
+  `ASTCDecoderPass::AssembleLayers`) for all of its layers, in groups of at most the value (one
+  layer when a layer is larger). No staging request is then as large as the image (57.8 MiB for
+  each 1365x1365x90 array). A group of 8 MiB or less needs no staging buffer while the stream
+  buffer ring has a free region. The switch acts only where the runtime decodes ASTC to RGBA8
+  (`WillUseAcceleratedAstcDecode`), not where it transcodes to BC: it is not known which of the
+  two the console's settings select, so the switch may not reach the two arrays. The picture is the
+  same by reading (the same shader and bytes, one dispatch per layer and level, the same view
+  format); it is not compared on the console. Cost: one image view per layer and level (990 for a
+  90-layer, 11-level array), and more dispatches. With the switch on, the layer uploads that exist
+  today (arrays of 64 MiB or more) also use the value in place of 32 MiB.
+- `EDEN_BUFFER_UPLOAD_CHUNK_MIB=<MiB>` (default 0, off; 1 to 64). `BufferCache::MappedUploadMemory`
+  asks for one staging buffer of the whole upload (98 MiB was seen). With the switch, an upload
+  larger than the value goes in pieces of the value, each with a staging request of its own. The
+  same guest bytes reach the same buffer offsets in the same order, and the reorder decision is
+  taken once for the whole upload, as before. Risk: a staging request that fails after the first
+  piece leaves the buffer partly uploaded; with the switch off the whole upload fails. A piece no
+  larger than a stream buffer region comes from the ring, so its copy takes the stream copy path.
+- `EDEN_VMA_BLOCK_MIB=<MiB>` (default 0, off: 16 MiB; 1 to 256). The `preferredLargeHeapBlockSize`
+  of the VMA allocator. VMA gives an allocation over half a block memory of its own, so the value
+  moves that limit too. A smaller block can fit a fragmented pool (the largest free block was
+  about 2 MiB) but makes more driver allocations; the driver's limit on their count is not
+  checked. The separate pools keep their block sizes.
+- `EDEN_VMA_OWNER_TAGS=1` (default off). Each VMA allocation gets a name: `image-depth`,
+  `image-color-target`, `image-storage`, `image-sampled`, `buffer-device`, `buffer-upload`,
+  `buffer-download`, `buffer-stream`, `sparse-pages`, `commit-buffer`, `commit-memory`. Each
+  "Memory trace" dump (`LogMemoryTrace`) adds a line `Memory trace: owners`, which sums VMA's
+  detailed map by type, name and Vulkan usage flags (largest 32, in KiB; `FREE` is block slack).
+  Cost: one small heap string per allocation, and one JSON map built per dump. The parser reads the
+  field names of VMA 3.3.0's map from memory of that format; if the line shows no owners, the
+  format differs.
+
+Not done: the deferred downloads (`DownloadStagingBuffer` requests of 64 MiB) are not split. One
+staged buffer holds a whole batch that the flush swizzles later, so a split needs a change of the
+batch records. `EDEN_HUGE_DEPTH_NO_DOWNLOAD_MIB` and `EDEN_STAGING_KEEP_MIB` remain the switches
+for them.
+
 ## Guest code speed (2026-12-08)
 
 The frame takes 37-50 ms and the present does not wait for the GPU. That fact does not say which
