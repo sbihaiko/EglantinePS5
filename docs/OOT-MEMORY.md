@@ -314,11 +314,100 @@ A console session must confirm:
 - `EDEN_PS5_PLACE=VulkanWorker=12` when `vkworker` is the busiest. The `EDEN_WORKER_PLACED` lines
   show the masks in effect.
 
+## JIT speed switches (2026-12-08, round 2)
+
+Nothing in this section is compiled, run or measured on the console yet. Each switch is off by
+default, and off leaves the JIT's configuration as it was.
+
+**`EDEN_JIT_OPT=<comma list>`** (default: not set; PS5 only; `MakeJit` in
+`Eglantine/src/core/arm/dynarmic/arm_dynarmic_64.cpp`). 64-bit titles only. Paranoid accuracy
+ignores it. With it set, core 0 prints `EDEN_JIT_OPT optimizations=<hex> unsafe=<0|1>
+fd_bits=<n> fd_assoc=<0|1>` on stderr, and an unknown word prints `EDEN_JIT_OPT unknown=<word>`.
+
+| Word | Change | Risk when on |
+|---|---|---|
+| `fd=<bits>` | The fast dispatch table has 2^bits entries, 12 to 20 (16 without the word) | No guest-visible change. Host memory: 4 MiB a core at 18, 16 MiB a core at 20. Where that memory comes from is not checked |
+| `fd_direct` | The fast dispatch table is direct-mapped, not 4-way set associative | No guest-visible change. More conflicts between targets, so it can be slower |
+| `ignore_fpcr` | `Unsafe_IgnoreStandardFPCRValue`; no accuracy turns it on for 64-bit titles | A conversion can round with the wrong mode. Expected gain is near zero: the x64 backend reads the flag only where an instruction's rounding mode differs from the FPCR's. Not checked for every A64 instruction |
+| `unfuse_fma`, `reduced_fp`, `inaccurate_nan` | The unsafe option of that name, whatever the accuracy | Floating-point results differ in the last bits or in NaN handling |
+| `ignore_monitor` | `Unsafe_IgnoreGlobalMonitor`, whatever the accuracy | An exclusive store does not check the other cores: guest lock-free code can lose an update |
+
+The last four words change nothing for Ocarina of Time while it runs with unsafe CPU on: that
+accuracy turns all four on. Auto accuracy has `unfuse_fma` and `ignore_monitor` only.
+No word can write outside the guest's own accesses; none needs a verify mode.
+
+Candidates read and found already on for the PS5 build (no switch added): block linking, the
+return stack buffer (32 entries, the most the JIT state holds), fast dispatch, get/set
+elimination, constant propagation, the other IR passes, exclusive accesses in line
+(`EDEN_INLINE_EXCLUSIVES`, a build option, default on), and the misalignment check on page
+boundaries only.
+
+Candidate rejected: `detect_misaligned_access_via_page_table = 0`. It saves one fused
+test-and-branch for each access. An access that crosses a page would then read or write the host
+bytes after the first page, which belong to another guest page only when the two are mapped in
+line. The memory service does not promise that, so the change can damage guest memory with no
+sign, and no verify mode exists.
+
+Switches that exist already and bear on guest code speed: `EDEN_PS5_CODE_CACHE_MIB` (64 to 336),
+`EDEN_JIT_LAZY_CACHE`, `EDEN_JIT_FAST_PATHS`, `EDEN_JIT_PAGE_REUSE`, `EDEN_JIT_TABLE`,
+`EDEN_JIT_CHECKBIT_FLAGS`, `EDEN_JIT_FCMP_ADC`, `EDEN_JIT_LIGHT_DMB`, `EDEN_JIT_ALIAS`,
+`EDEN_JIT_FRAME_ONCE`, `EDEN_NX2_CNTPCT_PAUSE`, `EDEN_NX2_IDLE_SPIN_US`, `EDEN_FASTMEM64`,
+`EDEN_FASTMEM64_STRICT_PIECES`, `EDEN_PS5_GUEST45_MASK`, `EDEN_PS5_ONE_CLUSTER`, `EDEN_PS5_PLACE`.
+
+**Host work for each JIT entry** (`PhysicalCore::RunThread`, `ArmDynarmic64::RunThread`), with
+every diagnostic switch off, read on 2026-12-08:
+
+- `m_guard` (a `std::mutex`) is locked and unlocked twice, in `EnterContext` and `ExitContext`.
+  `Interrupt` needs it. Whether an uncontended lock enters the kernel on the console is not checked.
+- `LockThread` and `UnlockThread` are empty for the JIT.
+- `Causal::JitPercent`, `Causal::SvcNs`, `Nx2ThreadStats::g_enabled`, `CpuFrame::RunBegin` and
+  `RunEnd`, and `StutterTrace::Enabled` are each one test of a value read once.
+- `ClearExclusiveState` is one store.
+
+No change was made. `<runs>` in the `EDEN_CPU_FRAME` line gives the entries per frame; the two
+lock pairs matter only if that number is in the thousands.
+
+**`EDEN_FASTMEM64` for this title.** The build turns the window on for Ocarina of Time
+(`headless/main.cpp`), and the console's `env.txt` turns it off. With the swap service the window
+costs memory: once the window asked for a slot (`window_seen`), a touch of a slot in 64 KiB units
+brings the whole 2 MiB slot back (`UnpackSlot`), a slot goes to the store whole (`SwapOutSlot`),
+and `EDEN_SWAP_MEMO` does not cover it. Each slot back needs one free 2 MiB block, and the pool's
+largest free block was about 2 MiB at the crash. That is a reason to keep `0` while the pool is
+short; it is a deduction from the code, not a recorded decision.
+
+For `EDEN_FASTMEM64=1` to be tried with the swap service, these must hold:
+
+1. Every change of a slot's block or protection drops the slot's aliases first, under the slot's
+   lock. `DropSlotAliases` has 10 call sites in `src/guest_memory_service.inc`.
+2. No alias is made for an Idle or Packed slot. `AliasGuestSlot` asks for a promotion instead.
+3. The pool has free 2 MiB blocks (see `EDEN_SWAP_KEEPER_RUN_MIB`), or each touch of a unit waits
+   for one.
+4. The saved `fastmem64-sites` list is deleted before the first session of a new build.
+
+Points 1 and 2 were read at `AliasGuestSlot` and at the list of call sites only. `AliasGuestPage`
+and the unit paths were not audited, so no guard was added and none is proven missing. A stale
+alias would not be silent in one case only: `VoidWindowRegion` aborts when it cannot void a region.
+
+**Order to test** (one change in each session, `EDEN_CPU_FRAME=1` on, the same place and camera):
+
+| # | Session | Expected gain | Risk |
+|---|---|---|---|
+| 1 | Baseline; `python3 tools/check-cpu-frame.py stderr.log` | Names the busiest thread | None |
+| 2 | `EDEN_JIT_OPT=fd=18` | Unknown; helps only if indirect branches miss the table | Memory only |
+| 3 | `EDEN_JIT_OPT=fd_direct` | Unknown; can be negative | None |
+| 4 | `EDEN_PS5_GUEST45_MASK` without the busiest core's sibling | Unknown | None |
+| 5 | `EDEN_FASTMEM64=1`, with `EDEN_SWAP_KEEPER_RUN_MIB` set and the sites list deleted | The largest on record: 45-47 FPS against 41, standing, older build | Memory: whole slots come back; can bring the out-of-memory crash sooner |
+| 6 | `EDEN_JIT_OPT=ignore_fpcr` | Near zero | Wrong rounding |
+
+Sessions 2 to 6 are worth their time only if session 1 names a guest core with `<jit>` near
+`<cpu>`. `tools/check-cpu-frame.py` prints `jit/cpu` for each core.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB
   blocks. Per-allocation tagging would say which (image alignment/padding, descriptor buffers,
   scratch and stream buffers are the candidates).
 - JIT: per-core caches for Switch 2 hold ~450 MiB; capping them costs recompiles.
-- Guest code speed for the 33 ms frame: see "Guest code speed (2026-12-08)". No speed change is
-  made yet; `EDEN_CPU_FRAME=1` must name the limiting thread first.
+- Guest code speed for the 33 ms frame: see "Guest code speed (2026-12-08)" and "JIT speed
+  switches (2026-12-08, round 2)". `EDEN_JIT_OPT` is not measured; `EDEN_CPU_FRAME=1` must name
+  the limiting thread first.

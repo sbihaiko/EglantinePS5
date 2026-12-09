@@ -91,3 +91,9 @@ a list learned under older rules keeps sites off the window that would now work.
 - **Fine slots:** reads of Fine (partly zero) slots are refused, so their sites are demoted.
 - **More titles:** qualify the window on another 64-bit title.
 - **Default:** the window stays opt-in until it beats the defaults by more than run-to-run noise.
+
+## With the swap service (2026-12-08)
+
+Ocarina of Time gets the window by default, and the console's `env.txt` sets `EDEN_FASTMEM64=0`.
+The window makes the swap service work in whole 2 MiB slots. `docs/OOT-MEMORY.md`, "JIT speed
+switches (2026-12-08, round 2)", lists what must hold before `=1` is tried with a short pool.
