@@ -276,6 +276,26 @@ bool EdenRunTimerOff() {
     }();
     return off;
 }
+
+// EDEN_JIT_REENTRY_CACHE=<n> (env.txt; default: not set, no cache): the entries of each core's
+// re-entry cache (Impl::EdenReentryLookup), 1 to 64, taken down to a power of two. 1 is one
+// entry: the core's last lookup at Run. Read like the switch above.
+u32 EdenReentryEntries() {
+    static const u32 entries = [] {
+        const char* const value = std::getenv("EDEN_JIT_REENTRY_CACHE");
+        const int asked = value != nullptr ? std::atoi(value) : 0;
+        u32 size = 0;
+        if (asked >= 1) {
+            size = 1;
+            while (size < 64 && size * 2 <= u32(asked))
+                size *= 2;
+        }
+        if (size != 0)
+            std::fprintf(stderr, "EDEN_JIT_REENTRY_CACHE=%u\n", unsigned(size));
+        return size;
+    }();
+    return entries;
+}
 }  // namespace
 
 
@@ -310,6 +330,9 @@ extern "C" __attribute__((weak)) void mkw_native_block(unsigned long long, const
 //   The core comes first: it announces itself in eden_compile_waiters before it takes the mutex,
 //   and the precompiler only tries the mutex, and only while no core is announced, so a core
 //   waits for at most the one block being emitted.
+// - EDEN_JIT_REENTRY_CACHE: Run may take its code pointer from the core's own cache instead of the
+//   group (EdenReentryLookup). It does so in Lookup, inside EdenEnter, so the rule above for a
+//   pointer obtained in Lookup holds for it unchanged; group->forget_epoch covers the rest.
 // The Impl running guest code on this thread, for the fastmem fault callback
 // (headless/dynarmic/fastmem-callback.cmake). A function pointer, as the callback cannot name Impl.
 static thread_local void* eden_running_impl = nullptr;
@@ -379,6 +402,8 @@ public:
                 jit_state.rsb_ptr = new_rsb_ptr;
                 return CodePtr(jit_state.rsb_codeptrs[new_rsb_ptr]);
             }
+            if (eden_reentry_entries != 0)
+                return EdenReentryLookup();
             return CodePtr((uintptr_t(GetCurrentBlock()) + 15) & ~uintptr_t(15));
         });
         eden_running_impl = this;
@@ -567,6 +592,45 @@ private:
 
     CodePtr GetCurrentSingleStep() {
         return GetBlock(A64::LocationDescriptor{GetCurrentLocation()}.SetSingleStepping(true));
+    }
+
+    // EDEN_JIT_REENTRY_CACHE: Run's lookup after its return stack missed (the usual case after an
+    // SVC), without the group's lock and its find when this core already looked this location up
+    // and the group forgot no block since. Only this core's thread reads and writes the cache.
+    //
+    // An entry is {location, code, epoch}: `epoch` is group->forget_epoch as read BEFORE the lookup
+    // that gave `code`. A hit needs the same location and the same epoch now. The epoch advances
+    // before any block leaves the group (jit_group.h), so with it unchanged since before that
+    // lookup, Find(location) still returns the block the lookup returned: a hit is the answer a
+    // lookup made at the moment of this epoch read would give. What happens after that moment
+    // (a range invalidation, a clear) meets a pointer from the cache as it meets one from Find:
+    // EdenEnter repeats the lookup when a clear started or ended, and an invalidated block's
+    // code stays in place until a clear.
+    struct EdenReentry {
+        u64 location;
+        CodePtr code;  // null: empty
+        u64 epoch;
+    };
+    CodePtr EdenReentryLookup() {
+        const u64 location = jit_state.GetUniqueHash();
+        EdenReentry& entry = eden_reentry[((location >> 2) ^ (location >> 7)) & (eden_reentry_entries - 1)];
+        const u64 epoch = group->forget_epoch.load(std::memory_order_seq_cst);
+        const bool hit = entry.code != nullptr && entry.location == location && entry.epoch == epoch;
+        ++eden_reentry_lookups;
+        eden_reentry_hits += hit ? 1 : 0;
+        if ((eden_reentry_lookups & 0x3FFFF) == 0)
+            std::fprintf(stderr, "EDEN_JIT_REENTRY_CACHE core=%u lookups=%llu hits=%llu\n", unsigned(conf.processor_id),
+                         static_cast<unsigned long long>(eden_reentry_lookups),
+                         static_cast<unsigned long long>(eden_reentry_hits));
+        if (hit) {
+            if (conf.counters) {
+                ++conf.counters->block_lookups;
+            }
+            return entry.code;
+        }
+        const CodePtr code = CodePtr((uintptr_t(GetCurrentBlock()) + 15) & ~uintptr_t(15));
+        entry = EdenReentry{location, code, epoch};
+        return code;
     }
 
     // Looks up (or compiles) the code to enter while no clear can reset it, then marks the core
@@ -921,8 +985,13 @@ private:
     std::mutex eden_flush_mutex;
     std::vector<u64> eden_flush_locations;
     bool eden_flush_all = false;
-    // EDEN_JIT_NO_RUN_TIMER as read when this JIT was made (EdenRunTimerOff).
+    // The switches as read when this JIT was made (EdenRunTimerOff, EdenReentryEntries).
     const bool eden_run_timer = !EdenRunTimerOff();
+    const u32 eden_reentry_entries = EdenReentryEntries();
+    // The re-entry cache and its counts, this core's thread only; empty with the switch off.
+    std::vector<EdenReentry> eden_reentry = std::vector<EdenReentry>(eden_reentry_entries, EdenReentry{0, nullptr, 0});
+    u64 eden_reentry_lookups = 0;
+    u64 eden_reentry_hits = 0;
 };
 
 
