@@ -283,11 +283,12 @@ bool EdenRunTimerOff() {
 u32 EdenReentryEntries() {
     static const u32 entries = [] {
         const char* const value = std::getenv("EDEN_JIT_REENTRY_CACHE");
-        const int asked = value != nullptr ? std::atoi(value) : 0;
+        // strtol, not atoi: a value too large for the type is then the largest one, not undefined.
+        const long asked = value != nullptr ? std::strtol(value, nullptr, 10) : 0;
         u32 size = 0;
         if (asked >= 1) {
             size = 1;
-            while (size < 64 && size * 2 <= u32(asked))
+            while (size < 64 && size * 2 <= static_cast<unsigned long>(asked))
                 size *= 2;
         }
         if (size != 0)
