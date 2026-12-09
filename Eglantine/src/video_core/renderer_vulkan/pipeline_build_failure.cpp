@@ -3,6 +3,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <thread>
 
 #include "common/logging.h"
@@ -13,6 +15,9 @@
 // The guest memory service gives memory back to the pool (src/guest_memory_service.inc), as for
 // a failed device memory allocation (vulkan_memory_allocator.cpp).
 extern "C" [[gnu::weak]] std::size_t eden_memory_recover(std::size_t bytes) noexcept;
+// The same with a time limit in ms (0: none), for EDEN_PIPELINE_RECOVER_MS.
+extern "C" [[gnu::weak]] std::size_t eden_memory_recover_for(std::size_t bytes,
+                                                             std::uint64_t budget_ms) noexcept;
 #endif // PS5
 
 namespace Vulkan {
@@ -23,7 +28,17 @@ bool RecoverForPipelineRetry(VkResult result, unsigned attempt) {
         return false;
     }
     constexpr std::size_t want = std::size_t{64} << 20;
-    const std::size_t back = eden_memory_recover(want);
+    // EDEN_PIPELINE_RECOVER_MS=<ms> (0, the default: no limit), read once: the request stops
+    // waiting for the service's lock and takes no further slot after that time. A request that
+    // is cut brings less back; the build is tried again all the same, after its wait.
+    static const std::uint64_t limit_ms = [] {
+        const char* const value = std::getenv("EDEN_PIPELINE_RECOVER_MS");
+        return value != nullptr && &eden_memory_recover_for != nullptr
+                   ? static_cast<std::uint64_t>(std::strtoull(value, nullptr, 10))
+                   : std::uint64_t{0};
+    }();
+    const std::size_t back =
+        limit_ms != 0 ? eden_memory_recover_for(want, limit_ms) : eden_memory_recover(want);
     // The service finds more cold memory every second or two: the waits of one build span more
     // than that (PipelineBuildRetryWindowMs), so that a later try meets memory an early one did not.
     const unsigned wait_ms = back < want ? PipelineBuildRetryWaitMs(attempt) : 0;

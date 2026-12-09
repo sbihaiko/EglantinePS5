@@ -1407,10 +1407,17 @@ bool CommitCodeRange(const void* executable, std::size_t bytes) noexcept {
                 // Out of memory for the JIT's next 16 MiB: the guest memory service packs cold guest
                 // memory to give some back, and the step is asked for again (up to 3 times). Before, a
                 // refused step aborted the app (MKW without Pro memory, deep in a race).
+                // EDEN_JIT_RECOVER_MS=<ms> (0, the default: no limit): each of those requests stops
+                // waiting for the service's lock and takes no further slot after that time
+                // (eden_memory_recover_for). A request that is cut brings less back.
+                static const std::uint64_t recover_ms = [] {
+                    const char* const value = std::getenv("EDEN_JIT_RECOVER_MS");
+                    return value != nullptr ? static_cast<std::uint64_t>(std::strtoull(value, nullptr, 10)) : std::uint64_t{0};
+                }();
                 bool refused = false;
                 bool stepped = CommitCodeStep(range, committed, CodeStepBefore, &refused);
                 for (int attempt = 0; !stepped && attempt < 3; ++attempt) {
-                    if (eden_memory_recover(CodeStepBefore + (std::size_t{16} << 20)) == 0) break;
+                    if (eden_memory_recover_for(CodeStepBefore + (std::size_t{16} << 20), recover_ms) == 0) break;
                     stepped = CommitCodeStep(range, committed, CodeStepBefore, &refused);
                 }
                 if (!stepped) return false;
