@@ -3239,7 +3239,10 @@ std::uint64_t run_free_map[RunMapPieces / 64];
 // under pack_mutex (RecoverMemory), so the keeper's map, which its thread fills with no lock, is
 // never shared.
 std::uint64_t recover_free_map[RunMapPieces / 64];
-std::uint32_t run_piece_slot[RunMapPieces]; // RunFirst (pack_mutex): a piece's place in recover_order, plus one
+// RunFirst only, and only while pack_mutex is held: both callers (the keeper's branch of
+// RecoverMemory and the failed allocation's recover-run branch) hold it. A caller that does not
+// would race on this table.
+std::uint32_t run_piece_slot[RunMapPieces]; // a piece's place in recover_order, plus one
 std::size_t keeper_run_pieces = 0;          // the keeper's thread: the run its call works for, in pieces (0: none)
 std::size_t PoolFreeMap(std::uint64_t* map = run_free_map) noexcept {
     std::memset(map, 0, sizeof(run_free_map));
@@ -4833,6 +4836,11 @@ constexpr unsigned RecoverSlotBits = 23;      // a slot's number in an entry of 
 // (unit_poor: PackSlotUnits), or, with slots packed whole, one that did not compress and that the
 // store did not hold (pack_raw and swap_absent). These marks are read without the slot's lock, as
 // the block is: a stale one costs one misplaced entry.
+//
+// pack_mutex protected: run_piece_slot, keeper_run_pieces and recover_free_map have no lock of
+// their own. Both callers of this function (`RecoverMemory`'s keeper branch and its recover-run
+// branch) hold pack_mutex by the time they call it; a caller that lifts RunFirst out of that
+// region must take the lock first.
 void RunFirst(const SparseRange& range, std::size_t target, const std::uint64_t* free_map = run_free_map,
               bool no_write = false) noexcept {
     if (target == 0 || range.physical == nullptr || recover_order.empty()) return;
