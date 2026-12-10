@@ -347,6 +347,12 @@ jobs:
           key: ccache-host-u24-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ccache-host-u24-
 
+      # The FFmpeg external finds X11 on the runner and then requires libdrm through pkg-config.
+      - name: Install the FFmpeg build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libdrm-dev
+
       # The same source tree `make test` builds (tools/build-headless-host.sh): the emulator
       # source copied to a scratch tree, so the port's own files sit beside it.
       - name: Sync the source tree
