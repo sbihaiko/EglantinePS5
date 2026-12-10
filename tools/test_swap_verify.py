@@ -194,13 +194,13 @@ def test_the_second_hash_never_reaches_a_write():
             assert not re.search(r"second|verified", line, re.IGNORECASE), line.strip()
 
 
-def test_the_timer_line_gains_one_field_at_its_end_and_renames_none():
+def test_the_timer_line_appends_its_fields_at_its_end_and_renames_none():
     text = SERVICE.read_text()
     start = text.index('"EDEN_SWAP_TIME %s ')
     end = text.index('\\n",', start)
     names = re.findall(r"([a-z][a-z0-9_]*)=%", text[start:end])
     assert names[:len(TIME_FIELDS_BEFORE)] == TIME_FIELDS_BEFORE, names
-    assert names[len(TIME_FIELDS_BEFORE):] == ["second_hash_skips"], names
+    assert names[len(TIME_FIELDS_BEFORE):] == ["second_hash_skips", "hit_victims", "cold_victims"], names
     call = text[text.index('\\n",', start):text.index("if (time_length", start)]
     assert text[start:end].count("%llu") + text[start:end].count("%s") == 1 + call.count("(unsigned long long)"), \
         "the format string and the argument list differ in length"

@@ -107,6 +107,21 @@ static int VictimCase() {
     return 0;
 }
 
+// A cold slot before a hit slot: the hit slot goes first, and it writes nothing.
+static int HitBeforeColdCase() {
+    SlotEntry slots[2];
+    slots[0] = All(Unit::New);
+    slots[1] = All(Unit::Hit);
+    for (std::size_t unit = 0; unit < Units; ++unit)
+        slots[1].unit[unit].store_slot = static_cast<std::uint32_t>(unit + 1);
+    const SlotTable table{slots, 2};
+    const WritePlan plan = Plan(table, 0);
+    if (plan.empty() || plan.victim != 1) return 1;
+    if (plan.hits != Units || plan.new_units != 0) return 2;
+    std::puts("hit before cold ok");
+    return 0;
+}
+
 // Unit 9 repeats unit 4: it takes unit 4's slot, and only one unit is new.
 static int TwinCase() {
     SlotEntry slot = All(Unit::Zero);
@@ -126,6 +141,7 @@ int main() {
     failed += NewCase();
     failed += EmptyCase();
     failed += VictimCase();
+    failed += HitBeforeColdCase();
     failed += TwinCase();
     if (failed != 0) {
         std::printf("failed %d\n", failed);
@@ -180,6 +196,10 @@ def test_the_victim_is_the_slot_that_saves_the_most_writes(check):
     _ok(check, "victim ok")
 
 
+def test_a_hit_slot_is_the_victim_before_a_cold_one(check):
+    _ok(check, "hit before cold ok")
+
+
 def test_a_twin_takes_its_earlier_unit_s_slot(check):
     _ok(check, "twin ok")
 
@@ -191,6 +211,15 @@ def test_the_planner_is_pure():
     assert includes == {"cstddef", "cstdint"}, includes
     for word in ("pack_mutex", "pwrite", "pread", "mprotect", "LZ4", "zstd", "ZSTD"):
         assert word not in text, f"the planner names {word}"
+
+
+def test_the_victim_order_reads_its_switch_once():
+    service = SERVICE.read_text()
+    assert service.count('EnvOr("EDEN_SWAP_VICTIM", 0)') == 1, \
+        "EDEN_SWAP_VICTIM is not read exactly once"
+    assert "swap_victim_on = EnvOr(\"EDEN_SWAP_VICTIM\", 0) != 0;" in service, \
+        "EDEN_SWAP_VICTIM is not read once, off by default"
+    assert "if (swap_victim_on)" in service, "the pack pass does not use the victim order"
 
 
 def test_the_service_takes_its_plan_from_the_planner():
