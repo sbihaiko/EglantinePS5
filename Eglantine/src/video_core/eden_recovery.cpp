@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "common/logging.h"
+#include "src/guest_recovery_plan.h"
 #include "video_core/huge_image_failures.h"
 
 namespace Eden::Recovery {
@@ -22,42 +23,22 @@ namespace Eden::Recovery {
 // The guest memory service gives memory back to the pool (src/guest_memory_service.inc): cold
 // guest memory is packed, or goes to the swap store.
 extern "C" [[gnu::weak]] std::size_t eden_memory_recover(std::size_t bytes) noexcept;
-// The swap store as numbers: MiB it holds, MiB it may hold, MiB written this session, slots the
-// budget and the size refused (src/guest_memory_service.inc; 1 when it is on).
-extern "C" [[gnu::weak]] int eden_swap_numbers(unsigned long long numbers[5]) noexcept;
-// The pool's largest free run, for the ending rule and the log line (the calls
-// src/common/memory_detect.cpp makes).
-extern "C" [[gnu::weak]] int32_t sceKernelAvailableDirectMemorySize(int64_t start, int64_t end,
-                                                                     size_t alignment,
-                                                                     int64_t* found_start,
-                                                                     size_t* found_size);
-extern "C" [[gnu::weak]] size_t sceKernelGetDirectMemorySize();
+// Whether the last recovery left the swap store room for more pages (1) or full (0), and the
+// store's written bytes this session, raw (src/guest_memory_service.inc).
+extern "C" [[gnu::weak]] int eden_memory_recover_store_can_take() noexcept;
+extern "C" [[gnu::weak]] unsigned long long eden_swap_written_bytes() noexcept;
 
 namespace {
 
-/// The pool's largest free run in bytes, or 0 when the calls are absent.
-std::size_t LargestRunBytes() noexcept {
-    if (&sceKernelAvailableDirectMemorySize == nullptr || &sceKernelGetDirectMemorySize == nullptr) {
-        return 0;
-    }
-    const std::size_t total = sceKernelGetDirectMemorySize();
-    int64_t start = 0;
-    std::size_t largest = 0;
-    if (total == 0 ||
-        sceKernelAvailableDirectMemorySize(0, static_cast<int64_t>(total), std::size_t{2} << 20,
-                                           &start, &largest) != 0) {
-        return 0;
-    }
-    return largest;
+/// The swap store's written bytes this session, or 0 when the service is not there.
+std::uint64_t StoreWrittenBytes() noexcept {
+    return &eden_swap_written_bytes == nullptr ? 0 : eden_swap_written_bytes();
 }
 
-/// The store's written MiB for this session, or 0 when the service is not there.
-std::uint64_t StoreWrittenMiB() noexcept {
-    if (&eden_swap_numbers == nullptr) {
-        return 0;
-    }
-    unsigned long long numbers[5]{};
-    return eden_swap_numbers(numbers) == 1 ? numbers[2] : 0;
+/// Whether the store can still take pages: RecoverMemory's report, false when it is not there.
+bool StoreCanTake() noexcept {
+    return &eden_memory_recover_store_can_take != nullptr &&
+           eden_memory_recover_store_can_take() != 0;
 }
 
 const char* SiteName(Site site) noexcept {
@@ -109,8 +90,9 @@ bool RecoverPieces() noexcept {
 //
 // EDEN_CRAM_RECOVER_PIECES=1 (issue #18) changes the ending: the service returns the whole ask in
 // pieces, the driver's allocator takes pieces, so no run must cover the allocation and the run
-// rule does not apply. The allocation is then tried at most three times, and each call asks for
-// no less than the allocation's own size.
+// rule does not apply. The allocation is then tried again for as long as the swap store can take
+// more pages or a try wrote more to it (AC4), with the 4 s clock and a hard attempt bound as the
+// only endings; each call asks for no less than the allocation's own size.
 VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                const std::function<VkResult()>& allocate) noexcept {
     Eden::HugeImageFailFast::retry_calls.fetch_add(1, std::memory_order_relaxed);
@@ -120,8 +102,14 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
     const bool pieces = RecoverPieces();
     const auto index = static_cast<unsigned>(site);
     const auto start = std::chrono::steady_clock::now();
-    const std::size_t run_before = LargestRunBytes();
-    const std::uint64_t written_before = StoreWrittenMiB();
+    const std::size_t run_before = Eden::GuestMemory::LargestRunBytes();
+    // (The store's written bytes at the start, and at the last try: the log reports this retry's
+    // total, and the ending rule asks whether the last try advanced it at all.)
+    const std::uint64_t written_start = StoreWrittenBytes();
+    std::uint64_t written_prev = written_start;
+    // (The hard bound of the pieces path: the 4 s clock is the usual ending, this one only makes
+    // sure the loop cannot run forever.)
+    constexpr unsigned PiecesMaxAttempts = 512;
     int granted = 0;
     int covered = 0;
     for (int attempt = 0; &eden_memory_recover != nullptr; ++attempt) {
@@ -133,12 +121,22 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
             want = std::max(want, needed);
         }
         const std::size_t back = eden_memory_recover(static_cast<std::size_t>(want));
+        const std::uint64_t written_now = StoreWrittenBytes();
+        const bool wrote_more = written_now > written_prev;
+        written_prev = written_now;
         result = allocate();
-        const std::size_t run_now = LargestRunBytes();
+        const std::size_t run_now = Eden::GuestMemory::LargestRunBytes();
         const bool run_covers = run_now != 0 && run_now >= needed;
-        const bool last = std::chrono::steady_clock::now() - start >= std::chrono::seconds(4) ||
-                          (pieces ? attempt + 1 >= 3
-                                  : (back >= want && ++granted == 8) || (run_covers && ++covered == 3));
+        const bool out_of_time = std::chrono::steady_clock::now() - start >= std::chrono::seconds(4);
+        // (With the switch the run rule does not apply: the driver's allocator takes pieces, so a
+        // try is final only at the bound, or once the store can take no more pages and the try
+        // wrote nothing more (src/guest_recovery_plan.h, PiecesRetryFinal). Without the switch, as
+        // before.)
+        const bool last =
+            out_of_time ||
+            (pieces ? Eden::GuestMemory::PiecesRetryFinal(static_cast<unsigned>(attempt),
+                                                          PiecesMaxAttempts, StoreCanTake(), wrote_more)
+                    : (back >= want && ++granted == 8) || (run_covers && ++covered == 3));
         // (The tries that gave up have a count of their own: the others must not use up their
         // lines.)
         const bool gave_up_now = last && result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -146,9 +144,7 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
                         : (result == VK_SUCCESS || attempt % 20 == 19) &&
                               logged[index].fetch_add(1, std::memory_order_relaxed) < 64) {
             // (A store that starts over mid-retry takes its count back down: never a wrap.)
-            const std::uint64_t written_now = StoreWrittenMiB();
-            const std::uint64_t wrote =
-                written_now >= written_before ? written_now - written_before : 0;
+            const std::uint64_t wrote = Eden::GuestMemory::WrittenMiB(written_start, written_now);
             LOG_WARNING(Render_Vulkan,
                         "Out of device memory ({}): needed {} MiB, asked {} MiB back, got {} MiB, "
                         "largest run {} -> {} MiB, store wrote {} MiB, attempt {} {}",
@@ -160,7 +156,9 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
         if (result != VK_ERROR_OUT_OF_DEVICE_MEMORY || last) {
             break;
         }
-        if (back < want) {
+        // (With the switch a shortfall is not the only reason to wait: the store may still be
+        // finding pages to take, and the scanner needs a moment between tries.)
+        if (back < want || pieces) {
             std::this_thread::sleep_for(std::chrono::milliseconds(back == 0 ? 50 : 10));
         }
     }
