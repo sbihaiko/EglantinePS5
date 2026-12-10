@@ -16,7 +16,9 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - only one of the two pack fields is there, or `memo_pack_late` is more than `memo_pack_defers`,
   - only some of the two hold fields are there, or `pack_hold_p99_us` is more than
     `pack_hold_max_us`,
-  - only some of the three plan fields are there.
+  - only some of the three plan fields are there,
+  - only some of the twelve new fields are there (a line has all of them or none), or
+  - `hash_bytes` is not `found_bytes` + `append_bytes` + `zero_bytes`.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
@@ -94,6 +96,11 @@ RECOVER = ("recover_deadline_cuts", "recover_lock_cuts", "recover_try_timeouts")
 PACK = ("memo_pack_defers", "memo_pack_late")
 HOLD = ("pack_hold_max_us", "pack_hold_p99_us")
 PLAN = ("plan_slots", "plan_hit_units", "plan_new_units")
+BYTES = ("hash_bytes", "found_bytes", "append_bytes", "zero_bytes")
+COUNTS = ("fsyncs", "write_calls")
+FRAME = ("frame_pack_wait_ms", "frame_fault_read_ms", "frame_alloc_wait_ms")
+DENIED = ("denied_rate", "denied_bytes", "denied_wait_ms")
+NEW = BYTES + COUNTS + FRAME + DENIED
 LAST_HIT_FIELDS = ("session", "markers", "writes")
 MARKER_BYTES = 4    # one marker per store slot in last-hit.bin
 INDEX_ENTRY_BYTES = 8  # one content hash per store slot in index.bin
@@ -222,11 +229,12 @@ def check(text, last_hit=None, index=None):
             continue
         values = {}
         broken = False
+        token_broken = False
         for token in tokens[2:]:
             match = FIELD.match(token)
             if match is None:
                 problems.append("line %d: %r is not key=count (malformed)" % (number, token))
-                broken = True
+                broken = token_broken = True
                 continue
             key, value = match.group(1), int(match.group(2))
             if key in values:
@@ -244,8 +252,20 @@ def check(text, last_hit=None, index=None):
                 problems.append("line %d: missing %s (malformed)"
                                 % (number, ", ".join(key for key in group if key not in values)))
                 broken = True
+        found = [key for key in NEW if key in values]
+        if found and not token_broken and len(found) != len(NEW):
+            problems.append("line %d: missing %s (malformed)"
+                            % (number, ", ".join(key for key in NEW if key not in values)))
+            broken = True
         if broken:
             continue
+        if "hash_bytes" in values:
+            expected = values["found_bytes"] + values["append_bytes"] + values["zero_bytes"]
+            if values["hash_bytes"] != expected:
+                problems.append("line %d: hash_bytes=%d is not found_bytes=%d + append_bytes=%d"
+                                " + zero_bytes=%d (byte mismatch)"
+                                % (number, values["hash_bytes"], values["found_bytes"],
+                                   values["append_bytes"], values["zero_bytes"]))
         if values.get("memo_pack_late", 0) > values.get("memo_pack_defers", 0):
             problems.append("line %d: memo_pack_late=%d is more than memo_pack_defers=%d (malformed)"
                             % (number, values["memo_pack_late"], values["memo_pack_defers"]))

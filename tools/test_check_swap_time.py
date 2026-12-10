@@ -153,6 +153,50 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("more markers than index", done.stderr + done.stdout)
 
+    def test_log_before_new_fields_keeps_its_verdict(self):
+        done = run("good.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(),
+                         "%s: EDEN_SWAP_TIME lines are present and well formed" % (FIXTURES / "good.log"))
+
+    def test_reconciled_new_fields_pass(self):
+        done = run("reconciled.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_bytes_mismatch_fails(self):
+        done = run("bytes-mismatch.log")
+        output = done.stderr + done.stdout
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        for name in ("hash_bytes", "found_bytes", "append_bytes", "zero_bytes"):
+            self.assertIn(name, output)
+
+    def test_some_new_fields_missing_fails(self):
+        done = run("new-fields-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("frame_alloc_wait_ms", done.stderr + done.stdout)
+
+    def test_malformed_new_field_fails(self):
+        done = run("new-field-malformed.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("fsyncs", done.stderr + done.stdout)
+        self.assertIn("malformed", done.stderr + done.stdout)
+
+    def test_frame_field_not_whole_ms_fails(self):
+        done = run("frame-fraction.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("frame_fault_read_ms", done.stderr + done.stdout)
+
+    def test_denied_fields_apart_fail(self):
+        done = run("denied-apart.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("denied_bytes", done.stderr + done.stdout)
+
+    def test_every_fixture_has_a_test(self):
+        source = pathlib.Path(__file__).read_text(encoding="utf-8")
+        uncovered = [path.name for path in sorted(FIXTURES.iterdir())
+                     if '"%s"' % path.name not in source]
+        self.assertEqual(uncovered, [])
+
 
 if __name__ == "__main__":
     unittest.main()
