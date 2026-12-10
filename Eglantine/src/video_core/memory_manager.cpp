@@ -27,6 +27,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_fast_path_switches.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
@@ -300,20 +301,49 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
         return std::nullopt;
     }
+    // 128-entry direct-mapped thread-local L1d TLB for big-page translations (4 KiB per thread).
+    // Invalidated automatically on any Map/Unmap via map_serial; keyed by unique_identifier + 1.
+    struct alignas(32) BigPageTlbEntry {
+        u64 owner_id{};
+        u64 serial{};
+        u64 big_page{};
+        DAddr dev_base{};
+    };
+    static constexpr size_t TlbSize = 128;
+    thread_local std::array<BigPageTlbEntry, TlbSize> tlb{};
+    const u64 owner_id = unique_identifier + 1;
+    const u64 serial = map_serial.load(std::memory_order_acquire);
+    const u64 big_page = gpu_addr >> big_page_bits;
+    BigPageTlbEntry& slot = tlb[static_cast<size_t>((big_page ^ (big_page >> 7)) & (TlbSize - 1))];
     DAddr dev_addr;
+    // EDEN_NX2_PORT_TLB128: the translation cache. With the switch off every call walks the
+    // page table.
+    const bool tlb_on = VideoCore::PortSwitches::Tlb128();
+    if (tlb_on &&
+        slot.owner_id == owner_id && slot.serial == serial && slot.big_page == big_page) [[likely]] {
+        return slot.dev_base + (gpu_addr & big_page_mask);
+    }
     if (GetEntry(gpu_addr, true) != EntryType::Mapped) [[unlikely]] {
         if (GetEntry(gpu_addr, false) != EntryType::Mapped)
             return std::nullopt;
         dev_addr = (DAddr(page_table[PageEntryIndex(gpu_addr, false)]) << cpu_page_bits) +
                    (gpu_addr & page_mask);
-    } else {
-        dev_addr = (DAddr(big_page_table_dev[PageEntryIndex(gpu_addr, true)]) << cpu_page_bits) +
-                   (gpu_addr & big_page_mask);
+        if ((dev_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) [[unlikely]] {
+            LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
+                      dev_addr);
+            return std::nullopt;
+        }
+        return dev_addr;
     }
-    if ((dev_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+    const DAddr dev_base = DAddr(big_page_table_dev[PageEntryIndex(gpu_addr, true)]) << cpu_page_bits;
+    dev_addr = dev_base + (gpu_addr & big_page_mask);
+    if ((dev_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) [[unlikely]] {
         LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
                   dev_addr);
         return std::nullopt;
+    }
+    if (tlb_on && map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
+        slot = BigPageTlbEntry{owner_id, serial, big_page, dev_base};
     }
     return dev_addr;
 }
