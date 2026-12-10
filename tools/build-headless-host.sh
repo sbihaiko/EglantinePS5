@@ -79,3 +79,7 @@ python3 -B "$root/tools/check-remote.py"
 # The same against real RomM servers in Docker (only with ROMM_CHECK=1, and Docker).
 python3 -B "$root/tools/check-romm.py"
 bash tools/check-headless-devices.sh
+# The swap store's writer thread (EDEN_SWAP_WRITER): the data write then the index write, and the
+# block given back only after both. Its own check: no part of Eden is built or linked for it.
+${CXX:-c++} -std=c++20 -O1 -pthread -I "$root/src" -o "$root/.local/swap-writer-check" "$root/tools/check-swap-writer.cpp"
+"$root/.local/swap-writer-check"
