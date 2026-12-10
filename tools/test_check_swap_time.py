@@ -191,6 +191,15 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("denied_bytes", done.stderr + done.stdout)
 
+    def test_growing_byte_counters_pass(self):
+        done = run("bytes-monotonic.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_byte_counter_decrease_fails(self):
+        done = run("bytes-decrease.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("monotonic", done.stderr + done.stdout)
+
     def test_every_fixture_has_a_test(self):
         source = pathlib.Path(__file__).read_text(encoding="utf-8")
         uncovered = [path.name for path in sorted(FIXTURES.iterdir())

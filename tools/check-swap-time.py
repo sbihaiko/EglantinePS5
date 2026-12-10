@@ -18,7 +18,9 @@ ended. This check reads a stderr.log pulled from the console and fails when:
     `pack_hold_max_us`,
   - only some of the three plan fields are there,
   - only some of the twelve new fields are there (a line has all of them or none), or
-  - `hash_bytes` is not `found_bytes` + `append_bytes` + `zero_bytes`.
+  - `hash_bytes` is not `found_bytes` + `append_bytes` + `zero_bytes`, or
+  - a byte counter (`hash_bytes`, `found_bytes`, `append_bytes`, `zero_bytes`) is less than on the
+    line before, since the byte counters only grow.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
@@ -309,6 +311,7 @@ def check(text, last_hit=None, index=None):
     if len(times) != nows:
         problems.append("%d EDEN_SWAP_TIME line(s) for %d EDEN_SWAP now line(s)"
                         % (len(times), nows))
+    previous_bytes = None
     for number, tokens in times:
         if len(tokens) < 2 or tokens[1] != "now":
             problems.append("line %d: EDEN_SWAP_TIME must be followed by now (malformed)" % number)
@@ -352,6 +355,12 @@ def check(text, last_hit=None, index=None):
                                 " + zero_bytes=%d (byte mismatch)"
                                 % (number, values["hash_bytes"], values["found_bytes"],
                                    values["append_bytes"], values["zero_bytes"]))
+            if previous_bytes is not None:
+                for key in BYTES:
+                    if values[key] < previous_bytes[key]:
+                        problems.append("line %d: %s=%d is less than %d on the line before (not monotonic)"
+                                        % (number, key, values[key], previous_bytes[key]))
+            previous_bytes = {key: values[key] for key in BYTES}
         if values.get("memo_pack_late", 0) > values.get("memo_pack_defers", 0):
             problems.append("line %d: memo_pack_late=%d is more than memo_pack_defers=%d (malformed)"
                             % (number, values["memo_pack_late"], values["memo_pack_defers"]))

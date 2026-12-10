@@ -694,6 +694,20 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 - `plan_slots`, `plan_hit_units`, `plan_new_units`: with `EDEN_SWAP_PLAN=1`, the write plans the
   pure planner made, and the units they placed from the store and as new. All three are `0` with
   the switch off.
+- `hash_bytes`, `found_bytes`, `append_bytes`, `zero_bytes`: the bytes of the units the store path
+  decided, in all, since the store started. Each unit is found in the store, appended, or zeroes, and
+  `hash_bytes` is the sum: `hash_bytes = found_bytes + append_bytes + zero_bytes` on every line. The
+  four are read together under `pack_mutex`.
+- `fsyncs`, `write_calls`: the fsync calls and the write calls of the store's files since the last
+  line. A write call is one whole write of a slot's bytes, an index entry or a marker. The store
+  calls no fsync of its data or index, so `fsyncs` counts only the markers' flushes.
+- `frame_pack_wait_ms`, `frame_fault_read_ms`, `frame_alloc_wait_ms`: the longest wait since the last
+  line of a frame thread for `pack_mutex`, of a read back from the store, and of a request for memory.
+  The line resets all three.
+- `denied_rate`: burst refusals per second since the last line, floored. (`denied_rate` on the
+  `EDEN_SWAP now` line stays a count since the start.) `denied_bytes`: the bytes those refusals
+  asked for. `denied_wait_ms`: the time from a refusal to the next grant, in ms. A refusal still open
+  at the line counts up to it.
 - `end_yield`: keeper calls that ended because a thread wanted `pack_mutex` and the keeper gave the
   lock up between two slots (`EDEN_SWAP_KEEPER_YIELD=1`). It is included in `end_waiter`.
 
@@ -702,7 +716,8 @@ line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, when th
 differ from `total_ms` by more than 5%, when only some of the four memo fields, of the three recover
 fields, of the two pack fields, of the two hold fields, or of the three plan fields are there, when
 `memo_stale` is not 0, or when `memo_pack_late` is more than `memo_pack_defers` or `pack_hold_p99_us`
-is more than `pack_hold_max_us`.
+is more than `pack_hold_max_us`. It also fails when `hash_bytes` is not `found_bytes` + `append_bytes`
++ `zero_bytes`, or when one of those four byte counters is less than on the line before.
 
 ### The memo (`EDEN_SWAP_MEMO`)
 

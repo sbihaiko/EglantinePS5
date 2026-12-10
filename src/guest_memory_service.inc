@@ -486,6 +486,13 @@ std::atomic<std::uint64_t> keeper_end_none_idle{0}, keeper_end_yield{0};
 // pack_mutex. recover_try_timeouts: a call that never waits without end (the heap, a fault
 // handler) tried the lock for its half second and did not get it.
 std::atomic<std::uint64_t> recover_deadline_cuts{0}, recover_lock_cuts{0}, recover_try_timeouts{0};
+// The EDEN_SWAP_TIME line's attribution (EDEN_SWAP_TIMERS): units the store path decided (found,
+// appended or zero), fsync and write calls, and the burst refusals, since the last line. The frame
+// maxima and the refusal counters are reset by that line; the byte counters only grow.
+std::atomic<std::uint64_t> swap_hashed_units{0}, swap_fsyncs{0}, swap_write_calls{0};
+std::atomic<std::uint64_t> swap_frame_pack_wait_max_ns{0}, swap_frame_fault_read_max_ns{0}, swap_frame_alloc_wait_max_ns{0};
+std::atomic<std::uint64_t> swap_denied_interval{0}, swap_denied_bytes{0}, swap_denied_wait_ns{0};
+std::atomic<std::uint64_t> swap_refused_since_ns{0}, swap_time_line_ns{0};
 // EDEN_SWAP_INDEX_BATCH (default off, read when the store starts): the call that holds pack_mutex
 // gathers the hashes of every slot it appends, and writes them to index.bin in one write when it
 // lets the lock go, instead of one write for each slot. The data write of each slot still
@@ -622,13 +629,18 @@ void SwapStageAdd(std::atomic<std::uint64_t>& nanoseconds, std::atomic<std::uint
     nanoseconds.fetch_add(took, std::memory_order_relaxed);
     count.fetch_add(1, std::memory_order_relaxed);
 }
+void RaiseMax(std::atomic<std::uint64_t>& most, std::uint64_t took) noexcept {
+    std::uint64_t seen = most.load(std::memory_order_relaxed);
+    while (took > seen && !most.compare_exchange_weak(seen, took, std::memory_order_relaxed)) {}
+}
 // The longest wait for pack_mutex seen by a thread that is not the keeper (EDEN_SWAP_TIMERS only).
+// `frame`: the wait of a call a frame thread made, which the EDEN_SWAP_TIME line reports per interval.
 std::atomic<std::uint64_t> pack_wait_max_ns{0};
-void PackWaitTook(std::uint64_t start) noexcept {
+void PackWaitTook(std::uint64_t start, bool frame = false) noexcept {
     if (start == 0) return;
     const std::uint64_t took = SwapNow() - start;
-    std::uint64_t most = pack_wait_max_ns.load(std::memory_order_relaxed);
-    while (took > most && !pack_wait_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
+    RaiseMax(pack_wait_max_ns, took);
+    if (frame) RaiseMax(swap_frame_pack_wait_max_ns, took);
 }
 std::uint64_t PackWaitStart() noexcept { return SwapTimersOn() ? SwapNow() : 0; }
 // The hold of pack_mutex, the other side of the wait: the longest one, and a histogram whose p99
@@ -716,6 +728,7 @@ void SwapOff(const char* why) noexcept {
 }
 // Whole, or not at all.
 bool SwapWriteAt(int fd, const void* from, std::size_t size, std::uint64_t offset) noexcept {
+    swap_write_calls.fetch_add(1, std::memory_order_relaxed);
     const auto* bytes = static_cast<const char*>(from);
     std::size_t done = 0;
     while (done < size) {
@@ -725,6 +738,10 @@ bool SwapWriteAt(int fd, const void* from, std::size_t size, std::uint64_t offse
         done += static_cast<std::size_t>(wrote);
     }
     return done == size;
+}
+int SwapSync(int fd) noexcept {
+    swap_fsyncs.fetch_add(1, std::memory_order_relaxed);
+    return fsync(fd);
 }
 // In a fault handler too.
 bool SwapReadAt(int fd, void* to, std::size_t size, std::uint64_t offset) noexcept {
@@ -1177,7 +1194,7 @@ bool SwapStart() noexcept {
         const int mark = open(path, O_RDWR | O_CREAT, 0666);
         if (mark >= 0 && pread(mark, &started, sizeof(started), 0) != static_cast<ssize_t>(sizeof(started))) started = 0;
         const auto note = [&]() noexcept {
-            return mark >= 0 && pwrite(mark, &now, sizeof(now), 0) == static_cast<ssize_t>(sizeof(now)) && fsync(mark) == 0;
+            return mark >= 0 && SwapWriteAt(mark, &now, sizeof(now), 0) && SwapSync(mark) == 0;
         };
         const bool full = swap_count != 0 && swap_cap - std::min(swap_cap, swap_count) < std::max<std::uint32_t>(swap_cap / 4, 1);
         // (A store without a time, a new one or one from before there was one: its day starts now.)
@@ -1248,8 +1265,8 @@ bool SwapStart() noexcept {
         if (mark >= 0) {
             if (pread(mark, &session, sizeof(session), 0) != static_cast<ssize_t>(sizeof(session))) session = 0;
             session = session == 0xFFFFFFFFu ? 1 : session + 1; // (a full count starts again at 1)
-            (void)pwrite(mark, &session, sizeof(session), 0);
-            (void)fsync(mark);
+            (void)SwapWriteAt(mark, &session, sizeof(session), 0);
+            (void)SwapSync(mark);
             close(mark);
         } else {
             session = 1; // (the marker is still written; a session file that cannot open restarts the count)
@@ -1279,6 +1296,7 @@ bool SwapStart() noexcept {
     swap_rate = (static_cast<std::int64_t>(EnvOr("EDEN_SWAP_RATE_MIB_HOUR", 8192)) << 20) / 3600;
     swap_tokens = swap_burst;
     swap_token_ns = SwapNow();
+    swap_time_line_ns.store(swap_token_ns, std::memory_order_relaxed);
     swap_state.store(1, std::memory_order_release);
     // (EDEN_SWAP_WRITER: the store's disk writes leave the urgent paths here. A failure to start it
     // leaves the store writing synchronously, as it did before there was a writer.)
@@ -1296,13 +1314,20 @@ bool SwapStart() noexcept {
 // May `bytes` more be written now (pack_mutex held)? `urgent`: memory was refused, not just short;
 // a quarter of the burst is kept for that.
 bool SwapBudget(std::size_t bytes, bool urgent) noexcept {
-    const std::uint64_t elapsed_ms = (SwapNow() - swap_token_ns) / 1000000ull;
+    const std::uint64_t now = SwapNow();
+    const std::uint64_t elapsed_ms = (now - swap_token_ns) / 1000000ull;
     swap_tokens = std::min<std::int64_t>(swap_burst, swap_tokens + static_cast<std::int64_t>(elapsed_ms) * swap_rate / 1000);
     swap_token_ns += elapsed_ms * 1000000ull;
     if (swap_tokens < static_cast<std::int64_t>(bytes) + (urgent ? 0 : swap_burst / 4)) {
         swap_denied_rate.fetch_add(1, std::memory_order_relaxed);
+        swap_denied_interval.fetch_add(1, std::memory_order_relaxed);
+        swap_denied_bytes.fetch_add(bytes, std::memory_order_relaxed);
+        std::uint64_t none = 0;
+        swap_refused_since_ns.compare_exchange_strong(none, now, std::memory_order_relaxed);
         return false;
     }
+    const std::uint64_t refused_since = swap_refused_since_ns.exchange(0, std::memory_order_relaxed);
+    if (refused_since != 0) swap_denied_wait_ns.fetch_add(now - refused_since, std::memory_order_relaxed);
     return true;
 }
 
@@ -1637,6 +1662,7 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
     swap_tokens -= static_cast<std::int64_t>(count * SwapUnit);
     swap_written.fetch_add(count * SwapUnit, std::memory_order_relaxed);
     swap_appended.fetch_add(count, std::memory_order_relaxed);
+    swap_hashed_units.fetch_add(count, std::memory_order_relaxed);
     swap_appends.fetch_add(1, std::memory_order_relaxed);
     return first + 1;
 }
@@ -1853,6 +1879,7 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
             if (units[unit] != 0 && units[unit] <= swap_count) SwapMarkHit(units[unit] - 1);
     swap_found.fetch_add(found, std::memory_order_relaxed);
     swap_zero_units.fetch_add(zeroes, std::memory_order_relaxed);
+    swap_hashed_units.fetch_add(found + zeroes, std::memory_order_relaxed);
     return true;
 }
 
@@ -1893,6 +1920,7 @@ bool SwapReadSlot(void* view, const std::uint32_t* units, std::uint64_t hash) no
     swap_read_ns.fetch_add(took, std::memory_order_relaxed);
     std::uint64_t most = swap_read_max_ns.load(std::memory_order_relaxed);
     while (took > most && !swap_read_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
+    RaiseMax(swap_frame_fault_read_max_ns, took);
     return ok;
 }
 
@@ -2993,6 +3021,7 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
             if ((mask >> unit & 1) && units[unit] != 0 && units[unit] <= swap_count) SwapMarkHit(units[unit] - 1);
     swap_found.fetch_add(found, std::memory_order_relaxed);
     swap_zero_units.fetch_add(zeroes, std::memory_order_relaxed);
+    swap_hashed_units.fetch_add(found + zeroes, std::memory_order_relaxed);
     return used;
 }
 // (EDEN_SWAP_MEMO_PACK) The units of `late` that UnitsOut gave a place and a size from the memo are
@@ -5362,7 +5391,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
         const std::uint64_t reads = swap_reads.load(std::memory_order_relaxed);
         const std::uint64_t written = swap_written.load(std::memory_order_relaxed);
         const std::uint64_t writes = written / SwapUnit;
-        char swap_line[1024];
+        char swap_line[2048];
         const int swap_length = std::snprintf(swap_line, sizeof(swap_line),
             "EDEN_SWAP %s on=%d (%s) store=%lluMiB out=%zuMiB clean=%zuMiB written=%lluMiB found=%lluMiB zeroes=%lluMiB "
             "write_ms=%llu writes=%llu reused=%llu dirtied=%llu reads=%llu read_avg_us=%llu read_max_us=%llu denied_rate=%llu full=%llu "
@@ -5410,6 +5439,31 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
             const std::uint64_t compress_ms = swap_compress_hash_ns.load(std::memory_order_relaxed) / 1000000;
             const std::uint64_t compare_ms = swap_compare_read_ns.load(std::memory_order_relaxed) / 1000000;
             const std::uint64_t total_ms = data_ms + index_ms + compress_ms + compare_ms;
+            // The byte counters are read under pack_mutex, where the store path moves them together.
+            std::uint64_t hashed_units = 0, found_units = 0, appended_units = 0, zeroed_units = 0;
+            {
+                const std::lock_guard snapshot{pack_mutex};
+                hashed_units = swap_hashed_units.load(std::memory_order_relaxed);
+                found_units = swap_found.load(std::memory_order_relaxed);
+                appended_units = swap_appended.load(std::memory_order_relaxed);
+                zeroed_units = swap_zero_units.load(std::memory_order_relaxed);
+            }
+            const std::uint64_t line_ns = SwapNow();
+            const std::uint64_t interval_ns =
+                std::max<std::uint64_t>(line_ns - swap_time_line_ns.exchange(line_ns, std::memory_order_relaxed), 1);
+            std::uint64_t refused_since = swap_refused_since_ns.load(std::memory_order_relaxed);
+            if (refused_since != 0 &&
+                swap_refused_since_ns.compare_exchange_strong(refused_since, line_ns, std::memory_order_relaxed))
+                swap_denied_wait_ns.fetch_add(line_ns - refused_since, std::memory_order_relaxed);
+            const std::uint64_t refusals = swap_denied_interval.exchange(0, std::memory_order_relaxed);
+            const std::uint64_t denied_per_second = refusals * 1000000000ull / interval_ns;
+            const std::uint64_t denied_bytes_now = swap_denied_bytes.exchange(0, std::memory_order_relaxed);
+            const std::uint64_t denied_wait_ms = swap_denied_wait_ns.exchange(0, std::memory_order_relaxed) / 1000000;
+            const std::uint64_t frame_pack_ms = swap_frame_pack_wait_max_ns.exchange(0, std::memory_order_relaxed) / 1000000;
+            const std::uint64_t frame_fault_ms = swap_frame_fault_read_max_ns.exchange(0, std::memory_order_relaxed) / 1000000;
+            const std::uint64_t frame_alloc_ms = swap_frame_alloc_wait_max_ns.exchange(0, std::memory_order_relaxed) / 1000000;
+            const std::uint64_t fsync_count = swap_fsyncs.exchange(0, std::memory_order_relaxed);
+            const std::uint64_t write_count = swap_write_calls.exchange(0, std::memory_order_relaxed);
             const int time_length = std::snprintf(swap_line, sizeof(swap_line),
                 "EDEN_SWAP_TIME %s data_write_ms=%llu data_writes=%llu index_write_ms=%llu index_writes=%llu "
                 "compress_hash_ms=%llu compress_hashes=%llu compare_read_ms=%llu compare_reads=%llu total_ms=%llu "
@@ -5420,7 +5474,10 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "memo_pack_defers=%llu memo_pack_late=%llu "
                 "recover_deadline_cuts=%llu recover_lock_cuts=%llu recover_try_timeouts=%llu "
                 "pack_hold_max_us=%llu pack_hold_p99_us=%llu "
-                "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu\n",
+                "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu "
+                "hash_bytes=%llu found_bytes=%llu append_bytes=%llu zero_bytes=%llu fsyncs=%llu write_calls=%llu "
+                "frame_pack_wait_ms=%llu frame_fault_read_ms=%llu frame_alloc_wait_ms=%llu "
+                "denied_rate=%llu denied_bytes=%llu denied_wait_ms=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -5455,7 +5512,13 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)PackHoldP99Us(),
                 (unsigned long long)swap_plan_slots.load(std::memory_order_relaxed),
                 (unsigned long long)swap_plan_hits.load(std::memory_order_relaxed),
-                (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed));
+                (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed),
+                (unsigned long long)(hashed_units * SwapUnit), (unsigned long long)(found_units * SwapUnit),
+                (unsigned long long)(appended_units * SwapUnit), (unsigned long long)(zeroed_units * SwapUnit),
+                (unsigned long long)fsync_count, (unsigned long long)write_count,
+                (unsigned long long)frame_pack_ms, (unsigned long long)frame_fault_ms, (unsigned long long)frame_alloc_ms,
+                (unsigned long long)denied_per_second, (unsigned long long)denied_bytes_now,
+                (unsigned long long)denied_wait_ms);
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
@@ -5940,6 +6003,20 @@ void RunFirst(const SparseRange& range, std::size_t target, const std::uint64_t*
     for (std::size_t& entry : recover_order) entry &= (std::size_t{1} << RecoverSlotBits) - 1;
 }
 #endif
+// The time of one RecoverMemory call that is not the keeper's: the frame's allocation wait, the
+// longest of an interval (EDEN_SWAP_TIMERS only).
+class FrameAllocWait {
+public:
+    explicit FrameAllocWait(int keeper) noexcept : start_(keeper == 0 && SwapTimersOn() ? SwapNow() : 0) {}
+    ~FrameAllocWait() {
+        if (start_ != 0) RaiseMax(swap_frame_alloc_wait_max_ns, SwapNow() - start_);
+    }
+    FrameAllocWait(const FrameAllocWait&) = delete;
+    FrameAllocWait& operator=(const FrameAllocWait&) = delete;
+
+private:
+    std::uint64_t start_;
+};
 constexpr std::size_t LargeRequest = std::size_t{64} << 20; // see RecoverMemory
 constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 // `driver`: the driver may be asked to trim (not from a fault handler: the thread may be in the driver).
@@ -5955,6 +6032,7 @@ constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 // the candidates and SlabCompact are not cut short.
 std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int keeper = 0,
                           std::uint64_t deadline_ns = 0) noexcept {
+    const FrameAllocWait alloc_wait{keeper};
 #ifdef PS5_NATIVE
     SparseRange* const range = service_range.load(std::memory_order_acquire);
     // (A driver's call reports the store's room for the retry. It reads 0 until the end below: a
@@ -5994,7 +6072,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             // the heap's requests try it below. Without the lock the idle blocks still go back.
             while (!pack_lock.try_lock()) {
                 if (SwapNow() >= deadline_ns) {
-                    PackWaitTook(wait_start);
+                    PackWaitTook(wait_start, true);
                     recover_lock_cuts.fetch_add(1, std::memory_order_relaxed);
                     return trimmed + GiveBackIdleBlocks(bytes, !driver);
                 }
@@ -6003,7 +6081,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             }
         }
         waiter.Held();
-        PackWaitTook(wait_start);
+        PackWaitTook(wait_start, true);
     } else {
         // The heap and the fault handlers: never a wait without end (whoever packs may be waiting for
         // the heap's lock), but up to half a second: a pass writing to the swap store holds the lock
@@ -6016,7 +6094,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         PackWaiter waiter{keeper != 0}; // (keeper is 0 here: the keeper branch above does not reach this)
         for (unsigned tries = 0; !pack_lock.try_lock(); ++tries) {
             if (tries == 500) {
-                PackWaitTook(wait_start);
+                PackWaitTook(wait_start, true);
                 recover_try_timeouts.fetch_add(1, std::memory_order_relaxed);
                 return trimmed + GiveBackIdleBlocks(bytes, !driver);
             }
@@ -6024,7 +6102,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             nanosleep(&pause, nullptr);
         }
         waiter.Held();
-        PackWaitTook(wait_start);
+        PackWaitTook(wait_start, true);
     }
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
