@@ -26,8 +26,9 @@ inline std::atomic<bool> g_phase11{false};
     return value != nullptr && value[0] == '1';
 }
 
-/// Called by VideoCore::CreateGPU: static initialization runs before the frontend loads
-/// nx2_switches.txt, so a switch set only there takes effect from that point on.
+/// Called by VideoCore::CreateGPU. The frontend's LoadNx2Switches runs before it and puts every
+/// nx2_switches.txt entry into the environment (Eglantine/src/lichii/nx2_switches.h), so a switch
+/// set there takes effect from that point on.
 inline void ReadSwitch() {
     g_phase9.store(Parse("EDEN_NX2_PORT_PHASE9"), std::memory_order_relaxed);
     g_phase10.store(Parse("EDEN_NX2_PORT_PHASE10"), std::memory_order_relaxed);

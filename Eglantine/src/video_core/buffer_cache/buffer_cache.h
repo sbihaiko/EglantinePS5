@@ -243,7 +243,8 @@ void BufferCache<P>::TickFrame() {
     early_bytes_this_frame = 0;
     // Read downloads no thread waited for (the other ranges the guest read before, early ones).
     if constexpr (!IS_OPENGL) {
-        if (!read_downloads.empty() && ResolvePendingReadDownload(read_downloads.front())) {
+        if (!read_downloads.empty() &&
+            ResolvePendingReadDownload(read_downloads.front()) == ReadDownloadState::Resolved) {
             (void)runtime.IsFreeNow(read_downloads.front().tick);
         }
     }
@@ -955,25 +956,19 @@ void BufferCache<P>::RecordReadDownload(std::span<const std::pair<DAddr, u64>> r
 }
 
 template <class P>
-bool BufferCache<P>::ResolvePendingReadDownload(ReadDownload& download) {
+auto BufferCache<P>::ResolvePendingReadDownload(ReadDownload& download) -> ReadDownloadState {
     if (!download.pending) {
-        return true;
+        return ReadDownloadState::Resolved;
     }
     const u64 t = download.pending->tick.load(std::memory_order_acquire);
     if (t == 0) {
-        return false;
+        return ReadDownloadState::Pending;
     }
     if (t == ~u64{0}) {
-        // Cancelled at shutdown: no staging buffer was allocated.
-        download.copies.clear();
-        download.write_ranges.Clear();
-        download.clean_ranges.Clear();
-        if (download.speculative_clean_ranges) {
-            download.speculative_clean_ranges->Clear();
-        }
-        download.tick = 0;
-        download.pending.reset();
-        return true;
+        // Cancelled at shutdown: no staging buffer was allocated and no bytes land. The caller
+        // drops the entry (DropCancelledReadDownload) rather than leave it at the head with a
+        // stale tick, which would stall every download behind it.
+        return ReadDownloadState::Cancelled;
     }
     download.staging = download.pending->staging;
     const u64 base_offset = download.staging.offset;
@@ -982,7 +977,31 @@ bool BufferCache<P>::ResolvePendingReadDownload(ReadDownload& download) {
     }
     download.tick = t;
     download.pending.reset();
-    return true;
+    return ReadDownloadState::Resolved;
+}
+
+template <class P>
+size_t BufferCache<P>::DropCancelledReadDownload(size_t index) {
+    ReadDownload& download = read_downloads[index];
+    // The copies never ran: the coverage they registered goes with them, so a later read
+    // downloads those bytes again instead of trusting guest memory.
+    download.clean_ranges.ForEach([&](DAddr start, DAddr end) {
+        read_download_ranges.Subtract(start, end - start);
+    });
+    download.write_ranges.Clear();
+    if (download.speculative_clean_ranges) {
+        download.speculative_clean_ranges->Clear();
+    }
+    if (download.check) {
+        async_buffers_death_ring.push_back(download.check->staging);
+    }
+    if (download.early) {
+        --pending_early_downloads;
+    }
+    download.pending.reset();
+    read_downloads.erase(read_downloads.begin() + static_cast<std::ptrdiff_t>(index));
+    VideoCore::g_read_downloads.fetch_sub(1, std::memory_order_release);
+    return index;
 }
 
 template <class P>
@@ -1202,23 +1221,41 @@ std::optional<u64> BufferCache<P>::FinishReadDownloads(DAddr device_addr, u64 si
         std::optional<u64> tick;
         std::shared_ptr<Nx2PendingReadTick<Async_Buffer>> pending;
         const bool finished_only = VideoCore::AsyncReadback::t_finished_reads_only;
-        for (ReadDownload& download : read_downloads) {
+        for (size_t index = 0; index < read_downloads.size();) {
+            ReadDownload& download = read_downloads[index];
             // EDEN_NX2_READ_CHECK: a check alone is waited for too, as its read's download.
-            if (download.write_ranges.Intersects(device_addr, size) ||
-                (download.check && download.check->own.Intersects(device_addr, size))) {
-                if (!ResolvePendingReadDownload(download)) {
-                    if (finished_only) {
-                        continue;
-                    }
-                    pending = download.pending;
-                    tick.reset();
+            const bool intersects =
+                download.write_ranges.Intersects(device_addr, size) ||
+                (download.check && download.check->own.Intersects(device_addr, size));
+            if (!intersects) {
+                ++index;
+                continue;
+            }
+            switch (ResolvePendingReadDownload(download)) {
+            case ReadDownloadState::Cancelled:
+                // Its copies never ran: no bytes landed for this read. Drop the entry and tell
+                // the caller nothing did, so it downloads the range again instead of reading
+                // guest memory the cancelled copy never wrote.
+                DropCancelledReadDownload(index);
+                return std::nullopt;
+            case ReadDownloadState::Pending:
+                if (finished_only) {
+                    ++index;
                     continue;
                 }
+                pending = download.pending;
+                tick.reset();
+                ++index;
+                continue;
+            case ReadDownloadState::Resolved:
                 if (finished_only && !runtime.IsFree(download.tick)) {
+                    ++index;
                     continue;
                 }
                 pending.reset();
                 tick = download.tick;
+                ++index;
+                continue;
             }
         }
         if (!tick && !pending) {
@@ -1237,7 +1274,8 @@ std::optional<u64> BufferCache<P>::FinishReadDownloads(DAddr device_addr, u64 si
             VideoCore::AsyncReadback::CountHostWait(waited);
             lock.lock();
             if (resolved == 0 || resolved == ~u64{0}) {
-                return waited;
+                // Cancelled at shutdown, or still not played: the copy landed nothing.
+                return std::nullopt;
             }
             tick = resolved;
         } else if (!runtime.IsFree(*tick)) {
@@ -1288,7 +1326,9 @@ bool BufferCache<P>::WriteFinishedReadDownloads(DAddr device_addr, u64 size) {
         std::optional<u64> tick;
         for (ReadDownload& download : read_downloads) {
             if (download.write_ranges.Intersects(device_addr, size)) {
-                if (!ResolvePendingReadDownload(download)) {
+                // A pending or cancelled copy has not landed: the caller flushes instead of
+                // trusting guest memory.
+                if (ResolvePendingReadDownload(download) != ReadDownloadState::Resolved) {
                     return false;
                 }
                 tick = download.tick;
@@ -1312,10 +1352,11 @@ void BufferCache<P>::NoteWorkRecorded(bool dispatch) {
             RecordEarlyDownloads();
         }
         // Early downloads the host GPU ran go to guest memory, where their reads then find them.
-        // Asking the host GPU is a call: after each dispatch, and every few draws.
+        // Asking the host GPU is a call: after each dispatch, and every few draws. A download
+        // GPURender has not played yet does not stop those behind it from landing
+        // (WriteCompletedReadDownloads skips it).
         if (pending_early_downloads != 0 && (dispatch || ++early_landing_checks % 32 == 0) &&
-            !read_downloads.empty() && ResolvePendingReadDownload(read_downloads.front()) &&
-            runtime.IsFreeNow(read_downloads.front().tick)) {
+            !read_downloads.empty()) {
             WriteCompletedReadDownloads();
         }
     }
@@ -1560,9 +1601,20 @@ void BufferCache<P>::ForgetEarlyLanded(DAddr device_addr, u64 size) {
 template <class P>
 void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Landing landed_by) {
     if constexpr (!IS_OPENGL) {
-        while (!read_downloads.empty() && ResolvePendingReadDownload(read_downloads.front()) &&
-               read_downloads.front().tick <= tick) {
-            ReadDownload& download = read_downloads.front();
+        for (size_t index = 0; index < read_downloads.size();) {
+            ReadDownload& download = read_downloads[index];
+            const ReadDownloadState state = ResolvePendingReadDownload(download);
+            if (state == ReadDownloadState::Cancelled) {
+                index = DropCancelledReadDownload(index);
+                continue;
+            }
+            if (state == ReadDownloadState::Pending || download.tick > tick) {
+                // A copy GPURender has not played has no tick to order it by yet: the entries
+                // after it that already landed still go to guest memory, and it lands later in
+                // tick order, over them.
+                ++index;
+                continue;
+            }
             // Guest memory this writes, and what its read check reads. The guest CPU writes
             // collected from now on store their bytes once this download is in guest memory.
             DAddr landing_begin = ~DAddr{0};
@@ -1611,7 +1663,7 @@ void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Land
                 NoteEarlyLanded(download, cpu_written);
             }
             // EDEN_NX2_READ_CHECK: what later reads' checks find of an earlier download where they kept its bytes.
-            for (size_t later = 1; later < read_downloads.size(); ++later) {
+            for (size_t later = index + 1; later < read_downloads.size(); ++later) {
                 if (read_downloads[later].check) {
                     NoteLandedBytes(*read_downloads[later].check, download.write_ranges,
                                     cpu_written);
@@ -1663,7 +1715,7 @@ void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Land
             if (download.early) {
                 --pending_early_downloads;
             }
-            read_downloads.pop_front();
+            read_downloads.erase(read_downloads.begin() + static_cast<std::ptrdiff_t>(index));
             VideoCore::g_read_downloads.fetch_sub(1, std::memory_order_release);
         }
     }
@@ -1672,9 +1724,29 @@ void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Land
 template <class P>
 void BufferCache<P>::WriteCompletedReadDownloads() {
     if constexpr (!IS_OPENGL) {
-        while (!read_downloads.empty() && ResolvePendingReadDownload(read_downloads.front()) &&
-               runtime.IsFree(read_downloads.front().tick)) {
-            WriteReadDownloads(read_downloads.front().tick);
+        // The newest landed copy over all read downloads. The ticks grow with submission, so
+        // every copy at or before it landed; a copy GPURender has not played yet is skipped and
+        // does not stall the ones behind it.
+        std::optional<u64> newest_free;
+        for (size_t index = 0; index < read_downloads.size();) {
+            ReadDownload& download = read_downloads[index];
+            switch (ResolvePendingReadDownload(download)) {
+            case ReadDownloadState::Cancelled:
+                index = DropCancelledReadDownload(index);
+                continue;
+            case ReadDownloadState::Pending:
+                ++index;
+                continue;
+            case ReadDownloadState::Resolved:
+                if (runtime.IsFree(download.tick)) {
+                    newest_free = download.tick;
+                }
+                ++index;
+                continue;
+            }
+        }
+        if (newest_free) {
+            WriteReadDownloads(*newest_free);
         }
     }
 }

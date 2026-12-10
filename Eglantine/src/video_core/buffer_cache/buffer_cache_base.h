@@ -1308,7 +1308,16 @@ private:
         /// Recorded right after a GPU write, before any read (RecordEarlyDownloads)
         bool early{};
     };
-    bool ResolvePendingReadDownload(ReadDownload& download);
+    /// What an unlent download's pending tick holds: it may not have run yet, or GPURender may
+    /// have stopped before playing it.
+    enum class ReadDownloadState {
+        Pending,   ///< GPURender has not played it yet: its tick is still 0.
+        Resolved,  ///< Its copies ran, or it never had a pending tick.
+        Cancelled, ///< GPURender stopped before playing it: no bytes landed.
+    };
+    ReadDownloadState ResolvePendingReadDownload(ReadDownload& download);
+    /// Drops the cancelled download at `index`, undoing its bookkeeping. Returns `index`.
+    size_t DropCancelledReadDownload(size_t index);
     /// Oldest first, and written to guest memory in that order: none lands over newer bytes.
     std::deque<ReadDownload> read_downloads;
     std::function<bool(DAddr, u64)> read_run_page_allowed;
