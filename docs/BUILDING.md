@@ -194,6 +194,11 @@ runner image carries (.NET, Android, GHC, parts of the tool cache) for
 disk space, and builds with as many jobs as the runner has cores (`JOBS`, and `RADV_BUILD_JOBS`
 for RADV, whose build otherwise runs 24).
 
+The release build also compiles the video_core tests (`video_core_tests`: the render follower and
+the split fence wait, behind `LICHII_VIDEO_CORE_TESTS`, set by `EDEN_VIDEO_CORE_TESTS` in the
+workflow) and runs them in the step "Run the video_core unit tests". A failing test fails the
+build. The core's other test suites stay off.
+
 Between runs it caches the downloads (`EGLANTINEPS5_DEPS_CACHE`, keyed on `tools/deps.json`),
 ccache, and the built RADV driver with the SDK it is linked with (keyed on its pins and build
 scripts), so a later run compiles mostly what changed and takes about ten minutes. A run without

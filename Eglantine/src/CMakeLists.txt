@@ -314,6 +314,10 @@ if (LICHII_TESTS)
     add_subdirectory(tests)
 endif()
 
+if (LICHII_VIDEO_CORE_TESTS)
+    add_subdirectory(tests/video_core)
+endif()
+
 if (LICHII_FUZZERS)
     add_subdirectory(fuzz)
 endif()

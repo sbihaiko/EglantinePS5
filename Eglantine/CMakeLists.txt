@@ -285,6 +285,7 @@ option(ENABLE_WIFI_SCAN "Enable WiFi scanning" OFF)
 cmake_dependent_option(USE_DISCORD_PRESENCE "Enables Discord Rich Presence" OFF "ENABLE_QT" OFF)
 
 option(LICHII_TESTS "Compile tests" "${BUILD_TESTING}")
+option(LICHII_VIDEO_CORE_TESTS "Compile the video_core tests that the release gate runs" OFF)
 
 # Install udev rules on Linux (mainly for gyros)
 # Only acts on joysticks and nothing else.
@@ -627,7 +628,7 @@ if (NOT LICHII_STATIC_ROOM)
         find_package(cubeb)
     endif()
 
-    if (LICHII_TESTS OR DYNARMIC_TESTS)
+    if (LICHII_TESTS OR LICHII_VIDEO_CORE_TESTS OR DYNARMIC_TESTS)
         find_package(Catch2)
     endif()
 endif()
