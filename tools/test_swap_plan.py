@@ -120,6 +120,25 @@ static int TwinCase() {
     return 0;
 }
 
+// The write calls of a plan: one for a slot's new units however they are scattered, none without.
+static int WritesCase() {
+    SlotEntry scattered = All(Unit::Hit);
+    for (std::size_t unit = 0; unit < Units; ++unit)
+        scattered.unit[unit].store_slot = static_cast<std::uint32_t>(unit + 1);
+    scattered.unit[2] = {Unit::New, 0};
+    scattered.unit[19] = {Unit::New, 0};
+    scattered.unit[30] = {Unit::New, 0};
+    const SlotTable table{&scattered, 1};
+    if (Plan(table, 40).writes != 1) return 1;
+    SlotEntry hits = All(Unit::Hit);
+    for (std::size_t unit = 0; unit < Units; ++unit)
+        hits.unit[unit].store_slot = static_cast<std::uint32_t>(unit + 1);
+    const SlotTable none{&hits, 1};
+    if (Plan(none, 40).writes != 0) return 2;
+    std::puts("writes ok");
+    return 0;
+}
+
 int main() {
     int failed = 0;
     failed += HitCase();
@@ -127,6 +146,7 @@ int main() {
     failed += EmptyCase();
     failed += VictimCase();
     failed += TwinCase();
+    failed += WritesCase();
     if (failed != 0) {
         std::printf("failed %d\n", failed);
         return 1;
@@ -182,6 +202,20 @@ def test_the_victim_is_the_slot_that_saves_the_most_writes(check):
 
 def test_a_twin_takes_its_earlier_unit_s_slot(check):
     _ok(check, "twin ok")
+
+
+def test_a_slot_writes_its_new_units_in_one_call(check):
+    _ok(check, "writes ok")
+
+
+def test_the_swap_out_appends_its_new_units_once():
+    service = SERVICE.read_text()
+    start = service.index("bool SwapOutSlot(std::uintptr_t at")
+    body = service[start:service.index("// A slot's 2 MiB from the store", start)]
+    assert body.count("SwapAppend(swap_gather") == 1, \
+        "SwapOutSlot appends its new units in more than one call"
+    assert "swap_plan_writes.fetch_add(plan.writes" in service, \
+        "the plan's write calls are not counted (EDEN_SWAP_TIME plan_writes)"
 
 
 def test_the_planner_is_pure():

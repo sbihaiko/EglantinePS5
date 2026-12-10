@@ -94,6 +94,15 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("plan_hit_units", done.stderr + done.stdout)
 
+    def test_plan_writes_within_plan_slots_passes(self):
+        done = run("plan-writes.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_plan_writes_more_than_plan_slots_fails(self):
+        done = run("plan-writes-more.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("plan_writes=13 is more than plan_slots=12", done.stderr + done.stdout)
+
     def test_fresh_store_markers_pass(self):
         done = run("last-hit-fresh.log",
                    "--index", str(FIXTURES / "last-hit-index-empty.bin"),
