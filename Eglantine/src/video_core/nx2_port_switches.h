@@ -15,11 +15,20 @@
 //   download fence skip, and the wider clean invalidation cache.
 // - EDEN_NX2_PORT_PHASE11=1: unlent FlushRegionForRead and early downloads, dynamic-aware
 //   pipeline key mask, tracked engine writes, and the dirty vertex-buffer scan.
+// - EDEN_NX2_PORT_PHASE12=1: deferred render flush, the render image cache, the constant-buffer
+//   bind skip, and local write dedup.
+// - EDEN_NX2_PORT_PHASE13=1: the eight-bucket render image cache, the write-combined uniform
+//   stream path, and the buffer LRU tick.
+// - EDEN_NX2_PORT_PHASE14=1: the deeper follower ring, the clean-invalidation generation cache,
+//   and the front-write dedup fast path.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
 inline std::atomic<bool> g_phase10{false};
 inline std::atomic<bool> g_phase11{false};
+inline std::atomic<bool> g_phase12{false};
+inline std::atomic<bool> g_phase13{false};
+inline std::atomic<bool> g_phase14{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -33,6 +42,9 @@ inline void ReadSwitch() {
     g_phase9.store(Parse("EDEN_NX2_PORT_PHASE9"), std::memory_order_relaxed);
     g_phase10.store(Parse("EDEN_NX2_PORT_PHASE10"), std::memory_order_relaxed);
     g_phase11.store(Parse("EDEN_NX2_PORT_PHASE11"), std::memory_order_relaxed);
+    g_phase12.store(Parse("EDEN_NX2_PORT_PHASE12"), std::memory_order_relaxed);
+    g_phase13.store(Parse("EDEN_NX2_PORT_PHASE13"), std::memory_order_relaxed);
+    g_phase14.store(Parse("EDEN_NX2_PORT_PHASE14"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -45,6 +57,18 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool Phase11() noexcept {
     return g_phase11.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool Phase12() noexcept {
+    return g_phase12.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool Phase13() noexcept {
+    return g_phase13.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool Phase14() noexcept {
+    return g_phase14.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCore::PortSwitches

@@ -33,6 +33,7 @@ extern "C" bool eden_vulkan_handoff_enabled();
 #include "common/cpu_features.h"
 #include "common/thread.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/renderer_vulkan/upload_batch.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
@@ -424,7 +425,11 @@ bool Scheduler::DeferFlush(std::source_location location) {
         }
         return s64{500};
     }();
-    if (interval_us <= 0 || !VideoCommon::GpuSplit::OnBackThread() ||
+    const bool owns_scheduler = VideoCore::PortSwitches::Phase12()
+                                    ? VideoCommon::GpuSplit::Get().Active() &&
+                                          VideoCommon::GpuSplit::OwnsScheduler()
+                                    : VideoCommon::GpuSplit::OnBackThread();
+    if (interval_us <= 0 || !owns_scheduler ||
         Common::g_wall_clock.GetTimeNS() - last_flush >= std::chrono::microseconds{interval_us}) {
         return false;
     }
@@ -503,7 +508,8 @@ bool Scheduler::WaitSubmitted(u64 tick) {
     const auto start = std::chrono::steady_clock::now();
     auto next_log = start + std::chrono::seconds{2};
     for (u32 spins = 0; !IsSubmitted(tick); ++spins) {
-        if (!split.BackRunning()) {
+        if (!split.BackRunning() &&
+            !(VideoCore::PortSwitches::Phase12() && split.RenderFlushActive())) {
             return IsSubmitted(tick);
         }
         if (const auto now = std::chrono::steady_clock::now(); now >= next_log) {

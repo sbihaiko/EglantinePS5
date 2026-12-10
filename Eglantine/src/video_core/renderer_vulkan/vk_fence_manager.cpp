@@ -5,6 +5,7 @@
 
 #include "common/logging.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_fence_manager.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
@@ -44,8 +45,11 @@ void InnerFence::Wait() {
     // A deferred fence flush (Scheduler::DeferFlush) may not be submitted yet. Only the
     // split's back may submit; other threads (the fencing thread) ask it to and wait. If the back
     // has stopped, nothing else uses the scheduler and Wait below submits it.
+    const bool owns_scheduler = VideoCore::PortSwitches::Phase12()
+                                    ? VideoCommon::GpuSplit::OwnsScheduler()
+                                    : VideoCommon::GpuSplit::OnBackThread();
     if (!scheduler.IsSubmitted(wait_tick) && VideoCommon::GpuSplit::Get().Active() &&
-        !VideoCommon::GpuSplit::OnBackThread() && scheduler.WaitSubmitted(wait_tick)) {
+        !owns_scheduler && scheduler.WaitSubmitted(wait_tick)) {
         scheduler.GetMasterSemaphore().Wait(wait_tick);
         return;
     }
@@ -79,7 +83,8 @@ void FenceManager::WaitFence(Fence& fence) {
 }
 
 void FenceManager::SubmitDeferredWork() {
-    if (VideoCommon::GpuSplit::OnBackThread()) {
+    if (VideoCore::PortSwitches::Phase12() ? VideoCommon::GpuSplit::OwnsScheduler()
+                                           : VideoCommon::GpuSplit::OnBackThread()) {
         scheduler.FlushDeferred("fence wait");
     }
 }

@@ -1395,16 +1395,36 @@ void GpuSplit::RenderLoop() {
     Common::SetCurrentThreadToPerformanceCores();
     system->RegisterHostThread();
     on_render_thread = true;
+    // EDEN_NX2_PORT_PHASE12: the deferred flush lets GPURender run the scheduler owner's flush.
+    const bool phase12 = VideoCore::PortSwitches::Phase12();
+    render_flush_active.store(phase12, std::memory_order_release);
+    const auto run_flush = [](void* self_ptr) {
+        auto* const self = static_cast<GpuSplit*>(self_ptr);
+        self->render_flush_requested.store(false, std::memory_order_seq_cst);
+        if (self->render_flush_hook != nullptr) {
+            self->render_flush_hook(self->render_flush_argument);
+        }
+    };
     const bool profile = Nx2Profile::Enabled();
     const auto cpu_start = profile ? Common::CurrentThreadCpuTimeNs() : std::nullopt;
     u64 packets{};
     Nx2Profile::Report("GPU render thread");
     for (;;) {
+        if (phase12 && render_flush_requested.load(std::memory_order_relaxed) &&
+            render_flush_hook != nullptr) [[unlikely]] {
+            run_flush(this);
+        }
         const auto kind = [&] {
             const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
-            return render_follower->PlayNext();
+            return render_follower->PlayNext(phase12 ? &render_flush_requested : nullptr, run_flush,
+                                             this);
         }();
+        if (kind == Nx2RenderFollower::Kind::Wake) {
+            run_flush(this);
+            continue;
+        }
         if (kind == Nx2RenderFollower::Kind::Stop) {
+            run_flush(this);
             break;
         }
         if (two_positions) {
@@ -1413,6 +1433,7 @@ void GpuSplit::RenderLoop() {
         ++packets;
         Nx2Profile::Report("GPU render thread");
     }
+    render_flush_active.store(false, std::memory_order_seq_cst);
     const double joined = packets != 0 ? 100.0 * static_cast<double>(render_joins) /
                                              static_cast<double>(packets)
                                        : 0.0;

@@ -1199,10 +1199,16 @@ void BufferCache<P>::PlayUnlentReadDownload(
             }
         }
         // RecordListPageCopiesDirect already switched outside render pass and emitted the
-        // host-read barrier directly on the scheduler without touching BufferArena. Submit on
-        // GPURender so IsSubmitted(tick) is already true when published.
+        // host-read barrier directly on the scheduler without touching BufferArena.
         u64 tick{};
-        if constexpr (requires { runtime.SubmitUnlentHostRead(); }) {
+        if constexpr (requires {
+                          runtime.SubmitUnlentHostRead();
+                          runtime.QueueUnlentHostRead();
+                      }) {
+            const bool queue_early =
+                download.early && VideoCore::PortSwitches::Phase12();
+            tick = queue_early ? runtime.QueueUnlentHostRead() : runtime.SubmitUnlentHostRead();
+        } else if constexpr (requires { runtime.SubmitUnlentHostRead(); }) {
             tick = runtime.SubmitUnlentHostRead();
         } else {
             tick = download.early ? runtime.QueueForHostRead() : runtime.SubmitForHostRead();
@@ -2139,12 +2145,16 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         channel_state->uniform_buffers[stage][index] = NULL_BINDING;
         return;
     }
-    const Binding binding{
+    auto& current = channel_state->uniform_buffers[stage][index];
+    if (VideoCore::PortSwitches::Phase12() && current.device_addr == *device_addr &&
+        current.size == size && current.buffer_id != NULL_BUFFER_ID) [[likely]] {
+        return;
+    }
+    current = Binding{
         .device_addr = *device_addr,
         .size = size,
         .buffer_id = BufferId{},
     };
-    channel_state->uniform_buffers[stage][index] = binding;
 }
 
 template <class P>

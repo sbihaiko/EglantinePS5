@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
@@ -628,8 +629,11 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
     // The copy's submission may be deferred (Scheduler::DeferFlush): the split's front asks the
     // back for it rather than waiting for the back's next submission. If the back has stopped,
     // nothing else uses the scheduler and Wait submits it.
+    const bool owns_scheduler = VideoCore::PortSwitches::Phase12()
+                                    ? VideoCommon::GpuSplit::OwnsScheduler()
+                                    : VideoCommon::GpuSplit::OnBackThread();
     if (!scheduler.IsSubmitted(tick) && VideoCommon::GpuSplit::Get().Active() &&
-        !VideoCommon::GpuSplit::OnBackThread()) {
+        !owns_scheduler) {
         VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::ListSubmitWait};
         if (!scheduler.WaitSubmitted(tick)) {
             { auto timer = Eden::Performance::VulkanTimer(7); scheduler.Wait(tick); }
@@ -664,6 +668,14 @@ u64 BufferCacheRuntime::SubmitUnlentHostRead() {
     return scheduler.Flush();
 }
 
+u64 BufferCacheRuntime::QueueUnlentHostRead() {
+    const u64 tick = scheduler.CurrentTick();
+    if (!scheduler.DeferFlush()) {
+        scheduler.Flush();
+    }
+    return tick;
+}
+
 u64 BufferCacheRuntime::QueueForHostRead() {
     const BufferArena::ImmediateScope immediate{arena};
     arena.OutsideRenderPass();
@@ -683,8 +695,11 @@ void BufferCacheRuntime::WaitForHostRead(u64 tick) {
     const auto sample = master.BeginWaitSample(tick);
     // A queued tick may not be submitted yet. Only the split's back submits: other threads ask it
     // to, as for fences (InnerFence::Wait). On the back, and once it has stopped, Wait submits it.
+    const bool owns_scheduler = VideoCore::PortSwitches::Phase12()
+                                    ? VideoCommon::GpuSplit::OwnsScheduler()
+                                    : VideoCommon::GpuSplit::OnBackThread();
     if (!scheduler.IsSubmitted(tick) && VideoCommon::GpuSplit::Get().Active() &&
-        !VideoCommon::GpuSplit::OnBackThread() && scheduler.WaitSubmitted(tick)) {
+        !owns_scheduler && scheduler.WaitSubmitted(tick)) {
         master.Wait(tick);
     } else {
         { auto timer = Eden::Performance::VulkanTimer(7); scheduler.Wait(tick); }
