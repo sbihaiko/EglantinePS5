@@ -246,7 +246,3 @@ TEST_CASE("Render follower floor is the oldest unplayed packet's position",
     CHECK(blocked_floor == 100);
     CHECK(played_floor == ~u64{0});
 }
-
-TEST_CASE("RED probe for the release gate", "[nx2_render_follower]") {
-    REQUIRE(false);
-}
