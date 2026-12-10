@@ -20,13 +20,14 @@
 #include "core/hle/kernel/k_process.h"
 #include "memory_manager.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_trace/recorder.h"
 #include "video_core/guest_memory.h"
-#include "video_core/nx2.h"
-#include "video_core/nx2_perf.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
-#include "video_core/gpu_trace/recorder.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2.h"
+#include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
 #include "video_core/texture_cache/util.h"
@@ -609,7 +610,10 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
     };
     auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
-        FinishReadsBefore(dev_addr_base, copy_amount, unsafe);
+        if (VideoCore::PortSwitches::Phase10() ||
+            VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
+            FinishReadsBefore(dev_addr_base, copy_amount, unsafe);
+        }
         split.StampWrite(dev_addr_base, copy_amount, VideoCommon::GpuSplit::Writer::Block);
         if (!unsafe) {
             rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
@@ -627,7 +631,10 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
     };
     auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        FinishReadsBefore(dev_addr_base, copy_amount, unsafe);
+        if (VideoCore::PortSwitches::Phase10() ||
+            VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
+            FinishReadsBefore(dev_addr_base, copy_amount, unsafe);
+        }
         split.StampWrite(dev_addr_base, copy_amount, VideoCommon::GpuSplit::Writer::Block);
         if (!unsafe) {
             rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
@@ -682,7 +689,10 @@ void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, s
 }
 
 void MemoryManager::WriteConstantBufferData(DAddr device_addr, const void* data, std::size_t size) {
-    FinishReadsBefore(device_addr, size, true);
+    if (VideoCore::PortSwitches::Phase10() ||
+        VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
+        FinishReadsBefore(device_addr, size, true);
+    }
     VideoCommon::GpuSplit::Get().StampWrite(device_addr, size,
                                             VideoCommon::GpuSplit::Writer::ConstantData);
     const auto* src = static_cast<const u8*>(data);

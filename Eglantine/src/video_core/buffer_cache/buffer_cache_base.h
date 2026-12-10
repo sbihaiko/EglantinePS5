@@ -624,6 +624,7 @@ public:
     bool any_buffer_uploaded = false;
     /// Indirectly read banks of native programs already uploaded this frame.
     std::unordered_set<DAddr> native_indirect_uniforms_this_frame;
+    DAddr last_native_indirect_addr{~DAddr{0}};
 
 private:
     template <typename Mask, typename Func>

@@ -133,6 +133,7 @@ void BufferCache<P>::TickFrame() {
     runtime.TickFrame(slot_buffers);
     frame_created_buffers.clear();
     native_indirect_uniforms_this_frame.clear();
+    last_native_indirect_addr = ~DAddr{0};
     static const bool mem_trace = std::getenv("EDEN_NX2_MEM_TRACE") != nullptr;
     if (static std::chrono::steady_clock::time_point last{}; mem_trace) {
         if (const auto now = std::chrono::steady_clock::now(); now - last >= std::chrono::seconds{2}) {
@@ -2887,24 +2888,32 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     const bool may_be_gpu_modified = !VideoCore::PortSwitches::Phase9() ||
                                      !Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
                                      Tegra::Nx2MayBeGpuWritten(device_addr, size);
+    const bool phase10 = VideoCore::PortSwitches::Phase10();
     if (native_bank &&
-        (Nx2Perf::Verify() || !native_indirect_uniforms_this_frame.contains(device_addr)) &&
-        (!may_be_gpu_modified || !memory_tracker.IsRegionGpuModified(device_addr, size)) &&
-        native_indirect_uniforms_this_frame.insert(device_addr).second) {
-        // The bank size is only an upper limit: stop at the end of the mapped memory.
-        u64 mapped_size = 0;
-        while (mapped_size < size &&
-               device_memory.template GetPointer<u8>(device_addr + mapped_size) != nullptr) {
-            mapped_size += Core::DEVICE_PAGESIZE - ((device_addr + mapped_size) & Core::DEVICE_PAGEMASK);
+        (Nx2Perf::Verify() || !phase10 || device_addr != last_native_indirect_addr)) {
+        if ((Nx2Perf::Verify() || !phase10 ||
+             !native_indirect_uniforms_this_frame.contains(device_addr)) &&
+            (!may_be_gpu_modified || !memory_tracker.IsRegionGpuModified(device_addr, size)) &&
+            native_indirect_uniforms_this_frame.insert(device_addr).second) {
+            // The bank size is only an upper limit: stop at the end of the mapped memory.
+            u64 mapped_size = 0;
+            while (mapped_size < size &&
+                   device_memory.template GetPointer<u8>(device_addr + mapped_size) != nullptr) {
+                mapped_size +=
+                    Core::DEVICE_PAGESIZE - ((device_addr + mapped_size) & Core::DEVICE_PAGEMASK);
+            }
+            const u64 upload_size = (std::min<u64>)(mapped_size, size);
+            if (upload_size != 0) {
+                std::array<BufferCopy, 1> copies{BufferCopy{
+                    .src_offset = 0,
+                    .dst_offset = buffer.Offset(device_addr),
+                    .size = upload_size,
+                }};
+                UploadMemory(buffer, upload_size, upload_size, copies);
+            }
         }
-        const u64 upload_size = (std::min<u64>)(mapped_size, size);
-        if (upload_size != 0) {
-            std::array<BufferCopy, 1> copies{BufferCopy{
-                .src_offset = 0,
-                .dst_offset = buffer.Offset(device_addr),
-                .size = upload_size,
-            }};
-            UploadMemory(buffer, upload_size, upload_size, copies);
+        if (phase10) {
+            last_native_indirect_addr = device_addr;
         }
     }
     const bool use_fast_buffer =

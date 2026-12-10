@@ -1986,6 +1986,8 @@ bool RasterizerVulkan::PostFence(Op&& op) {
 }
 
 struct RasterizerVulkan::UnlentDraw {
+    UnlentDraw() {}
+
     RasterizerVulkan* rasterizer;
     Tegra::Engines::Maxwell3D* engine;
     GraphicsPipeline* pipeline;
@@ -3381,6 +3383,8 @@ constexpr VkPipelineStageFlags COMPUTE_CONSUMER_STAGES =
     VK_PIPELINE_STAGE_TRANSFER_BIT;
 } // namespace
 struct RasterizerVulkan::UnlentDispatch {
+    UnlentDispatch() {}
+
     RasterizerVulkan* rasterizer;
     Tegra::Engines::Maxwell3D* engine;
     ComputePipeline* pipeline;
@@ -4693,19 +4697,22 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     // EDEN_NX2_RENDER_POST_INVAL: GPURender's half (images, queries) is posted at this place.
     const bool posts =
         split.Posts(VideoCommon::GpuSplit::PostedOp::Invalidation) && maxwell3d != nullptr;
-    // SPEC 29, Phase 9: a single clean page whose four generations still match was already
-    // verified, so the bitmap walks below can be skipped. Not while guarding: the caller's stamp
-    // has to reach a registration that races with it.
+    // SPEC 29, Phase 9/10: pages verified clean across the four generations stay cached, so the
+    // bitmap walks below can be skipped. Phase 10 caches every single-page range of the call over
+    // the last 8 entries. Not while guarding: the caller's stamp has to reach a registration that
+    // races with it.
     const bool phase9 = VideoCore::PortSwitches::Phase9();
+    const bool phase10 = VideoCore::PortSwitches::Phase10();
     bool check_query{};
     bool single_page{};
+    bool ampere{};
     u64 pipe_gen{};
     u64 tex_gen{};
     u64 qry_gen{};
     u64 gpu_gen{};
     DAddr single_page_idx{};
-    if (phase9) {
-        const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
+    if (phase9 || phase10) {
+        ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
         check_query = True(rest & CacheType::QueryCache);
         pipe_gen = pipeline_cache.page_filter.Generation();
         tex_gen = texture_cache.page_filter.Generation();
@@ -4718,13 +4725,46 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             single_page_idx = ranges[0].first >> Core::DEVICE_PAGEBITS;
         }
     }
-    if (phase9 && single_page && !split.Guarding()) {
+    const auto page_cached_clean = [&](const auto& range) {
+        const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
+        if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
+            return false;
+        }
         for (const auto& entry : clean_inval_pages) {
-            if (entry.page == single_page_idx && entry.pipe_gen == pipe_gen &&
-                entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
+            if (entry.page == page_idx && entry.pipe_gen == pipe_gen && entry.tex_gen == tex_gen &&
+                entry.gpu_gen == gpu_gen &&
                 (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if ((phase9 || phase10) && ampere && !split.Guarding()) {
+        if (phase10) {
+            bool any_valid = false;
+            bool all_cached_clean = true;
+            for (const auto& range : ranges) {
+                if (!valid(range)) {
+                    continue;
+                }
+                any_valid = true;
+                if (!page_cached_clean(range)) {
+                    all_cached_clean = false;
+                    break;
+                }
+            }
+            if (any_valid && all_cached_clean) {
                 split.NoteInvalidation(site);
                 return true;
+            }
+        } else if (single_page) {
+            for (const auto& entry : clean_inval_pages) {
+                if (entry.page == single_page_idx && entry.pipe_gen == pipe_gen &&
+                    entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
+                    (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
+                    split.NoteInvalidation(site);
+                    return true;
+                }
             }
         }
     }
@@ -4764,23 +4804,39 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             return lend(Site::Recheck);
         }
     }
-    if (phase9 && !first && single_page) {
-        bool gpu_clean = true;
-        const DAddr begin = Common::AlignDown(ranges[0].first, Core::DEVICE_PAGESIZE);
-        const DAddr end =
-            Common::AlignUp(ranges[0].first + ranges[0].second, Core::DEVICE_PAGESIZE);
-        if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
-            gpu_clean = false;
-        }
-        if (gpu_clean) {
-            clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] = CleanInvalPage{
-                .page = single_page_idx,
+    if ((phase9 || phase10) && !first && ampere && (phase10 || single_page)) {
+        for (const auto& range : ranges) {
+            if (!valid(range)) {
+                continue;
+            }
+            const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
+            if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
+                continue;
+            }
+            const DAddr begin = Common::AlignDown(range.first, Core::DEVICE_PAGESIZE);
+            const DAddr end = Common::AlignUp(range.first + range.second, Core::DEVICE_PAGESIZE);
+            if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                continue;
+            }
+            const CleanInvalPage entry{
+                .page = page_idx,
                 .pipe_gen = pipe_gen,
                 .tex_gen = tex_gen,
                 .qry_gen = qry_gen,
                 .gpu_gen = gpu_gen,
                 .checked_query = check_query,
             };
+            if (phase10) {
+                const auto same_page =
+                    std::ranges::find_if(clean_inval_pages, [&](const CleanInvalPage& cached) {
+                        return cached.page == page_idx;
+                    });
+                if (same_page != clean_inval_pages.end()) {
+                    *same_page = entry;
+                    continue;
+                }
+            }
+            clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] = entry;
         }
     }
     if (first) {

@@ -96,7 +96,9 @@ public:
         constexpr u32 bytes = static_cast<u32>(PacketBytes(sizeof(Packet)));
         std::byte* at;
         const bool waited = Reserve(bytes, at);
-        Packet* const slot = ::new (static_cast<void*>(at + sizeof(Header))) Packet();
+        // Default-initialize (not value-initialize) so user-defined Packet() leaves inline
+        // small_vector storage untouched instead of zeroing >1 KiB per draw.
+        Packet* const slot = ::new (static_cast<void*>(at + sizeof(Header))) Packet;
         try {
             init(*slot);
         } catch (...) {

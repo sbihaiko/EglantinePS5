@@ -98,6 +98,9 @@ struct EngineValues {
 
 /// One draw's update of the view, by value.
 struct Packet {
+    /// Not value-initialized: the small vectors' inline storage stays untouched.
+    Packet() {}
+
     std::vector<u32> seed; ///< the whole register file, when the view starts over
     // Inline sizes that hold a typical draw's update: the back packs one per draw.
     boost::container::small_vector<RegPair, 32> words;
