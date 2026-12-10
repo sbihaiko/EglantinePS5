@@ -154,17 +154,24 @@ inline constexpr std::array<u64, NumRegs / 64> KeyMask = [] {
     return mask;
 }();
 
+using KeyMaskArray = std::array<u64, NumRegs / 64>;
+
 /// The back's side for one 3D engine (Maxwell3D::render_view_writes).
 class Writes {
 public:
     explicit Writes(Maxwell3D& engine);
     ~Writes();
 
+    void SetKeyMask(const KeyMaskArray& mask) noexcept {
+        key_mask = mask;
+        key_words_written = true;
+    }
+
     void Note(u32 index) noexcept {
         if (index < NumRegs) {
             const u64 bit = u64{1} << (index % 64);
             dirty[index / 64] |= WatchMask[index / 64] & bit;
-            key_dirty |= KeyMask[index / 64] & bit;
+            key_dirty |= key_mask[index / 64] & bit;
         }
     }
     void NoteBind(size_t stage, u32 slot) noexcept;
@@ -192,6 +199,7 @@ public:
 private:
     std::unique_ptr<Maxwell3D> view;
     std::array<u64, NumRegs / 64> dirty{};
+    KeyMaskArray key_mask{KeyMask};
     u64 key_dirty{}; ///< KeyMask words noted since the last Pack (any bits)
     std::array<u64, 2> binds{};
     Flags after;

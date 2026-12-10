@@ -173,6 +173,9 @@ public:
 
     /// FinishForHostRead without the wait: submits, and returns the tick to wait for.
     u64 SubmitForHostRead();
+    /// SubmitForHostRead for GPURender unlent read downloads: RecordListPageCopiesDirect already
+    /// switched outside render pass and emitted the host-read barrier without touching BufferArena.
+    u64 SubmitUnlentHostRead();
 
     /// SubmitForHostRead without the submission: the copies go with the GPU thread's next one, as
     /// a fence's do (Scheduler::DeferFlush). Returns the tick they go in.
@@ -221,6 +224,11 @@ public:
     /// can be superseded while both records still belong to the recording thread's chunk.
     void CopyListPageBatch(std::vector<VideoCommon::Nx2ListPageCopy<VkBuffer>> copies,
                            std::source_location location = std::source_location::current());
+    /// GPURender: records list-page copies with pre/post copy barriers directly on the scheduler
+    /// behind an unlent compute dispatch without touching BufferArena::queued or its clock.
+    void RecordListPageCopiesDirect(
+        std::span<const VideoCommon::Nx2ListPageCopy<VkBuffer>> copies,
+        std::source_location location = std::source_location::current());
 
     void PostCopyBarrier();
 

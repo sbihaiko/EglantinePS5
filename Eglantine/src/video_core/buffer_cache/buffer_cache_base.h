@@ -74,6 +74,40 @@ struct Nx2ListPageCopy {
     bool superseded{};
 };
 
+template <typename Handle>
+struct Nx2UnlentReadCopy {
+    Handle src{};
+    BufferCopy region{}; ///< src_offset in src buffer; dst_offset relative to staging start
+};
+
+template <typename AsyncBuffer>
+struct Nx2PendingReadTick {
+    std::atomic<u64> tick{0}; ///< 0 = pending on GPURender, ~0 = cancelled, else submitted tick
+    AsyncBuffer staging{};
+};
+
+template <typename Handle, typename AsyncBuffer>
+struct Nx2UnlentReadDownload {
+    boost::container::small_vector<Nx2UnlentReadCopy<Handle>, 4> copies;
+    u64 total_size_bytes{};
+    std::shared_ptr<Nx2PendingReadTick<AsyncBuffer>> pending;
+    bool early{};
+
+    Nx2UnlentReadDownload() = default;
+    Nx2UnlentReadDownload(Nx2UnlentReadDownload&&) noexcept = default;
+    Nx2UnlentReadDownload& operator=(Nx2UnlentReadDownload&&) noexcept = default;
+    Nx2UnlentReadDownload(const Nx2UnlentReadDownload&) = delete;
+    Nx2UnlentReadDownload& operator=(const Nx2UnlentReadDownload&) = delete;
+
+    ~Nx2UnlentReadDownload() {
+        // If GPURender stops before playing a posted read download, wake any waiter.
+        if (pending && pending->tick.load(std::memory_order_relaxed) == 0) {
+            pending->tick.store(~u64{0}, std::memory_order_release);
+            pending->tick.notify_all();
+        }
+    }
+};
+
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
 
@@ -491,6 +525,21 @@ public:
     }
     /// True when it recorded copies, which the GPU completes at `tick` (the caller submits).
     bool Nx2CopyListPages(u64 tick, bool batch_compute = false);
+    [[nodiscard]] bool HasReadChecks() const {
+        return ReadChecks();
+    }
+    /// GPUBack: prepares a buffer-only DownloadMemoryForRead without touching the scheduler, so
+    /// GPURender can record the staging copy and submit without parking GPUBack.
+    template <typename Handle>
+    Nx2UnlentReadDownload<Handle, Async_Buffer> PrepareUnlentReadDownload(DAddr device_addr,
+                                                                          u64 size);
+    /// GPUBack: prepares queued early downloads after an unlent dispatch without lending.
+    template <typename Handle>
+    Nx2UnlentReadDownload<Handle, Async_Buffer> PrepareUnlentEarlyDownload();
+    /// GPURender: allocates staging, records copies and submits/queues on the scheduler without
+    /// touching buffer_cache.mutex.
+    template <typename Handle>
+    void PlayUnlentReadDownload(const Nx2UnlentReadDownload<Handle, Async_Buffer>& download);
     enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync, Pending };
     /// Front thread: Synced when guest memory holds the page `device_addr` lies in (flushed and
     /// written by no GPU work since), else Copied with `out` filled from the copy of its last
@@ -893,6 +942,10 @@ private:
 
     /// Records the early downloads of the pages written since their last one (`mutex` held).
     void RecordEarlyDownloads();
+    template <typename Handle>
+    Nx2UnlentReadDownload<Handle, Async_Buffer> PrepareUnlentDownloadRanges(
+        std::span<const std::pair<DAddr, u64>> ranges, bool early,
+        std::span<const std::pair<DAddr, u64>> extra = {});
 
     void DeleteBuffer(BufferId buffer_id, bool do_not_mark = false);
 
@@ -1239,6 +1292,7 @@ private:
     struct ReadDownload {
         u64 tick{}; ///< The submission with the copies
         Async_Buffer staging{};
+        std::shared_ptr<Nx2PendingReadTick<Async_Buffer>> pending;
         /// src_offset: the device address copied; dst_offset: where it is in `staging`.
         boost::container::small_vector<BufferCopy, 4> copies;
         /// Still to write to guest memory: a newer value there (ClearDownload) takes its bytes
@@ -1254,6 +1308,7 @@ private:
         /// Recorded right after a GPU write, before any read (RecordEarlyDownloads)
         bool early{};
     };
+    bool ResolvePendingReadDownload(ReadDownload& download);
     /// Oldest first, and written to guest memory in that order: none lands over newer bytes.
     std::deque<ReadDownload> read_downloads;
     std::function<bool(DAddr, u64)> read_run_page_allowed;

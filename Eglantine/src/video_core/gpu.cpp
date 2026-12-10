@@ -49,6 +49,7 @@
 #include "video_core/gpu_trace/recorder.h"
 #include "video_core/gpu.h"
 #include "video_core/nx2_back_watch.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/gpu_split.h"
 #include "video_core/pending_maps.h"
 #include "video_core/gpu_thread.h"
@@ -224,12 +225,12 @@ struct GPU::Impl {
 
     /// Request a host GPU memory flush from the CPU.
     template <typename Func>
-    [[nodiscard]] u64 RequestSyncOperation(Func&& action) {
+    [[nodiscard]] u64 RequestSyncOperation(Func&& action, bool needs_render_sync = true) {
         std::unique_lock lck{sync_request_mutex};
         if (sync_requests_dropped) {
             return 0;
         }
-        sync_requests.emplace_back(std::forward<Func>(action));
+        sync_requests.push_back(SyncRequest{std::forward<Func>(action), needs_render_sync});
         const u64 fence = ++last_sync_fence;
         requested_sync_fence.store(fence, std::memory_order_release);
         return fence;
@@ -252,8 +253,8 @@ struct GPU::Impl {
     }
 
     template <typename Func>
-    bool RunSyncOperation(Func&& action) {
-        const u64 fence = RequestSyncOperation(std::forward<Func>(action));
+    bool RunSyncOperation(Func&& action, bool needs_render_sync = true) {
+        const u64 fence = RequestSyncOperation(std::forward<Func>(action), needs_render_sync);
         if (fence == 0) {
             return false;
         }
@@ -306,11 +307,13 @@ struct GPU::Impl {
             sync_requests.pop_front();
             lck.unlock();
             try {
-                if (VideoCommon::GpuSplit::OnBackThread()) {
-                    VideoCommon::GpuSplit::Get().WaitRender();
+                if (request.needs_render_sync) {
+                    if (VideoCommon::GpuSplit::OnBackThread()) {
+                        VideoCommon::GpuSplit::Get().WaitRender();
+                    }
+                    VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::TickWork);
                 }
-                VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::TickWork);
-                request();
+                request.action();
             } catch (const std::exception& e) {
                 FailSyncRequests(e.what());
                 return;
@@ -464,15 +467,20 @@ struct GPU::Impl {
         const u64 area_size = raster_area.end_address - raster_area.start_address;
         // In flight: an earlier read's downloads cover the area, only FinishRead is left.
         if (!raster_area.in_flight) {
-            const bool flushed = RunSyncOperation([this, raster_area, area_size] {
-                const u64 start = AsyncReadback::Now();
-                // Apply collected guest writes before downloading GPU data over guest memory.
-                InvalidateGPUCache();
-                renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address,
-                                                               area_size);
-                AsyncReadback::Add(AsyncReadback::g_counters.flush_ns,
-                                   AsyncReadback::Now() - start);
-            });
+            // Do not unconditionally park GPURender in TickWork: FlushRegionForRead posts
+            // buffer-only readbacks to GPURender and lends itself when textures, queries or
+            // owed list words are involved.
+            const bool flushed = RunSyncOperation(
+                [this, raster_area, area_size] {
+                    const u64 start = AsyncReadback::Now();
+                    // Apply collected guest writes before downloading GPU data over guest memory.
+                    InvalidateGPUCache();
+                    renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address,
+                                                                   area_size);
+                    AsyncReadback::Add(AsyncReadback::g_counters.flush_ns,
+                                       AsyncReadback::Now() - start);
+                },
+                !VideoCore::PortSwitches::Phase11());
             if (!flushed) {
                 return {};
             }
@@ -635,7 +643,11 @@ struct GPU::Impl {
 
     std::condition_variable sync_cv;
 
-    std::list<std::function<void()>> sync_requests;
+    struct SyncRequest {
+        std::function<void()> action;
+        bool needs_render_sync{true};
+    };
+    std::list<SyncRequest> sync_requests;
     std::atomic<u64> current_sync_fence{};
     std::atomic<u64> requested_sync_fence{}; ///< last_sync_fence, for TickWork without the mutex
     std::atomic<AmpereAnchor> ampere_anchor{};

@@ -660,6 +660,10 @@ u64 BufferCacheRuntime::SubmitForHostRead() {
     return scheduler.Flush();
 }
 
+u64 BufferCacheRuntime::SubmitUnlentHostRead() {
+    return scheduler.Flush();
+}
+
 u64 BufferCacheRuntime::QueueForHostRead() {
     const BufferArena::ImmediateScope immediate{arena};
     arena.OutsideRenderPass();
@@ -800,6 +804,44 @@ void BufferCacheRuntime::CopyListPageBatch(std::vector<VideoCommon::Nx2ListPageC
     }
     Scheduler::CountCopy(records.size() - superseded, location);
     VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::ListCopiesSuperseded, superseded);
+}
+
+void BufferCacheRuntime::RecordListPageCopiesDirect(
+    std::span<const VideoCommon::Nx2ListPageCopy<VkBuffer>> copies, std::source_location location) {
+    if (copies.empty()) {
+        return;
+    }
+    boost::container::small_vector<VideoCommon::Nx2ListPageCopy<VkBuffer>, 4> batch(copies.begin(),
+                                                                                    copies.end());
+    const size_t count = batch.size();
+    scheduler.RequestOutsideRenderPassOperationContext(location);
+    scheduler.Record(
+        [batch = std::move(batch)](vk::CommandBuffer cmdbuf) {
+            constexpr VkMemoryBarrier pre_barrier{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            };
+            constexpr VkMemoryBarrier post_barrier{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT |
+                                 VK_ACCESS_HOST_READ_BIT,
+            };
+            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, pre_barrier);
+            for (const auto& copy : batch) {
+                const VkBufferCopy region = MakeBufferCopy(copy.region);
+                cmdbuf.CopyBuffer(copy.src, copy.dst, region);
+            }
+            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_TRANSFER_BIT,
+                                   vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER_HOST, 0,
+                                   post_barrier);
+        },
+        location);
+    Scheduler::CountCopy(count, location);
 }
 
 void BufferCacheRuntime::PostCopyBarrier() {

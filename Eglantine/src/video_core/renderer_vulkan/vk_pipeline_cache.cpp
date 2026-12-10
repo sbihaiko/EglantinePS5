@@ -63,6 +63,7 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/pipeline_cache_files.h"
@@ -1227,6 +1228,9 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool key_unchanged) {
         hashes == graphics_key.unique_hashes) {
         last_lookup_kept = true;
         current_pipeline->MarkUsed(frame_count);
+        if (VideoCore::PortSwitches::Phase11() && current_pipeline->IsBuilt()) [[likely]] {
+            return current_pipeline;
+        }
         return BuiltPipeline(current_pipeline);
     }
     if (vertex_input_lent && !mesh_draw) {
@@ -1284,6 +1288,9 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool key_unchanged) {
         if (next) {
             current_pipeline = next;
             current_pipeline->MarkUsed(frame_count);
+            if (VideoCore::PortSwitches::Phase11() && current_pipeline->IsBuilt()) [[likely]] {
+                return current_pipeline;
+            }
             return BuiltPipeline(current_pipeline);
         }
     }

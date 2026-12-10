@@ -321,7 +321,7 @@ bool Writes::KeyWordsWritten(Maxwell3D& engine) const {
     }
     for (size_t i = 0; i < HleWords.size(); ++i) {
         const u32 index = HleWords[i];
-        if (((KeyMask[index / 64] >> (index % 64)) & 1) != 0 &&
+        if (((key_mask[index / 64] >> (index % 64)) & 1) != 0 &&
             engine.regs.reg_array[index] != hle_sent[i]) {
             return true;
         }

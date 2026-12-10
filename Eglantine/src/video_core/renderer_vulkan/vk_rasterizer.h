@@ -743,6 +743,12 @@ private:
         Maxwell::PrimitiveTopology topology{};
     };
     UnlentLookup unlent_lookup;
+    /// Ensures `engine.render_view_writes` exists with Vulkan's dynamic-features-aware KeyMask.
+    void EnsureRenderViewWrites(Tegra::Engines::Maxwell3D& engine);
+
+    /// Engine whose vertex repack layout the back last settled.
+    const Tegra::Engines::Maxwell3D* vertex_repack_engine{};
+    std::array<u64, Tegra::Engines::Maxwell3D::Regs::NUM_REGS / 64> vulkan_key_mask{};
     /// Last 8 single-page device addresses verified clean across page filters and GPU-written map.
     struct CleanInvalPage {
         DAddr page{~DAddr{0}};
