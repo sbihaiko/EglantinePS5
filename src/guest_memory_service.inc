@@ -419,6 +419,7 @@ int swap_store_fd = -1, swap_index_fd = -1, swap_hits_fd = -1;
 // Lichii's format and a store written by either side still opens in the other. 0 is a slot that no
 // session with the switch on has found or appended yet.
 bool swap_last_hit_on = false;
+bool swap_hot_copy_on = false; // EDEN_SWAP_HOT_COPY (read when the store starts; SwapHotCopy)
 std::uint32_t swap_session = 0;     // this session's number (1 at the first start; 0 when off)
 std::uint32_t* swap_hits = nullptr; // one marker per store slot
 std::atomic<std::uint64_t> swap_last_hit_writes{0}; // markers written this session
@@ -978,6 +979,79 @@ void SwapRoom() noexcept {
     swap_limit = static_cast<std::uint32_t>(std::min<std::uint64_t>(swap_cap, swap_count + std::min<std::uint64_t>(room, swap_cap)));
 }
 
+// EDEN_SWAP_HOT_COPY (default off, read when the store starts; it needs EDEN_SWAP_LAST_HIT): a full
+// store that is due starts over by copying the units hit most recently, in last-hit order and up to
+// EDEN_SWAP_MIB, into a new pair beside its own (store.copy, index.copy, last-hit.copy), instead of
+// emptying it. Each unit's marker is 0 when no session has hit it; those units are left out. The pair
+// is synced, then renamed into place: index and markers first, store last. The rename replaces each
+// old file, so the old pair goes with it. A rename after the first one that fails leaves an index that
+// may not name its store's bytes; a lookup compares bytes, so no wrong data is returned, and the
+// caller ends swapping. Returns "" when the new pair is in place, else the step that failed. `renamed`
+// says whether the old pair was already replaced.
+const char* SwapHotCopy(int& hits, std::uint32_t& copied, std::uint32_t& zero, bool& renamed) noexcept {
+    renamed = false;
+    char store_path[sizeof(swap_folder) + 16], index_path[sizeof(swap_folder) + 16], hits_path[sizeof(swap_folder) + 16];
+    char store_new[sizeof(swap_folder) + 16], index_new[sizeof(swap_folder) + 16], hits_new[sizeof(swap_folder) + 16];
+    std::snprintf(store_path, sizeof(store_path), "%s/store.bin", swap_folder);
+    std::snprintf(index_path, sizeof(index_path), "%s/index.bin", swap_folder);
+    std::snprintf(hits_path, sizeof(hits_path), "%s/last-hit.bin", swap_folder);
+    std::snprintf(store_new, sizeof(store_new), "%s/store.copy", swap_folder);
+    std::snprintf(index_new, sizeof(index_new), "%s/index.copy", swap_folder);
+    std::snprintf(hits_new, sizeof(hits_new), "%s/last-hit.copy", swap_folder);
+    std::memset(swap_hits, 0, sizeof(std::uint32_t) * SwapMaxSlots);
+    (void)SwapReadAt(hits, swap_hits, sizeof(std::uint32_t) * swap_count, 0); // (a short file: zeros for the rest)
+    std::uint32_t hot = 0;
+    for (std::uint32_t slot = 0; slot < swap_count; ++slot) hot += swap_hits[slot] != 0;
+    zero = swap_count - hot;
+    copied = std::min(hot, swap_cap);
+    const std::unique_ptr<std::uint32_t[]> order(new (std::nothrow) std::uint32_t[hot + 1]);
+    const std::unique_ptr<std::uint64_t[]> hashes(new (std::nothrow) std::uint64_t[copied + 1]);
+    const std::unique_ptr<std::uint32_t[]> marks(new (std::nothrow) std::uint32_t[copied + 1]);
+    const std::unique_ptr<std::uint8_t[]> unit(new (std::nothrow) std::uint8_t[SwapUnit]);
+    if (!order || !hashes || !marks || !unit) return "create";
+    std::uint32_t listed = 0;
+    for (std::uint32_t slot = 0; slot < swap_count; ++slot)
+        if (swap_hits[slot] != 0) order[listed++] = slot;
+    std::sort(order.get(), order.get() + listed, [](std::uint32_t a, std::uint32_t b) noexcept {
+        return swap_hits[a] != swap_hits[b] ? swap_hits[a] > swap_hits[b] : a < b;
+    });
+    const int store_out = open(store_new, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    const int index_out = open(index_new, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    const int hits_out = open(hits_new, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    const auto abandon = [&](const char* step) noexcept {
+        for (const int fd : {store_out, index_out, hits_out})
+            if (fd >= 0) close(fd);
+        unlink(store_new);
+        unlink(index_new);
+        unlink(hits_new);
+        return step;
+    };
+    if (store_out < 0 || index_out < 0 || hits_out < 0) return abandon("create");
+    for (std::uint32_t i = 0; i < copied; ++i) {
+        const std::uint32_t slot = order[i];
+        if (!SwapReadAt(swap_store_fd, unit.get(), SwapUnit, static_cast<std::uint64_t>(slot) * SwapUnit)) return abandon("read");
+        if (!SwapWriteAt(store_out, unit.get(), SwapUnit, static_cast<std::uint64_t>(i) * SwapUnit)) return abandon("write");
+        hashes[i] = swap_hashes[slot];
+        marks[i] = swap_hits[slot];
+    }
+    if (!SwapWriteAt(index_out, hashes.get(), copied * sizeof(std::uint64_t), 0) ||
+        !SwapWriteAt(hits_out, marks.get(), copied * sizeof(std::uint32_t), 0))
+        return abandon("write");
+    if (fsync(store_out) != 0 || fsync(index_out) != 0 || fsync(hits_out) != 0) return abandon("sync");
+    if (rename(index_new, index_path) != 0) return abandon("rename");
+    renamed = true;
+    if (rename(hits_new, hits_path) != 0) return abandon("rename");
+    if (rename(store_new, store_path) != 0) return abandon("rename");
+    close(swap_store_fd);
+    close(swap_index_fd);
+    close(hits);
+    swap_store_fd = store_out;
+    swap_index_fd = index_out;
+    hits = hits_out;
+    std::memcpy(swap_hashes, hashes.get(), copied * sizeof(std::uint64_t));
+    return "";
+}
+
 // The store's files, and the slots earlier sessions left in them: opened when the pool is first
 // short (the scanner), or when memory is first asked back by the driver (pack_mutex held; never in
 // a fault handler or under the heap's lock: it allocates).
@@ -1003,6 +1077,9 @@ bool SwapStart() noexcept {
     // (Read here, once for the store's life, EDEN_SWAP_LAST_HIT, default off. last-hit.bin is
     // opened below, with the store's own two files.)
     swap_last_hit_on = EnvOr("EDEN_SWAP_LAST_HIT", 0) != 0;
+    // (Read here, once for the store's life, EDEN_SWAP_HOT_COPY, default off. A full store starts over
+    // with its hot units, and needs the markers of EDEN_SWAP_LAST_HIT.)
+    swap_hot_copy_on = EnvOr("EDEN_SWAP_HOT_COPY", 0) != 0;
     // (EDEN_SWAP_WRITER owns the write path while it is on: the data batch's gathered run and the
     // writer's queued jobs would share one index flush. The batch then stays off, and the log says so.)
     if (swap_writer_on.load(std::memory_order_acquire) && swap_data_batch_on) {
@@ -1037,7 +1114,7 @@ bool SwapStart() noexcept {
     std::snprintf(path, sizeof(path), "%s/index.bin", swap_folder);
     const int index = open(path, O_RDWR | O_CREAT, 0666);
     std::snprintf(path, sizeof(path), "%s/last-hit.bin", swap_folder);
-    const int hits = swap_last_hit_on ? open(path, O_RDWR | O_CREAT, 0666) : -1;
+    int hits = swap_last_hit_on ? open(path, O_RDWR | O_CREAT, 0666) : -1;
     if (swap_last_hit_on && hits < 0) {
         // (The markers are metadata: the store runs without them, as before the switch.)
         swap_last_hit_on = false;
@@ -1105,7 +1182,46 @@ bool SwapStart() noexcept {
         const bool full = swap_count != 0 && swap_cap - std::min(swap_cap, swap_count) < std::max<std::uint32_t>(swap_cap / 4, 1);
         // (A store without a time, a new one or one from before there was one: its day starts now.)
         const bool due = every != 0 && started <= now && (started == 0 || now - started >= every);
-        if (full && due) {
+        const bool hot = swap_hot_copy_on && swap_last_hit_on && hits >= 0 && swap_hits != nullptr;
+        if (hot && full) {
+            // (EDEN_SWAP_HOT_COPY: a `started` that cannot be trusted starts nothing. Missing or
+            // malformed, it is written now, as one with no time is; ahead of now, it waits.)
+            struct stat mark_status {};
+            const char* skipped = nullptr;
+            if (mark < 0 || fstat(mark, &mark_status) != 0 || mark_status.st_size == 0) skipped = "missing";
+            else if (mark_status.st_size != static_cast<off_t>(sizeof(started)) || started == 0) skipped = "malformed";
+            else if (started > now) skipped = "future";
+            char line[200];
+            if (skipped != nullptr) {
+                if (std::strcmp(skipped, "future") != 0) (void)note();
+                if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=skipped why=%s\n", skipped) > 0) Note(line);
+            } else if (due) {
+                if (!note()) {
+                    if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=failed why=write copied=0 cap=%u\n",
+                                      static_cast<unsigned>(swap_cap)) > 0) Note(line);
+                } else {
+                    std::uint32_t copied = 0, zero = 0;
+                    bool renamed = false;
+                    const char* failed = SwapHotCopy(hits, copied, zero, renamed);
+                    if (failed == nullptr) {
+                        swap_count = swap_carried = copied;
+                        SwapRoom();
+                        if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=copied copied=%u zero=%u cap=%u\n",
+                                          copied, zero, static_cast<unsigned>(swap_cap)) > 0) Note(line);
+                    } else if (renamed) {
+                        close(swap_store_fd);
+                        close(swap_index_fd);
+                        close(hits);
+                        close(mark);
+                        swap_store_fd = swap_index_fd = hits = -1;
+                        return SwapOff("a rename of the hot copy failed"), false;
+                    } else if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=failed why=%s copied=0 cap=%u\n",
+                                             failed, static_cast<unsigned>(swap_cap)) > 0) {
+                        Note(line);
+                    }
+                }
+            }
+        } else if (full && due && !swap_hot_copy_on) {
             // The index first: without it the store is empty, whatever store.bin still holds (its
             // slots are then written over as the store grows).
             if (note() && ftruncate(index, 0) == 0) {
@@ -1844,6 +1960,7 @@ void SwapCheckReset() noexcept {
     swap_batch_writing.store(false, std::memory_order_relaxed);
     swap_hash_resolve_on = false;
     swap_plan_on = false;
+    swap_hot_copy_on = false;
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
     for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units, &swap_compare_reads, &swap_resolve_hits,
@@ -2354,7 +2471,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     rmdir(path);
     for (const char* name : {"EDEN_SWAP_DIR", "EDEN_SWAP_MIB", "EDEN_SWAP_KEEP_FREE_MIB", "EDEN_SWAP_RATE_MIB_HOUR", "EDEN_SWAP_BURST_MIB",
                              "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH", "EDEN_SWAP_HASH_RESOLVE",
-                             "EDEN_SWAP_DATA_BATCH", "EDEN_SWAP_WRITER"})
+                             "EDEN_SWAP_DATA_BATCH", "EDEN_SWAP_WRITER", "EDEN_SWAP_HOT_COPY"})
         unsetenv(name);
     return failed;
 }

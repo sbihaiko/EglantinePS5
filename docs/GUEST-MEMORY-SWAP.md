@@ -140,6 +140,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_BURST_MIB` | 1024 | Most that may be written at once |
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |
 | `EDEN_SWAP_START_OVER_HOURS` | 24 | A store with less than a quarter of its size left starts over at a launch this long after it last did; `0`: never (Lichii's way) |
+| `EDEN_SWAP_HOT_COPY` | 0 | `1`: a store that starts over keeps its hot units instead: they are copied into a new pair, most recently hit first, up to `EDEN_SWAP_MIB`, and the pair replaces the old one. Needs `EDEN_SWAP_LAST_HIT=1` |
 | `EDEN_SWAP_KEEP_FREE_MIB` | 1024 | Storage space the store does not grow into |
 | `EDEN_SWAP_PASS` | 0 | `2`: the scanner's pass sends slots to the store ahead of need, with writes (Lichii's way); `1`: only those whose bytes the store holds |
 | `EDEN_SWAP_LAST_RESORT` | 1 | `0`: memory the game reuses is never sent, and such a request gets nothing |
@@ -223,6 +224,13 @@ a game ran.
   copies made by the emulator's own read (`hle_ipc.cpp`), and slots being written are never made
   Idle.
 - Without storage access (`/data` not reachable) there is no swap store.
+- With `EDEN_SWAP_HOT_COPY=1` the store copies its hot units into a new pair instead of emptying
+  itself. The copy writes `store.copy`, `index.copy` and `last-hit.copy`, syncs them, and renames
+  each over its old file (index and markers first, store last). A copy that fails before the first
+  rename leaves the old pair as it was, and the report names the step that failed. A copy that
+  fails after it ends swapping for the session. A missing, malformed or future `started` starts
+  nothing. The copy runs inside `SwapStart`, so a first start on the frame path would make a frame
+  wait for it. That is not checked yet.
 - The bound on the writes is only as good as the time in `started`. It is written, and synced,
   before the store is emptied; a store whose time cannot be written does not start over; and a
   time from after now (a console that lost its clock, or had it ahead) is left as it is and
