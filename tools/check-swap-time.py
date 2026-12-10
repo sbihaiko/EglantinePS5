@@ -60,6 +60,15 @@ line leaves the session unknown: the malformed line is then the defect, and the 
 checks do not run. A log with no `EDEN_SWAP_LAST_HIT` line and an index with no marker file are an
 older format: they pass.
 
+The copy line (`EDEN_SWAP_COPY now result=..`, printed with `EDEN_SWAP_HOT_COPY=1` at a launch with a
+full store) says what the launch copy did. A log has at most one. `result=copied` gives `copied`,
+`zero` and `cap`: the units copied, the units with no hit that were left out, and EDEN_SWAP_MIB in
+units. The copy must not pass the cap. With `--last-hit`, the first `copied` markers of the file must
+all be above 0 (a filtered copy) and must not rise (last-hit order). `result=skipped` gives `why`,
+one of missing, malformed or future: a `started` time that does not start over. `result=failed`
+gives `why`, the step that failed (create, read, write, sync or rename), and a failed copy must name
+it.
+
 Usage: python3 tools/check-swap-time.py stderr.log [--index index.bin] [--last-hit last-hit.bin]
 """
 
@@ -72,7 +81,12 @@ import sys
 NOW = "EDEN_SWAP now"
 TIME = "EDEN_SWAP_TIME"
 LAST_HIT = "EDEN_SWAP_LAST_HIT"
+COPY = "EDEN_SWAP_COPY"
 FIELD = re.compile(r"^([a-z][a-z0-9_]*)=([0-9]+)$")
+COPY_FIELD = re.compile(r"^([a-z][a-z0-9_]*)=([a-z0-9]+)$")
+COPY_RESULTS = ("copied", "skipped", "failed")
+COPY_SKIPPED = ("missing", "malformed", "future")
+COPY_FAILED = ("create", "read", "write", "sync", "rename")
 REQUIRED = (
     "data_write_ms",
     "data_writes",
@@ -157,12 +171,81 @@ def check_markers(last_hit, index, session, malformed=False):
     return problems
 
 
+def check_copy(copies, last_hit, malformed):
+    """Return the problems of the launch copy's EDEN_SWAP_COPY lines, as strings."""
+    problems = []
+    if len(copies) > 1:
+        problems.append("%d %s lines: one copy per launch (malformed)" % (len(copies), COPY))
+    for number, tokens in copies:
+        if len(tokens) < 2 or tokens[1] != "now":
+            problems.append("line %d: %s must be followed by now (malformed)" % (number, COPY))
+            continue
+        values = {}
+        broken = False
+        for token in tokens[2:]:
+            match = COPY_FIELD.match(token)
+            if match is None:
+                problems.append("line %d: %r is not key=value (malformed)" % (number, token))
+                broken = True
+                continue
+            key, value = match.group(1), match.group(2)
+            if key in values:
+                problems.append("line %d: %s appears twice (malformed)" % (number, key))
+                broken = True
+                continue
+            values[key] = value
+        if broken:
+            continue
+        result = values.get("result")
+        if result not in COPY_RESULTS:
+            problems.append("line %d: result=%s is not copied, skipped or failed (malformed)"
+                            % (number, result))
+            continue
+        if result == "skipped":
+            why = values.get("why")
+            if why not in COPY_SKIPPED:
+                problems.append("line %d: skipped why=%s is not missing, malformed or future (malformed)"
+                                % (number, why))
+            continue
+        if result == "failed":
+            why = values.get("why")
+            if why is None:
+                problems.append("line %d: failed without why (unnamed failure)" % number)
+            elif why not in COPY_FAILED:
+                problems.append("line %d: failed why=%s is not a copy step (malformed)" % (number, why))
+        numbers = [values.get(key, "") for key in ("copied", "cap")]
+        if result == "copied":
+            numbers.append(values.get("zero", ""))
+        if not all(part.isdigit() for part in numbers):
+            problems.append("line %d: %s needs copied, cap and zero as counts (malformed)" % (number, result))
+            continue
+        copied, cap = int(values["copied"]), int(values["cap"])
+        if copied > cap:
+            problems.append("line %d: copied=%d is more than cap=%d (over cap)" % (number, copied, cap))
+        if result == "copied" and last_hit is not None and last_hit.exists() and not malformed:
+            data = last_hit.read_bytes()
+            if len(data) < copied * MARKER_BYTES:
+                problems.append("%s: %d marker(s) for %d copied unit(s) (missing marker)"
+                                % (last_hit, len(data) // MARKER_BYTES, copied))
+                continue
+            markers = struct.unpack_from("<%dI" % copied, data)
+            for slot in range(copied):
+                if markers[slot] == 0:
+                    problems.append("%s: marker %d is 0, a unit with no hit was copied (filter)"
+                                    % (last_hit, slot))
+                if slot + 1 < copied and markers[slot] < markers[slot + 1]:
+                    problems.append("%s: marker %d = %d is below marker %d = %d (not in last-hit order)"
+                                    % (last_hit, slot, markers[slot], slot + 1, markers[slot + 1]))
+    return problems
+
+
 def check(text, last_hit=None, index=None):
     """Return the problems found in the log, as strings."""
     problems = []
     nows = 0
     times = []
     last_hits = []
+    copies = []
     for number, line in enumerate(text.splitlines(), 1):
         tokens = line.split()
         if len(tokens) >= 2 and tokens[0] == "EDEN_SWAP" and tokens[1] == "now":
@@ -171,6 +254,8 @@ def check(text, last_hit=None, index=None):
             times.append((number, tokens))
         elif tokens and tokens[0] == LAST_HIT:
             last_hits.append((number, tokens))
+        elif tokens and tokens[0] == COPY:
+            copies.append((number, tokens))
     session = None
     malformed = False
     sessions = []
@@ -215,6 +300,7 @@ def check(text, last_hit=None, index=None):
         # (Every report line carries the same session in one run. The earliest is the strictest:
         # a marker that is ahead of it is ahead of a report the log already holds.)
         session = min(sessions) if sessions else None
+    problems += check_copy(copies, last_hit, malformed)
     if not times:
         if nows:
             problems.append("%d EDEN_SWAP now line(s), but no EDEN_SWAP_TIME line (missing)"
