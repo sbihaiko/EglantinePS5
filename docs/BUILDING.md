@@ -194,10 +194,13 @@ runner image carries (.NET, Android, GHC, parts of the tool cache) for
 disk space, and builds with as many jobs as the runner has cores (`JOBS`, and `RADV_BUILD_JOBS`
 for RADV, whose build otherwise runs 24).
 
-The release build also compiles the video_core tests (`video_core_tests`: the render follower and
-the split fence wait, behind `LICHII_VIDEO_CORE_TESTS`, set by `EDEN_VIDEO_CORE_TESTS` in the
-workflow) and runs them in the step "Run the video_core unit tests". A failing test fails the
-build. The core's other test suites stay off.
+The workflow has a second job, `host-tests`, that runs beside the release build. It compiles the
+video_core tests (`video_core_tests`: the render follower and the split fence wait, behind
+`LICHII_VIDEO_CORE_TESTS`) for the host and runs them in the step "Build and run the video_core
+unit tests". The tests link the core and video_core, and the release build is a PS5 binary the
+runner cannot run, so a host build is the only way to run them. A failing test fails the job, and
+so the gate. The job has its own timeout and its own ccache. The core's other test suites stay
+off.
 
 Between runs it caches the downloads (`EGLANTINEPS5_DEPS_CACHE`, keyed on `tools/deps.json`),
 ccache, and the built RADV driver with the SDK it is linked with (keyed on its pins and build

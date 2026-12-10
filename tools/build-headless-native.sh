@@ -61,8 +61,7 @@ cmake -S "$scratch/source" -B "$scratch/native-local" -G Ninja \
     -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=ON \
     -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="$root/headless/inject.cmake" \
     -DEDEN_GPU_PROBE="$probe" -DENABLE_QT=OFF -DLICHII_CMD=OFF -DLICHII_ROOM=OFF -DLICHII_ROOM_STANDALONE=OFF \
-    -DLICHII_TESTS=OFF -DLICHII_VIDEO_CORE_TESTS="${EDEN_VIDEO_CORE_TESTS:-OFF}" -DBUILD_TESTING=OFF \
-    -DENABLE_OPENGL="$graphics" -DEDEN_PS5_OPENGL="$graphics" -DENABLE_CUBEB=OFF \
+    -DLICHII_TESTS=OFF -DBUILD_TESTING=OFF -DENABLE_OPENGL="$graphics" -DEDEN_PS5_OPENGL="$graphics" -DENABLE_CUBEB=OFF \
     -DENABLE_WEB_SERVICE=OFF -DENABLE_LIBUSB=OFF -DLICHII_CRASH_DUMPS=OFF \
     -U 'FFmpeg_*' -DLICHII_USE_EXTERNAL_FFMPEG=OFF -DFFMPEG_DIR="$ffmpeg" \
     -DOPENSSL_INCLUDE_DIR="$cdeps/include" -DOPENSSL_SSL_LIBRARY="$cdeps/lib/libssl.a" \
@@ -73,9 +72,7 @@ cmake -S "$scratch/source" -B "$scratch/native-local" -G Ninja \
     -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF
 python3 -B "$root/headless/check_slab_lifetime.py" "$scratch/source/src/core/hle/kernel/slab_helpers.h"
 echo "Building Eden with $jobs parallel jobs"
-targets=(eden-headless core)
-if [[ "${EDEN_VIDEO_CORE_TESTS:-OFF}" == ON ]]; then targets+=(video_core_tests); fi
-cmake --build "$scratch/native-local" --target "${targets[@]}" -j "$jobs"
+cmake --build "$scratch/native-local" --target eden-headless core -j "$jobs"
 if [[ "${EDEN_PS5_VULKAN:-OFF}" == ON ]]; then
     for check in check-vulkan-handoff check-gpu-time-probe; do
         python3 -B "$root/tools/$check.py"
