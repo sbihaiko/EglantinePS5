@@ -507,7 +507,7 @@ bool swap_index_batch_on = false;
 // costs one read, and the bytes are compared before the slot is reused (SwapFind).
 bool swap_hash_resolve_on = false;
 // EDEN_SWAP_SECOND_HASH (default off, read when the store starts): a slot whose bytes the swap read
-// back this session and matched keeps a second hash in RAM (swap_second, SwapVerify::SecondHash).
+// back this session and matched keeps a second hash in RAM (swap_second, Eden::SwapVerify::SecondHash).
 // A unit that matches such a slot on both hashes is equal to it with no compare read (SwapFind).
 // Neither array is written to disk, and a slot appended this session is not verified until it is read.
 bool swap_second_hash_on = false;
@@ -1452,16 +1452,16 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
     const auto matches_unread = [&](std::uint32_t slot) noexcept {
         if (!swap_second_hash_on || swap_verified[slot] == 0) return false;
         if (!have_second) {
-            second = SwapVerify::SecondHash(bytes, SwapUnit);
+            second = Eden::SwapVerify::SecondHash(bytes, SwapUnit);
             have_second = true;
         }
-        return SwapVerify::SameWithoutRead(true, swap_second[slot], second);
+        return Eden::SwapVerify::SameWithoutRead(true, swap_second[slot], second);
     };
     // The slot's bytes were read and equal the unit's: its second hash is kept from now on.
     const auto mark_verified = [&](std::uint32_t slot) noexcept {
         if (!swap_second_hash_on) return;
         if (!have_second) {
-            second = SwapVerify::SecondHash(bytes, SwapUnit);
+            second = Eden::SwapVerify::SecondHash(bytes, SwapUnit);
             have_second = true;
         }
         swap_second[slot] = second;

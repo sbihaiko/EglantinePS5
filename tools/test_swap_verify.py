@@ -180,8 +180,9 @@ def test_the_switch_is_read_once_and_off_by_default():
 
 def test_the_lookup_takes_its_skip_from_the_header():
     service = SERVICE.read_text()
-    assert "SwapVerify::SameWithoutRead(" in service, "the lookup does not use the skip rule"
-    assert "SwapVerify::SecondHash(" in service, "the lookup does not compute the second hash"
+    assert "Eden::SwapVerify::SameWithoutRead(" in service, "the lookup does not use the skip rule"
+    assert "Eden::SwapVerify::SecondHash(" in service, "the lookup does not compute the second hash"
+    assert not re.search(r"(?<!Eden::)SwapVerify::", service), "a SwapVerify name is not qualified"
     assert '#include "swap_verify.h"' in MEMORY_PAGES.read_text(), "the service does not include the header"
 
 
