@@ -189,9 +189,16 @@ jobs:
       - name: Build and package
         id: build
         timeout-minutes: 315
+        env:
+          EDEN_VIDEO_CORE_TESTS: "ON"
         run: |
           ccache --zero-stats
           bash tools/ci/build-release.sh
+
+      # The video_core tests the build compiled (LICHII_VIDEO_CORE_TESTS): the render follower and
+      # the split fence wait. A failing test fails the release build.
+      - name: Run the video_core unit tests
+        run: "$(cat .local/headless-cache)/native-local/bin/video_core_tests"
 
       - name: Report disk, ccache and the linker
         if: always()
