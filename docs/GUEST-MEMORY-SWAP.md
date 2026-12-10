@@ -141,6 +141,8 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |
 | `EDEN_SWAP_START_OVER_HOURS` | 24 | A store with less than a quarter of its size left starts over at a launch this long after it last did; `0`: never (Lichii's way) |
 | `EDEN_SWAP_HOT_COPY` | 0 | `1`: a store that starts over keeps its hot units instead: they are copied into a new pair, most recently hit first, up to `EDEN_SWAP_MIB`, and the pair replaces the old one. Needs `EDEN_SWAP_LAST_HIT=1` |
+| `EDEN_SWAP_COPY_REPORT` | 0 | `1`: the launch copy's line also names `copy_bytes` and `copy_ms`. Needs `EDEN_SWAP_HOT_COPY=1` to print a copy |
+| `EDEN_SWAP_HIT_REPORT` | 0 | `1`: the `EDEN_SWAP now` line also names `hash_hit_pct` and `store_growth_mib` |
 | `EDEN_SWAP_KEEP_FREE_MIB` | 1024 | Storage space the store does not grow into |
 | `EDEN_SWAP_PASS` | 0 | `2`: the scanner's pass sends slots to the store ahead of need, with writes (Lichii's way); `1`: only those whose bytes the store holds |
 | `EDEN_SWAP_LAST_RESORT` | 1 | `0`: memory the game reuses is never sent, and such a request gets nothing |
@@ -232,6 +234,12 @@ a game ran.
   fails after it ends swapping for the session. A missing, malformed or future `started` starts
   nothing. The copy runs inside `SwapStart`, so a first start on the frame path would make a frame
   wait for it. That is not checked yet.
+- With `EDEN_SWAP_COPY_REPORT=1` the launch copy's line adds `copy_bytes`, the copied units in
+  bytes (`copied` times 64 KiB), and `copy_ms`, the time of the whole copy in ms, syncs included.
+- With `EDEN_SWAP_HIT_REPORT=1` the `EDEN_SWAP now` line adds `hash_hit_pct`, the units found in the
+  store as a share of the units hashed since the store started (in percent, floored; `0` before the
+  first hash), and `store_growth_mib`, the units the store holds above those it held at the start,
+  in MiB. Compare a rotated store with a warm one on these two numbers.
 - The bound on the writes is only as good as the time in `started`. It is written, and synced,
   before the store is emptied; a store whose time cannot be written does not start over; and a
   time from after now (a console that lost its clock, or had it ahead) is left as it is and
@@ -720,7 +728,10 @@ differ from `total_ms` by more than 5%, when only some of the four memo fields, 
 fields, of the two pack fields, of the two hold fields, or of the three plan fields are there, when
 `memo_stale` is not 0, or when `memo_pack_late` is more than `memo_pack_defers` or `pack_hold_p99_us`
 is more than `pack_hold_max_us`. It also fails when `hash_bytes` is not `found_bytes` + `append_bytes`
-+ `zero_bytes`, or when one of those four byte counters is less than on the line before.
++ `zero_bytes`, or when one of those four byte counters is less than on the line before. With
+the two switches above it also fails when only one of `copy_bytes` and `copy_ms` is there, when
+`copy_bytes` is not `copied` units of 64 KiB, when only one of `hash_hit_pct` and
+`store_growth_mib` is there, or when `hash_hit_pct` is more than 100.
 
 ### The memo (`EDEN_SWAP_MEMO`)
 

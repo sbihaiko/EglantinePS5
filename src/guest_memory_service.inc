@@ -420,6 +420,8 @@ int swap_store_fd = -1, swap_index_fd = -1, swap_hits_fd = -1;
 // session with the switch on has found or appended yet.
 bool swap_last_hit_on = false;
 bool swap_hot_copy_on = false; // EDEN_SWAP_HOT_COPY (read when the store starts; SwapHotCopy)
+bool swap_copy_report_on = false; // EDEN_SWAP_COPY_REPORT (read when the store starts): copy_bytes and copy_ms on the copy line
+bool swap_hit_report_on = false;  // EDEN_SWAP_HIT_REPORT (read when the store starts): hash_hit_pct and store_growth_mib on the EDEN_SWAP line
 std::uint32_t swap_session = 0;     // this session's number (1 at the first start; 0 when off)
 std::uint32_t* swap_hits = nullptr; // one marker per store slot
 std::atomic<std::uint64_t> swap_last_hit_writes{0}; // markers written this session
@@ -1107,6 +1109,9 @@ bool SwapStart() noexcept {
     // (Read here, once for the store's life, EDEN_SWAP_HOT_COPY, default off. A full store starts over
     // with its hot units, and needs the markers of EDEN_SWAP_LAST_HIT.)
     swap_hot_copy_on = EnvOr("EDEN_SWAP_HOT_COPY", 0) != 0;
+    // (Read here, once for the store's life, EDEN_SWAP_COPY_REPORT and EDEN_SWAP_HIT_REPORT, default off.)
+    swap_copy_report_on = EnvOr("EDEN_SWAP_COPY_REPORT", 0) != 0;
+    swap_hit_report_on = EnvOr("EDEN_SWAP_HIT_REPORT", 0) != 0;
     // (EDEN_SWAP_WRITER owns the write path while it is on: the data batch's gathered run and the
     // writer's queued jobs would share one index flush. The batch then stays off, and the log says so.)
     if (swap_writer_on.load(std::memory_order_acquire) && swap_data_batch_on) {
@@ -1237,12 +1242,18 @@ bool SwapStart() noexcept {
                 } else {
                     std::uint32_t copied = 0, zero = 0;
                     bool renamed = false;
+                    const std::uint64_t copy_start = SwapNow();
                     const char* failed = SwapHotCopy(hits, copied, zero, renamed);
+                    const std::uint64_t copy_ms = (SwapNow() - copy_start) / 1000000;
                     if (failed == nullptr) {
                         swap_count = swap_carried = copied;
                         SwapRoom();
-                        if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=copied copied=%u zero=%u cap=%u\n",
-                                          copied, zero, static_cast<unsigned>(swap_cap)) > 0) Note(line);
+                        if (swap_copy_report_on) {
+                            if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=copied copied=%u zero=%u cap=%u copy_bytes=%llu copy_ms=%llu\n",
+                                              copied, zero, static_cast<unsigned>(swap_cap), (unsigned long long)copied * SwapUnit,
+                                              (unsigned long long)copy_ms) > 0) Note(line);
+                        } else if (std::snprintf(line, sizeof(line), "EDEN_SWAP_COPY now result=copied copied=%u zero=%u cap=%u\n",
+                                                 copied, zero, static_cast<unsigned>(swap_cap)) > 0) Note(line);
                     } else if (renamed) {
                         close(swap_store_fd);
                         close(swap_index_fd);
@@ -2042,6 +2053,7 @@ void SwapCheckReset() noexcept {
     swap_second_hash_on = false;
     swap_plan_on = false;
     swap_hot_copy_on = false;
+    swap_copy_report_on = swap_hit_report_on = false;
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
     for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units, &swap_compare_reads, &swap_resolve_hits,
@@ -5470,6 +5482,23 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
             (unsigned long long)swap_last_resort.load(std::memory_order_relaxed),
             (unsigned long long)clean_late_reads.load(std::memory_order_relaxed),
             (unsigned long long)clean_refaults.load(std::memory_order_relaxed));
+        if (swap_length > 0 && swap_hit_report_on && static_cast<std::size_t>(swap_length) < sizeof(swap_line) - 64) {
+            // (Read under pack_mutex, where the store path moves found and hashed units together. The
+            // fields go in front of the line's newline.)
+            std::uint64_t found_now = 0, hashed_now = 0, held_now = 0, carried_now = 0;
+            {
+                const std::lock_guard snapshot{pack_mutex};
+                found_now = swap_found.load(std::memory_order_relaxed);
+                hashed_now = swap_hashed_units.load(std::memory_order_relaxed);
+                held_now = swap_count;
+                carried_now = swap_carried;
+            }
+            const unsigned long long hit_pct = hashed_now ? found_now * 100 / hashed_now : 0;
+            const unsigned long long growth_mib = held_now > carried_now ? (held_now - carried_now) * SwapUnit >> 20 : 0;
+            swap_line[swap_length - 1] = ' ';
+            std::snprintf(swap_line + swap_length, sizeof(swap_line) - swap_length,
+                          "hash_hit_pct=%llu store_growth_mib=%llu\n", hit_pct, growth_mib);
+        }
         if (swap_length > 0) Report(swap_line);
         // EDEN_SWAP_LAST_HIT: the session whose number the markers carry, how many store slots hold
         // one, and how many markers this session wrote. tools/check-swap-time.py reads this line and
