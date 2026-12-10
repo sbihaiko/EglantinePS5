@@ -20,7 +20,15 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - only some of the twelve new fields are there (a line has all of them or none), or
   - `hash_bytes` is not `found_bytes` + `append_bytes` + `zero_bytes`, or
   - a byte counter (`hash_bytes`, `found_bytes`, `append_bytes`, `zero_bytes`) is less than on the
-    line before, since the byte counters only grow.
+    line before, since the byte counters only grow,
+  - only one of `copy_bytes` and `copy_ms` is on a copy line, or `copy_bytes` is not `copied` units
+    of 64 KiB, or
+  - only one of `hash_hit_pct` and `store_growth_mib` is on an `EDEN_SWAP now` line, or
+    `hash_hit_pct` is more than 100.
+
+The copy and store fields come with their own switches: `copy_bytes` and `copy_ms` with
+`EDEN_SWAP_COPY_REPORT=1`, on a `copied` line; `hash_hit_pct` and `store_growth_mib` with
+`EDEN_SWAP_HIT_REPORT=1`, on the `EDEN_SWAP now` line. A log without them passes.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
@@ -120,6 +128,9 @@ NEW = BYTES + COUNTS + FRAME + DENIED
 LAST_HIT_FIELDS = ("session", "markers", "writes")
 MARKER_BYTES = 4    # one marker per store slot in last-hit.bin
 INDEX_ENTRY_BYTES = 8  # one content hash per store slot in index.bin
+SWAP_UNIT_BYTES = 64 * 1024  # one store slot (SwapUnit in src/guest_memory_service.inc)
+COPY_REPORT = ("copy_bytes", "copy_ms")
+HIT_REPORT = ("hash_hit_pct", "store_growth_mib")
 
 
 def check_markers(last_hit, index, session, malformed=False):
@@ -224,6 +235,17 @@ def check_copy(copies, last_hit, malformed):
         copied, cap = int(values["copied"]), int(values["cap"])
         if copied > cap:
             problems.append("line %d: copied=%d is more than cap=%d (over cap)" % (number, copied, cap))
+        report = [key for key in COPY_REPORT if key in values]
+        if report and result != "copied":
+            problems.append("line %d: %s on a %s copy (malformed)" % (number, report[0], result))
+        elif report and len(report) != len(COPY_REPORT):
+            problems.append("line %d: missing %s (malformed)"
+                            % (number, ", ".join(key for key in COPY_REPORT if key not in values)))
+        elif report and not all(values[key].isdigit() for key in COPY_REPORT):
+            problems.append("line %d: copy_bytes and copy_ms need counts (malformed)" % number)
+        elif report and int(values["copy_bytes"]) != copied * SWAP_UNIT_BYTES:
+            problems.append("line %d: copy_bytes=%s is not copied=%d units of %d bytes (copy size)"
+                            % (number, values["copy_bytes"], copied, SWAP_UNIT_BYTES))
         if result == "copied" and last_hit is not None and last_hit.exists() and not malformed:
             data = last_hit.read_bytes()
             if len(data) < copied * MARKER_BYTES:
@@ -241,6 +263,31 @@ def check_copy(copies, last_hit, malformed):
     return problems
 
 
+def check_store(stores):
+    """Return the problems of the hit-rate and growth fields of the store lines, as strings."""
+    problems = []
+    for number, tokens in stores:
+        values = {}
+        for token in tokens[2:]:
+            key, _, value = token.partition("=")
+            if key not in HIT_REPORT:
+                continue
+            if key in values:
+                problems.append("line %d: %s appears twice (malformed)" % (number, key))
+            values[key] = value
+        if not values:
+            continue
+        if len(values) != len(HIT_REPORT):
+            problems.append("line %d: missing %s (malformed)"
+                            % (number, ", ".join(key for key in HIT_REPORT if key not in values)))
+        elif not all(value.isdigit() for value in values.values()):
+            problems.append("line %d: hash_hit_pct and store_growth_mib need counts (malformed)" % number)
+        elif int(values["hash_hit_pct"]) > 100:
+            problems.append("line %d: hash_hit_pct=%s is more than 100 (malformed)"
+                            % (number, values["hash_hit_pct"]))
+    return problems
+
+
 def check(text, last_hit=None, index=None):
     """Return the problems found in the log, as strings."""
     problems = []
@@ -248,10 +295,12 @@ def check(text, last_hit=None, index=None):
     times = []
     last_hits = []
     copies = []
+    stores = []
     for number, line in enumerate(text.splitlines(), 1):
         tokens = line.split()
         if len(tokens) >= 2 and tokens[0] == "EDEN_SWAP" and tokens[1] == "now":
             nows += 1
+            stores.append((number, tokens))
         elif tokens and tokens[0] == TIME:
             times.append((number, tokens))
         elif tokens and tokens[0] == LAST_HIT:
@@ -303,6 +352,7 @@ def check(text, last_hit=None, index=None):
         # a marker that is ahead of it is ahead of a report the log already holds.)
         session = min(sessions) if sessions else None
     problems += check_copy(copies, last_hit, malformed)
+    problems += check_store(stores)
     if not times:
         if nows:
             problems.append("%d EDEN_SWAP now line(s), but no EDEN_SWAP_TIME line (missing)"
