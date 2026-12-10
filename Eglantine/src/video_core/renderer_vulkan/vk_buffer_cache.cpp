@@ -836,7 +836,7 @@ void BufferCacheRuntime::RecordListPageCopiesDirect(
                 const VkBufferCopy region = MakeBufferCopy(copy.region);
                 cmdbuf.CopyBuffer(copy.src, copy.dst, region);
             }
-            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_TRANSFER_BIT,
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                    vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER_HOST, 0,
                                    post_barrier);
         },

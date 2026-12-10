@@ -1112,8 +1112,8 @@ Nx2UnlentReadDownload<Handle, typename P::Async_Buffer> BufferCache<P>::PrepareU
             }
             early_pages.clear();
         }
-        if (download_cpu_read_ranges.load(std::memory_order_relaxed)) {
-            download_cpu_read_ranges.store(false, std::memory_order_release);
+        if (download_cpu_read_ranges) {
+            download_cpu_read_ranges = false;
             cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
                 gpu_modified_ranges.ForEachInRange(
                     lower, upper - lower,
