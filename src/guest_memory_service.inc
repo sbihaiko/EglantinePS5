@@ -5566,6 +5566,10 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)swap_plan_slots.load(std::memory_order_relaxed),
                 (unsigned long long)swap_plan_hits.load(std::memory_order_relaxed),
                 (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed),
+                (unsigned long long)(hashed_units * SwapUnit), (unsigned long long)(found_units * SwapUnit),
+                (unsigned long long)(appended_units * SwapUnit), (unsigned long long)(zeroed_units * SwapUnit),
+                (unsigned long long)fsync_count, (unsigned long long)write_count,
+                (unsigned long long)frame_pack_ms, (unsigned long long)frame_fault_ms, (unsigned long long)frame_alloc_ms,
                 (unsigned long long)denied_per_second, (unsigned long long)denied_bytes_now,
                 (unsigned long long)denied_wait_ms,
                 (unsigned long long)swap_second_hash_skips.load(std::memory_order_relaxed));
