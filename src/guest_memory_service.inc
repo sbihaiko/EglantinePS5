@@ -412,7 +412,16 @@ constexpr std::size_t SwapUnits = SparseSlot / SwapUnit;                 // of t
 constexpr std::size_t SwapMaxSlots = (std::size_t{16} << 30) / SwapUnit; // the store: 16 GiB at most
 constexpr std::size_t SwapTableSize = SwapMaxSlots * 2;                  // (a power of two)
 constexpr std::uint32_t SwapZeroUnit = 0xFFFFFFFFu;                      // a unit of zeroes: no slot of the store
-int swap_store_fd = -1, swap_index_fd = -1;
+int swap_store_fd = -1, swap_index_fd = -1, swap_hits_fd = -1;
+// EDEN_SWAP_LAST_HIT (default off, read when the store starts): last-hit.bin, next to index.bin,
+// holds one uint32 per store slot: the number of the session that last found or appended the slot.
+// It is metadata for the copy at launch; a lookup never reads it, so index.bin and store.bin keep
+// Lichii's format and a store written by either side still opens in the other. 0 is a slot that no
+// session with the switch on has found or appended yet.
+bool swap_last_hit_on = false;
+std::uint32_t swap_session = 0;     // this session's number (1 at the first start; 0 when off)
+std::uint32_t* swap_hits = nullptr; // one marker per store slot
+std::atomic<std::uint64_t> swap_last_hit_writes{0}; // markers written this session
 std::atomic<int> swap_state{0}; // 0 not started, 1 on, 2 off
 // The store's slots (pack_mutex held: one writer).
 std::uint32_t swap_count = 0, swap_carried = 0; // held now; left by earlier sessions
@@ -991,6 +1000,9 @@ bool SwapStart() noexcept {
     // (Read here, once for the store's life, EDEN_SWAP_PLAN, default off. The pure planner then
     // gives the swap-out its victim, offset and unit places; the lock keeps those three steps.)
     swap_plan_on = EnvOr("EDEN_SWAP_PLAN", 0) != 0;
+    // (Read here, once for the store's life, EDEN_SWAP_LAST_HIT, default off. last-hit.bin is
+    // opened below, with the store's own two files.)
+    swap_last_hit_on = EnvOr("EDEN_SWAP_LAST_HIT", 0) != 0;
     // (EDEN_SWAP_WRITER owns the write path while it is on: the data batch's gathered run and the
     // writer's queued jobs would share one index flush. The batch then stays off, and the log says so.)
     if (swap_writer_on.load(std::memory_order_acquire) && swap_data_batch_on) {
@@ -1008,6 +1020,13 @@ bool SwapStart() noexcept {
     // (EDEN_SWAP_DATA_BATCH only. Without it every append is written as before, one write each.)
     if (swap_data_batch_on && swap_batch_gather == nullptr)
         swap_batch_gather = new (std::nothrow) std::uint8_t[SwapBatchBytes];
+    // (1 MiB, only with EDEN_SWAP_LAST_HIT. It is metadata: without it the store runs as before,
+    // and the switch turns off.)
+    if (swap_last_hit_on && swap_hits == nullptr) swap_hits = new (std::nothrow) std::uint32_t[SwapMaxSlots];
+    if (swap_last_hit_on && swap_hits == nullptr) {
+        swap_last_hit_on = false;
+        Note("EDEN_SWAP_LAST_HIT off: no memory for its markers\n");
+    }
     if (swap_table == nullptr || swap_hashes == nullptr || swap_check == nullptr || swap_gather == nullptr) return false;
     std::memset(swap_table, 0, SwapTableSize * sizeof(std::uint32_t));
     std::snprintf(swap_folder, sizeof(swap_folder), "%s", folder);
@@ -1017,11 +1036,20 @@ bool SwapStart() noexcept {
     const int store = open(path, O_RDWR | O_CREAT, 0666);
     std::snprintf(path, sizeof(path), "%s/index.bin", swap_folder);
     const int index = open(path, O_RDWR | O_CREAT, 0666);
+    std::snprintf(path, sizeof(path), "%s/last-hit.bin", swap_folder);
+    const int hits = swap_last_hit_on ? open(path, O_RDWR | O_CREAT, 0666) : -1;
+    if (swap_last_hit_on && hits < 0) {
+        // (The markers are metadata: the store runs without them, as before the switch.)
+        swap_last_hit_on = false;
+        Note("EDEN_SWAP_LAST_HIT off: last-hit.bin could not be opened\n");
+    }
     struct stat status {};
     if (store < 0 || index < 0 || fstat(store, &status) != 0) {
         const int error = errno;
         if (store >= 0) close(store);
         if (index >= 0) close(index);
+        if (hits >= 0) close(hits);
+        swap_last_hit_on = false;
         // (Off for good at the fifth time only: the first may be a moment's lack of something.)
         static unsigned refused = 0;
         if (++refused < 5) return false;
@@ -1082,6 +1110,7 @@ bool SwapStart() noexcept {
             // slots are then written over as the store grows).
             if (note() && ftruncate(index, 0) == 0) {
                 (void)ftruncate(store, 0);
+                if (hits >= 0) (void)ftruncate(hits, 0);
                 swap_count = swap_carried = 0;
                 started_over = true;
                 SwapRoom();
@@ -1090,6 +1119,38 @@ bool SwapStart() noexcept {
             (void)note();
         }
         if (mark >= 0) close(mark);
+    }
+    // (EDEN_SWAP_LAST_HIT: this session's number, and the markers earlier sessions left. The file
+    // gets one 4-byte marker for every slot index.bin names, so a store from before the switch gets
+    // zeros for the slots no session with it has touched yet. A slot found or appended below takes
+    // this session's number.)
+    if (swap_last_hit_on) {
+        std::uint32_t session = 0;
+        std::snprintf(path, sizeof(path), "%s/session", swap_folder);
+        const int mark = open(path, O_RDWR | O_CREAT, 0666);
+        if (mark >= 0) {
+            if (pread(mark, &session, sizeof(session), 0) != static_cast<ssize_t>(sizeof(session))) session = 0;
+            session = session == 0xFFFFFFFFu ? 1 : session + 1; // (a full count starts again at 1)
+            (void)pwrite(mark, &session, sizeof(session), 0);
+            (void)fsync(mark);
+            close(mark);
+        } else {
+            session = 1; // (the marker is still written; a session file that cannot open restarts the count)
+        }
+        swap_session = session;
+        std::memset(swap_hits, 0, sizeof(std::uint32_t) * static_cast<std::size_t>(swap_count));
+        const std::size_t wanted = static_cast<std::size_t>(swap_count) * sizeof(std::uint32_t);
+        std::size_t got = 0;
+        while (got < wanted) {
+            const ssize_t taken = pread(hits, reinterpret_cast<char*>(swap_hits) + got, wanted - got, static_cast<off_t>(got));
+            if (taken < 0 && errno == EINTR) continue;
+            if (taken <= 0) break;
+            got += static_cast<std::size_t>(taken);
+        }
+        struct stat hit_status {};
+        if (fstat(hits, &hit_status) == 0 && hit_status.st_size < static_cast<off_t>(wanted))
+            (void)ftruncate(hits, static_cast<off_t>(wanted)); // (zeros: no hit yet)
+        swap_hits_fd = hits;
     }
     for (std::uint32_t slot = 0; slot < swap_count; ++slot) SwapTableInsert(swap_hashes[slot], slot);
     // 1 GiB at once and 8 GiB an hour, where Lichii has 512 MiB and 4 GiB: with those a Mario Kart
@@ -1207,6 +1268,16 @@ std::uint32_t SwapProbeStep(std::uint64_t hash, std::size_t& at, std::size_t& st
 std::uint32_t SwapResolve(std::uint64_t hash) noexcept {
     std::size_t at = hash & (SwapTableSize - 1), steps = 0;
     return SwapProbeStep(hash, at, steps);
+}
+// EDEN_SWAP_LAST_HIT: the marker of a store slot this session found or appended (pack_mutex held).
+// A slot is written once per session. A failed marker write leaves the old marker and does not end
+// the session: the marker is metadata for the copy at launch, never for the lookup.
+void SwapMarkHit(std::uint32_t slot) noexcept {
+    if (!swap_last_hit_on || swap_hits == nullptr || swap_hits_fd < 0 || slot >= swap_count) return;
+    if (swap_hits[slot] == swap_session) return;
+    swap_hits[slot] = swap_session;
+    if (SwapWriteAt(swap_hits_fd, &swap_session, sizeof(swap_session), std::uint64_t{slot} * sizeof(swap_session)))
+        swap_last_hit_writes.fetch_add(1, std::memory_order_relaxed);
 }
 // The slot of the store that holds these 64 KiB, + 1; 0 when none does (pack_mutex held).
 std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
@@ -1654,6 +1725,11 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
             }
         }
     }
+    // (EDEN_SWAP_LAST_HIT: every unit that ended in the store this call, found, taken from the memo
+    // or appended, takes this session's marker.)
+    if (swap_last_hit_on)
+        for (std::size_t unit = 0; unit < SwapUnits; ++unit)
+            if (units[unit] != 0 && units[unit] <= swap_count) SwapMarkHit(units[unit] - 1);
     swap_found.fetch_add(found, std::memory_order_relaxed);
     swap_zero_units.fetch_add(zeroes, std::memory_order_relaxed);
     return true;
@@ -1744,7 +1820,11 @@ void SwapCheckReset() noexcept {
     swap_writer_on.store(false, std::memory_order_release);
     if (swap_store_fd >= 0) close(swap_store_fd);
     if (swap_index_fd >= 0) close(swap_index_fd);
-    swap_store_fd = swap_index_fd = -1;
+    if (swap_hits_fd >= 0) close(swap_hits_fd);
+    swap_store_fd = swap_index_fd = swap_hits_fd = -1;
+    swap_last_hit_on = false;
+    swap_session = 0;
+    swap_last_hit_writes.store(0, std::memory_order_relaxed);
     swap_count = swap_limit = swap_cap = swap_carried = 0;
     swap_batch_pending = false;
     swap_data_first.store(0, std::memory_order_relaxed);
@@ -1795,6 +1875,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     unsetenv("EDEN_SWAP_INDEX_BATCH"); // (default off: the steps before its own set it themselves)
     unsetenv("EDEN_SWAP_HASH_RESOLVE"); // (likewise)
     unsetenv("EDEN_SWAP_DATA_BATCH");  // (the same)
+    unsetenv("EDEN_SWAP_LAST_HIT");    // (the last-hit markers are metadata of their own)
     int failed = 0;
     auto expect = [&failed, step = 1](bool value) mutable noexcept {
         ++step;
@@ -2779,6 +2860,11 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
             }
         }
     }
+    // (EDEN_SWAP_LAST_HIT: every unit under `mask` that ended in the store this call takes this
+    // session's marker; a unit that stayed in memory, or in the packed store, has none.)
+    if (swap_last_hit_on)
+        for (std::size_t unit = 0; unit < SwapUnits; ++unit)
+            if ((mask >> unit & 1) && units[unit] != 0 && units[unit] <= swap_count) SwapMarkHit(units[unit] - 1);
     swap_found.fetch_add(found, std::memory_order_relaxed);
     swap_zero_units.fetch_add(zeroes, std::memory_order_relaxed);
     return used;
@@ -5177,6 +5263,18 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
             (unsigned long long)clean_late_reads.load(std::memory_order_relaxed),
             (unsigned long long)clean_refaults.load(std::memory_order_relaxed));
         if (swap_length > 0) Report(swap_line);
+        // EDEN_SWAP_LAST_HIT: the session whose number the markers carry, how many store slots hold
+        // one, and how many markers this session wrote. tools/check-swap-time.py reads this line and
+        // the marker file next to index.bin: a marker ahead of the session, or a marker file shorter
+        // than the index, is a defect.
+        if (swap_length > 0 && swap_last_hit_on && swap_hits_fd >= 0 && std::strcmp(when, "now") == 0) {
+            std::uint64_t marked = 0;
+            for (std::uint32_t slot = 0; slot < swap_count; ++slot) marked += swap_hits[slot] != 0;
+            const int hit_length = std::snprintf(swap_line, sizeof(swap_line),
+                "EDEN_SWAP_LAST_HIT now session=%u markers=%llu writes=%llu\n", swap_session,
+                (unsigned long long)marked, (unsigned long long)swap_last_hit_writes.load(std::memory_order_relaxed));
+            if (hit_length > 0) Report(swap_line);
+        }
         // With EDEN_SWAP_TIMERS: where the swap's time went and why each keeper call ended. One line
         // for each `EDEN_SWAP now`, next to it. The four stages are the total; the pack_mutex wait is
         // reported on its own.

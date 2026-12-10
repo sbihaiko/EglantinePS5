@@ -63,6 +63,16 @@ divided between them. A slot that comes back is *Clean*: read-only, and where it
 known, so giving its block up again needs neither a lookup nor a write. Only a write to it forgets
 that, and then the units the write left alone are found again by their contents.
 
+**Last-hit markers.** With `EDEN_SWAP_LAST_HIT=1` the store also keeps `last-hit.bin`, next to
+`store.bin` and `index.bin`: one 4-byte marker for each 64 KiB unit, the number of the session that
+last found or appended it. A marker of 0 is a unit that no session with the switch on has found or
+appended yet. `session` in the same folder holds the number, and it grows at every start. The
+markers tell a later copy at launch which units are hot. They are metadata for that copy: a lookup
+never reads them, so `store.bin` and `index.bin` keep Lichii's format and a store written by
+either side still opens in the other. The switch is off by default. `tools/check-swap-time.py
+--index index.bin --last-hit last-hit.bin` rejects a marker file shorter than its index or a marker
+ahead of the session in the `EDEN_SWAP_LAST_HIT` report line.
+
 Three things are not as in Lichii, each because of a measurement on this port:
 
 - **Slots go when an allocation has failed, not before.** Lichii's packing pass sends every unit

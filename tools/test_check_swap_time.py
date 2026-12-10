@@ -12,8 +12,8 @@ SCRIPT = HERE / "check-swap-time.py"
 FIXTURES = HERE.parent / "fixtures" / "swap-time"
 
 
-def run(name):
-    return subprocess.run([sys.executable, "-B", str(SCRIPT), str(FIXTURES / name)],
+def run(name, *extra):
+    return subprocess.run([sys.executable, "-B", str(SCRIPT), str(FIXTURES / name), *extra],
                           capture_output=True, text=True)
 
 
@@ -93,6 +93,36 @@ class CheckSwapTime(unittest.TestCase):
         done = run("plan-partial.log")
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("plan_hit_units", done.stderr + done.stdout)
+
+    def test_fresh_store_markers_pass(self):
+        done = run("last-hit-fresh.log",
+                   "--index", str(FIXTURES / "last-hit-index-empty.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-empty.bin"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_store_with_hits_markers_pass(self):
+        done = run("last-hit-hits.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-hits.bin"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_older_format_index_passes(self):
+        done = run("last-hit-older.log", "--index", str(FIXTURES / "last-hit-index.bin"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_missing_marker_fails(self):
+        done = run("last-hit-hits.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-short.bin"))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("missing marker", done.stderr + done.stdout)
+
+    def test_marker_ahead_of_session_fails(self):
+        done = run("last-hit-hits.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-ahead.bin"))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("ahead of session", done.stderr + done.stdout)
 
 
 if __name__ == "__main__":

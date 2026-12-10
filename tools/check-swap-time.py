@@ -46,16 +46,27 @@ or none.
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
 
-Usage: python3 tools/check-swap-time.py stderr.log
+The last-hit markers (`EDEN_SWAP_LAST_HIT now session=.. markers=.. writes=..`, printed with
+`EDEN_SWAP_LAST_HIT=1`) say which session last found or appended each store slot. The markers live
+in `<cache>/swap/last-hit.bin`, next to `index.bin`, so the store's own two files keep Lichii's
+format. With `--last-hit` and `--index`, the check reads the marker file and rejects an index whose
+marker is missing (the marker file is shorter than the index) or ahead of the report's session. A
+marker of 0 says that no session with the switch on has found or appended that slot yet, and it is
+not missing. A log with no `EDEN_SWAP_LAST_HIT` line and an index with no marker file are an older
+format: they pass.
+
+Usage: python3 tools/check-swap-time.py stderr.log [--index index.bin] [--last-hit last-hit.bin]
 """
 
 import argparse
 import pathlib
 import re
+import struct
 import sys
 
 NOW = "EDEN_SWAP now"
 TIME = "EDEN_SWAP_TIME"
+LAST_HIT = "EDEN_SWAP_LAST_HIT"
 FIELD = re.compile(r"^([a-z][a-z0-9_]*)=([0-9]+)$")
 REQUIRED = (
     "data_write_ms",
@@ -80,24 +91,102 @@ RECOVER = ("recover_deadline_cuts", "recover_lock_cuts", "recover_try_timeouts")
 PACK = ("memo_pack_defers", "memo_pack_late")
 HOLD = ("pack_hold_max_us", "pack_hold_p99_us")
 PLAN = ("plan_slots", "plan_hit_units", "plan_new_units")
+LAST_HIT_FIELDS = ("session", "markers", "writes")
+MARKER_BYTES = 4    # one marker per store slot in last-hit.bin
+INDEX_ENTRY_BYTES = 8  # one content hash per store slot in index.bin
 
 
-def check(text):
+def check_markers(last_hit, index, session):
+    """Return the problems of the last-hit marker file, as strings."""
+    problems = []
+    if last_hit is None or not last_hit.exists():
+        return problems  # (an index from an older format has no marker file)
+    try:
+        data = last_hit.read_bytes()
+    except OSError as error:
+        return ["cannot read %s: %s (missing marker file)" % (last_hit, error)]
+    if len(data) % MARKER_BYTES:
+        return ["%s: %d bytes is not a whole number of %d-byte markers (malformed)"
+                % (last_hit, len(data), MARKER_BYTES)]
+    units = len(data) // MARKER_BYTES
+    if index is not None:
+        try:
+            size = index.stat().st_size
+        except OSError as error:
+            return ["cannot read %s: %s (missing index file)" % (index, error)]
+        if size % INDEX_ENTRY_BYTES:
+            problems.append("%s: %d bytes is not a whole number of %d-byte index entries (malformed)"
+                            % (index, size, INDEX_ENTRY_BYTES))
+        else:
+            entries = size // INDEX_ENTRY_BYTES
+            if units < entries:
+                problems.append("%s: %d marker(s) for %d index entry(s) (missing marker)"
+                                % (last_hit, units, entries))
+            units = min(units, entries)
+    values = struct.unpack_from("<%dI" % units, data)
+    if any(values):
+        if session is None:
+            problems.append("%s: %d marker(s), but the log has no %s line (missing session)"
+                            % (last_hit, len(values), LAST_HIT))
+        else:
+            for number, value in enumerate(values):
+                if value > session:
+                    problems.append("%s: marker %d = %d is ahead of session %d (ahead of session)"
+                                    % (last_hit, number, value, session))
+    return problems
+
+
+def check(text, last_hit=None, index=None):
     """Return the problems found in the log, as strings."""
     problems = []
     nows = 0
     times = []
+    last_hits = []
     for number, line in enumerate(text.splitlines(), 1):
         tokens = line.split()
         if len(tokens) >= 2 and tokens[0] == "EDEN_SWAP" and tokens[1] == "now":
             nows += 1
         elif tokens and tokens[0] == TIME:
             times.append((number, tokens))
+        elif tokens and tokens[0] == LAST_HIT:
+            last_hits.append((number, tokens))
+    session = None
+    if last_hits:
+        if len(last_hits) != nows:
+            problems.append("%d %s line(s) for %d EDEN_SWAP now line(s)"
+                            % (len(last_hits), LAST_HIT, nows))
+        for number, tokens in last_hits:
+            if len(tokens) < 2 or tokens[1] != "now":
+                problems.append("line %d: %s must be followed by now (malformed)" % (number, LAST_HIT))
+                continue
+            values = {}
+            broken = False
+            for token in tokens[2:]:
+                match = FIELD.match(token)
+                if match is None:
+                    problems.append("line %d: %r is not key=count (malformed)" % (number, token))
+                    broken = True
+                    continue
+                key, value = match.group(1), int(match.group(2))
+                if key in values:
+                    problems.append("line %d: %s appears twice (malformed)" % (number, key))
+                    broken = True
+                    continue
+                values[key] = value
+            absent = [key for key in LAST_HIT_FIELDS if key not in values]
+            if absent:
+                problems.append("line %d: missing %s (malformed)" % (number, ", ".join(absent)))
+                broken = True
+            if "session" in values and values["session"] == 0:
+                problems.append("line %d: session=0 (malformed)" % number)
+                broken = True
+            if not broken:
+                session = values["session"]
     if not times:
         if nows:
             problems.append("%d EDEN_SWAP now line(s), but no EDEN_SWAP_TIME line (missing)"
                             % nows)
-        return problems
+        return problems + check_markers(last_hit, index, session)
     if len(times) != nows:
         problems.append("%d EDEN_SWAP_TIME line(s) for %d EDEN_SWAP now line(s)"
                         % (len(times), nows))
@@ -145,19 +234,23 @@ def check(text):
         if abs(stage_sum - total) > 0.05 * total:
             problems.append("line %d: stages add up to %d ms, not within 5%% of total_ms=%d"
                             % (number, stage_sum, total))
-    return problems
+    return problems + check_markers(last_hit, index, session)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Check the EDEN_SWAP_TIME lines of a session log.")
     parser.add_argument("log", type=pathlib.Path, help="a stderr.log pulled from the console")
+    parser.add_argument("--index", type=pathlib.Path,
+                        help="the store's index.bin, for the number of store slots")
+    parser.add_argument("--last-hit", type=pathlib.Path,
+                        help="the store's last-hit.bin marker file")
     args = parser.parse_args()
     try:
         text = args.log.read_text(encoding="utf-8", errors="replace")
     except OSError as error:
         print("cannot read %s: %s" % (args.log, error), file=sys.stderr)
         return 2
-    problems = check(text)
+    problems = check(text, args.last_hit, args.index)
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
