@@ -1303,18 +1303,20 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     }
     const GPUVAddr address = regs.const_buffer.Address();
     const u32 size = regs.const_buffer.size;
-    // HostPointerSerial() sums monotonically non-decreasing MapSerial() + TranslationGeneration(),
-    // so checking it alone detects both GPU mapping changes and host translation changes.
-    const u64 host_serial = memory_manager.HostPointerSerial();
+    // EDEN_NX2_PORT_PHASE12: HostPointerSerial() sums monotonically non-decreasing MapSerial() +
+    // TranslationGeneration(), so checking it alone detects both GPU mapping changes and host
+    // translation changes. With the switch off the fast path keys on MapSerial(), as before.
+    const bool phase12 = VideoCore::PortSwitches::Phase12();
+    const u64 serial = phase12 ? memory_manager.HostPointerSerial() : memory_manager.MapSerial();
     const GPUVAddr tic = regs.tex_header.Address();
     const u64 tic_size = FastDrawHeadersSize(regs);
     const GPUVAddr tsc = regs.tex_sampler.Address();
     const u64 tsc_size = FastDrawSamplersSize(regs);
     BoundConstantBuffer& bound = bound_constant_buffer;
-    if (bound.address != address || bound.size != size || bound.host_serial != host_serial ||
+    if (bound.address != address || bound.size != size || bound.serial != serial ||
         bound.tic != tic || bound.tic_size != tic_size || bound.tsc != tsc ||
         bound.tsc_size != tsc_size) {
-        bound = {address, size, host_serial, tic, tic_size, tsc, tsc_size, 0};
+        bound = {address, size, serial, tic, tic_size, tsc, tsc_size, 0};
         const GPUVAddr end = address + size;
         const std::optional<DAddr> device =
             address != 0 && size != 0 && memory_manager.IsContinuousRange(address, size)

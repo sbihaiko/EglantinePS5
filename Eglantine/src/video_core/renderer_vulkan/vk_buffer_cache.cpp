@@ -669,11 +669,12 @@ u64 BufferCacheRuntime::SubmitUnlentHostRead() {
 }
 
 u64 BufferCacheRuntime::QueueUnlentHostRead() {
-    const u64 tick = scheduler.CurrentTick();
+    // When the flush is refused, wait on the tick the flush published: the copy the download
+    // reads may land in that submission, not in the one CurrentTick() named before it.
     if (!scheduler.DeferFlush()) {
-        scheduler.Flush();
+        return scheduler.Flush();
     }
-    return tick;
+    return scheduler.CurrentTick();
 }
 
 u64 BufferCacheRuntime::QueueForHostRead() {

@@ -47,11 +47,10 @@ public:
     static constexpr u32 MaxBytes = 4096; // BufferCache's DEFAULT_SKIP_CACHE_SIZE
     static constexpr size_t NumStages = 5;
     static constexpr size_t NumSlots = 18; // Maxwell constant buffers per stage
-    /// After this many binds in a row with other bytes than the slot's last, the slot's next
-    /// DirectBinds binds skip the compare (per-draw matrices change every bind).
-    static constexpr u16 MissStreak = 8;
-    /// EDEN_NX2_PORT_PHASE13 narrows the streak and backs the burst off from DirectBinds up to
-    /// DirectBindsMax on consecutive miss streaks until a reuse hit resets it.
+    /// EDEN_NX2_PORT_PHASE13: after this many binds in a row with other bytes than the slot's
+    /// last, the slot's next direct_cap binds skip the compare (per-draw matrices change every
+    /// bind). The cap backs off from DirectBinds up to DirectBindsMax on consecutive miss
+    /// streaks until a reuse hit resets it.
     static constexpr u16 Phase13MissStreak = 3;
     static constexpr u16 DirectBinds = 64;
     static constexpr u16 DirectBindsMax = 1024;
@@ -114,11 +113,14 @@ template <class Runtime, class DeviceMemory>
     Reuse& reuse = UniformStreamReuseState<typename Runtime::StreamUniformRef>();
     typename Reuse::Slot& slot = reuse.slots[stage][index];
     slot.device_addr = device_addr;
+    // EDEN_NX2_PORT_PHASE13: read once, off by default. With the switch off every bind compares
+    // its bytes, as before the port: no direct window, no BAR mapping read.
+    const bool phase13 = VideoCore::PortSwitches::Phase13();
     // EDEN_NX2_PORT_PHASE13: small uniform buffers stream straight from the guest mapping when
     // it is CPU-visible, so the copy never reads back from the write-combined BAR.
     const u8* direct_ptr = nullptr;
-    if constexpr (requires(DeviceMemory& dm, u64 addr) { dm.template GetPointer<u8>(addr); }) {
-        if (VideoCore::PortSwitches::Phase13()) {
+    if (phase13) {
+        if constexpr (requires(DeviceMemory& dm, u64 addr) { dm.template GetPointer<u8>(addr); }) {
             constexpr u64 PageSize = 4096;
             const u64 page_off = device_addr & (PageSize - 1);
             if (page_off + size <= PageSize) [[likely]] {
@@ -134,9 +136,10 @@ template <class Runtime, class DeviceMemory>
             }
         }
     }
-    if (slot.direct != 0) {
-        // Keeps use the allocation, not its CPU copy. The next comparison and the verifier
-        // still need the previous bind's bytes. Never read back from `span` (write-combined BAR).
+    if (phase13 && slot.direct != 0) {
+        // EDEN_NX2_PORT_PHASE13 only: the direct window copies without comparing. Keeps use the
+        // allocation, not its CPU copy. The next comparison and the verifier still need the
+        // previous bind's bytes. Never read back from `span` (write-combined BAR).
         const bool snapshot = --slot.direct == 0 || verify_keeps;
         slot.size = size;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
@@ -157,13 +160,11 @@ template <class Runtime, class DeviceMemory>
     }
     if (slot.size != size) {
         slot.size = size;
-        const bool phase13 = VideoCore::PortSwitches::Phase13();
-        const bool enter_direct =
-            ++slot.misses >= (phase13 ? Reuse::Phase13MissStreak : Reuse::MissStreak);
+        const bool enter_direct = phase13 && ++slot.misses >= Reuse::Phase13MissStreak;
         if (enter_direct) {
             slot.misses = 0;
-            slot.direct = phase13 ? slot.direct_cap : Reuse::DirectBinds;
-            if (phase13 && slot.direct_cap < Reuse::DirectBindsMax) {
+            slot.direct = slot.direct_cap;
+            if (slot.direct_cap < Reuse::DirectBindsMax) {
                 slot.direct_cap = static_cast<u16>((std::min<u32>)(
                     u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
             }
@@ -202,13 +203,11 @@ template <class Runtime, class DeviceMemory>
     const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
     std::memcpy(span.data(), src, size);
     if (!same_bytes) {
-        const bool phase13 = VideoCore::PortSwitches::Phase13();
-        const bool enter_direct =
-            ++slot.misses >= (phase13 ? Reuse::Phase13MissStreak : Reuse::MissStreak);
+        const bool enter_direct = phase13 && ++slot.misses >= Reuse::Phase13MissStreak;
         if (enter_direct) {
             slot.misses = 0;
-            slot.direct = phase13 ? slot.direct_cap : Reuse::DirectBinds;
-            if (phase13 && slot.direct_cap < Reuse::DirectBindsMax) {
+            slot.direct = slot.direct_cap;
+            if (slot.direct_cap < Reuse::DirectBindsMax) {
                 slot.direct_cap = static_cast<u16>((std::min<u32>)(
                     u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
             }

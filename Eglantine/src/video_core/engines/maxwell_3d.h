@@ -3460,7 +3460,8 @@ private:
     struct BoundConstantBuffer {
         GPUVAddr address{};
         u32 size{};
-        u64 host_serial{};
+        /// MapSerial(), or HostPointerSerial() with EDEN_NX2_PORT_PHASE12 set.
+        u64 serial{};
         GPUVAddr tic{};
         u64 tic_size{};
         GPUVAddr tsc{};

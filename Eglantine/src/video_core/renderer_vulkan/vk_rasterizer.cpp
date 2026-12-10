@@ -5023,8 +5023,7 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         }
     }
     const bool insert_clean =
-        (phase9 || phase10) && !first && ampere &&
-        (phase14 ? (check_query && (phase10 || single_page)) : (phase10 || single_page));
+        (phase9 || phase10) && !first && ampere && (phase10 || single_page);
     if (insert_clean) {
         for (const auto& range : ranges) {
             if (!valid(range)) {
