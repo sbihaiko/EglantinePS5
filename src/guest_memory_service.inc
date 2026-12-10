@@ -537,6 +537,12 @@ bool swap_data_kept = false;          // a write failed: the buffer's slots stay
 // and plan_new_units of the EDEN_SWAP_TIME line.
 bool swap_plan_on = false;
 std::atomic<std::uint64_t> swap_plan_slots{0}, swap_plan_hits{0}, swap_plan_new_units{0};
+// EDEN_SWAP_VICTIM (default off, read when the store starts): the pack pass takes first the slots
+// whose bytes the store holds (a hit writes no data), then the Idle rule's order, then the slots
+// woken least (a refault count). hit_victims and cold_victims of the EDEN_SWAP_TIME line count the
+// slots the pass packed with and without such a hit, per interval.
+bool swap_victim_on = false;
+std::atomic<std::uint64_t> swap_hit_victims{0}, swap_cold_victims{0};
 // Readers of the buffer (a fault handler: no lock) count themselves here while they copy a slot
 // out; the writer waits for them before it writes over the buffer. Once an append has published a
 // slot, no one writes that slot's bytes again: the writer appends after it.
@@ -1103,6 +1109,9 @@ bool SwapStart() noexcept {
     // (Read here, once for the store's life, EDEN_SWAP_PLAN, default off. The pure planner then
     // gives the swap-out its victim, offset and unit places; the lock keeps those three steps.)
     swap_plan_on = EnvOr("EDEN_SWAP_PLAN", 0) != 0;
+    // (Read here, once for the store's life, EDEN_SWAP_VICTIM, default off. The pack pass then orders
+    // its victims as PackPass says.)
+    swap_victim_on = EnvOr("EDEN_SWAP_VICTIM", 0) != 0;
     // (Read here, once for the store's life, EDEN_SWAP_LAST_HIT, default off. last-hit.bin is
     // opened below, with the store's own two files.)
     swap_last_hit_on = EnvOr("EDEN_SWAP_LAST_HIT", 0) != 0;
@@ -2633,6 +2642,7 @@ void NoteSwapWrite(std::size_t slot, std::uint32_t unwritten_s, bool wrote) noex
 }
 std::atomic<std::uint32_t>* touch_since = nullptr;      // per slot: when it was last woken or unpacked (s)
 std::atomic<std::uint8_t>* touch_times = nullptr;       // per slot: how often
+unsigned Woken(std::size_t slot) noexcept { return touch_times != nullptr ? touch_times[slot].load(std::memory_order_relaxed) : 0; }
 std::atomic<std::uint64_t> idled{0}, idle_woken{0};
 // Read faults that found their slot Clean already (HandleGuestWriteFault), and those that then
 // faulted again at once: the fault's write bit was wrong if these are many.
@@ -5263,13 +5273,22 @@ void PackPass(SparseRange& range, std::size_t slots, std::vector<std::size_t>& c
     SwapIndexBatch index_batch;
     SwapDataBatch data_batch;
     // The longest idle first; without Idle slots the coldest, each needing ColdSeconds << (times packed) unwritten.
+    // (EDEN_SWAP_VICTIM: the slots the store holds first, then that order, then the least woken.)
     const bool idle_mode = IdleEnabled() && idle_since != nullptr;
     const std::uint32_t now = ColdNow();
     std::vector<std::size_t>& ready = pack_ready;
     ready.clear();
     for (const std::size_t slot : candidates)
         if (idle_mode || now - cold_since[slot] >= (ColdSeconds << std::min<unsigned>(pack_times[slot], 4))) ready.push_back(slot);
-    if (idle_mode) std::sort(ready.begin(), ready.end(), [](std::size_t a, std::size_t b) { return idle_since[a] < idle_since[b]; });
+    if (swap_victim_on) {
+        std::sort(ready.begin(), ready.end(), [idle_mode](std::size_t a, std::size_t b) {
+            const bool hit_a = InSwap(a), hit_b = InSwap(b);
+            if (hit_a != hit_b) return hit_a;
+            if (idle_mode && idle_since[a] != idle_since[b]) return idle_since[a] < idle_since[b];
+            if (!idle_mode && cold_since[a] != cold_since[b]) return cold_since[a] < cold_since[b];
+            return Woken(a) < Woken(b);
+        });
+    } else if (idle_mode) std::sort(ready.begin(), ready.end(), [](std::size_t a, std::size_t b) { return idle_since[a] < idle_since[b]; });
     else std::sort(ready.begin(), ready.end(), [](std::size_t a, std::size_t b) { return cold_since[a] < cold_since[b]; });
     // Into the packed store. What will not pack is left to the requests for memory (RecoverMemory),
     // which send it to the swap store when an allocation has failed.
@@ -5292,9 +5311,11 @@ void PackPass(SparseRange& range, std::size_t slots, std::vector<std::size_t>& c
         if (pack_times[slot] < 255) ++pack_times[slot];
         swap_refused = false;
         const Swap swap = pass_swaps == 0 ? Swap::No : pass_swaps >= 2 && Rewritten(slot) == 0 && !dry ? Swap::Yes : Swap::Reuse;
+        const bool hit = InSwap(slot);
         if (PackSlot(range, slot, swap)) {
             ++done;
             cold_since[slot] = now;
+            (hit ? swap_hit_victims : swap_cold_victims).fetch_add(1, std::memory_order_relaxed);
         }
         dry = dry || swap_refused;
     }
@@ -5544,6 +5565,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
             const std::uint64_t frame_pack_ms = swap_frame_pack_wait_max_ns.exchange(0, std::memory_order_relaxed) / 1000000;
             const std::uint64_t frame_fault_ms = swap_frame_fault_read_max_ns.exchange(0, std::memory_order_relaxed) / 1000000;
             const std::uint64_t frame_alloc_ms = swap_frame_alloc_wait_max_ns.exchange(0, std::memory_order_relaxed) / 1000000;
+            const std::uint64_t hit_victims = swap_hit_victims.exchange(0, std::memory_order_relaxed);
+            const std::uint64_t cold_victims = swap_cold_victims.exchange(0, std::memory_order_relaxed);
             const std::uint64_t fsync_count = swap_fsyncs.exchange(0, std::memory_order_relaxed);
             const std::uint64_t write_count = swap_write_calls.exchange(0, std::memory_order_relaxed);
             const int time_length = std::snprintf(swap_line, sizeof(swap_line),
@@ -5559,7 +5582,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu "
                 "hash_bytes=%llu found_bytes=%llu append_bytes=%llu zero_bytes=%llu fsyncs=%llu write_calls=%llu "
                 "frame_pack_wait_ms=%llu frame_fault_read_ms=%llu frame_alloc_wait_ms=%llu "
-                "denied_rate=%llu denied_bytes=%llu denied_wait_ms=%llu second_hash_skips=%llu\n",
+                "denied_rate=%llu denied_bytes=%llu denied_wait_ms=%llu second_hash_skips=%llu "
+                "hit_victims=%llu cold_victims=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -5601,7 +5625,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)frame_pack_ms, (unsigned long long)frame_fault_ms, (unsigned long long)frame_alloc_ms,
                 (unsigned long long)denied_per_second, (unsigned long long)denied_bytes_now,
                 (unsigned long long)denied_wait_ms,
-                (unsigned long long)swap_second_hash_skips.load(std::memory_order_relaxed));
+                (unsigned long long)swap_second_hash_skips.load(std::memory_order_relaxed),
+                (unsigned long long)hit_victims, (unsigned long long)cold_victims);
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
