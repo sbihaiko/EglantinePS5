@@ -35,6 +35,7 @@ namespace Eden { bool LoadingTick(VideoCore::RendererBase&, bool idle); }
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_split.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_fast_path_switches.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_profile.h"
@@ -192,7 +193,8 @@ void ThreadManager::RunWorker(VideoCore::RendererBase& renderer, Core::Frontend:
                     } else {
                         VideoCommon::Count(acquire_stats.front_sleeps);
                         last_wait = WaitEnd::SleepTimedOut;
-                        woken = wake.Sleep(std::chrono::microseconds{500});
+                        woken = wake.Sleep(std::chrono::microseconds{
+                            VideoCore::PortSwitches::MkwPacing() ? 150 : 500});
                     }
                     if (woken) {
                         VideoCommon::Count(acquire_stats.front_woken);

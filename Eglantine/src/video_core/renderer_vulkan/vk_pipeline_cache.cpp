@@ -2882,7 +2882,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
     return BuiltPipeline(current_pipeline);
 }
 
-void PipelineCache::TickFrame() {
+void PipelineCache::TickFrame(bool allow_evict) {
     ++frame_count;
     native_wait_budget_us =
         static_cast<s64>(Settings::values.native_pipeline_wait_ms.GetValue()) * 1000;
@@ -2895,7 +2895,7 @@ void PipelineCache::TickFrame() {
         retired_compute_pipelines.pop_front();
     }
     constexpr u64 EvictCheckFrames = 600;
-    if (frame_count % EvictCheckFrames == 0) {
+    if (allow_evict && frame_count % EvictCheckFrames == 0) {
         EvictUnusedPipelines();
     }
     constexpr u64 PrebuildCheckFrames = 60;

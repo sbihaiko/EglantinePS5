@@ -918,19 +918,60 @@ void Maxwell3D::WriteStateRegisters(Core::System& system, std::span<const u64, 4
                    SkipSameValueWrites() &&
                    shadow_state.shadow_ram_control != Regs::ShadowRamControl::Replay &&
                    !draw_manager.HasDeferredDraw();
-    for (size_t i = 0; changes && i < writes.size(); ++i) {
-        changes = regs.reg_array[static_cast<u32>(writes[i])] != static_cast<u32>(writes[i] >> 32);
+    u32* const reg_array = regs.reg_array.data();
+    const u64* const write_data = writes.data();
+    const size_t write_count = writes.size();
+    for (size_t i = 0; changes && i < write_count; ++i) {
+        const u64 w = write_data[i];
+        changes = reg_array[static_cast<u32>(w)] != static_cast<u32>(w >> 32);
     }
-    if (reg_block_verify) {
+    if (reg_block_verify) [[unlikely]] {
         return VerifyStateRegisters(system, flags, writes, last_break, changes);
     }
-    if (!changes) {
+    if (!changes) [[unlikely]] {
         for (const u64 write : writes) {
             CallMethod(system, static_cast<u32>(write), static_cast<u32>(write >> 32), true);
         }
         return;
     }
-    StoreStateRegisters(flags, writes);
+    const auto control = shadow_state.shadow_ram_control;
+    const bool tracked =
+        control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
+    auto* const rv = render_view_writes.get();
+    if (tracked) [[likely]] {
+        u32* const shadow_array = shadow_state.reg_array.data();
+        for (size_t i = 0; i < write_count; ++i) {
+            const u64 w = write_data[i];
+            const u32 method = static_cast<u32>(w);
+            const u32 value = static_cast<u32>(w >> 32);
+            reg_array[method] = value;
+            shadow_array[method] = value;
+        }
+    } else {
+        for (size_t i = 0; i < write_count; ++i) {
+            const u64 w = write_data[i];
+            reg_array[static_cast<u32>(w)] = static_cast<u32>(w >> 32);
+        }
+    }
+    if (rv != nullptr) [[likely]] {
+        rv->NoteUncheckedBatch(writes);
+    }
+    if constexpr (sizeof(DirtyState::Flags) == 4 * sizeof(u64) &&
+                  std::is_trivially_copyable_v<DirtyState::Flags>) {
+        std::array<u64, 4> cur;
+        std::memcpy(cur.data(), &dirty.flags, sizeof(cur));
+        cur[0] |= flags[0];
+        cur[1] |= flags[1];
+        cur[2] |= flags[2];
+        cur[3] |= flags[3];
+        std::memcpy(&dirty.flags, cur.data(), sizeof(cur));
+    } else {
+        for (size_t word = 0; word < flags.size(); ++word) {
+            for (u64 bits = flags[word]; bits != 0; bits &= bits - 1) {
+                dirty.flags[word * 64 + static_cast<size_t>(std::countr_zero(bits))] = true;
+            }
+        }
+    }
     if (last_break != NoBreak && VideoCommon::Nx2FastDraw::Enabled()) {
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Register, last_break);
     }
@@ -941,38 +982,24 @@ void Maxwell3D::StoreStateRegisters(std::span<const u64, 4> flags, std::span<con
     const bool tracked =
         control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
     auto* const rv = render_view_writes.get();
-    if (tracked && rv != nullptr) [[likely]] {
+    u32* const reg_array = regs.reg_array.data();
+    if (tracked) [[likely]] {
+        u32* const shadow_array = shadow_state.reg_array.data();
         for (const u64 write : writes) {
             const u32 method = static_cast<u32>(write);
             const u32 value = static_cast<u32>(write >> 32);
-            regs.reg_array[method] = value;
-            shadow_state.reg_array[method] = value;
-            rv->Note(method);
-        }
-    } else if (rv != nullptr) {
-        for (const u64 write : writes) {
-            const u32 method = static_cast<u32>(write);
-            const u32 value = static_cast<u32>(write >> 32);
-            regs.reg_array[method] = value;
-            rv->Note(method);
+            reg_array[method] = value;
+            shadow_array[method] = value;
         }
     } else {
         for (const u64 write : writes) {
             const u32 method = static_cast<u32>(write);
-            const u32 value = static_cast<u32>(write >> 32);
-            regs.reg_array[method] = value;
-            if (tracked) {
-                shadow_state.reg_array[method] = value;
-            }
+            reg_array[method] = static_cast<u32>(write >> 32);
         }
     }
     if (rv != nullptr) [[likely]] {
         rv->NoteUncheckedBatch(writes);
     }
-    static_assert(sizeof(dirty.flags) == 4 * sizeof(u64));
-    static_assert(std::is_trivially_copyable_v<decltype(dirty.flags)>);
-    if constexpr (std::endian::native == std::endian::little) {
-        auto cur = std::bit_cast<std::array<u64, 4>>(dirty.flags);
         cur[0] |= flags[0];
         cur[1] |= flags[1];
         cur[2] |= flags[2];
@@ -1513,18 +1540,50 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         return false;
     }
     const DAddr device = bound.device + offset;
+    u8* single_page_ptr = nullptr;
+    const DAddr page_offset = device & Core::DEVICE_PAGEMASK;
+    if (bytes <= Core::DEVICE_PAGESIZE - page_offset) [[likely]] {
+        const DAddr page = device >> Core::DEVICE_PAGEBITS;
+        if (bound.cached_page != page) {
+            bound.cached_page = page;
+            bound.cached_page_ptr = memory_manager.GetDevicePointer(page << Core::DEVICE_PAGEBITS);
+        }
+        if (bound.cached_page_ptr != nullptr) {
+            single_page_ptr = bound.cached_page_ptr + page_offset;
+        }
+    }
     // Data memory already holds changes neither the texture handles nor the uniforms a delta draw
-    // keeps from the draw before (Donkey Kong Bananza writes most of its handles again unchanged).
-    // GPU-written pages can be newer than memory, and memory can be newer than what the last full
-    // resolve read (a guest CPU write, watch change or sync since, or a page CPU writes to don't
-    // notify): writes there count.
-    if (Tegra::Nx2MayBeGpuWritten(device, bytes) ||
-        !memory_manager.ConstantBufferDataMatches(device, data, bytes) ||
-        !FastDraw::HandleMemoryUnchanged() || !memory_manager.IsDeviceRangeCached(device, bytes)) {
+    // keeps from the draw before (Donkey Kong Bananza and Mario Kart World frequently rewrite
+    // identical handles and constant words). On cached, non-GPU-written pages, guest CPU writes
+    // notify the caches directly, so an identical write is also a no-op for the host caches and
+    // skips StampWrite, memcpy, and cache invalidation.
+    const auto single_page_matches = [single_page_ptr, data, bytes]() noexcept -> bool {
+        if (bytes <= 64 && (bytes & 3) == 0) [[likely]] {
+            const auto* const a = static_cast<const u32*>(static_cast<const void*>(single_page_ptr));
+            const auto* const b = static_cast<const u32*>(data);
+            for (u32 i = 0, words = bytes >> 2; i < words; ++i) {
+                if (a[i] != b[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return std::memcmp(single_page_ptr, data, bytes) == 0;
+    };
+    const bool cached_unchanged =
+        !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
+        (single_page_ptr != nullptr
+             ? single_page_matches()
+             : memory_manager.ConstantBufferDataMatches(device, data, bytes)) &&
+        memory_manager.IsDeviceRangeCached(device, bytes);
+    if (!cached_unchanged || !FastDraw::HandleMemoryUnchanged()) {
         FastDraw::NoteConstantData(begin, begin + bytes);
         FastDraw::NoteDeviceData(device, device + bytes);
     }
-    memory_manager.WriteConstantBufferData(device, data, bytes);
+    if (cached_unchanged && VideoCore::g_read_downloads.load(std::memory_order_relaxed) == 0) {
+        return true;
+    }
+    memory_manager.WriteConstantBufferData(device, data, bytes, single_page_ptr);
     return true;
 }
 

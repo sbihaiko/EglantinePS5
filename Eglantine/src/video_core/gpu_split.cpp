@@ -70,7 +70,7 @@ size_t StampSlot(u64 page) {
     return static_cast<size_t>((page ^ (page >> 16) ^ (page >> 32)) & (StampSlots - 1));
 }
 
-void Pause() {
+inline void Pause() {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
     _mm_pause();
 #elif defined(__x86_64__) || defined(__i386__)
@@ -2001,9 +2001,10 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             const auto spin_start = g_acquire_counting ? std::chrono::steady_clock::now()
                                                        : std::chrono::steady_clock::time_point{};
             // The front usually sends more within microseconds: spin briefly before sleeping.
-            for (u32 spins = 0; spins < 8192 && available == read_position &&
-                                !hook_requested.load(std::memory_order_relaxed);
-                 ++spins) {
+            for (u32 spins = 0; spins < 8192 && available == read_position; ++spins) {
+                if ((spins & 31) == 0 && hook_requested.load(std::memory_order_relaxed)) {
+                    break;
+                }
                 Pause();
                 available = published.load(std::memory_order_acquire);
             }
@@ -2097,7 +2098,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             }
 #endif
             read_position += size != 0 ? size : RingWords - index;
-            if (hook_requested.load(std::memory_order_relaxed) &&
+            if ((++batch_entries & 15) == 0 && hook_requested.load(std::memory_order_relaxed) &&
                 idle_hook != nullptr) [[unlikely]] {
                 if (!Posts(PostedOp::IdleHook)) {
                     WaitRender();
@@ -2118,6 +2119,13 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 last_store = read_position;
                 NotifyFront();
             }
+        }
+        if (hook_requested.load(std::memory_order_relaxed) && idle_hook != nullptr) [[unlikely]] {
+            if (!Posts(PostedOp::IdleHook)) {
+                WaitRender();
+            }
+            hook_requested.store(false, std::memory_order_seq_cst);
+            idle_hook(idle_argument);
         }
         // No join: the front's waits read "played" with EDEN_NX2_RENDER_PLAYED=1 (FrontPosition),
         // and it takes the scheduler only once the back is quiet (above, after its join).

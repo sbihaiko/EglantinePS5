@@ -103,7 +103,7 @@ struct Packet {
 
     std::vector<u32> seed; ///< the whole register file, when the view starts over
     // Inline sizes that hold a typical draw's update: the back packs one per draw.
-    boost::container::small_vector<RegPair, 32> words;
+    boost::container::small_vector<RegPair, 24> words;
     boost::container::small_vector<BindValue, 8> binds;
     Flags consumed; ///< forwarded flags the previous draw cleared
     Flags raised;
@@ -178,6 +178,26 @@ public:
                 key_dirty |= key_mask[word] & bit;
             }
         }
+    }
+    /// Tight per-register note used by Maxwell3D::StoreStateRegisters across a validated block:
+    /// accumulates `dirty_words` and `key_dirty` in local registers and commits them once.
+    template <typename Range>
+    void NoteUncheckedBatch(const Range& writes) noexcept {
+        u64 words_mask = dirty_words_mask;
+        u64 key = key_dirty;
+        for (const u64 write : writes) {
+            const u32 index = static_cast<u32>(write);
+            const u32 word = index >> 6;
+            const u64 bit = u64{1} << (index & 63);
+            const u64 masked = WatchMask[word] & bit;
+            if (masked != 0) {
+                dirty[word] |= masked;
+                words_mask |= u64{1} << word;
+                key |= key_mask[word] & bit;
+            }
+        }
+        dirty_words_mask = words_mask;
+        key_dirty = key;
     }
     void NoteBind(size_t stage, u32 slot) noexcept;
 

@@ -318,14 +318,17 @@ public:
         /// Not value-initialized: the small vectors' inline storage stays untouched.
         BackHalf() {}
 
-        /// Texture and image handles as read from memory, in descriptor order.
-        boost::container::small_vector<u32, 32> handles;
-        /// Buffer descriptor entries, stage by stage.
-        boost::container::small_vector<DescriptorUpdateEntry, 32> entries;
+        // Hot scalar header fields grouped up front so they share the initial cache lines.
+        u64 stamp{};
+        /// When non-zero, enabled vertex buffer slots to rebind on a new command buffer epoch.
+        u32 ensure_vertex_mask{};
         std::array<u16, NUM_STAGES> stage_entries{};
+        /// Texture and image handles as read from memory, in descriptor order.
+        boost::container::small_vector<u32, 16> handles;
+        /// Buffer descriptor entries, stage by stage.
+        boost::container::small_vector<DescriptorUpdateEntry, 16> entries;
         /// The buffer commands, played on GPURender as the draw's stamp.
         VideoCommon::CommandArena commands;
-        u64 stamp{};
     };
     /// Per stage, the constant buffers the back reads handles and storage buffer descriptors
     /// from (all of them where a handle is computed at draw time).

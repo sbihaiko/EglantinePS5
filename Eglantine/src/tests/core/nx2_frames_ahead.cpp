@@ -10,6 +10,13 @@ using Service::Nx2FramesAhead;
 namespace Titles = Service::Nx2FramesAheadTitles;
 constexpr int Unset = -1;
 constexpr u64 OtherTitle = 0x0100000000010000ULL;
+
+/// Sets EDEN_NX2_PORT_MKW_PACING for the block and restores it after.
+struct ScopedMkwPacing {
+    ScopedMkwPacing() : previous{VideoCore::PortSwitches::g_mkw_pacing.exchange(true)} {}
+    ~ScopedMkwPacing() { VideoCore::PortSwitches::g_mkw_pacing.store(previous); }
+    bool previous;
+};
 } // namespace
 
 TEST_CASE("NX2 Fortune's Weave presents a frame ahead by default", "[core][nx2_frames_ahead]") {
@@ -18,11 +25,13 @@ TEST_CASE("NX2 Fortune's Weave presents a frame ahead by default", "[core][nx2_f
 
 TEST_CASE("NX2 frames-ahead defaults of the other titles are unchanged",
           "[core][nx2_frames_ahead]") {
+    const ScopedMkwPacing pacing;
     REQUIRE(Nx2FramesAhead(Unset, Titles::OcarinaOfTime) == 1);
     REQUIRE(Nx2FramesAhead(Unset, Titles::DonkeyKongBananza) == 0);
     REQUIRE(Nx2FramesAhead(Unset, Titles::SplatoonRaiders) == 0);
     REQUIRE(Nx2FramesAhead(Unset, Titles::DuskbloodsNetworkTest) == 1);
     REQUIRE(Nx2FramesAhead(Unset, Titles::KirbyAirRiders) == 1);
+    REQUIRE(Nx2FramesAhead(Unset, Titles::MarioKartWorld) == 1);
     // Every other title keeps the adaptive wait.
     REQUIRE(Nx2FramesAhead(Unset, OtherTitle) == -1);
     REQUIRE(Nx2FramesAhead(Unset, 0) == -1);
@@ -31,7 +40,8 @@ TEST_CASE("NX2 frames-ahead defaults of the other titles are unchanged",
 TEST_CASE("NX2 EDEN_NX2_FRAMES_AHEAD overrides every title", "[core][nx2_frames_ahead]") {
     for (const u64 title :
          {Titles::FireEmblemFortunesWeave, Titles::OcarinaOfTime, Titles::DonkeyKongBananza,
-          Titles::SplatoonRaiders, Titles::DuskbloodsNetworkTest, OtherTitle}) {
+          Titles::SplatoonRaiders, Titles::DuskbloodsNetworkTest, Titles::MarioKartWorld,
+          OtherTitle}) {
         REQUIRE(Nx2FramesAhead(0, title) == 0);
         REQUIRE(Nx2FramesAhead(1, title) == 1);
     }
@@ -39,12 +49,14 @@ TEST_CASE("NX2 EDEN_NX2_FRAMES_AHEAD overrides every title", "[core][nx2_frames_
 
 TEST_CASE("NX2 Fortune's Weave's extra current-frame wait yields to a suspended channel",
           "[core][nx2_frames_ahead]") {
+    const ScopedMkwPacing pacing;
     using Service::Nx2AheadWaitYields;
     REQUIRE(Nx2AheadWaitYields(Unset, Titles::FireEmblemFortunesWeave));
     REQUIRE(Nx2AheadWaitYields(Unset, Titles::DuskbloodsNetworkTest));
     // Ocarina of Time keeps its fixed wait, and so does anything with the variable set.
     REQUIRE_FALSE(Nx2AheadWaitYields(Unset, Titles::OcarinaOfTime));
     REQUIRE_FALSE(Nx2AheadWaitYields(Unset, Titles::KirbyAirRiders));
+    REQUIRE_FALSE(Nx2AheadWaitYields(Unset, Titles::MarioKartWorld));
     REQUIRE_FALSE(Nx2AheadWaitYields(Unset, OtherTitle));
     REQUIRE_FALSE(Nx2AheadWaitYields(1, Titles::FireEmblemFortunesWeave));
     REQUIRE_FALSE(Nx2AheadWaitYields(1, Titles::DuskbloodsNetworkTest));

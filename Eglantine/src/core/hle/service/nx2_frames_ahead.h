@@ -4,6 +4,7 @@
 #pragma once
 
 #include "common/common_types.h"
+#include "video_core/nx2_fast_path_switches.h"
 
 namespace Service {
 
@@ -26,19 +27,27 @@ inline constexpr u64 DuskbloodsNetworkTest = 0x0400D1D02399A000ULL;
 // City Trial waited ~5 ms a frame per worker for its own frame; a frame ahead it renders
 // correctly and runs ~17% faster (42 -> 49 fps).
 inline constexpr u64 KirbyAirRiders = 0x040077201BE50000ULL;
+// EDEN_NX2_PORT_MKW_PACING: this entry takes effect only with the switch set.
+// 24-kart race starts blocked ~3.7 ms/frame in PresentClientBuffer on the current GPU fence
+// while leaving GPUBack idle (~2.5 ms/frame); running a frame ahead eliminates the fence stall
+// cleanly with no stale-data artifacts.
+inline constexpr u64 MarioKartWorld = 0x0400C3F00006E000ULL;
 } // namespace Nx2FramesAheadTitles
 
 /// Which fence a present waits for: this frame's (0), the previous frame's, so the game prepares
 /// the next frame meanwhile (1), or this frame's unless a suspended channel needs the present to
 /// return first (-1, every title without its own default). `env_setting` is EDEN_NX2_FRAMES_AHEAD
 /// (-1 when unset), which overrides the per-title choice for every game.
-[[nodiscard]] constexpr int Nx2FramesAhead(int env_setting, u64 program_id) {
+[[nodiscard]] inline int Nx2FramesAhead(int env_setting, u64 program_id) {
     if (env_setting != -1) {
         return env_setting;
     }
     using namespace Nx2FramesAheadTitles;
     if (program_id == DonkeyKongBananza || program_id == SplatoonRaiders) {
         return 0;
+    }
+    if (program_id == MarioKartWorld) {
+        return VideoCore::PortSwitches::MkwPacing() ? 1 : -1;
     }
     if (program_id == OcarinaOfTime || program_id == FireEmblemFortunesWeave ||
         program_id == DuskbloodsNetworkTest || program_id == KirbyAirRiders) {

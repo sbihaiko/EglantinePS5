@@ -299,6 +299,11 @@ public:
     ~BufferCache();
 
     void TickFrame();
+    /// Lightweight per-frame tick on GPUBack when GPURender composited unlent: updates per-frame
+    /// tracking state without freeing buffers or touching the Vulkan scheduler.
+    void TickFrameLight();
+    /// Whether TickFrame() must run parked on this frame (high memory, pending downloads/deaths).
+    [[nodiscard]] bool NeedsFullFrameTick() const noexcept;
 
     bool BindMultiRangeStorage(const Binding& binding, bool is_written,
                                std::span<const MultiRangeSegment> pool,
