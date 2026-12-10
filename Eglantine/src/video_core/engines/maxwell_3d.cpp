@@ -1302,16 +1302,18 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     }
     const GPUVAddr address = regs.const_buffer.Address();
     const u32 size = regs.const_buffer.size;
-    const u64 map_serial = memory_manager.MapSerial();
+    // HostPointerSerial() sums monotonically non-decreasing MapSerial() + TranslationGeneration(),
+    // so checking it alone detects both GPU mapping changes and host translation changes.
+    const u64 host_serial = memory_manager.HostPointerSerial();
     const GPUVAddr tic = regs.tex_header.Address();
     const u64 tic_size = FastDrawHeadersSize(regs);
     const GPUVAddr tsc = regs.tex_sampler.Address();
     const u64 tsc_size = FastDrawSamplersSize(regs);
     BoundConstantBuffer& bound = bound_constant_buffer;
-    if (bound.address != address || bound.size != size || bound.map_serial != map_serial ||
+    if (bound.address != address || bound.size != size || bound.host_serial != host_serial ||
         bound.tic != tic || bound.tic_size != tic_size || bound.tsc != tsc ||
         bound.tsc_size != tsc_size) {
-        bound = {address, size, map_serial, tic, tic_size, tsc, tsc_size, 0};
+        bound = {address, size, host_serial, tic, tic_size, tsc, tsc_size, 0};
         const GPUVAddr end = address + size;
         const std::optional<DAddr> device =
             address != 0 && size != 0 && memory_manager.IsContinuousRange(address, size)
@@ -1331,9 +1333,10 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     }
     const GPUVAddr begin = address + offset;
     // Words on Switch 2 sparse memory go one at a time, as Nx2BackSparseWrite saw them.
+    const GPUVAddr sparse_high = Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed);
     if (bound.device == 0 ||
-        (begin + bytes > Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) &&
-         begin < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed))) {
+        (sparse_high != 0 && begin < sparse_high &&
+         begin + bytes > Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed))) [[unlikely]] {
         return false;
     }
     const DAddr device = bound.device + offset;

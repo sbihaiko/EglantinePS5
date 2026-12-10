@@ -470,6 +470,8 @@ void GpuSplit::Stop() {
         render_follower->Stop();
         render_thread.join();
         render_follower.reset();
+        last_quiet_seq = ~u64{0};
+        last_stamp_page = ~u64{0};
         two_positions = false;
         waits_e = false;
         render_owns = false;

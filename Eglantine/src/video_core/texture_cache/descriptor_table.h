@@ -30,7 +30,9 @@ public:
     };
 
     void CaptureSnapshot(std::span<u32> indices, Snapshot& snapshot) const {
-        std::ranges::sort(indices);
+        if (indices.size() > 1 && !std::ranges::is_sorted(indices)) {
+            std::ranges::sort(indices);
+        }
         const auto duplicates = std::ranges::unique(indices);
         snapshot.runs.clear();
         snapshot.entries.clear();

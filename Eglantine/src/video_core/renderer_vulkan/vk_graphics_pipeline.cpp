@@ -1170,7 +1170,13 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         half.stage_entries[stage] = static_cast<u16>(capture.UpdateCount() - first);
     }
     buffer_cache.runtime.SwapDescriptorQueue(queue);
-    half.entries.assign(capture.UpdateData(), capture.UpdateData() + capture.UpdateCount());
+    const size_t entry_count = capture.UpdateCount();
+    if (entry_count != 0) {
+        static_assert(std::is_trivially_copyable_v<DescriptorUpdateEntry>);
+        half.entries.resize(entry_count, boost::container::default_init);
+        std::memcpy(half.entries.data(), capture.UpdateData(),
+                    entry_count * sizeof(DescriptorUpdateEntry));
+    }
     if (buffer_cache.any_buffer_uploaded) {
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
