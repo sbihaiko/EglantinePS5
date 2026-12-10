@@ -368,7 +368,7 @@ jobs:
             -DENABLE_CUBEB=OFF -DENABLE_WEB_SERVICE=OFF -DENABLE_LIBUSB=OFF \
             -DLICHII_CRASH_DUMPS=OFF -DENABLE_WERROR=OFF \
             -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_RENDER=OFF \
-            -DSDL_GPU=OFF \
+            -DSDL_GPU=OFF -DDYNARMIC_ENABLE_NO_EXECUTE_SUPPORT=ON -DDYNARMIC_IGNORE_ASSERTS=OFF \
             -Dzstd_FORCE_BUNDLED=ON -DBoost_FORCE_BUNDLED=ON -Dfmt_FORCE_BUNDLED=ON
 
       # The step a green gate names: it builds the tests and runs them. A failing test fails the
