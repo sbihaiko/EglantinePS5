@@ -995,7 +995,9 @@ GraphicsPipeline::GraphicsPipeline(
                     break;
                 } catch (const vk::Exception& exception) {
                     if (!RecoverForPipelineRetry(exception.GetResult(), attempt,
-                                                 static_cast<u64>(key.Hash()), tries_with_room)) {
+                                                 static_cast<u64>(key.Hash()), tries_with_room,
+                                                 last_build_stage_mask,
+                                                 last_build_vertex_module)) {
                         throw;
                     }
                 }
@@ -3373,6 +3375,17 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
                   "{}): not built",
                   key.Hash(), stage_mask, mesh_emulation.has_value());
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    // EDEN_PIPELINE_FAIL_MEMO: what the drop decision line names if this build gives up with
+    // memory to spare (#16). The guard above passed, so the vertex stage carries a module; the
+    // line records it beside the driver's "vertex stage without a shader" guard.
+    last_build_stage_mask = stage_mask;
+    last_build_vertex_module = false;
+    for (const VkPipelineShaderStageCreateInfo& stage : shader_stages) {
+        if ((stage.stage & (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_MESH_BIT_EXT)) != 0 &&
+            stage.module != VK_NULL_HANDLE) {
+            last_build_vertex_module = true;
+        }
     }
     // Mesh emulation draws a plain point, line or triangle list without vertex attributes.
     const VkPipelineVertexInputStateCreateInfo emulation_vertex_input{

@@ -538,6 +538,11 @@ private:
 
     bool (*configure_func)(GraphicsPipeline*, bool, std::optional<PreparedBinding>*){};
     std::array<bool, NUM_STAGES> stages_present{};
+    /// (EglantinePS5) EDEN_PIPELINE_FAIL_MEMO: the stage mask of the create info of the last
+    /// build, and whether its vertex stage held a shader module. MakePipeline sets them before
+    /// the driver is called; the build's catch reads them for the drop decision line (#16).
+    VkShaderStageFlags last_build_stage_mask{};
+    bool last_build_vertex_module{};
     bool unlend_texel_buffers{};
     bool unlend_images{};
 

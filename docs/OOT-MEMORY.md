@@ -696,6 +696,7 @@ Evidence (build 48279184, Ocarina of Time). The boot load built 828 compute and 
 - With the switch on, a failure reads the pool's largest free block first.
   - 256 MiB or more: the build asks for no memory and runs once more. If that try fails with room too, the failure stands. The key is remembered (4,096 keys at most, for the life of the process). A remembered key's build fails before the driver is called.
   - Less than 256 MiB, or the block cannot be read: the build recovers and retries as before. The key is not remembered.
+- When a key is remembered, one `LOG_ERROR` line names the drop decision: the create info's stage flags, whether its vertex stage held a shader module, and the driver's guard line (`vertex stage without a shader`, `binaries[MESA_SHADER_VERTEX]` is null). The line keeps the reason that the memo stops the repeats, so the drop is Eden's own decision and not the driver's (#16).
 - Expected at the evidence boot, if the largest free block is 256 MiB or more at those builds: 4 failures in place of 10, and no recovery request for those two pipelines. The block size there is not measured.
 - Limit: a pipeline that can never build and first fails while the pool is short still makes its 4 recovery requests.
 - Risk: 256 MiB is a first guess. A failure from a resource other than pool memory that would clear within the 2.1 s of retry waits is no longer waited for. That pipeline then draws nothing for the rest of the process.
@@ -707,6 +708,7 @@ Evidence (build 48279184, Ocarina of Time). The boot load built 828 compute and 
 - `EDEN_PIPELINE_LIMITS kept=... boot_builds=... prebuild_limit=... older_sessions=... prebuild_admitted=... left_for_first_draw=...`: one line per boot load when KEEP or PREBUILD is on.
 - `EDEN_PIPELINE_EVICT evicted=... built_before=... built_after=... kept=... kept_for_rebuild=... rebuilt_from_kept=... translated_again=...`: one line per eviction when KEEP or PREBUILD is on.
 - `EDEN_PIPELINE_FAIL_MEMO pipeline=<hash> ...`: one line when a build gives up, when a remembered key is skipped, and when a failure found the pool short. At most 32 lines of each kind.
+- `Graphics pipeline <hash>: Eden drops it for this session...`: one LOG line per key that `EDEN_PIPELINE_FAIL_MEMO` remembers. It names the stage flags, the vertex module and the driver's guard line, so the log keeps the reason for the drop.
 
 #### What a rebuild costs (code comments, desktop figures)
 
@@ -748,8 +750,6 @@ Evidence (build 48279184, Ocarina of Time). The boot load built 828 compute and 
 - Guest code speed for the 33 ms frame: see "Guest code speed (2026-12-08)" and "JIT speed
   switches (2026-12-08, round 2)". `EDEN_JIT_OPT` is not measured; `EDEN_CPU_FRAME=1` must name
   the limiting thread first.
-- Guest code speed for the 33 ms frame: see "Guest code speed (2026-12-08)". No speed change is
-  made yet; `EDEN_CPU_FRAME=1` must name the limiting thread first.
 
 ## Failure path, round 2 (2026-12-08)
 

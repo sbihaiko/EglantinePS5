@@ -147,6 +147,12 @@ private:
     size_t current_delete_level = 0;
     /// TickFrame calls so far: the frame the buffers handed out now belong to.
     u64 frame_count = 0;
+    /// EDEN_STAGING_KEEP counters of this pool. Each pool of the buffer arena has its own, so the
+    /// "1st, 2nd, 4th ... frame" line and its percentages describe this pool alone.
+    u64 keep_frames_seen = 0;
+    u64 keep_total_bytes = 0;
+    u64 keep_frames_released = 0;
+    u64 keep_frames_kept = 0;
     u64 buffer_index = 0;
     u64 unique_ids{};
 };
