@@ -1973,6 +1973,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         stop.store(true, std::memory_order_release);
         reader.join();
         expect(torn.load() == 0 && reads.load() != 0);                                             // 99
+    }
     // EDEN_SWAP_WRITER (default off): a swap-out's append goes to the writer thread, and the block
     // the slot gives up goes back only after both writes (AC 2). A reader of a queued slot waits
     // for its data write (AC 3).
