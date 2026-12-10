@@ -254,6 +254,34 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("one copy per launch", done.stderr + done.stdout)
 
+    def test_copy_size_and_time_pass(self):
+        done = run("copy-report.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_some_copy_report_fields_missing_fails(self):
+        done = run("copy-report-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("copy_ms", done.stderr + done.stdout)
+
+    def test_copy_bytes_not_units_of_a_slot_fails(self):
+        done = run("copy-report-size.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("copy_bytes", done.stderr + done.stdout)
+
+    def test_hit_rate_and_growth_pass(self):
+        done = run("hit-report.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_some_hit_report_fields_missing_fails(self):
+        done = run("hit-report-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("store_growth_mib", done.stderr + done.stdout)
+
+    def test_hit_rate_over_100_fails(self):
+        done = run("hit-report-over.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("hash_hit_pct", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
