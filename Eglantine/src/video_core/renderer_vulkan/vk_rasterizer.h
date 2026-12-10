@@ -810,6 +810,16 @@ private:
     std::array<DAddr, 16> clean_inval_pages_phase14{};
     u32 clean_inval_count{};
     u32 clean_inval_next_phase14{};
+    /// EDEN_NX2_PORT_BACKLOOP (#58): a 128-entry direct-mapped table of the pages verified clean,
+    /// tagged with the epoch of the page-filter generations. O(1) where the lists above scan.
+    /// With the switch off the table stays empty and the lists keep their behaviour.
+    struct CleanInvalEntry {
+        DAddr page{};
+        u32 epoch{};
+    };
+    static constexpr size_t CleanInvalTableSize = 128;
+    std::array<CleanInvalEntry, CleanInvalTableSize> clean_inval_table{};
+    u32 clean_inval_epoch{1};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
     VideoCommon::VertexInputKey recorded_input_key;
     u64 recorded_input_tick{};
