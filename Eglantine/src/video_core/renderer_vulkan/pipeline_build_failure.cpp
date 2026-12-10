@@ -64,25 +64,47 @@ FailMemo& Memo() {
     return *memo;
 }
 
-/// Remembers `key_hash` while the memo has room for it, and writes a stderr line.
-void RememberFailedPipeline(std::uint64_t key_hash, VkResult result, std::uint64_t room) {
+/// Remembers `key_hash` while the memo has room for it, and writes a stderr line. When the key is
+/// newly remembered the build stops for the session, and one LOG line names the decision and the
+/// reason (#16): the stage flags, whether a vertex shader module was there, and the guard's line.
+void RememberFailedPipeline(std::uint64_t key_hash, VkResult result, std::uint64_t room,
+                            VkShaderStageFlags stage_flags, bool vertex_module) {
     FailMemo& memo = Memo();
-    std::scoped_lock lock{memo.mutex};
-    if (memo.keys.size() < PipelineFailMemoKeys) {
-        memo.keys.insert(key_hash);
+    bool remembered = false;
+    bool contained = false;
+    bool line = false;
+    std::size_t held = 0;
+    {
+        std::scoped_lock lock{memo.mutex};
+        if (memo.keys.size() < PipelineFailMemoKeys) {
+            remembered = memo.keys.insert(key_hash).second;
+        }
+        contained = memo.keys.contains(key_hash);
+        held = memo.keys.size();
+        line = memo.gave_up_lines < MaxFailMemoLines;
+        if (line) {
+            ++memo.gave_up_lines;
+        }
     }
-    if (memo.gave_up_lines >= MaxFailMemoLines) {
+    if (remembered) {
+        LOG_ERROR(Render_Vulkan,
+                  "Graphics pipeline {:016x}: Eden drops it for this session. Its create info had "
+                  "stage flags {:#x} and {} vertex shader module. The driver failed {} tries with "
+                  "{} MiB free in one block, so the failure is not for want of memory: the "
+                  "driver's guard names the cause (\"vertex stage without a shader\", "
+                  "binaries[MESA_SHADER_VERTEX] is null). The pipeline's draws are dropped.",
+                  key_hash, stage_flags, vertex_module ? "a" : "no", PipelineFailTriesWithRoom,
+                  static_cast<unsigned long long>(room >> 20));
+    }
+    if (!line) {
         return;
     }
-    ++memo.gave_up_lines;
     std::fprintf(stderr,
                  "EDEN_PIPELINE_FAIL_MEMO pipeline=%016llx result=%d failed %u times with %llu "
                  "MiB free in one block: no memory asked back, %s (%zu remembered)\n",
                  static_cast<unsigned long long>(key_hash), static_cast<int>(result),
                  PipelineFailTriesWithRoom, static_cast<unsigned long long>(room >> 20),
-                 memo.keys.contains(key_hash) ? "not built again"
-                                              : "not remembered, the memo is full",
-                 memo.keys.size());
+                 contained ? "not built again" : "not remembered, the memo is full", held);
 }
 
 /// Writes a stderr line for a failure that asks for memory as before: the room it found says
@@ -130,7 +152,8 @@ bool PipelineBuildKnownToFail(std::uint64_t key_hash) {
 }
 
 bool RecoverForPipelineRetry(VkResult result, unsigned attempt, std::uint64_t key_hash,
-                             unsigned& tries_with_room) {
+                             unsigned& tries_with_room, VkShaderStageFlags stage_flags,
+                             bool vertex_module) {
 #if defined(__PROSPERO__) // PS5
     if (!PipelineBuildRetryable(result, attempt) || &eden_memory_recover == nullptr) {
         return false;
@@ -145,7 +168,7 @@ bool RecoverForPipelineRetry(VkResult result, unsigned attempt, std::uint64_t ke
             return true;
         }
         if (action == PipelineFailAction::GiveUp) {
-            RememberFailedPipeline(key_hash, result, room.value_or(0));
+            RememberFailedPipeline(key_hash, result, room.value_or(0), stage_flags, vertex_module);
             return false;
         }
         NoteFailureWithoutRoom(key_hash, result, room);
@@ -179,6 +202,8 @@ bool RecoverForPipelineRetry(VkResult result, unsigned attempt, std::uint64_t ke
     static_cast<void>(attempt);
     static_cast<void>(key_hash);
     static_cast<void>(tries_with_room);
+    static_cast<void>(stage_flags);
+    static_cast<void>(vertex_module);
     return false;
 #endif // PS5
 }

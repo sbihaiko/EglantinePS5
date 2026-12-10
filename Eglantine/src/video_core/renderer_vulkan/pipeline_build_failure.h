@@ -63,7 +63,11 @@ static_assert(PipelineBuildRetryWaitMs(PipelineBuildRetries) == 0);
 // failure that finds the pool with room is not taken for a want of memory: the build asks for
 // nothing, runs once more, and when that fails with room too its key is remembered and never goes
 // to the driver again in this process. A failure that finds the pool short is retried as without
-// the switch, and is not remembered.
+// the switch, and is not remembered. When the key is remembered, Eden writes one LOG line for it
+// (#16): the drop is Eden's own decision, and the line names the create info's stage flags,
+// whether its vertex stage held a shader module, and the driver guard's line ("vertex stage
+// without a shader", binaries[MESA_SHADER_VERTEX] null), so that the log keeps the reason the
+// memo stops the repeats.
 
 /// The pool's largest free block from which a failed build did not fail for want of memory: four
 /// times the 64 MiB a retry asks back, free in one block already. A first guess, not measured.
@@ -116,9 +120,13 @@ static_assert(PipelineFailTriesWithRoom <= PipelineBuildRetries);
 /// session (mesh emulation: doors and props).
 /// With EDEN_PIPELINE_FAIL_MEMO it follows PipelineFailActionFor first. `key_hash` is the graphics
 /// pipeline's key, remembered when the build gives up; `tries_with_room` belongs to one build,
-/// starts at 0 and counts its tries that failed with room.
+/// starts at 0 and counts its tries that failed with room. `stage_flags` is the create info's
+/// stage mask and `vertex_module` says whether its vertex stage held a shader module; the drop
+/// decision line names both, so that the log says why Eden stopped building the key.
 [[nodiscard]] bool RecoverForPipelineRetry(VkResult result, unsigned attempt,
-                                           std::uint64_t key_hash, unsigned& tries_with_room);
+                                           std::uint64_t key_hash, unsigned& tries_with_room,
+                                           VkShaderStageFlags stage_flags = 0,
+                                           bool vertex_module = false);
 
 /// EDEN_PIPELINE_FAIL_MEMO: whether a build of this graphics pipeline key gave up earlier in this
 /// process (RecoverForPipelineRetry). Its build fails without a call to the driver. Always false

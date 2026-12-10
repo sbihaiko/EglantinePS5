@@ -110,18 +110,32 @@ inline std::int64_t ClockNs(clockid_t id) noexcept {
     return static_cast<std::int64_t>(value.tv_sec) * 1'000'000'000 + value.tv_nsec;
 }
 
-[[gnu::format(printf, 4, 5)]] inline void Append(char* line, std::size_t size, std::size_t& used,
+/// The report line's bytes. Worst case at a real frame: the prefix (~80) + nine slots (a guest
+/// core is " coreN=NNNNN.NN/NNNNN.NN/NNNNNNNNNN", about 35 bytes each) + busiest (~17) < 512. The
+/// doubles have no fixed bound, so Append also says when the line is cut.
+inline constexpr std::size_t LineSize = 1024;
+
+/// Appends one field to the report line. True when all of it fit; false when the line is full
+/// (vsnprintf kept size - 1 bytes) or the format failed, so the caller can name the cut.
+[[gnu::format(printf, 4, 5)]] inline bool Append(char* line, std::size_t size, std::size_t& used,
                                                  const char* format, ...) noexcept {
-    if (used >= size) {
-        return;
+    if (used + 1 >= size) {
+        return false;
     }
     va_list arguments;
     va_start(arguments, format);
     const int written = std::vsnprintf(line + used, size - used, format, arguments);
     va_end(arguments);
-    if (written > 0) {
-        used += static_cast<std::size_t>(written);
+    if (written < 0) {
+        return false;
     }
+    const std::size_t room = size - used;
+    if (static_cast<std::size_t>(written) < room) {
+        used += static_cast<std::size_t>(written);
+        return true;
+    }
+    used = size - 1; // what vsnprintf kept; the rest of the line is cut
+    return false;
 }
 
 /// The calling thread's reading for the epoch asked for, if it has none yet.
@@ -159,11 +173,14 @@ inline void Report(std::uint64_t now) noexcept {
     const double ns_per_tsc = window ? window_ns / static_cast<double>(newer.tsc - older.tsc) : 0.0;
     const std::uint64_t frames = window ? newer.frames - older.frames : 0;
     const double per_frame_ms = window_ns / 1e6 / static_cast<double>(frames != 0 ? frames : 1);
-    char line[768];
+    char line[LineSize];
     std::size_t used = 0;
+    bool truncated = false;
     if (window) {
-        Append(line, sizeof(line), used, "EDEN_CPU_FRAME window_ms=%.0f frames=%llu frame_ms=%.2f",
-               window_ns / 1e6, static_cast<unsigned long long>(frames), per_frame_ms);
+        truncated |= !Append(line, sizeof(line), used,
+                             "EDEN_CPU_FRAME window_ms=%.0f frames=%llu frame_ms=%.2f",
+                             window_ns / 1e6, static_cast<unsigned long long>(frames),
+                             per_frame_ms);
     }
     double busiest_share = -1.0;
     unsigned busiest = Slots;
@@ -180,7 +197,7 @@ inline void Report(std::uint64_t now) noexcept {
         }
         const bool reading = window && current.valid && seen.valid && current.at_tsc > seen.at_tsc;
         if (window && !reading) {
-            Append(line, sizeof(line), used, " %s=-", Names[index]);
+            truncated |= !Append(line, sizeof(line), used, " %s=-", Names[index]);
         } else if (reading) {
             const double span_ns = static_cast<double>(current.at_tsc - seen.at_tsc) * ns_per_tsc;
             const bool timed = current.cpu_ns >= 0 && seen.cpu_ns >= 0 && span_ns > 0.0;
@@ -195,22 +212,29 @@ inline void Report(std::uint64_t now) noexcept {
                 const double jit_share = static_cast<double>(current.run_tsc - seen.run_tsc) /
                                          static_cast<double>(current.at_tsc - seen.at_tsc);
                 const double scale = window_ns / span_ns / static_cast<double>(frames != 0 ? frames : 1);
-                Append(line, sizeof(line), used, " %s=%.2f/%.2f/%.0f", Names[index], cpu_ms,
-                       jit_share * per_frame_ms,
-                       static_cast<double>(current.runs - seen.runs) * scale);
+                truncated |=
+                    !Append(line, sizeof(line), used, " %s=%.2f/%.2f/%.0f", Names[index], cpu_ms,
+                            jit_share * per_frame_ms,
+                            static_cast<double>(current.runs - seen.runs) * scale);
             } else if (timed) {
-                Append(line, sizeof(line), used, " %s=%.2f", Names[index], cpu_ms);
+                truncated |= !Append(line, sizeof(line), used, " %s=%.2f", Names[index], cpu_ms);
             } else {
-                Append(line, sizeof(line), used, " %s=-", Names[index]);
+                truncated |= !Append(line, sizeof(line), used, " %s=-", Names[index]);
             }
         }
         seen = current;
     }
     if (window) {
         if (busiest < Slots) {
-            Append(line, sizeof(line), used, " busiest=%s:%.0f", Names[busiest], busiest_share * 100.0);
+            truncated |= !Append(line, sizeof(line), used, " busiest=%s:%.0f", Names[busiest],
+                                 busiest_share * 100.0);
         } else {
-            Append(line, sizeof(line), used, " busiest=-");
+            truncated |= !Append(line, sizeof(line), used, " busiest=-");
+        }
+        if (truncated) {
+            // A missing field above is a cut line, not a reading. check-cpu-frame.py ignores this
+            // line: its first token is not the report tag.
+            std::fprintf(stderr, "EDEN_CPU_FRAME_LINE_TRUNCATED dropped_fields=1\n");
         }
         std::fprintf(stderr, "%s\n", line);
     }

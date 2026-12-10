@@ -148,6 +148,10 @@ struct StagingBufferPool {
     StagingBuffersCache download_cache;
     size_t current_delete_level = 0;
     u64 frame_count = 0;
+    u64 keep_frames_seen = 0;
+    u64 keep_total_bytes = 0;
+    u64 keep_frames_released = 0;
+    u64 keep_frames_kept = 0;
     u64 unique_ids{};
 };
 
@@ -201,7 +205,23 @@ size_t Kept(Vulkan::StagingBufferPool::StagingBuffersCache& cache) {
 // rule keeps it). The switches themselves come from the environment, read by the pool's code.
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
-    assert(mode == "off" || mode == "cap" || mode == "age");
+    assert(mode == "off" || mode == "cap" || mode == "age" || mode == "two");
+    if (mode == "two") {
+        // The buffer arena (EDEN_NX2_BUFFER_ARENA) has two pools. Each keeps its own frame
+        // counters, so each names its own first, second ... frame that let buffers go; a run of
+        // two pools writes one "1 frames" line per pool.
+        Vulkan::StagingBufferPool a, b;
+        for (int frame = 0; frame < 4; ++frame) {
+            for (Vulkan::StagingBufferPool* p : {&a, &b}) {
+                p->now = 2 * frame + 1;
+                p->completed = 2 * frame;
+                p->GetStagingBuffer(4 * MiB, MemoryUsage::Upload);
+                p->completed = 2 * frame + 1;
+                p->TickFrame();
+            }
+        }
+        return 0;
+    }
     Vulkan::StagingBufferPool pool;
     Vulkan::StagingBufferRef held{};
     for (u64 frame = 0; frame < Frames; ++frame) {
@@ -334,5 +354,11 @@ with tempfile.TemporaryDirectory(prefix='eglantine-staging-keep-') as directory:
     expect(lines[:1] == ['EDEN_STAGING_KEEP_FRAMES=600'] and len(lines) > 1 and
            all(' released=0 buffers 0KiB ' in line and ' age=600frames ' in line for line in lines[1:]),
            'the age stops at 600 frames', lines)
+
+    # The two pools of the buffer arena keep their own counters: a run of two pools writes one
+    # "1 frames" line per pool. Shared counters would put the second pool's first tick at 2.
+    lines = run(executable, 'two', {'EDEN_STAGING_KEEP_MIB': '0'})
+    first = [line for line in lines if '(1 frames,' in line]
+    expect(len(first) == 2, 'two pools do not each start their own frame count', lines)
 print('Staging keep: PASS the cap with no age is unchanged; an age keeps what the last frames used, '
       'counts a deferred buffer from its return, and yields to the over-32-MiB sweep and to a short pool')

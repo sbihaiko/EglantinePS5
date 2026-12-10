@@ -42,9 +42,16 @@ enum : std::uint32_t {
 '''
 LOGGING = r'''
 #pragma once
+#include <string>
+#include <vector>
+inline std::vector<std::string>& CheckLogLines() {
+    static std::vector<std::string> lines;
+    return lines;
+}
 template <typename... Args>
-void CheckLog(const char*, const Args&...) {}
+void CheckLog(const char* format, const Args&...) { CheckLogLines().emplace_back(format); }
 #define LOG_WARNING(category, ...) CheckLog(__VA_ARGS__)
+#define LOG_ERROR(category, ...) CheckLog(__VA_ARGS__)
 #define LOG_CRITICAL(category, ...) CheckLog(__VA_ARGS__)
 '''
 HARNESS = r'''
@@ -54,6 +61,8 @@ HARNESS = r'''
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <string>
+#include "common/logging.h"
 #include "common/memory_detect.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 
@@ -81,6 +90,16 @@ using Vulkan::PipelineBuildKnownToFail;
 using Vulkan::PipelineBuildRetries;
 using Vulkan::RecoverForPipelineRetry;
 
+/// The switch's drop decision, as the console writes it: one LOG line per key that names the
+/// decision, the RADV guard's own line and the absent vertex binary.
+static bool DropLineNamed() {
+    for (const std::string& line : CheckLogLines())
+        if (line.find("vertex stage without a shader") != std::string::npos &&
+            line.find("binaries[MESA_SHADER_VERTEX]") != std::string::npos)
+            return true;
+    return false;
+}
+
 /// One build that fails with `result` at every try: the tries it ran, as GraphicsPipeline's loop.
 static unsigned FailingBuild(VkResult result, std::uint64_t key) {
     unsigned tries_with_room = 0;
@@ -101,6 +120,7 @@ int main(int argc, char** argv) {
         pool_room = 9420 * MiB;
         assert(FailingBuild(VK_ERROR_OUT_OF_DEVICE_MEMORY, 1) == 1);
         assert(recover_calls == 0 && !PipelineBuildKnownToFail(1));
+        assert(!DropLineNamed());
         return 0;
     }
     assert(!PipelineBuildKnownToFail(1));
@@ -116,6 +136,7 @@ int main(int argc, char** argv) {
         pool_room.reset();
         assert(FailingBuild(VK_ERROR_OUT_OF_HOST_MEMORY, 2) == PipelineBuildRetries + 1);
         assert(recover_calls == PipelineBuildRetries && !PipelineBuildKnownToFail(2));
+        assert(!DropLineNamed());
         return 0;
     }
     // On: two tries, no memory asked back, the key remembered and no other.
@@ -169,6 +190,9 @@ int main(int argc, char** argv) {
     assert(!PipelineBuildKnownToFail(base + Vulkan::PipelineFailMemoKeys + 7));
     assert(PipelineBuildKnownToFail(1) && PipelineBuildKnownToFail(2));
     assert(PipelineBuildKnownToFail(5));
+    // The drop is Eden's decision with its reason: one LOG line names it, and the RADV guard's
+    // line and the absent vertex binary are in it.
+    assert(DropLineNamed());
     return 0;
 }
 '''
@@ -193,8 +217,10 @@ with tempfile.TemporaryDirectory(prefix='eglantine-pipeline-fail-memo-') as dire
         env = dict(environment)
         if mode != 'off':
             env['EDEN_PIPELINE_FAIL_MEMO'] = switch
-        done = subprocess.run([str(folder / binary), mode], env=env, check=True, timeout=60,
+        done = subprocess.run([str(folder / binary), mode], env=env, timeout=60,
                               stderr=subprocess.PIPE, text=True)
+        if done.returncode != 0:
+            raise SystemExit(f'Pipeline fail memo: {mode} failed\n{done.stdout}{done.stderr}')
         lines[mode] = done.stderr.splitlines()
 
 assert lines['off'] == [], 'the switch unset wrote to stderr'
