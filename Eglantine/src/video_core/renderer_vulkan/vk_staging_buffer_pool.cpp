@@ -338,24 +338,24 @@ void StagingBufferPool::TickFrame() {
             }
         }
     }
-    // The 1st, 2nd, 4th, 8th ... frame that let buffers go, with the totals so far.
-    static std::atomic<unsigned long long> frames{0};
-    static std::atomic<unsigned long long> total_bytes{0};
-    const auto bytes_so_far =
-        total_bytes.fetch_add(released.bytes, std::memory_order_relaxed) + released.bytes;
-    const auto times = frames.fetch_add(1, std::memory_order_relaxed) + 1;
+    // The 1st, 2nd, 4th, 8th ... frame of this pool that let buffers go, with its totals so far.
+    // The counters are members, not function statics: the buffer arena has two pools, and these
+    // numbers must describe the pool that wrote the line.
+    keep_total_bytes += released.bytes;
+    const auto bytes_so_far = keep_total_bytes;
+    const auto times = ++keep_frames_seen;
     // With the age rule a frame over the cap can let nothing go, and still counts in `times`:
     // the line then adds the age, what the rule kept this frame, and how many of those frames
     // let a buffer go and how many kept one.
     unsigned long long frames_released = 0;
     unsigned long long frames_kept = 0;
     if (keep_frames != 0) {
-        static std::atomic<unsigned long long> let_go{0};
-        static std::atomic<unsigned long long> held{0};
         const unsigned long long went = released.buffers != 0 ? 1 : 0;
         const unsigned long long stayed = young.buffers != 0 ? 1 : 0;
-        frames_released = let_go.fetch_add(went, std::memory_order_relaxed) + went;
-        frames_kept = held.fetch_add(stayed, std::memory_order_relaxed) + stayed;
+        keep_frames_released += went;
+        keep_frames_kept += stayed;
+        frames_released = keep_frames_released;
+        frames_kept = keep_frames_kept;
     }
     if ((times & (times - 1)) == 0) {
         char age_note[192] = ""; // 162 bytes with every number at its longest
@@ -371,7 +371,8 @@ void StagingBufferPool::TickFrame() {
                      "EDEN_STAGING_KEEP cap=%lluMiB released=%zu buffers %lluKiB this frame "
                      "(%llu frames, %lluMiB so far)%s\n",
                      static_cast<unsigned long long>(keep_bytes >> 20), released.buffers,
-                     static_cast<unsigned long long>(released.bytes >> 10), times,
+                     static_cast<unsigned long long>(released.bytes >> 10),
+                     static_cast<unsigned long long>(times),
                      static_cast<unsigned long long>(bytes_so_far >> 20), age_note);
     }
 }
