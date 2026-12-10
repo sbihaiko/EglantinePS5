@@ -608,13 +608,13 @@ int main(int argc, char** argv) {
         setenv("EDEN_NX2_SPARSE_UNBACKED", "1", 1);
         setenv("EDEN_HOST_RESERVE_TRANSFER", "1", 1);
         {
-            // EDEN_ENV_NOTICE=1 reports every env.txt the app reads, with its full path
-            // (env_file.h). The switch comes from the process environment here, before env.txt
+            // EDEN_ENV_NOTICE (set, and not "0") reports every env.txt the app reads, with its full
+            // path (env_file.h). The switch comes from the process environment here, before env.txt
             // applies: the report of env.txt cannot depend on env.txt. It only adds the report;
             // the same files are read and applied with it off, so a release build says nothing.
             const char* const notice_switch = std::getenv("EDEN_ENV_NOTICE");
             Eden::EnvFile::Notice notice;
-            notice.enabled = notice_switch != nullptr && std::strcmp(notice_switch, "1") == 0;
+            notice.enabled = Eden::EnvFile::Truthy(notice_switch);
             notice.config_path = Eden::ConfigFile("env.txt");
             notice.data_root_path = std::string{Eden::kDataDir} + "/env.txt";
             notice.searched = {notice.config_path, Eden::AppFile("env.txt"), notice.data_root_path};
@@ -636,6 +636,16 @@ int main(int argc, char** argv) {
                     setenv(entry.name.c_str(), entry.value.c_str(), 1);
                     std::printf("EDEN_ENV %s\n", entry.text.c_str());
                     std::fprintf(stderr, "EDEN_ENV %s\n", entry.text.c_str());
+                    // EDEN_ENV_NOTICE is read above, before this file applies, so a file that
+                    // sets it while it was off cannot turn the report on. Say so instead of
+                    // staying silent about the file that defined it.
+                    if (entry.name == "EDEN_ENV_NOTICE" && !notice.enabled) {
+                        const std::string line = "EDEN_ENV_FILE warning: " + path +
+                            " sets EDEN_ENV_NOTICE; the switch was read before env.txt, so this "
+                            "line has no effect";
+                        std::printf("%s\n", line.c_str());
+                        std::fprintf(stderr, "%s\n", line.c_str());
+                    }
                 }
             }
             for (const std::string& line : Eden::EnvFile::NoticeLines(notice)) {
@@ -643,6 +653,11 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s\n", line.c_str());
             }
         }
+        // EDEN_FRAMEGEN_REQUIRE_LOSSLESS refuses Lossless Scaling frame generation when the user's
+        // Lossless.dll cannot run it (frame_gen_gate.h). Read once here, after env.txt, so the file
+        // applies it too: set, non-empty and not "0" turns it on; unset or empty leaves it off.
+        [[maybe_unused]] const bool frame_gen_require_lossless =
+            Eden::EnvFile::Truthy(std::getenv("EDEN_FRAMEGEN_REQUIRE_LOSSLESS"));
         // The console's defaults for the core's switches (env.txt above wins). Without a fastmem
         // arena every guest read of a GPU-tracked page is a call; a Switch 2 title's reads of
         // pages with nothing to flush answer on the guest core instead of waiting for the GPU
@@ -1306,39 +1321,45 @@ int main(int argc, char** argv) {
                 const bool supported = video.backend == Eden::GraphicsBackend::Vulkan;
                 bool active = (from_override || from_settings) && supported;
                 const bool lossless = frame_gen_type == 1;
-                // EDEN_FRAMEGEN_REQUIRE_LOSSLESS=1 (read once, here, after env.txt) refuses Lossless
-                // Scaling frame generation when the user's Lossless.dll is not installed, instead
-                // of leaving frame generation on for a rate it cannot fill (frame_gen_gate.h).
-                // The switch keeps its default, off: with it off the session still names the
-                // missing DLL and the half rate below, so the refusal is a choice, not the only
-                // way to see why the frame rate halved.
-                const char* const require_switch = std::getenv("EDEN_FRAMEGEN_REQUIRE_LOSSLESS");
-                const bool require_lossless =
-                    require_switch != nullptr && std::strcmp(require_switch, "1") == 0;
+                // EDEN_FRAMEGEN_REQUIRE_LOSSLESS (read once, after env.txt) refuses Lossless
+                // Scaling frame generation when the user's Lossless.dll cannot run it, instead of
+                // leaving frame generation on for a rate it cannot fill (frame_gen_gate.h). The
+                // switch keeps its default, off: with it off the session still names the DLL state
+                // and the half rate below, so the refusal is a choice, not the only way to see why
+                // the frame rate halved.
                 VideoCore::FrameGen::LosslessStatus lossless_status =
                     VideoCore::FrameGen::LosslessStatus::Ok;
                 if (active && lossless) lossless_status = VideoCore::FrameGen::GetInstalledLosslessStatus();
                 const bool missing_lossless =
                     lossless && lossless_status == VideoCore::FrameGen::LosslessStatus::NotInstalled;
+                // The states VideoCore::FrameGen::LosslessStatus reports, in its own order
+                // (frame_gen/lossless_dll.h): the log and the refusal line name the one found.
+                const auto status = static_cast<unsigned>(lossless_status);
+                constexpr const char* kLosslessStates[] = {
+                    "ok",         "Lossless.dll not installed", "Lossless.dll unreadable",
+                    "not a PE",   "no LSFG shaders in it",      "shader translation failed",
+                    "shader cache unusable"};
+                const char* const lossless_state =
+                    status < std::size(kLosslessStates) ? kLosslessStates[status] : "unknown";
                 const auto source = from_settings   ? Eden::FrameGenGate::Source::Settings
                                     : from_override ? Eden::FrameGenGate::Source::Override
                                                     : Eden::FrameGenGate::Source::None;
                 const auto frame_gen = Eden::FrameGenGate::Decide(
-                    {source, supported, lossless,
-                     Eden::FrameGenGate::DllFromStatus(static_cast<unsigned>(lossless_status)),
-                     require_lossless});
+                    {source, supported, lossless, Eden::FrameGenGate::DllFromStatus(status),
+                     frame_gen_require_lossless});
                 active = frame_gen.enabled;
                 Settings::values.frame_gen.SetValue(active);
                 if (frame_gen.refused) {
                     // The override file can ask for frame generation when the settings did not;
-                    // name it so the line does not blame a switch the session never set.
+                    // name it so the line does not blame a switch the session never set. The state
+                    // is named as the core found it, so an unreadable DLL is not reported as one
+                    // that is not installed.
                     const std::string origin = source == Eden::FrameGenGate::Source::Override
                                                    ? " from " + Eden::AppFile("framegen.txt")
                                                    : std::string{};
                     Eden::Report("launch", ("Frame generation (" +
                                             std::string(Eden::kFrameGenTypeLabels[frame_gen_type]) +
-                                            ")" + origin + ": " +
-                                            Eden::FrameGenGate::kNotInstalledMessage + "; not enabled")
+                                            ")" + origin + ": " + lossless_state + "; not enabled")
                                                .c_str());
                 }
                 // Upstream's generators, in the console UI's kFrameGenTypeKeys order (fsr3, lsfg,
@@ -1363,26 +1384,20 @@ int main(int argc, char** argv) {
                     // Say what this session found, in the log and in the crash report, so the
                     // answer does not need another console round trip.
                     const auto folder = Common::FS::GetEdenPath(Common::FS::EdenPath::LosslessDir);
-                    const auto status = static_cast<unsigned>(lossless_status);
-                    constexpr const char* kLosslessStates[] = {
-                        "ok",         "Lossless.dll not installed", "Lossless.dll unreadable",
-                        "not a PE",   "no LSFG shaders in it",      "shader translation failed",
-                        "shader cache unusable"};
+                    // Frame generation stayed on without a working DLL, so the pacer shows half
+                    // the frames: say so in the same lossless report, so the half rate is never
+                    // silent. It is only true while frame generation actually stayed on.
+                    const bool half_rate = active && lossless && missing_lossless;
                     Eden::Report("launch",
                                  ("Frame generation (" + std::string(Eden::kFrameGenTypeLabels[std::clamp(video.frame_gen_type, 0, int(std::size(Eden::kFrameGenTypeLabels)) - 1)]) + "): " +
                                   std::string(target > 0 ? std::to_string(target) + " Hz target"
                                                          : std::to_string(multiplier) + "x multiplier") +
-                                  (lossless ? "; " + folder.string() + ": " +
-                                                  (status < std::size(kLosslessStates) ? kLosslessStates[status]
-                                                                                       : "unknown")
+                                  (lossless ? "; " + folder.string() + ": " + lossless_state
                                             : std::string{}) +
                                   "; null descriptors " +
                                   (Eden::DevVulkan::disable_null_descriptor ? "off" : "on") +
-                                  // Frame generation stays on without the DLL, and the pacer
-                                  // shows half the frames: say so whether or not the refusal
-                                  // switch is set, so the half rate is never silent.
-                                  (missing_lossless ? "; frame generation stays on at half the rate"
-                                                    : std::string{}))
+                                  (half_rate ? "; frame generation stays on at half the rate"
+                                             : std::string{}))
                                      .c_str());
                 }
             }
