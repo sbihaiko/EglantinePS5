@@ -9,6 +9,13 @@ cmake_language(DEFER CALL add_eden_headless)
 # and "src/...": the repository's root is on every include path, after the core's own folders.
 get_filename_component(EDEN_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 include_directories(AFTER "${EDEN_REPO_ROOT}")
+# Some of the core's sources include the port's headers by their bare name ("performance.h",
+# "texture_partial.h"). The native build puts this folder on the core and video_core include paths
+# (headless/CMakeLists.txt, headless/vulkan.cmake); the host test build compiles those same
+# sources, so it gets the folder too, after every path the core already has.
+if(NOT PS5_NATIVE)
+    include_directories(AFTER "${EDEN_PORT_DIR}")
+endif()
 # Build switches that change Eglantine/ itself are compile definitions of every target, set here
 # before any target exists, so that every translation unit sees the same declarations:
 #   EDEN_DEV_PROFILE        development build: autoboot, timed input replay, profiling counters
