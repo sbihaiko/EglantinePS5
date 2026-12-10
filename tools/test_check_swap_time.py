@@ -124,6 +124,35 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("ahead of session", done.stderr + done.stdout)
 
+    def test_malformed_session_reports_only_malformed(self):
+        done = run("last-hit-malformed-session.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-hits.bin"))
+        output = done.stderr + done.stdout
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("malformed", output)
+        self.assertNotIn("missing session", output)
+
+    def test_two_reports_of_one_session_pass(self):
+        done = run("last-hit-two-reports.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-hits.bin"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_two_reports_check_the_earlier_session(self):
+        done = run("last-hit-two-sessions.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-two-sessions.bin"))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("ahead of session 3", done.stderr + done.stdout)
+
+    def test_marker_file_longer_than_index_fails(self):
+        done = run("last-hit-hits.log",
+                   "--index", str(FIXTURES / "last-hit-index.bin"),
+                   "--last-hit", str(FIXTURES / "last-hit-long.bin"))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("more markers than index", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

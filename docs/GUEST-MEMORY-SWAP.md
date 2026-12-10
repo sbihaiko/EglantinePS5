@@ -70,8 +70,9 @@ appended yet. `session` in the same folder holds the number, and it grows at eve
 markers tell a later copy at launch which units are hot. They are metadata for that copy: a lookup
 never reads them, so `store.bin` and `index.bin` keep Lichii's format and a store written by
 either side still opens in the other. The switch is off by default. `tools/check-swap-time.py
---index index.bin --last-hit last-hit.bin` rejects a marker file shorter than its index or a marker
-ahead of the session in the `EDEN_SWAP_LAST_HIT` report line.
+--index index.bin --last-hit last-hit.bin` rejects a marker file shorter or longer than its index,
+or a marker ahead of the earliest session in the `EDEN_SWAP_LAST_HIT` report lines. A malformed
+report line is a defect of its own, and the session checks then do not run.
 
 Three things are not as in Lichii, each because of a measurement on this port:
 

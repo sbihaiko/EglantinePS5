@@ -1125,6 +1125,7 @@ bool SwapStart() noexcept {
     // zeros for the slots no session with it has touched yet. A slot found or appended below takes
     // this session's number.)
     if (swap_last_hit_on) {
+        swap_hits_fd = hits;
         std::uint32_t session = 0;
         std::snprintf(path, sizeof(path), "%s/session", swap_folder);
         const int mark = open(path, O_RDWR | O_CREAT, 0666);
@@ -1138,7 +1139,9 @@ bool SwapStart() noexcept {
             session = 1; // (the marker is still written; a session file that cannot open restarts the count)
         }
         swap_session = session;
-        std::memset(swap_hits, 0, sizeof(std::uint32_t) * static_cast<std::size_t>(swap_count));
+        // (The buffer starts from the file. A store reopened in this process, after SwapCheckReset,
+        // then starts from the markers on the storage and not from the ones of the session before.)
+        std::memset(swap_hits, 0, sizeof(std::uint32_t) * SwapMaxSlots);
         const std::size_t wanted = static_cast<std::size_t>(swap_count) * sizeof(std::uint32_t);
         std::size_t got = 0;
         while (got < wanted) {
@@ -1150,7 +1153,6 @@ bool SwapStart() noexcept {
         struct stat hit_status {};
         if (fstat(hits, &hit_status) == 0 && hit_status.st_size < static_cast<off_t>(wanted))
             (void)ftruncate(hits, static_cast<off_t>(wanted)); // (zeros: no hit yet)
-        swap_hits_fd = hits;
     }
     for (std::uint32_t slot = 0; slot < swap_count; ++slot) SwapTableInsert(swap_hashes[slot], slot);
     // 1 GiB at once and 8 GiB an hour, where Lichii has 512 MiB and 4 GiB: with those a Mario Kart
@@ -1275,9 +1277,12 @@ std::uint32_t SwapResolve(std::uint64_t hash) noexcept {
 void SwapMarkHit(std::uint32_t slot) noexcept {
     if (!swap_last_hit_on || swap_hits == nullptr || swap_hits_fd < 0 || slot >= swap_count) return;
     if (swap_hits[slot] == swap_session) return;
-    swap_hits[slot] = swap_session;
-    if (SwapWriteAt(swap_hits_fd, &swap_session, sizeof(swap_session), std::uint64_t{slot} * sizeof(swap_session)))
+    // (The buffer takes the marker only after the file does, so a failed write is tried again at
+    // the next hit of this session and never looks like one last-hit.bin holds.)
+    if (SwapWriteAt(swap_hits_fd, &swap_session, sizeof(swap_session), std::uint64_t{slot} * sizeof(swap_session))) {
+        swap_hits[slot] = swap_session;
         swap_last_hit_writes.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 // The slot of the store that holds these 64 KiB, + 1; 0 when none does (pack_mutex held).
 std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
@@ -1822,6 +1827,10 @@ void SwapCheckReset() noexcept {
     if (swap_index_fd >= 0) close(swap_index_fd);
     if (swap_hits_fd >= 0) close(swap_hits_fd);
     swap_store_fd = swap_index_fd = swap_hits_fd = -1;
+    // (The markers are this session's view of last-hit.bin. A reset ends the session, so the view
+    // goes too: a later start reads the file back into it, and no marker of this session survives
+    // to look like a hit that last-hit.bin does not hold.)
+    if (swap_hits != nullptr) std::memset(swap_hits, 0, sizeof(std::uint32_t) * SwapMaxSlots);
     swap_last_hit_on = false;
     swap_session = 0;
     swap_last_hit_writes.store(0, std::memory_order_relaxed);
