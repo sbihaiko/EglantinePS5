@@ -34,13 +34,7 @@ extern "C" [[gnu::weak]] std::size_t eden_memory_recover_for(std::size_t bytes,
 // The swap store as numbers: MiB it holds, MiB it may hold, MiB written this session, slots the
 // budget and the size refused (src/guest_memory_service.inc; 1 when it is on).
 extern "C" [[gnu::weak]] int eden_swap_numbers(unsigned long long numbers[5]) noexcept;
-// The pool's largest free run, for the ending rule and the log line (the calls
-// src/common/memory_detect.cpp makes).
-extern "C" [[gnu::weak]] int32_t sceKernelAvailableDirectMemorySize(int64_t start, int64_t end,
-                                                                     size_t alignment,
-                                                                     int64_t* found_start,
-                                                                     size_t* found_size);
-extern "C" [[gnu::weak]] size_t sceKernelGetDirectMemorySize();
+// (The pool's largest free run and its size come from src/guest_recovery_plan.h, included above.)
 
 namespace {
 
