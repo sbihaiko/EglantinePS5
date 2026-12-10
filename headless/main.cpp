@@ -38,12 +38,14 @@ extern "C" [[gnu::weak]] size_t eden_memory_recover(size_t bytes) noexcept;
 #include <condition_variable>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <thread>
 #include <new>
 #include <string_view>
 #include <stdexcept>
 #include <fstream>
+#include <vector>
 #include <nlohmann/json.hpp>
 #include "devices.h"
 #include "diagnostics.h"
@@ -53,7 +55,9 @@ extern "C" [[gnu::weak]] size_t eden_memory_recover(size_t bytes) noexcept;
 #include "multiplayer_logging.h"
 #include "mods.h"
 #include "controller_applet.h"
+#include "env_file.h"
 #include "error_applet.h"
+#include "frame_gen_gate.h"
 #include "keyboard_applet.h"
 #include "load_address.h"
 #include "preferences.h"
@@ -271,21 +275,26 @@ void EdenRegisterNirBackend(); // nir_backend.cpp
 #endif
 
 #if defined(PS5_NATIVE)
-// Development: /data/eglantineps5/env.txt also applies before the core's static initializers.
+// Development: env.txt also applies before the core's static initializers.
 // Several of its diagnostic switches are constants read with getenv at start-up
 // (EDEN_NX2_GUEST_THREAD_STATS, EDEN_NX2_FS_READ_TRACE...), which main's reader came too late for.
+// These are the same files main reads, in the same order (env_file.h): the config folder's file,
+// then the data root's. main adds the app folder's file between them once it can resolve the
+// folder. EDEN_ENV_NOTICE does not change what is read here; it only adds main's report.
 __attribute__((constructor(101))) static void EarlyEnvironment() {
-    std::FILE* const file = std::fopen("/data/eglantineps5/env.txt", "r");
-    if (file == nullptr) return;
-    char line[512];
-    while (std::fgets(line, sizeof(line), file) != nullptr) {
-        line[std::strcspn(line, "\r\n")] = 0;
-        char* const split = std::strchr(line, '=');
-        if (line[0] == '#' || split == nullptr || split == line) continue;
-        *split = 0;
-        setenv(line, split + 1, 1);
+    for (const char* path : {"/data/eglantineps5/config/env.txt", "/data/eglantineps5/env.txt"}) {
+        std::FILE* const file = std::fopen(path, "r");
+        if (file == nullptr) continue;
+        char line[512];
+        while (std::fgets(line, sizeof(line), file) != nullptr) {
+            line[std::strcspn(line, "\r\n")] = 0;
+            char* const split = std::strchr(line, '=');
+            if (line[0] == '#' || split == nullptr || split == line) continue;
+            *split = 0;
+            setenv(line, split + 1, 1);
+        }
+        std::fclose(file);
     }
-    std::fclose(file);
 }
 #endif
 
@@ -599,19 +608,39 @@ int main(int argc, char** argv) {
         setenv("EDEN_NX2_SPARSE_UNBACKED", "1", 1);
         setenv("EDEN_HOST_RESERVE_TRANSFER", "1", 1);
         {
-            // Development: env.txt in the app folder sets core switches (NAME=VALUE per line,
-            // e.g. EDEN_NX2_GPU_PROFILE=1) before the core reads them. Absent in a release.
-            // /data/eglantineps5/env.txt is read after it (and wins): /app0 is read-only over FTP.
-            for (const std::string& path : {Eden::AppFile("env.txt"), std::string{Eden::kDataDir} + "/env.txt"}) {
-                std::ifstream environment(path);
-                for (std::string entry; std::getline(environment, entry);) {
-                    if (!entry.empty() && entry.back() == '\r') entry.pop_back();
-                    const auto split = entry.find('=');
-                    if (entry.empty() || entry[0] == '#' || split == std::string::npos || split == 0) continue;
-                    setenv(entry.substr(0, split).c_str(), entry.c_str() + split + 1, 1);
-                    std::printf("EDEN_ENV %s\n", entry.c_str());
-                    std::fprintf(stderr, "EDEN_ENV %s\n", entry.c_str());
+            // EDEN_ENV_NOTICE=1 reports every env.txt the app reads, with its full path
+            // (env_file.h). The switch comes from the process environment here, before env.txt
+            // applies: the report of env.txt cannot depend on env.txt. It only adds the report;
+            // the same files are read and applied with it off, so a release build says nothing.
+            const char* const notice_switch = std::getenv("EDEN_ENV_NOTICE");
+            Eden::EnvFile::Notice notice;
+            notice.enabled = notice_switch != nullptr && std::strcmp(notice_switch, "1") == 0;
+            notice.config_path = Eden::ConfigFile("env.txt");
+            notice.data_root_path = std::string{Eden::kDataDir} + "/env.txt";
+            notice.searched = {notice.config_path, Eden::AppFile("env.txt"), notice.data_root_path};
+            notice.data_root_exists = Eden::FileExists(notice.data_root_path) ||
+                                      Eden::DirectoryExists(notice.data_root_path);
+            // Development: each env.txt sets core switches (NAME=VALUE per line, e.g.
+            // EDEN_NX2_GPU_PROFILE=1) before the core reads them. Absent in a release. A later
+            // file wins: the config folder first, then the app folder, then the data root
+            // (/app0 is read-only over FTP, so the data root is the writable one).
+            for (const std::string& path : notice.searched) {
+                // ConfigFile and AppFile can name one file when the app folder is the data
+                // folder: read it once, under the first name, and report one line.
+                if (std::find(notice.read.begin(), notice.read.end(), path) != notice.read.end())
+                    continue;
+                std::vector<Eden::EnvFile::Entry> entries;
+                if (!Eden::EnvFile::Read(path, entries)) continue;
+                notice.read.push_back(path);
+                for (const Eden::EnvFile::Entry& entry : entries) {
+                    setenv(entry.name.c_str(), entry.value.c_str(), 1);
+                    std::printf("EDEN_ENV %s\n", entry.text.c_str());
+                    std::fprintf(stderr, "EDEN_ENV %s\n", entry.text.c_str());
                 }
+            }
+            for (const std::string& line : Eden::EnvFile::NoticeLines(notice)) {
+                std::printf("%s\n", line.c_str());
+                std::fprintf(stderr, "%s\n", line.c_str());
             }
         }
         // The console's defaults for the core's switches (env.txt above wins). Without a fastmem
@@ -1269,9 +1298,49 @@ int main(int argc, char** argv) {
                 (void)(frame_gen_file >> override_multiplier);
                 if (override_rate > 0) target = override_rate;
                 if (override_multiplier >= 2) multiplier = override_multiplier;
-                const bool active = (override_rate >= 0 || override_multiplier >= 0 || video.frame_gen) &&
-                                    video.backend == Eden::GraphicsBackend::Vulkan;
+                const int frame_gen_type =
+                    std::clamp(video.frame_gen_type, 0,
+                               int(std::size(Eden::kFrameGenTypeLabels)) - 1);
+                const bool from_override = override_rate >= 0 || override_multiplier >= 0;
+                const bool from_settings = video.frame_gen;
+                const bool supported = video.backend == Eden::GraphicsBackend::Vulkan;
+                bool active = (from_override || from_settings) && supported;
+                const bool lossless = frame_gen_type == 1;
+                // EDEN_FRAMEGEN_REQUIRE_LOSSLESS=1 (read once, here, after env.txt) refuses Lossless
+                // Scaling frame generation when the user's Lossless.dll is not installed, instead
+                // of leaving frame generation on for a rate it cannot fill (frame_gen_gate.h).
+                // The switch keeps its default, off: with it off the session still names the
+                // missing DLL and the half rate below, so the refusal is a choice, not the only
+                // way to see why the frame rate halved.
+                const char* const require_switch = std::getenv("EDEN_FRAMEGEN_REQUIRE_LOSSLESS");
+                const bool require_lossless =
+                    require_switch != nullptr && std::strcmp(require_switch, "1") == 0;
+                VideoCore::FrameGen::LosslessStatus lossless_status =
+                    VideoCore::FrameGen::LosslessStatus::Ok;
+                if (active && lossless) lossless_status = VideoCore::FrameGen::GetInstalledLosslessStatus();
+                const bool missing_lossless =
+                    lossless && lossless_status == VideoCore::FrameGen::LosslessStatus::NotInstalled;
+                const auto source = from_settings   ? Eden::FrameGenGate::Source::Settings
+                                    : from_override ? Eden::FrameGenGate::Source::Override
+                                                    : Eden::FrameGenGate::Source::None;
+                const auto frame_gen = Eden::FrameGenGate::Decide(
+                    {source, supported, lossless,
+                     Eden::FrameGenGate::DllFromStatus(static_cast<unsigned>(lossless_status)),
+                     require_lossless});
+                active = frame_gen.enabled;
                 Settings::values.frame_gen.SetValue(active);
+                if (frame_gen.refused) {
+                    // The override file can ask for frame generation when the settings did not;
+                    // name it so the line does not blame a switch the session never set.
+                    const std::string origin = source == Eden::FrameGenGate::Source::Override
+                                                   ? " from " + Eden::AppFile("framegen.txt")
+                                                   : std::string{};
+                    Eden::Report("launch", ("Frame generation (" +
+                                            std::string(Eden::kFrameGenTypeLabels[frame_gen_type]) +
+                                            ")" + origin + ": " +
+                                            Eden::FrameGenGate::kNotInstalledMessage + "; not enabled")
+                                               .c_str());
+                }
                 // Upstream's generators, in the console UI's kFrameGenTypeKeys order (fsr3, lsfg,
                 // mihawk): the optical-flow generator replaced FSR 3, and the network DLSS-G
                 // generator replaced MihawkGen.
@@ -1281,7 +1350,6 @@ int main(int argc, char** argv) {
                 static_assert(std::size(kTypes) == std::size(Eden::kFrameGenTypeKeys));
                 Settings::values.frame_gen_type.SetValue(
                     kTypes[std::clamp(video.frame_gen_type, 0, int(std::size(kTypes)) - 1)]);
-                const bool lossless = video.frame_gen_type == 1;
                 Settings::values.frame_gen_target_rate.SetValue(
                     active ? static_cast<unsigned>(std::min(target, 240)) : 0u);
                 Settings::values.frame_gen_multiplier.SetValue(
@@ -1295,8 +1363,7 @@ int main(int argc, char** argv) {
                     // Say what this session found, in the log and in the crash report, so the
                     // answer does not need another console round trip.
                     const auto folder = Common::FS::GetEdenPath(Common::FS::EdenPath::LosslessDir);
-                    const auto status =
-                        static_cast<unsigned>(VideoCore::FrameGen::GetInstalledLosslessStatus());
+                    const auto status = static_cast<unsigned>(lossless_status);
                     constexpr const char* kLosslessStates[] = {
                         "ok",         "Lossless.dll not installed", "Lossless.dll unreadable",
                         "not a PE",   "no LSFG shaders in it",      "shader translation failed",
@@ -1310,7 +1377,12 @@ int main(int argc, char** argv) {
                                                                                        : "unknown")
                                             : std::string{}) +
                                   "; null descriptors " +
-                                  (Eden::DevVulkan::disable_null_descriptor ? "off" : "on"))
+                                  (Eden::DevVulkan::disable_null_descriptor ? "off" : "on") +
+                                  // Frame generation stays on without the DLL, and the pacer
+                                  // shows half the frames: say so whether or not the refusal
+                                  // switch is set, so the half rate is never silent.
+                                  (missing_lossless ? "; frame generation stays on at half the rate"
+                                                    : std::string{}))
                                      .c_str());
                 }
             }

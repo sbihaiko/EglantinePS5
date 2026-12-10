@@ -346,6 +346,12 @@ else()
     # So is the check of the cheat files' entries (patch_library.h).
     add_executable(eden-patch-library-check "${EDEN_PORT_DIR}/patch_library_check.cpp")
     target_compile_options(eden-patch-library-check PRIVATE -UNDEBUG)
+    # env.txt discovery and its report (env_file.h), written with assert().
+    add_executable(eden-env-file-check "${EDEN_PORT_DIR}/env_file_check.cpp")
+    target_compile_options(eden-env-file-check PRIVATE -UNDEBUG)
+    # Frame generation refused while Lossless.dll is missing (frame_gen_gate.h), with assert().
+    add_executable(eden-frame-gen-gate-check "${EDEN_PORT_DIR}/frame_gen_gate_check.cpp")
+    target_compile_options(eden-frame-gen-gate-check PRIVATE -UNDEBUG)
     add_executable(eden-devices-check "${EDEN_PORT_DIR}/devices_check.cpp")
     target_link_libraries(eden-devices-check PRIVATE core eden-pad eden-device-mock)
     target_compile_options(eden-devices-check PRIVATE -fno-rtti)
