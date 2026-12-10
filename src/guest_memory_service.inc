@@ -2950,20 +2950,8 @@ std::size_t PoolFreePieces() noexcept {
     return 0;
 #endif
 }
-// The pool's largest free run in bytes (0 when the call is absent or fails): the recover line
-// reports it before and after the recovery, beside the pieces that line counts.
-std::size_t LargestRunBytes() noexcept {
-#ifdef PS5_NATIVE
-    const std::int64_t total = sceKernelGetDirectMemorySize();
-    if (total <= 0 || &sceKernelAvailableDirectMemorySize == nullptr) return 0;
-    std::int64_t start = 0;
-    std::size_t largest = 0;
-    return sceKernelAvailableDirectMemorySize(0, total, SparseSlot, &start, &largest) == 0 ? largest
-                                                                                           : 0;
-#else
-    return 0;
-#endif
-}
+// (The pool's largest free run is Eden::GuestMemory::LargestRunBytes: src/guest_recovery_plan.h, so
+// the recover line and the retry measure one source.)
 // Idle slots (above): how long a slot must stay untouched before it is packed, how long a touched
 // slot is left alone (doubled each time it was touched, up to 8 times: ProbeSlot), and how many
 // slots a pass may make Idle (2 GiB).
@@ -2993,6 +2981,10 @@ std::uint8_t* swap_absent = nullptr;
 // refill what unpacks had used, and its allocation ended the session.
 bool recovering = false, pack_released = false;
 std::atomic<std::uint64_t> swap_last_resort{0}; // slots that went to the swap store as a request's last resort (RecoverMemory)
+// Whether the swap store had room for more pages when the driver's last recovery ended (1: room, 0:
+// full or off). RecoverMemory reports it under pack_mutex; the retry
+// (Eglantine/src/video_core/eden_recovery.cpp) does not count a try as final while it is 1.
+std::atomic<int> store_can_take{0};
 // May the slot go to the swap store: never; only if that writes nothing (the store holds all of it);
 // with writes, inside the budget's part that is not kept for failed allocations; with writes down
 // to the budget's last byte.
@@ -4430,9 +4422,13 @@ constexpr std::uint32_t KeeperColdSeconds = 60; // see RecoverMemory
 std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int keeper = 0) noexcept {
 #ifdef PS5_NATIVE
     SparseRange* const range = service_range.load(std::memory_order_acquire);
+    // (A driver's call reports the store's room for the retry. It reads 0 until the end below: a
+    // path that returns early gave nothing back, so the retry must not go on.)
+    const bool report_store_room = driver && keeper == 0;
+    if (report_store_room) store_can_take.store(0, std::memory_order_relaxed);
     // (The recover line's first new field: the largest free run the pool had before this call
     // changed anything. The pieces it may hold are counted apart, in pool_free.)
-    const std::size_t run_before = LargestRunBytes();
+    const std::size_t run_before = ::Eden::GuestMemory::LargestRunBytes();
     // Device memory no resource uses goes back first: it costs nothing later (packing makes the
     // guest fault its data back).
     std::size_t trimmed = 0;
@@ -4569,6 +4565,8 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // The keeper (no allocation failed yet) stops after step 0, or after step 1 when it may write.
     std::size_t freed = 0, given = 0, to_file = 0, last_resort = 0;
     bool yielded = false; // the keeper gave the lock up to a waiter between two slots
+    // (The store's own byte counter, the atomic SwapOutSlot's write grows: wrote_mib below is this
+    // delta, so a call that pages 64 MiB reports 64 MiB, whatever to_file counted separately.)
     const std::uint64_t written_before = swap_written.load(std::memory_order_relaxed);
     for (int step = 0; step < 4 && freed + given < bytes; ++step) {
         if (step == 2) {
@@ -4638,9 +4636,8 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         // them keep their names and places. A store that started over mid-call takes its count
         // back down: never a wrap.)
         const std::uint64_t written_now = swap_written.load(std::memory_order_relaxed);
-        const std::uint64_t wrote =
-            (written_now >= written_before ? written_now - written_before : 0) >> 20;
-        const std::size_t run_after = LargestRunBytes();
+        const std::uint64_t wrote = ::Eden::GuestMemory::WrittenMiB(written_before, written_now);
+        const std::size_t run_after = ::Eden::GuestMemory::LargestRunBytes();
         char line[512];
         const int length = std::snprintf(line, sizeof(line),
             "EDEN_CRAM_PACK recover%s asked=%zuMiB pool_free=%zuMiB packed=%zuMiB idle_blocks=%zuMiB to_swap=%zuMiB "
@@ -4650,6 +4647,12 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             last_resort * (SparseSlot >> 20), (unsigned long long)wrote, recover_order.size(),
             asked >> 20, run_before >> 20, run_after >> 20, (unsigned long long)wrote);
         if (length > 0) Report(line);
+    }
+    if (report_store_room) {
+        // (The store can take pages while it is on and has room: the retry asks again then, instead
+        // of ending at a fixed try. pack_mutex is still held here, so the two are the store's own.)
+        const bool on = swap_state.load(std::memory_order_acquire) == 1;
+        store_can_take.store(on && swap_count < swap_limit ? 1 : 0, std::memory_order_relaxed);
     }
     return trimmed + freed + given;
 #else
@@ -4768,6 +4771,16 @@ extern "C" int eden_swap_numbers(unsigned long long numbers[5]) noexcept {
     numbers[3] = swap_denied_rate.load(std::memory_order_relaxed);
     numbers[4] = swap_full.load(std::memory_order_relaxed);
     return swap_state.load(std::memory_order_relaxed);
+}
+// Whether the last driver's recovery left the swap store room for more pages (1) or full (0): what
+// RecoverMemory reported, for the retry (Eglantine/src/video_core/eden_recovery.cpp).
+extern "C" int eden_memory_recover_store_can_take() noexcept {
+    return store_can_take.load(std::memory_order_relaxed);
+}
+// The store's written bytes this session, raw: the retry tells a try that wrote from one that did
+// not, even under one MiB.
+extern "C" unsigned long long eden_swap_written_bytes() noexcept {
+    return swap_written.load(std::memory_order_relaxed);
 }
 
 
