@@ -35,7 +35,9 @@ TIME_FIELDS_BEFORE = [
     "queue_wait_ms", "queue_wait_max_us", "memo_compress_skips", "memo_hash_skips", "memo_find_skips",
     "memo_stale", "memo_pack_defers", "memo_pack_late", "recover_deadline_cuts", "recover_lock_cuts",
     "recover_try_timeouts", "pack_hold_max_us", "pack_hold_p99_us", "plan_slots", "plan_hit_units",
-    "plan_new_units",
+    "plan_new_units", "hash_bytes", "found_bytes", "append_bytes", "zero_bytes", "fsyncs", "write_calls",
+    "frame_pack_wait_ms", "frame_fault_read_ms", "frame_alloc_wait_ms", "denied_rate", "denied_bytes",
+    "denied_wait_ms",
 ]
 
 PROGRAM = r'''
