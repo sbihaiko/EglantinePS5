@@ -415,8 +415,11 @@ bool SwapIndexBatchOpen() noexcept { return swap_batch_depth != 0; }
 // EDEN_SWAP_WRITER (default off, read when the store starts): the data write and the index write of
 // a slot's append go to one writer thread, and the thread that needed the memory gives its slot up
 // and goes back to its work instead of waiting for the storage. The block a slot gives up goes back
-// only after both writes are done (AC 2), and the data write always comes first (AC 3). The queue
-// itself is src/swap_writer.h, checked on the host by tools/check-swap-writer.cpp.
+// only after both writes are done (AC 2), and the data write always comes first (AC 3). The writer
+// takes the appends in the order they were published (Job::publish_seq), so an index entry never
+// reaches index.bin before the data write of an earlier append; an append that writes its own index
+// (the synchronous path, or a batch) waits below itself first (WaitBelow). The queue itself is
+// src/swap_writer.h, checked on the host by tools/check-swap-writer.cpp.
 constexpr std::size_t SwapWriterJobs = 4; // appends in flight at most (8 MiB of copies)
 std::atomic<bool> swap_writer_on{false};
 EdenSwapWriter::Writer* swap_writer = nullptr; // made when the store starts (the host's check stops it)
@@ -911,6 +914,13 @@ private:
         swap_batch_pending = false;
         const std::uint32_t count = swap_count - swap_batch_first;
         if (count == 0) return;
+        // AC 3: an index entry goes to index.bin only after the data of every slot below it is in
+        // store.bin. An append of this call may be queued at the writer (EDEN_SWAP_WRITER), under
+        // these entries: its data write finishes before they are written.
+        if (SwapWriterOn() && !swap_writer->WaitBelow(swap_count, 2000)) {
+            SwapOff("a queued write did not finish");
+            return;
+        }
         const std::uint64_t start = SwapNow();
         const bool wrote = SwapWriteAt(swap_index_fd, swap_hashes + swap_batch_first, std::size_t{count} * sizeof(std::uint64_t),
                                        std::uint64_t{swap_batch_first} * sizeof(std::uint64_t));
@@ -978,12 +988,19 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
         swap_data_writes.fetch_add(1, std::memory_order_relaxed);
         if (timers) swap_data_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
         bool index_written = true;
-        if (bytes_written && !batch) {
+        if (bytes_written && !batch && SwapWriterOn()) {
+            // AC 3: an earlier append may still be queued at the writer, below this slot: this
+            // thread writes the index itself, so it waits for that data write first. (A batch
+            // waits in SwapIndexBatch::Finish, where its one index write happens.)
+            index_written = swap_writer->WaitBelow(first, 2000);
+        }
+        const std::uint64_t index_start = SwapNow(); // (the wait above is no write: no stage time)
+        if (bytes_written && index_written && !batch) {
             index_written = SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
                                         std::uint64_t{first} * sizeof(std::uint64_t));
             const std::uint64_t end = SwapNow();
             swap_index_writes.fetch_add(1, std::memory_order_relaxed);
-            if (timers) swap_index_write_ns.fetch_add(end - bytes_done, std::memory_order_relaxed);
+            if (timers) swap_index_write_ns.fetch_add(end - index_start, std::memory_order_relaxed);
             swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
         } else {
             swap_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
@@ -4732,6 +4749,12 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         recovering = false;
         if (yielded) break;
     }
+    // A block the writer gives back after its writes (EDEN_SWAP_WRITER) is free only then: a call
+    // that must have the memory waits for the writes it queued, so that what it returns is free.
+    // This comes before either return below, so a keeper call that was asked to wait (wait) counts
+    // only blocks the pool has too. (A keeper call that was not does not wait: its blocks come free
+    // in the background.)
+    if (wait && freed != 0 && SwapWriterOn()) swap_writer->Drain();
     if (keeper) {
         if (freed + given >= bytes) KeeperEnded(KeeperEnd::Target);
         else if (yielded) KeeperEnded(KeeperEnd::Yield);
@@ -4741,10 +4764,6 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
         keeper_bytes.fetch_add(freed, std::memory_order_relaxed);
         return trimmed + freed;
     }
-    // A block the writer gives back after its writes (EDEN_SWAP_WRITER) is free only then: a call
-    // that must have the memory waits for the writes it queued, so that what it returns is free.
-    // (The keeper does not wait: its blocks come free in the background.)
-    if (wait && freed != 0 && SwapWriterOn()) swap_writer->Drain();
     swap_last_resort.fetch_add(last_resort, std::memory_order_relaxed);
     const auto calls = recover_calls.fetch_add(1, std::memory_order_relaxed);
     recovered_bytes.fetch_add(freed, std::memory_order_relaxed);
