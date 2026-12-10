@@ -32,6 +32,7 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_cmdpage_diag.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/texture_cache/util.h"
 
@@ -2883,9 +2884,12 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             return alignment > 1 && (offset % alignment) != 0;
         }
     }();
+    const bool may_be_gpu_modified = !VideoCore::PortSwitches::Phase9() ||
+                                     !Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
+                                     Tegra::Nx2MayBeGpuWritten(device_addr, size);
     if (native_bank &&
         (Nx2Perf::Verify() || !native_indirect_uniforms_this_frame.contains(device_addr)) &&
-        !memory_tracker.IsRegionGpuModified(device_addr, size) &&
+        (!may_be_gpu_modified || !memory_tracker.IsRegionGpuModified(device_addr, size)) &&
         native_indirect_uniforms_this_frame.insert(device_addr).second) {
         // The bank size is only an upper limit: stop at the end of the mapped memory.
         u64 mapped_size = 0;
@@ -2903,9 +2907,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             UploadMemory(buffer, upload_size, upload_size, copies);
         }
     }
-    const bool use_fast_buffer = needs_alignment_stream
-        || (has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size
-            && !memory_tracker.IsRegionGpuModified(device_addr, size));
+    const bool use_fast_buffer =
+        needs_alignment_stream ||
+        (has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size &&
+         (!may_be_gpu_modified || !memory_tracker.IsRegionGpuModified(device_addr, size)));
     if (use_fast_buffer) {
         if constexpr (IS_OPENGL) {
             if (runtime.HasFastBufferSubData()) {
@@ -4290,7 +4295,13 @@ bool BufferCache<P>::UploadModifiedMemory(Buffer& buffer, DAddr device_addr, u32
             total_size_bytes += range_size;
             largest_copy = (std::max)(largest_copy, range_size);
         };
+        const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
         for_each_upload_range([&](u64 device_addr_out, u64 range_size) {
+            if (VideoCore::PortSwitches::Phase9() && ampere &&
+                !Tegra::Nx2MayBeGpuWritten(device_addr_out, range_size)) {
+                add_upload(device_addr_out, device_addr_out + range_size);
+                return;
+            }
             DAddr upload_start = device_addr_out;
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, [&](DAddr gpu_start, DAddr gpu_end) {
                 add_upload(upload_start, gpu_start);

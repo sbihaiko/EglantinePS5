@@ -599,6 +599,20 @@ public:
             CheckRenderLocks();
         }
     }
+    /// The back: constructs an unlent draw, clear or dispatch in-place in GPURender's ring.
+    template <typename Packet, typename Init>
+    void EmplaceUnlent(Init&& init, UnlentKind kind = UnlentKind::Draw) {
+        ++(kind == UnlentKind::Draw    ? unlend.unlent
+           : kind == UnlentKind::Clear ? clears.unlent
+                                       : dispatches.unlent);
+        const u64 pos = back_entry_start;
+        if (render_follower->Emplace<Packet>(pos, [&](Packet& packet) {
+                packet.position = pos;
+                init(packet);
+            })) {
+            CheckRenderLocks();
+        }
+    }
     /// The back, at each unlent draw: GPURender reads the TIC and TSC pools in these ranges.
     void NotePools(GPUVAddr tic, u64 tic_size, GPUVAddr tsc, u64 tsc_size);
     /// The back, before it writes guest memory without the caches: waits for GPURender while a

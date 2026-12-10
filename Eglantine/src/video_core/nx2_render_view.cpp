@@ -232,6 +232,11 @@ void Writes::NoteBind(size_t stage, u32 slot) noexcept {
 
 Packet Writes::Pack(Maxwell3D& engine, bool events) {
     Packet packet;
+    PackInto(engine, events, packet);
+    return packet;
+}
+
+void Writes::PackInto(Maxwell3D& engine, bool events, Packet& packet) {
     const Flags now = engine.dirty.flags & Forwarded();
     const EngineValues values = ValuesOf(engine);
     packet.draw = DrawOf(engine);
@@ -256,7 +261,7 @@ Packet Writes::Pack(Maxwell3D& engine, bool events) {
         sent = values;
         std::ranges::transform(HleWords, hle_sent.begin(),
                                [&](u32 index) { return reg_array[index]; });
-        return packet;
+        return;
     }
     for (size_t i = 0; i < HleWords.size(); ++i) {
         if (reg_array[HleWords[i]] != hle_sent[i]) {
@@ -294,7 +299,7 @@ Packet Writes::Pack(Maxwell3D& engine, bool events) {
         g_words += packet.words.size();
         g_binds += packet.binds.size();
         g_raised += packet.raised.count();
-        return packet;
+        return;
     }
     packet.consumed = consumed;
     consumed.reset();
@@ -308,7 +313,6 @@ Packet Writes::Pack(Maxwell3D& engine, bool events) {
     g_binds += packet.binds.size();
     g_raised += packet.raised.count();
     g_consumed += packet.consumed.count();
-    return packet;
 }
 
 bool Writes::KeyWordsWritten(Maxwell3D& engine) const {

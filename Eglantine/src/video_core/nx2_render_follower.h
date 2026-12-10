@@ -88,6 +88,25 @@ public:
         return waited;
     }
 
+    /// Constructs a packet in-place in the ring buffer (avoiding stack-to-ring move copies of
+    /// inline small_vector payloads), populates it via `init(Packet&)`, then commits it.
+    template <typename Packet, typename Init>
+    bool Emplace(u64 position, Init&& init) {
+        static_assert(alignof(Packet) <= Align);
+        constexpr u32 bytes = static_cast<u32>(PacketBytes(sizeof(Packet)));
+        std::byte* at;
+        const bool waited = Reserve(bytes, at);
+        Packet* const slot = ::new (static_cast<void*>(at + sizeof(Header))) Packet();
+        try {
+            init(*slot);
+        } catch (...) {
+            std::destroy_at(slot);
+            throw;
+        }
+        Commit(at, bytes, Kind::Packet, &PlayPacket<Packet>, position);
+        return waited;
+    }
+
     /// Runs call(argument) on R once R played every earlier packet, E waiting meanwhile. An
     /// exception the call throws is rethrown here. Returns whether E parked.
     bool Lend(u64 position, void (*call)(void*), void* argument) {

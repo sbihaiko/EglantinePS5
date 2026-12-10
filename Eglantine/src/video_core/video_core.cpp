@@ -24,6 +24,7 @@
 #include "video_core/nx2_list_macro_trace.h"
 #include "video_core/nx2_mme_capture.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/renderer_base.h"
@@ -84,6 +85,7 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     VideoCommon::Nx2DrainCheck::ReadSwitch();
     Core::GPUDirtyMemoryManager::count_collects = VideoCommon::BackX::g_verify;
     Tegra::Nx2ListIndirect::Stats::ReadSwitch();
+    VideoCore::PortSwitches::ReadSwitch();
 
     const auto nvdec_value = Settings::values.nvdec_emulation.GetValue();
     const bool use_nvdec = nvdec_value != Settings::NvdecEmulation::Off;

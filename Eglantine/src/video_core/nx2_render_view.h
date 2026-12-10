@@ -169,6 +169,7 @@ public:
     /// At a draw: what the view needs to match the engine now. With `events` (unlend) the flags
     /// set on the engine are raised on the view, the caller clearing what GPURender consumes.
     [[nodiscard]] Packet Pack(Maxwell3D& engine, bool events = false);
+    void PackInto(Maxwell3D& engine, bool events, Packet& packet);
     /// After the draw: the forwarded flags it cleared go in the next packet.
     void DrawDone(const Maxwell3D& engine);
 

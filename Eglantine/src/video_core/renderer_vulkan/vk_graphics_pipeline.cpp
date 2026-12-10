@@ -45,6 +45,7 @@
 #include "common/settings.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 
 #if defined(__clang__) && defined(NDEBUG)
@@ -1083,6 +1084,28 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
             }};
+            GPUVAddr cached_gpu_page = ~GPUVAddr{0};
+            const u8* cached_host_page = nullptr;
+            const auto read_u32{[&](GPUVAddr addr) -> u32 {
+                if (!VideoCore::PortSwitches::Phase9()) [[unlikely]] {
+                    return gpu_memory->Read<u32>(addr);
+                }
+                const GPUVAddr page = addr & ~GPUVAddr{0xfff};
+                const u32 offset = static_cast<u32>(addr & 0xfff);
+                if (offset <= 0xffc) [[likely]] {
+                    if (page != cached_gpu_page) {
+                        cached_gpu_page = page;
+                        const auto dev = gpu_memory->GpuToCpuAddress(page);
+                        cached_host_page = dev ? gpu_memory->GetDevicePointer(*dev) : nullptr;
+                    }
+                    if (cached_host_page != nullptr) [[likely]] {
+                        u32 value;
+                        std::memcpy(&value, cached_host_page + offset, sizeof(value));
+                        return value;
+                    }
+                }
+                return gpu_memory->Read<u32>(addr);
+            }};
             const auto read_raw{[&](const auto& desc, u32 index) -> u32 {
                 if (desc.handle_program != ~0U) {
                     return VideoCommon::EvaluateTextureHandle(
@@ -1097,11 +1120,11 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                         ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
                         const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                      desc.secondary_cbuf_offset};
-                        return (gpu_memory->Read<u32>(addr) << desc.shift_left) |
-                               (gpu_memory->Read<u32>(separate_addr) << desc.secondary_shift_left);
+                        return (read_u32(addr) << desc.shift_left) |
+                               (read_u32(separate_addr) << desc.secondary_shift_left);
                     }
                 }
-                return gpu_memory->Read<u32>(addr);
+                return read_u32(addr);
             }};
             for (const auto& desc : info.texture_descriptors) {
                 if (desc.count > 1 && desc.handle_program != ~0U) {

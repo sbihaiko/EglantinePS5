@@ -743,6 +743,17 @@ private:
         Maxwell::PrimitiveTopology topology{};
     };
     UnlentLookup unlent_lookup;
+    /// Last 4 single-page device addresses verified clean across page filters and GPU-written map.
+    struct CleanInvalPage {
+        DAddr page{~DAddr{0}};
+        u64 pipe_gen{};
+        u64 tex_gen{};
+        u64 qry_gen{};
+        u64 gpu_gen{};
+        bool checked_query{};
+    };
+    std::array<CleanInvalPage, 4> clean_inval_pages{};
+    u32 clean_inval_next{};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
     VideoCommon::VertexInputKey recorded_input_key;
     u64 recorded_input_tick{};
