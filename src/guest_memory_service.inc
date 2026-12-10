@@ -1306,6 +1306,7 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
         }
         if (!(bytes_written && index_written)) return 0;
     }
+    }
     if (batch && !swap_batch_pending) {
         swap_batch_pending = true;
         swap_batch_first = first;
