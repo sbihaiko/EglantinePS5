@@ -472,6 +472,8 @@ std::atomic<std::uint64_t> swap_compare_read_ns{0}, swap_compare_reads{0};
 // EDEN_SWAP_HASH_RESOLVE: units the index named (one compare read at most) and units it did not
 // (no read). Kept whether or not the timers are on.
 std::atomic<std::uint64_t> swap_resolve_hits{0}, swap_resolve_absent{0};
+// EDEN_SWAP_SECOND_HASH: units a verified slot matched on both hashes, with no compare read.
+std::atomic<std::uint64_t> swap_second_hash_skips{0};
 // The memo (EDEN_SWAP_MEMO): zstd calls, hashes and lookups it saved, and units whose memo did not
 // agree with their bytes (EDEN_SWAP_MEMO=2 compares each one; with 1, only a unit of zeroes shows).
 std::atomic<std::uint64_t> swap_memo_compress_skips{0}, swap_memo_hash_skips{0}, swap_memo_find_skips{0}, swap_memo_stale{0};
@@ -504,6 +506,13 @@ bool swap_index_batch_on = false;
 // the index before store.bin is read. A hash the index does not name costs no read; one it names
 // costs one read, and the bytes are compared before the slot is reused (SwapFind).
 bool swap_hash_resolve_on = false;
+// EDEN_SWAP_SECOND_HASH (default off, read when the store starts): a slot whose bytes the swap read
+// back this session and matched keeps a second hash in RAM (swap_second, SwapVerify::SecondHash).
+// A unit that matches such a slot on both hashes is equal to it with no compare read (SwapFind).
+// Neither array is written to disk, and a slot appended this session is not verified until it is read.
+bool swap_second_hash_on = false;
+std::uint64_t* swap_second = nullptr; // each slot's second hash, made with the switch on
+std::uint8_t* swap_verified = nullptr; // 1: the slot's bytes matched a unit this session
 // The batch the call holds (SwapIndexBatch, below). All of it is pack_mutex held.
 unsigned swap_batch_depth = 0;
 bool swap_batch_pending = false;      // hashes from swap_batch_first on are not in index.bin yet
@@ -1080,10 +1089,11 @@ bool SwapStart() noexcept {
     if (off != nullptr && off[0] == '0') return SwapOff("switched off"), false;
     if (folder == nullptr || folder[0] == 0 || std::strlen(folder) >= sizeof(swap_folder)) return SwapOff("no folder (no storage access)"), false;
     if (PackKeep()) return SwapOff("EDEN_CRAM_PACK_KEEP"), false;
-    // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH, EDEN_SWAP_HASH_RESOLVE and
-    // EDEN_SWAP_DATA_BATCH, default off.)
+    // (Read here, once for the store's life: EDEN_SWAP_INDEX_BATCH, EDEN_SWAP_HASH_RESOLVE,
+    // EDEN_SWAP_SECOND_HASH and EDEN_SWAP_DATA_BATCH, default off.)
     swap_index_batch_on = EnvOr("EDEN_SWAP_INDEX_BATCH", 0) != 0;
     swap_hash_resolve_on = EnvOr("EDEN_SWAP_HASH_RESOLVE", 0) != 0;
+    swap_second_hash_on = EnvOr("EDEN_SWAP_SECOND_HASH", 0) != 0;
     // (Read here, once for the store's life, EDEN_SWAP_WRITER, default off. The thread is made
     // below, when the store's files are open.)
     swap_writer_on.store(EnvOr("EDEN_SWAP_WRITER", 0) != 0, std::memory_order_release);
@@ -1121,8 +1131,16 @@ bool SwapStart() noexcept {
         swap_last_hit_on = false;
         Note("EDEN_SWAP_LAST_HIT off: no memory for its markers\n");
     }
+    // (About 2.25 MiB of the heap, only with EDEN_SWAP_SECOND_HASH. Without it the store runs as before.)
+    if (swap_second_hash_on && swap_second == nullptr) swap_second = new (std::nothrow) std::uint64_t[SwapMaxSlots];
+    if (swap_second_hash_on && swap_verified == nullptr) swap_verified = new (std::nothrow) std::uint8_t[SwapMaxSlots];
+    if (swap_second_hash_on && (swap_second == nullptr || swap_verified == nullptr)) {
+        swap_second_hash_on = false;
+        Note("EDEN_SWAP_SECOND_HASH off: no memory for its hashes\n");
+    }
     if (swap_table == nullptr || swap_hashes == nullptr || swap_check == nullptr || swap_gather == nullptr) return false;
     std::memset(swap_table, 0, SwapTableSize * sizeof(std::uint32_t));
+    if (swap_second_hash_on) std::memset(swap_verified, 0, SwapMaxSlots);
     std::snprintf(swap_folder, sizeof(swap_folder), "%s", folder);
     (void)mkdir(swap_folder, 0777);
     char path[sizeof(swap_folder) + 16];
@@ -1428,6 +1446,27 @@ void SwapMarkHit(std::uint32_t slot) noexcept {
 // The slot of the store that holds these 64 KiB, + 1; 0 when none does (pack_mutex held).
 std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
     std::uint8_t held[SwapUnit]; // (this call's copy: no other call writes it)
+    std::uint64_t second = 0;    // the unit's second hash, made when a verified slot first asks for it
+    bool have_second = false;
+    // A slot verified this session whose second hash is the unit's: equal, with no read (EDEN_SWAP_SECOND_HASH).
+    const auto matches_unread = [&](std::uint32_t slot) noexcept {
+        if (!swap_second_hash_on || swap_verified[slot] == 0) return false;
+        if (!have_second) {
+            second = SwapVerify::SecondHash(bytes, SwapUnit);
+            have_second = true;
+        }
+        return SwapVerify::SameWithoutRead(true, swap_second[slot], second);
+    };
+    // The slot's bytes were read and equal the unit's: its second hash is kept from now on.
+    const auto mark_verified = [&](std::uint32_t slot) noexcept {
+        if (!swap_second_hash_on) return;
+        if (!have_second) {
+            second = SwapVerify::SecondHash(bytes, SwapUnit);
+            have_second = true;
+        }
+        swap_second[slot] = second;
+        swap_verified[slot] = 1;
+    };
     if (swap_hash_resolve_on) {
         // EDEN_SWAP_HASH_RESOLVE: the hash is resolved before the store is read. A hash the index
         // does not name costs no read; one it names costs one, and the bytes are compared before
@@ -1441,14 +1480,26 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
         // an index gone wrong leaves the unit to be appended anew, as SwapTableInsert's slots are.
         // That trades the reuse of a later slot that shares the hash for the one read: the switch
         // is a win only where the index names one hash for more than one slot.)
-        if (!SwapHeld(held, slot - 1) || std::memcmp(held, bytes, SwapUnit) != 0) return 0;
+        if (matches_unread(slot - 1)) {
+            swap_second_hash_skips.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            if (!SwapHeld(held, slot - 1) || std::memcmp(held, bytes, SwapUnit) != 0) return 0;
+            mark_verified(slot - 1);
+        }
         swap_resolve_hits.fetch_add(1, std::memory_order_relaxed);
         return slot;
     }
     unsigned others = 0;
     std::size_t at = hash & (SwapTableSize - 1), steps = 0;
     while (const std::uint32_t slot = SwapProbeStep(hash, at, steps)) {
-        if (SwapHeld(held, slot - 1) && std::memcmp(held, bytes, SwapUnit) == 0) return slot;
+        if (matches_unread(slot - 1)) {
+            swap_second_hash_skips.fetch_add(1, std::memory_order_relaxed);
+            return slot;
+        }
+        if (SwapHeld(held, slot - 1) && std::memcmp(held, bytes, SwapUnit) == 0) {
+            mark_verified(slot - 1);
+            return slot;
+        }
         // (Each of those is a read of the storage. A hash that many slots have and none matches
         // says nothing: an index gone wrong, see SwapTableInsert.)
         if (++others == 8) break;
@@ -1656,6 +1707,7 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
     }
     for (std::size_t i = 0; i < count; ++i) {
         swap_hashes[first + i] = hashes[i];
+        if (swap_second_hash_on) swap_verified[first + i] = 0;
         SwapTableInsert(hashes[i], first + static_cast<std::uint32_t>(i));
     }
     swap_count += static_cast<std::uint32_t>(count);
@@ -1987,12 +2039,13 @@ void SwapCheckReset() noexcept {
     swap_batch_readers.store(0, std::memory_order_relaxed);
     swap_batch_writing.store(false, std::memory_order_relaxed);
     swap_hash_resolve_on = false;
+    swap_second_hash_on = false;
     swap_plan_on = false;
     swap_hot_copy_on = false;
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
     for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units, &swap_compare_reads, &swap_resolve_hits,
-                          &swap_resolve_absent, &swap_data_slots_written, &swap_data_slots_failed})
+                          &swap_resolve_absent, &swap_data_slots_written, &swap_data_slots_failed, &swap_second_hash_skips})
         counter->store(0, std::memory_order_relaxed);
 }
 } // namespace
@@ -2499,7 +2552,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     rmdir(path);
     for (const char* name : {"EDEN_SWAP_DIR", "EDEN_SWAP_MIB", "EDEN_SWAP_KEEP_FREE_MIB", "EDEN_SWAP_RATE_MIB_HOUR", "EDEN_SWAP_BURST_MIB",
                              "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH", "EDEN_SWAP_HASH_RESOLVE",
-                             "EDEN_SWAP_DATA_BATCH", "EDEN_SWAP_WRITER", "EDEN_SWAP_HOT_COPY"})
+                             "EDEN_SWAP_DATA_BATCH", "EDEN_SWAP_WRITER", "EDEN_SWAP_HOT_COPY", "EDEN_SWAP_SECOND_HASH"})
         unsetenv(name);
     return failed;
 }
@@ -5477,7 +5530,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu "
                 "hash_bytes=%llu found_bytes=%llu append_bytes=%llu zero_bytes=%llu fsyncs=%llu write_calls=%llu "
                 "frame_pack_wait_ms=%llu frame_fault_read_ms=%llu frame_alloc_wait_ms=%llu "
-                "denied_rate=%llu denied_bytes=%llu denied_wait_ms=%llu\n",
+                "denied_rate=%llu denied_bytes=%llu denied_wait_ms=%llu second_hash_skips=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -5513,12 +5566,9 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)swap_plan_slots.load(std::memory_order_relaxed),
                 (unsigned long long)swap_plan_hits.load(std::memory_order_relaxed),
                 (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed),
-                (unsigned long long)(hashed_units * SwapUnit), (unsigned long long)(found_units * SwapUnit),
-                (unsigned long long)(appended_units * SwapUnit), (unsigned long long)(zeroed_units * SwapUnit),
-                (unsigned long long)fsync_count, (unsigned long long)write_count,
-                (unsigned long long)frame_pack_ms, (unsigned long long)frame_fault_ms, (unsigned long long)frame_alloc_ms,
                 (unsigned long long)denied_per_second, (unsigned long long)denied_bytes_now,
-                (unsigned long long)denied_wait_ms);
+                (unsigned long long)denied_wait_ms,
+                (unsigned long long)swap_second_hash_skips.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE

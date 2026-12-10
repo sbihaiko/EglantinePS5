@@ -34,6 +34,7 @@
 // Eden::SwapPlan::Plan: the pure plan of a slot's swap-out, taken under pack_mutex (issue #25).
 // The host test tools/test_swap_plan.py compiles the header on its own.
 #include "swap_plan.h"
+#include "swap_verify.h"
 #include "swap_writer.h"
 // Linked in the app (common, lz4); absent in the host checks that build this file alone.
 // The driver gives back device memory no bound resource uses (tools/patch-radv-trim.py; the RADV
