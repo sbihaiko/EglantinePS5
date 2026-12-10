@@ -27,6 +27,17 @@ int main() {
         assert(entries[1].name == "EDEN_B" && entries[1].value.empty());
         assert(entries[2].name == "EDEN_C" && entries[2].value == "2=3");
     }
+    // A switch's value is truthy when it is set, non-empty and not "0": every EDEN_* switch reads
+    // the same spellings, so the issue's NAME=VALUE with =true turns the behaviour on as =1 does.
+    {
+        std::istringstream input{"EDEN_FRAMEGEN_REQUIRE_LOSSLESS=true\n"};
+        std::vector<Entry> entries;
+        Parse(input, entries);
+        assert(entries.size() == 1 && entries[0].value == "true");
+        assert(Truthy(entries[0].value.c_str()));
+        assert(Truthy("1") && Truthy("yes") && Truthy("on"));
+        assert(!Truthy(nullptr) && !Truthy("") && !Truthy("0"));
+    }
     // Read opens files only: the current folder is not a file, and neither is a missing path.
     {
         std::vector<Entry> entries;
