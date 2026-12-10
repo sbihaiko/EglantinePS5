@@ -85,7 +85,7 @@ endif()
 # Clang 18 does not accept the upstream GCC TLS-dialect flag. Use the same
 # compiler-rt emulated TLS configuration already qualified by G6 on PS5.
 # Linux must match its system libstdc++'s native TLS ABI.
-foreach(eden_target common core audio_core video_core hid_core network input_common frontend_common shader_recompiler gpu_logging dynarmic)
+foreach(eden_target common core audio_core video_core hid_core network input_common frontend_common shader_recompiler gpu_logging dynarmic video_core_tests)
     if(TARGET ${eden_target})
         get_target_property(options ${eden_target} COMPILE_OPTIONS)
         if(options)

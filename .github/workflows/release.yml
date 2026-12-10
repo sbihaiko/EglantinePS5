@@ -9,6 +9,8 @@ name: Release build
 # A pull request and a v* tag build by themselves; a build on main is started by hand (Actions >
 # Release build > Run workflow). Every run builds the ZIP, checks it (intact, eboot.bin, every
 # entry 0777) and keeps it as a 7-day artifact; only a v* tag also publishes it, as a pre-release.
+# A pull request, a manual run and the CI gate also run the host video_core tests; a tag does
+# not, so a release never waits on a test job.
 # A tag's or a manual run's ZIP also gets a signed attestation of where it was built.
 # The release's files come from this workflow: a release that already exists for the tag gets
 # them when it has no ZIP yet, and keeps its own (with a warning) when it has one.
@@ -292,12 +294,22 @@ jobs:
 
   # The video_core tests (LICHII_VIDEO_CORE_TESTS): the render follower and the split fence wait.
   # They link the core and video_core, and the release build is a PS5 binary the runner cannot run,
-  # so this job builds them for the host. It runs beside the release build with its own timeout,
-  # its own ccache and its own disk, so the build job's budget does not carry it; a failing test
-  # fails the run, and so the gate.
+  # so this job builds them for the host. It runs beside the release build with its own runner,
+  # timeout and disk, so the build job's budget does not carry it; a failing test fails the run,
+  # and so the gate.
+  # A tag does not run this job: a release must not wait on a test job. The gate dispatches a
+  # branch ref (gate/slot1..3), and a pull request and a manual run are branches too, so the
+  # tests still gate every change.
+  # Measured: with a warm ccache the green gate run 48538140247 took 15m36s in all, this job
+  # 5m49s and the release build 15m30s, so the build set the gate's wall time. The job no longer
+  # uses ccache, so on a cold run it builds from scratch: run 48542425267 was still building at
+  # 30m20s, when a 30-minute cap cancelled it. A cold release build takes about an hour (the
+  # note above), so 60 minutes is this job's budget, and its cap.
+  # Each job has its own runner, so this job adds no memory to the release build's.
   host-tests:
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:
@@ -352,13 +364,15 @@ jobs:
 
       - name: Configure the host build
         run: |
-          # As in tools/build-headless-host.sh: FFmpeg links through the compiler driver, and a
-          # non-cross configure takes the source tree's own build.
+          # As in tools/build-headless-host.sh: FFmpeg links configure probes through the
+          # compiler driver, a non-cross configure takes the source tree's own build, and the
+          # build uses the runner's core count. The three edits go into the source tree that is
+          # configured, and the step asserts the pristine text there, so a miss fails the job.
           python3 - "$RUNNER_TEMP/eden-host" <<'PY'
           import os, pathlib, sys
           jobs = os.environ.get('JOBS') or str(os.cpu_count())
-          source = pathlib.Path('Eglantine/externals/ffmpeg/CMakeLists.txt')
-          text = source.read_text()
+          target = pathlib.Path(sys.argv[1]) / 'externals/ffmpeg/CMakeLists.txt'
+          text = target.read_text()
           for old, new in (
               ('--ld=${CMAKE_LINKER}', '--ld=${CMAKE_C_COMPILER}'),
               ('elseif (NOT (CMAKE_HOST_SYSTEM_PROCESSOR MATCHES CMAKE_SYSTEM_PROCESSOR\n    AND CMAKE_HOST_SYSTEM_NAME MATCHES CMAKE_SYSTEM_NAME))', 'elseif (CMAKE_CROSSCOMPILING)'),
@@ -366,10 +380,11 @@ jobs:
           ):
               assert text.count(old) == 1, old
               text = text.replace(old, new)
-          target = pathlib.Path(sys.argv[1]) / 'externals/ffmpeg/CMakeLists.txt'
-          if target.read_text() != text:
-              target.write_text(text)
+          target.write_text(text)
           PY
+          # The scratch tree carries Eglantine/ only (tools/sync-eden-source.sh), so inject.cmake
+          # and the port's headers stay in the checkout: their folder is the include root.
+          # tools/build-headless-host.sh:45 points at the checkout the same way.
           cmake -S "$RUNNER_TEMP/eden-host" -B "$RUNNER_TEMP/build-host" -G Ninja \
             -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=OFF -DCMAKE_EXE_LINKER_FLAGS= -DEDEN_HOST_ASAN=OFF \
@@ -395,7 +410,10 @@ jobs:
         run: df -h "$GITHUB_WORKSPACE"
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
+    # A tag skips host-tests (the release does not wait on a test job), so the condition starts
+    # from always(): a skipped dependency does not block the publish. The release build must
+    # still have succeeded, and only a tag publishes.
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.build.result == 'success'
     needs: [build, host-tests]
     runs-on: ubuntu-24.04
     permissions:

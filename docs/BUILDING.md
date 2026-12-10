@@ -199,8 +199,15 @@ video_core tests (`video_core_tests`: the render follower and the split fence wa
 `LICHII_VIDEO_CORE_TESTS`) for the host and runs them in the step "Build and run the video_core
 unit tests". The tests link the core and video_core, and the release build is a PS5 binary the
 runner cannot run, so a host build is the only way to run them. A failing test fails the job, and
-so the gate. The job has its own timeout and its own ccache. The core's other test suites stay
-off.
+so the gate. This job runs on a pull request, a manual run and the CI gate, which dispatches a
+branch ref; it does not run on a `v*` tag, so a release never waits on it. It has its own runner,
+timeout and disk. The core's other test suites stay off.
+
+The job is bounded at 60 minutes, the budget of a cold release build. With a warm ccache its
+green run 48538140247 took 5 minutes 49 seconds, inside a gate run of 15 minutes 36 seconds that
+the release build set. The job no longer uses ccache, so on run 48542425267 it was still building
+at 30 minutes 20 seconds, when a 30-minute cap cancelled it. Each job has its own runner, so the
+job adds no memory to the release build's.
 
 Between runs it caches the downloads (`EGLANTINEPS5_DEPS_CACHE`, keyed on `tools/deps.json`),
 ccache, and the built RADV driver with the SDK it is linked with (keyed on its pins and build
