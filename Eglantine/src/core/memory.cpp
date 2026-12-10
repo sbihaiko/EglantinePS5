@@ -154,6 +154,7 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, target,
                  Common::PageType::Memory);
+        map_generation.fetch_add(1, std::memory_order_release);
 
 #ifdef HAS_HYPERVISOR
         if (hv_vm) {
@@ -186,6 +187,7 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, 0,
                  Common::PageType::Unmapped);
+        map_generation.fetch_add(1, std::memory_order_release);
 
         if (current_page_table->fastmem_arena) {
             LazyForget(GetInteger(base), size);
@@ -197,6 +199,7 @@ struct Memory::Impl {
                        Common::MemoryPermission perms) {
         ASSERT_MSG((size & LICHII_PAGEMASK) == 0, "non-page aligned size: {:016X}", size);
         ASSERT_MSG((vaddr & LICHII_PAGEMASK) == 0, "non-page aligned base: {:016X}", vaddr);
+        map_generation.fetch_add(1, std::memory_order_release);
 
         if (!current_page_table->fastmem_arena
 #ifdef HAS_HYPERVISOR
@@ -845,6 +848,10 @@ struct Memory::Impl {
     /// pages the GPU writes are protected, and each one only until its first read
     /// (EDEN_NX2_READ_TRAPS=0 turns them off). Under NCE every fault is taken as a write, so they
     /// are not used there.
+    [[nodiscard]] bool CanBridgeCachedProtection() const noexcept {
+        return armed_read_trap_count.load(std::memory_order_acquire) == 0;
+    }
+
     bool ReadTrapsEnabled() const {
         static const bool disabled = [] {
             const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
@@ -1505,6 +1512,9 @@ struct Memory::Impl {
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
     std::set<u64> armed_read_traps;
+    /// Bumped whenever a guest page is mapped, unmapped or reprotected, so a host pointer cache
+    /// outside this class (the ARM64 code read cache) can drop an entry the map made stale.
+    std::atomic<u64> map_generation{1};
     std::atomic<size_t> armed_read_trap_count{};
     std::mutex read_trap_mutex;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES> rasterizer_write_areas{};
@@ -1720,6 +1730,14 @@ void Memory::RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, 
 
 void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size) {
     impl->RasterizerArmReadTraps(GetInteger(vaddr), size);
+}
+
+bool Memory::CanBridgeCachedProtection() const noexcept {
+    return impl->CanBridgeCachedProtection();
+}
+
+u64 Memory::GetMapGeneration() const noexcept {
+    return impl->map_generation.load(std::memory_order_acquire);
 }
 
 void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug) {

@@ -2532,8 +2532,10 @@ void Call(Core::System& system, u32 imm) {
                                         : std::chrono::steady_clock::time_point{};
     const std::array<u64, 4> slow_args{GetArg64(args, 0), GetArg64(args, 1), GetArg64(args, 2),
                                        GetArg64(args, 3)};
-    const u64 presents = Core::g_nx2_present_count.load(std::memory_order_relaxed);
-    const bool svc_trace = presents >= trace_range.first && presents <= trace_range.second;
+    const bool svc_trace = trace_range.first <= trace_range.second && [&] {
+        const u64 presents = Core::g_nx2_present_count.load(std::memory_order_relaxed);
+        return presents >= trace_range.first && presents <= trace_range.second;
+    }();
     if (svc_trace) {
         LOG_INFO(Kernel_SVC, "svc {:#04x} in  t{} [0]={:#x} [1]={:#x} [2]={:#x} [3]={:#x}", imm,
                  GetCurrentThread(kernel).GetThreadId(),
