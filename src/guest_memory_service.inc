@@ -1477,8 +1477,9 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
             if (known_hash && value != hashes[unit]) ++stale;
             if (known_found) {
                 // (By its bytes: the store may hold them in two slots, and the lookup names the other.)
-                const std::uint8_t* const held = value_is_slot ? SwapHeld(static_cast<std::uint32_t>(value - 1)) : nullptr;
-                if (held == nullptr || std::memcmp(held, here, SwapUnit) != 0) ++stale;
+                std::uint8_t held[SwapUnit];
+                const bool held_ok = value_is_slot && SwapHeld(held, static_cast<std::uint32_t>(value - 1));
+                if (!held_ok || std::memcmp(held, here, SwapUnit) != 0) ++stale;
             }
         }
         if (memo != nullptr) {
@@ -2624,8 +2625,9 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
             if (known_hash && value != hashes[unit]) ++stale;
             if (known_found) {
                 // (By its bytes: the store may hold them in two slots, and the lookup names the other.)
-                const std::uint8_t* const held = value_is_slot ? SwapHeld(static_cast<std::uint32_t>(value - 1)) : nullptr;
-                if (held == nullptr || std::memcmp(held, here, SwapUnit) != 0) ++stale;
+                std::uint8_t held[SwapUnit];
+                const bool held_ok = value_is_slot && SwapHeld(held, static_cast<std::uint32_t>(value - 1));
+                if (!held_ok || std::memcmp(held, here, SwapUnit) != 0) ++stale;
             }
         }
         if (units[unit] != 0) ++found;
