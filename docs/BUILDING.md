@@ -217,7 +217,9 @@ dependencies are reused instead of fetched) for a build on your own machine.
   `main` builds nothing: a build of `main` is a manual run. The artifact is `EglantinePS5`; for
   a pull request it is `EglantinePS5-PR<number>-<commit>`, with the first seven characters of
   the pull request's own head commit. A newer push to a pull request, or a newer manual run on
-  the same branch, cancels the run in progress.
+  the same branch, cancels the run in progress. A `gate/slot1..3` ref is the exception: the CI
+  gate dispatches any commit there, so the concurrency group carries the commit's sha on those
+  refs, and two runs of different commits on one slot build side by side.
 - **Tag `vX.Y.Z`** (by itself, when the tag is pushed): builds and checks them the same way, checks that the tag matches the package
   version, and publishes a pre-release with the ZIP and `SHA256SUMS` (a second job). The release notes come from the README's "Changes in vX.Y.Z" section.
 - Every run also keeps `build/symbols/` as an artifact with `-symbols` after the name: 90 days

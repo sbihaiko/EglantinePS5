@@ -39,8 +39,12 @@ permissions:
 
 # A newer push to a pull request, or a newer manual run on the same branch, replaces the run in
 # progress; a tag's run is never cancelled.
+# A gate slot (gate/slot1..3) is one fixed ref that the CI gate force-pushes and dispatches for
+# any commit, so the sha joins its group: two dispatches of different commits on one slot build
+# side by side instead of cancelling each other, while a newer dispatch of the same commit still
+# replaces the older run. The ref stays the cache key's base, so a slot's cache stays warm.
 concurrency:
-  group: release-build-${{ github.ref }}
+  group: release-build-${{ github.ref }}${{ startsWith(github.ref, 'refs/heads/gate/') && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
