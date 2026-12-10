@@ -1,0 +1,3465 @@
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 10 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 11 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 12 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 13 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 14 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 15 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 16 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 17 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 18 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  * Build and package
+  * Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  * Save ccache
+  * Pack the ccache snapshot
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  ✓ Save ccache
+  - Pack the ccache snapshot
+  - Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  ✓ Save ccache
+  - Pack the ccache snapshot
+  - Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Save the RADV driver
+  * Match the tag to the package version
+  * Check the ZIP and its checksum
+  * Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  ✓ Save ccache
+  - Pack the ccache snapshot
+  - Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Save the RADV driver
+  - Match the tag to the package version
+  ✓ Check the ZIP and its checksum
+  ✓ Attest the release ZIP
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  ✓ Save ccache
+  - Pack the ccache snapshot
+  - Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Save the RADV driver
+  - Match the tag to the package version
+  ✓ Check the ZIP and its checksum
+  ✓ Attest the release ZIP
+  ✓ Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+Refreshing run status every 3 seconds. Press Ctrl+C to quit.
+
+* gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+* build (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  ✓ Save ccache
+  - Pack the ccache snapshot
+  - Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Save the RADV driver
+  - Match the tag to the package version
+  ✓ Check the ZIP and its checksum
+  ✓ Attest the release ZIP
+  ✓ Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  * Post Restore downloads
+  * Post Restore the SPIR-V LLVM translator
+  * Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+✓ gate/slot3 Release build · 48441935314
+Triggered via workflow_dispatch about 19 minutes ago
+
+JOBS
+✓ build in 19m24s (ID 148795619633)
+  ✓ Set up job
+  ✓ Free disk space
+  ✓ Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Locate the caches
+  ✓ Restore the SPIR-V LLVM translator
+  ✓ Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
+  ✓ Name this build
+  ✓ Restore downloads
+  ✓ Fetch dependencies
+  ✓ Restore the RADV driver
+  ✓ Restore ccache
+  - Fetch the ccache snapshot
+  ✓ Build and package
+  ✓ Report disk, ccache and the linker
+  ✓ Save ccache
+  - Pack the ccache snapshot
+  - Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Save the RADV driver
+  - Match the tag to the package version
+  ✓ Check the ZIP and its checksum
+  ✓ Attest the release ZIP
+  ✓ Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+  ✓ Post Restore downloads
+  ✓ Post Restore the SPIR-V LLVM translator
+  ✓ Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  ✓ Complete job
+- publish in 0s (ID 148805329785)
