@@ -688,6 +688,7 @@ void SwapWritePending() noexcept {
     // (No reader is in the buffer now: each of them took the slots it read before this call's
     // appends went in, and the bytes of those slots stay where they are until the next run.)
     swap_data_slots.store(0, std::memory_order_seq_cst);
+}
 
 // ---- The writer thread (EDEN_SWAP_WRITER): the store's writes off the urgent path ----
 // The writer's one write. The counters are the ones the synchronous append keeps, from the writer's
