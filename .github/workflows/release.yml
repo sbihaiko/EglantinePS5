@@ -300,15 +300,16 @@ jobs:
   # A tag does not run this job: a release must not wait on a test job. The gate dispatches a
   # branch ref (gate/slot1..3), and a pull request and a manual run are branches too, so the
   # tests still gate every change.
-  # Measured: the green gate run 48538140247 took 15m36s in all, this job 5m49s and the release
-  # build 15m30s, so the build set the gate's wall time. The slowest observed run of this job was
-  # 18m58s (run 48534619091, a failure). Before this job existed, green gate runs took 10m55s and
-  # 12m48s. Each job has its own runner, so this job adds no memory to the release build's.
-  # 30 minutes bounds the job at about 1.6 times its slowest observed run.
+  # Measured: with a warm ccache the green gate run 48538140247 took 15m36s in all, this job
+  # 5m49s and the release build 15m30s, so the build set the gate's wall time. The job no longer
+  # uses ccache, so on a cold run it builds from scratch: run 48542425267 was still building at
+  # 30m20s, when a 30-minute cap cancelled it. A cold release build takes about an hour (the
+  # note above), so 60 minutes is this job's budget, and its cap.
+  # Each job has its own runner, so this job adds no memory to the release build's.
   host-tests:
     if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:

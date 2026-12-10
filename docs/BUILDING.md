@@ -203,11 +203,11 @@ so the gate. This job runs on a pull request, a manual run and the CI gate, whic
 branch ref; it does not run on a `v*` tag, so a release never waits on it. It has its own runner,
 timeout and disk. The core's other test suites stay off.
 
-The job is bounded at 30 minutes. Its green run 48538140247 took 5 minutes 49 seconds, inside a
-gate run of 15 minutes 36 seconds that the release build set; before the job, green gate runs took
-10 minutes 55 seconds and 12 minutes 48 seconds. Its slowest observed run was 18 minutes 58
-seconds, and that run failed. Each job has its own runner, so the job adds no memory to the
-release build's.
+The job is bounded at 60 minutes, the budget of a cold release build. With a warm ccache its
+green run 48538140247 took 5 minutes 49 seconds, inside a gate run of 15 minutes 36 seconds that
+the release build set. The job no longer uses ccache, so on run 48542425267 it was still building
+at 30 minutes 20 seconds, when a 30-minute cap cancelled it. Each job has its own runner, so the
+job adds no memory to the release build's.
 
 Between runs it caches the downloads (`EGLANTINEPS5_DEPS_CACHE`, keyed on `tools/deps.json`),
 ccache, and the built RADV driver with the SDK it is linked with (keyed on its pins and build
