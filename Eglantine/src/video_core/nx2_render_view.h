@@ -103,7 +103,7 @@ struct Packet {
 
     std::vector<u32> seed; ///< the whole register file, when the view starts over
     // Inline sizes that hold a typical draw's update: the back packs one per draw.
-    boost::container::small_vector<RegPair, 24> words;
+    boost::container::small_vector<RegPair, 32> words;
     boost::container::small_vector<BindValue, 8> binds;
     Flags consumed; ///< forwarded flags the previous draw cleared
     Flags raised;

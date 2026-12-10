@@ -4871,7 +4871,8 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 template <typename Size>
 bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Size>> ranges,
                                              VideoCommon::GpuSplit::InvalSite site,
-                                             VideoCommon::CacheType rest, bool gpu_written) {
+                                             VideoCommon::CacheType rest, bool gpu_written,
+                                             bool already_stamped) {
     using Site = VideoCommon::GpuSplit::InvalSite;
     using VideoCommon::CacheType;
     auto& split = VideoCommon::GpuSplit::Get();
@@ -4895,103 +4896,87 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         split.NoteInvalidation(lent);
         return false;
     };
-    // Shaders are looked up on the back as well: their invalidation stays lent.
-    if (std::ranges::any_of(ranges, [&](const auto& range) {
-            return valid(range) && pipeline_cache.page_filter.Any(range.first, range.second);
-        })) {
-        return lend(Site::Shader);
+    const bool check_query = True(rest & CacheType::QueryCache);
+    const bool guarding = split.Guarding();
+    // When the caller already stamped the pages (WriteConstantBufferData), fence before reading
+    // generations/filters so the post-fence recheck is unnecessary and a clean-page cache hit
+    // skips all four 2-level bitmap walks.
+    if (already_stamped && guarding) {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
     }
-    // EDEN_NX2_RENDER_POST_INVAL: GPURender's half (images, queries) is posted at this place.
-    const bool posts =
-        split.Posts(VideoCommon::GpuSplit::PostedOp::Invalidation) && maxwell3d != nullptr;
-    // SPEC 29, Phase 9/10/14: pages verified clean across the four generations stay cached, so
-    // the bitmap walks below can be skipped. Phase 14 stores the clean pages of the last 16 calls
-    // and empties the cache when a generation moves; with Phase 14 off the older per-entry
-    // generation compare stays. Not while guarding: the caller's stamp has to reach a
-    // registration that races with it.
-    const bool phase9 = VideoCore::PortSwitches::Phase9();
-    const bool phase10 = VideoCore::PortSwitches::Phase10();
-    const bool phase14 = VideoCore::PortSwitches::Phase14();
-    bool check_query{};
-    bool single_page{};
-    bool ampere{};
-    u64 pipe_gen{};
-    u64 tex_gen{};
-    u64 qry_gen{};
-    u64 gpu_gen{};
-    if (phase9 || phase10) {
-        ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
-        check_query = True(rest & CacheType::QueryCache);
-        if (phase14) {
-            const CleanInvalGens cur_gens{
-                pipeline_cache.page_filter.Generation(), texture_cache.page_filter.Generation(),
-                query_cache.page_filter.Generation(),
-                ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0}};
-            if (clean_inval_gens != cur_gens) [[unlikely]] {
-                clean_inval_gens = cur_gens;
-                clean_inval_count = 0;
-                clean_inval_next_phase14 = 0;
-            }
-        } else {
-            pipe_gen = pipeline_cache.page_filter.Generation();
-            tex_gen = texture_cache.page_filter.Generation();
-            qry_gen = check_query ? query_cache.page_filter.Generation() : u64{0};
-            gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0};
+    const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
+    const u64 pipe_gen = pipeline_cache.page_filter.Generation();
+    const u64 tex_gen = texture_cache.page_filter.Generation();
+    const u64 qry_gen = query_cache.page_filter.Generation();
+    const u64 gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : 0;
+    const CleanInvalGens cur_gens{pipe_gen, tex_gen, qry_gen, gpu_gen};
+    if (clean_inval_gens != cur_gens) [[unlikely]] {
+        clean_inval_gens = cur_gens;
+        if (++clean_inval_epoch == 0) [[unlikely]] {
+            clean_inval_table.fill({});
+            clean_inval_epoch = 1;
         }
-        single_page = ampere && ranges.size() == 1 && valid(ranges[0]) &&
-                      ((ranges[0].first >> Core::DEVICE_PAGEBITS) ==
-                       ((ranges[0].first + ranges[0].second - 1) >> Core::DEVICE_PAGEBITS));
     }
-    const auto page_cached_clean = [&](const auto& range) {
-        const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
-        if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
-            return false;
-        }
-        if (phase14) {
-            for (u32 i = 0; i < clean_inval_count; ++i) {
-                if (clean_inval_pages_phase14[i] == page_idx) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        for (const auto& entry : clean_inval_pages) {
-            if (entry.page == page_idx && entry.pipe_gen == pipe_gen &&
-                entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
-                (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
-                return true;
-            }
-        }
-        return false;
+    const auto clean_inval_slot = [](DAddr page_idx) noexcept -> size_t {
+        return static_cast<size_t>((page_idx ^ (page_idx >> 7)) & (CleanInvalTableSize - 1));
     };
-    if ((phase9 || phase10) && ampere && !split.Guarding()) {
-        if (phase10) {
-            bool any_valid = false;
-            bool all_cached_clean = true;
-            for (const auto& range : ranges) {
-                if (!valid(range)) {
-                    continue;
-                }
-                any_valid = true;
-                if (!page_cached_clean(range)) {
-                    all_cached_clean = false;
-                    break;
-                }
+    // EDEN_NX2_PORT_BACKLOOP: the clean-page table. With the switch off the table stays empty
+    // and every call walks the filters.
+    if (VideoCore::PortSwitches::BackLoop() && ampere && !ranges.empty() &&
+        (already_stamped || !guarding)) {
+        bool all_cached_clean = true;
+        const u32 epoch = clean_inval_epoch;
+        for (const auto& range : ranges) {
+            if (!valid(range)) {
+                continue;
             }
-            if (any_valid && all_cached_clean) {
-                split.NoteInvalidation(site);
-                return true;
+            const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
+            if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
+                all_cached_clean = false;
+                break;
             }
-        } else if (single_page && page_cached_clean(ranges[0])) {
+            const CleanInvalEntry& entry = clean_inval_table[clean_inval_slot(page_idx)];
+            if (entry.epoch != epoch || entry.page != page_idx) {
+                all_cached_clean = false;
+                break;
+            }
+        }
+        if (all_cached_clean) {
             split.NoteInvalidation(site);
             return true;
         }
     }
-    auto first = hit();
+    std::optional<Site> first;
+    bool may_be_gpu_written = !ampere;
+    for (const auto& range : ranges) {
+        if (!valid(range)) {
+            continue;
+        }
+        if (pipeline_cache.page_filter.Any(range.first, range.second)) {
+            return lend(Site::Shader);
+        }
+        if (!first) {
+            if (texture_cache.page_filter.Any(range.first, range.second)) {
+                first = Site::Texture;
+            } else if (check_query && query_cache.page_filter.Any(range.first, range.second)) {
+                first = Site::Query;
+            }
+        }
+        if (!may_be_gpu_written) {
+            const DAddr begin = Common::AlignDown(range.first, Core::DEVICE_PAGESIZE);
+            const DAddr end = Common::AlignUp(range.first + range.second, Core::DEVICE_PAGESIZE);
+            if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                may_be_gpu_written = true;
+            }
+        }
+    }
+    // EDEN_NX2_RENDER_POST_INVAL: GPURender's half (images, queries) is posted at this place.
+    const bool posts =
+        split.Posts(VideoCommon::GpuSplit::PostedOp::Invalidation) && maxwell3d != nullptr;
     if (first && !posts) {
         return lend(*first);
     }
-    {
+    if (may_be_gpu_written) {
         // Off the scheduler's owner, BufferCache::WriteMemory leaves out the download of
         // GPU-written bytes on the pages; only the back changes these ranges while it is not
         // lending. It uploads the write into the buffer instead where it collects the commands.
@@ -5011,21 +4996,24 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             }
         }
     }
-    if (!first) {
+    if (!first && guarding && !already_stamped) {
         // GPURender registers images while the back goes on: stamp, fence, look again. Either
         // this sees its registration, or its upload sees the stamp (CheckRenderRead, must be 0).
         for (const auto& [addr, size] : ranges) {
             split.StampWrite(addr, size, VideoCommon::GpuSplit::Writer::Gather);
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        first = hit();
-        if (first && !posts) {
-            return lend(Site::Recheck);
+        if (texture_cache.page_filter.Generation() != tex_gen ||
+            (check_query && query_cache.page_filter.Generation() != qry_gen)) [[unlikely]] {
+            first = hit();
+            if (first && !posts) {
+                return lend(Site::Recheck);
+            }
         }
     }
-    const bool insert_clean =
-        (phase9 || phase10) && !first && ampere && (phase10 || single_page);
-    if (insert_clean) {
+    if (VideoCore::PortSwitches::BackLoop() && !first && !may_be_gpu_written && ampere &&
+        check_query) {
+        const u32 epoch = clean_inval_epoch;
         for (const auto& range : ranges) {
             if (!valid(range)) {
                 continue;
@@ -5034,49 +5022,7 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
                 continue;
             }
-            const DAddr begin = Common::AlignDown(range.first, Core::DEVICE_PAGESIZE);
-            const DAddr end = Common::AlignUp(range.first + range.second, Core::DEVICE_PAGESIZE);
-            if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
-                continue;
-            }
-            if (phase14) {
-                bool present = false;
-                for (u32 i = 0; i < clean_inval_count; ++i) {
-                    if (clean_inval_pages_phase14[i] == page_idx) {
-                        present = true;
-                        break;
-                    }
-                }
-                if (!present) {
-                    if (clean_inval_count < clean_inval_pages_phase14.size()) {
-                        clean_inval_pages_phase14[clean_inval_count++] = page_idx;
-                    } else {
-                        clean_inval_pages_phase14[clean_inval_next_phase14++ &
-                                                 (clean_inval_pages_phase14.size() - 1)] =
-                            page_idx;
-                    }
-                }
-                continue;
-            }
-            const CleanInvalPage entry{
-                .page = page_idx,
-                .pipe_gen = pipe_gen,
-                .tex_gen = tex_gen,
-                .qry_gen = qry_gen,
-                .gpu_gen = gpu_gen,
-                .checked_query = check_query,
-            };
-            if (phase10) {
-                const auto same_page =
-                    std::ranges::find_if(clean_inval_pages, [&](const CleanInvalPage& cached) {
-                        return cached.page == page_idx;
-                    });
-                if (same_page != clean_inval_pages.end()) {
-                    *same_page = entry;
-                    continue;
-                }
-            }
-            clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] = entry;
+            clean_inval_table[clean_inval_slot(page_idx)] = CleanInvalEntry{page_idx, epoch};
         }
     }
     if (first) {

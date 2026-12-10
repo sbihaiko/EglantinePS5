@@ -41,6 +41,7 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_fast_path_switches.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/textures/workers.h"
@@ -1297,6 +1298,40 @@ void GpuSplit::DeferFunction(std::function<void()>&& func, Writes writes) {
         0, writes);
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static size_t ExecuteConstBufferWordsRun(Core::System& system, Tegra::Engines::Maxwell3D* maxwell3d,
+                                         const u64* entry, size_t words, u32 method, u32 argument) {
+    using Tegra::Engines::Maxwell3D;
+    constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+    std::array<u32, 64> methods;
+    std::array<u32, 64> arguments;
+    methods[0] = method;
+    arguments[0] = argument;
+    u32 count = 1;
+    while (count < methods.size() && count < words) {
+        const u64 next = entry[count];
+        const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
+        if ((next & 0xf) != 2 /* Kind::Method */ || (next & (1ULL << 5) /* HasSegment */) != 0 ||
+            next_method - cb_data >= 16) {
+            break;
+        }
+        methods[count] = next_method;
+        arguments[count] = static_cast<u32>(next >> 32);
+        ++count;
+    }
+    maxwell3d->ConsumeSink(system);
+    if (count == 1) {
+        maxwell3d->CallMethodBackExecutable(system, method, argument, true);
+    } else {
+        maxwell3d->CallConstBufferWords(system, methods.data(), arguments.data(), count);
+    }
+    return count;
+}
+
 size_t GpuSplit::Execute(const u64* entry, size_t words) {
     const u64 head = entry[0];
     switch (static_cast<Kind>(head & 0xf)) {
@@ -1329,32 +1364,8 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             auto* const maxwell3d = static_cast<Maxwell3D*>(engine);
             constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
             if (method - cb_data < 16 && (head & HasSegment) == 0) {
-                // Single constant buffer words in a row (macros write them one by one) go up in
-                // one write. They are executable: each entry would only consume the sink first.
-                std::array<u32, 64> methods;
-                std::array<u32, 64> arguments;
-                methods[0] = method;
-                arguments[0] = argument;
-                u32 count = 1;
-                while (count < methods.size() && count < words) {
-                    const u64 next = entry[count];
-                    const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
-                    if (static_cast<Kind>(next & 0xf) != Kind::Method || (next & HasSegment) != 0 ||
-                        next_method - cb_data >= 16) {
-                        break;
-                    }
-                    methods[count] = next_method;
-                    arguments[count] = static_cast<u32>(next >> 32);
-                    ++count;
-                }
-                maxwell3d->ConsumeSink(*system);
-                if (count == 1) {
-                    maxwell3d->CallMethodBackExecutable(*system, method, argument, true);
-                } else {
-                    maxwell3d->CallConstBufferWords(*system, methods.data(), arguments.data(),
-                                                    count);
-                }
-                return count;
+                return ExecuteConstBufferWordsRun(*system, maxwell3d, entry, words, method,
+                                                  argument);
             }
             if ((head & Direct) != 0) {
                 maxwell3d->ConsumeSink(*system);
@@ -2087,8 +2098,51 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
 #if defined(__x86_64__)
             const u64 tsc_start = back_pct > 0 ? __builtin_ia32_rdtsc() : 0;
 #endif
-            const size_t size =
-                Execute(&ring[index], std::min<u64>(available - read_position, RingWords - index));
+            size_t size;
+            if (VideoCore::PortSwitches::BackLoop()) {
+                const u64* const entry = &ring[index];
+                const u64 head = entry[0];
+                switch (static_cast<Kind>(head & 0xf)) {
+                case Kind::Wrap:
+                    size = 0;
+                    break;
+                case Kind::Engine:
+                    back_engine = reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
+                    size = 2;
+                    break;
+                case Kind::State: {
+                    const u32 count = static_cast<u32>(head >> 32);
+                    const u32 last_break = (head & HasBreak) != 0
+                                               ? static_cast<u32>((head >> 8) & 0xffff)
+                                               : Tegra::Engines::Maxwell3D::NoBreak;
+                    static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
+                        ->WriteStateRegisters(
+                            *system,
+                            std::span<const u64, StateFlagWords>{entry + 1, StateFlagWords},
+                            std::span<const u64>{entry + 1 + StateFlagWords, count}, last_break);
+                    size = 1 + StateFlagWords + count;
+                    break;
+                }
+                case Kind::CbData: {
+                    const u16 slot_mask = static_cast<u16>((head >> 16) & 0xffff);
+                    const u32 count = static_cast<u32>(head >> 32);
+                    std::array<u8, 16> slot_last;
+                    std::memcpy(slot_last.data(), entry + 1, sizeof(slot_last));
+                    static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
+                        ->WriteConstBufferBlock(*system, slot_mask, slot_last,
+                                                reinterpret_cast<const u32*>(entry + 3), count);
+                    size = 3 + (count + 1) / 2;
+                    break;
+                }
+                default:
+                    size = Execute(entry,
+                                   std::min<u64>(available - read_position, RingWords - index));
+                    break;
+                }
+            } else {
+                size = Execute(&ring[index],
+                               std::min<u64>(available - read_position, RingWords - index));
+            }
 #if defined(__x86_64__)
             if (back_pct > 0) {
                 const u64 now = __builtin_ia32_rdtsc();

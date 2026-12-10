@@ -324,9 +324,9 @@ public:
         u32 ensure_vertex_mask{};
         std::array<u16, NUM_STAGES> stage_entries{};
         /// Texture and image handles as read from memory, in descriptor order.
-        boost::container::small_vector<u32, 16> handles;
+        boost::container::small_vector<u32, 24> handles;
         /// Buffer descriptor entries, stage by stage.
-        boost::container::small_vector<DescriptorUpdateEntry, 16> entries;
+        boost::container::small_vector<DescriptorUpdateEntry, 24> entries;
         /// The buffer commands, played on GPURender as the draw's stamp.
         VideoCommon::CommandArena commands;
     };
