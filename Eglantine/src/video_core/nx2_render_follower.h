@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
@@ -57,8 +58,13 @@ public:
     /// With "ahead" E may post while earlier packets are unplayed; without it a post first waits
     /// for the packet before it, as the single slot did.
     explicit Nx2RenderFollower(std::chrono::nanoseconds spin_ = DefaultSpin, bool ahead_ = false,
-                               size_t bytes = DefaultBytes)
-        : capacity{bytes}, slots{bytes / sizeof(Header) + 1}, spin{spin_}, ahead{ahead_},
+                               size_t bytes = DefaultBytes,
+                               std::chrono::nanoseconds render_spin_ = DefaultRenderSpin)
+        : capacity{bytes},
+          capacity_mask{std::has_single_bit(bytes) ? bytes - 1 : 0},
+          slots{std::bit_ceil(bytes / sizeof(Header) + 1)},
+          slot_mask{slots - 1},
+          engine_spin{spin_}, render_spin{render_spin_}, ahead{ahead_},
           ring{std::make_unique<Block[]>(bytes / Align)},
           positions{std::make_unique<u64[]>(slots)} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
@@ -158,7 +164,7 @@ public:
                 }
                 continue;
             }
-            std::byte* const at = Base() + read_at % capacity;
+            std::byte* const at = Base() + RingOffset(read_at);
             Header header;
             std::memcpy(&header, at, sizeof(header));
             if (header.kind == Kind::Pad) {
@@ -183,7 +189,7 @@ public:
             }
             read_at += header.bytes;
             freed.store(read_at, std::memory_order_release);
-            played.store(header.number, std::memory_order_seq_cst);
+            played.store(header.number, std::memory_order_release);
             WakeEngine();
             return header.kind;
         }
@@ -195,7 +201,7 @@ public:
     [[nodiscard]] u64 Floor() const {
         const u64 done = played.load(std::memory_order_acquire);
         const u64 count = sent_packets.load(std::memory_order_acquire);
-        return done < count ? positions[(done + 1) % slots] : ~u64{0};
+        return done < count ? positions[(done + 1) & slot_mask] : ~u64{0};
     }
 
     // Counters: E's are read on E or once it stopped, R's on R or once it stopped.
@@ -246,11 +252,16 @@ private:
         return ring[0].bytes;
     }
 
+    [[nodiscard]] size_t RingOffset(u64 index) const noexcept {
+        return capacity_mask != 0 ? static_cast<size_t>(index & capacity_mask)
+                                  : static_cast<size_t>(index % capacity);
+    }
+
     /// E: room for a packet of "bytes" at the write position, after a pad when the tail is short.
     bool Reserve(u32 bytes, std::byte*& at) {
         ASSERT(bytes <= capacity);
         bool waited = false;
-        const u64 offset = write % capacity;
+        const u64 offset = RingOffset(write);
         if (offset + bytes > capacity) {
             const u64 pad = capacity - offset;
             waited |= RoomWait(
@@ -269,7 +280,7 @@ private:
         }
         waited |= RoomWait(
             [&] { return write + bytes - freed.load(std::memory_order_acquire) <= capacity; });
-        at = Base() + write % capacity;
+        at = Base() + RingOffset(write);
         return waited;
     }
 
@@ -277,7 +288,7 @@ private:
         const u64 number = ++pushed;
         const Header header{bytes, kind, number, position, play};
         std::memcpy(at, &header, sizeof(header));
-        positions[number % slots] = position;
+        positions[number & slot_mask] = position;
         write += bytes;
         const u64 depth = number - played.load(std::memory_order_relaxed);
         max_depth = depth > max_depth ? depth : max_depth;
@@ -390,8 +401,11 @@ private:
     }
 
     const size_t capacity;
+    const size_t capacity_mask;
     const size_t slots;
-    const std::chrono::nanoseconds spin;
+    const size_t slot_mask;
+    const std::chrono::nanoseconds engine_spin;
+    const std::chrono::nanoseconds render_spin;
     const bool ahead;
     std::unique_ptr<Block[]> ring;
     /// The ring position of packet n at n % slots: fewer than "slots" packets fit in the ring.
