@@ -1095,8 +1095,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 if (offset <= 0xffc) [[likely]] {
                     if (page != cached_gpu_page) {
                         cached_gpu_page = page;
-                        const auto dev = gpu_memory->GpuToCpuAddress(page);
-                        cached_host_page = dev ? gpu_memory->GetDevicePointer(*dev) : nullptr;
+                        cached_host_page = gpu_memory->GetPointer(page);
                     }
                     if (cached_host_page != nullptr) [[likely]] {
                         u32 value;
