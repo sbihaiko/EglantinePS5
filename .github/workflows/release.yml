@@ -339,6 +339,14 @@ jobs:
       - name: Install the build tools (tools/ci/setup-ubuntu-24.04.sh)
         run: bash tools/ci/setup-ubuntu-24.04.sh "$SPIRV_TRANSLATOR"
 
+      # The host build links the system FFmpeg; the release build links its own PS5 copy, so the
+      # packages list does not carry the development files.
+      - name: Install the FFmpeg development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev libswscale-dev
+
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -366,7 +374,7 @@ jobs:
       - name: Build and run the video_core unit tests
         run: |
           cmake --build build-host --target video_core_tests -j "$JOBS"
-          ctest --test-dir build-host -R '^video_core_tests$' --output-on-failure
+          build-host/bin/video_core_tests
 
       - name: Report disk and ccache
         if: always()
@@ -383,7 +391,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, host-tests]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
