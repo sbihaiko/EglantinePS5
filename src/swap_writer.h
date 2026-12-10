@@ -7,6 +7,12 @@
 // entry that names no data only if the data write finished, which the store's format already
 // ignores (AC 3). A reader of a slot that is still queued waits for its data write.
 //
+// The jobs are written in the order they were published, which is the store's own order: the ring
+// reuses a place as soon as its job is done, so the place says nothing about the order. A job
+// carries its publish_seq, and the writer always takes the oldest one queued. An index write
+// therefore never reaches the storage before the data write of every earlier append, and a crash
+// leaves index.bin no longer than the data the store has (AC 3).
+//
 // This file holds the thread and its queue, not the store: the caller gives the write, release and
 // failure functions, and keeps the job's data (the job carries the bytes' addresses and offsets).
 #ifndef EDEN_SWAP_WRITER_H
@@ -36,9 +42,13 @@ struct Job {
     std::int64_t release = -1;     // a block to give back after both writes (-1: nothing)
     bool keep = false;             // the block may be kept for a later unpack instead of given back
     std::size_t index = 0;         // the job's place in the ring, for the caller's side tables
+    // The order the jobs were published in (Publish sets it, under the same mutex as the ring): the
+    // writer takes the oldest queued job first, which is the store's own order.
+    std::uint64_t publish_seq = 0;
     // The writer's own, and a reader's: 0 free, 5 claimed (the caller is filling it), 1 queued (the
     // data is not written yet), 2 data written, 3 both written, 4 a write failed. Everything above
-    // is written before state leaves 5 for 1, and read only then, so those reads need no lock.
+    // is written before state leaves 5 for 1, and read only then, so those reads need no lock. In
+    // state 5 the fields are the caller's: a reader skips the job until it is published.
     std::atomic<unsigned> state{0};
 };
 
@@ -85,6 +95,7 @@ public:
     void Publish(Job* job) {
         {
             const std::lock_guard lock{mutex_};
+            job->publish_seq = ++publish_seq_;
             ++queued_;
             job->state.store(1, std::memory_order_release);
         }
@@ -99,8 +110,30 @@ public:
             for (std::size_t i = 0; i < capacity_; ++i) {
                 const Job& job = jobs_[i];
                 const unsigned state = job.state.load(std::memory_order_acquire);
-                if (state == 0) continue;
+                // 0: free. 5: claimed, and `first`/`count` are still the caller's to fill: the job
+                // names no slot of the store yet, and reading the fields would race with the fill.
+                if (state == 0 || state == 5) continue;
                 if (store_slot < job.first || store_slot - job.first >= job.count) continue;
+                if (state == 4) return false;
+                if (state == 1) pending = true;
+            }
+            if (!pending) return true;
+            if (attempt >= tries) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    // True once the data write of every job appended before `store_slot` is done: a caller that
+    // writes index.bin itself must not name `store_slot` while a lower slot's data is still
+    // queued, or a crash leaves the index ahead of the store (AC 3). False when one of them
+    // failed, or after `tries` milliseconds.
+    bool WaitBelow(std::uint32_t store_slot, unsigned tries) const {
+        for (unsigned attempt = 0;; ++attempt) {
+            bool pending = false;
+            for (std::size_t i = 0; i < capacity_; ++i) {
+                const Job& job = jobs_[i];
+                const unsigned state = job.state.load(std::memory_order_acquire);
+                if (state == 0 || state == 5) continue; // (no published place yet, as in WaitData)
+                if (job.first >= store_slot) continue;
                 if (state == 4) return false;
                 if (state == 1) pending = true;
             }
@@ -133,9 +166,9 @@ private:
             if (queued_ == 0) return; // stopped, and nothing left
             Job* job = nullptr;
             for (std::size_t i = 0; i < capacity_; ++i) {
-                if (jobs_[i].state.load(std::memory_order_relaxed) != 1) continue;
-                job = &jobs_[i];
-                break;
+                Job& queued = jobs_[i];
+                if (queued.state.load(std::memory_order_relaxed) != 1) continue;
+                if (job == nullptr || queued.publish_seq < job->publish_seq) job = &queued;
             }
             if (job == nullptr) continue; // (a claim that was not published yet)
             --queued_;
@@ -174,6 +207,7 @@ private:
     std::condition_variable idle_;  // no job is in flight
     std::size_t busy_ = 0;          // claimed, not yet finished
     std::size_t queued_ = 0;        // published, not yet taken by the writer
+    std::uint64_t publish_seq_ = 0; // the last publish_seq handed out (the mutex's)
     bool stopped_ = false;
 };
 
