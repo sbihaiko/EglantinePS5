@@ -185,7 +185,6 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
             want = std::max(want, std::min<std::uint64_t>(needed, std::uint64_t{1} << 30) +
                                       FirstHeadroomBytes());
         }
-        }
         std::size_t back = 0;
         if (deadline_ms != 0) {
             // (At least 1 ms: 0 means no limit to the service.)

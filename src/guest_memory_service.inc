@@ -5721,7 +5721,6 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // free. Only what the pool lacks is taken now (and no less than LargeRequest, for the takers
     // that come in between): src/guest_recovery_plan.h, which the switch EDEN_CRAM_RECOVER_PIECES
     // also reads.
-    const std::size_t pool_free = driver && !keeper ? PoolFreePieces() : 0;
     // (EglantinePS5) EDEN_SWAP_RECOVER_RUN_ADJACENT (0: off; each time: per-title default): the
     // request of a failed allocation (every call that waits: Eden::Recovery::Retry, and the heap's,
     // a pipeline build's and the code area's eden_memory_recover) orders its candidates
