@@ -122,7 +122,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_KEEPER_YIELD` | 0 | `1`: the keeper gives `pack_mutex` up between two slots when a thread wants it, and the next tick carries on toward the same free target. A thread shows itself before it blocks on the lock, or while it tries the lock for up to half a second |
 | `EDEN_SWAP_KEEPER_RUN_MIB` | 0 | A run in MiB. While the pool's largest free block is under it, the keeper carries on over its free mark, 64 MiB a call at most, until the pool has twice the mark free in 2 MiB pieces. `0`: the keeper stops at the mark |
 | `EDEN_SWAP_INDEX_BATCH` | 0 | `1`: one `index.bin` write for every slot a call that holds `pack_mutex` appends, instead of one for each slot. The data write of a slot still completes before the index write that names it. A crash between the data writes and the index write loses only those index entries: a slot with no index entry is never read |
-| `EDEN_SWAP_HASH_RESOLVE` | 0 | `1`: a unit's hash is resolved in the index before `store.bin` is read. A hash the index does not name causes no read; one it names causes one, and the bytes are compared before the slot is reused. With `0` the lookup reads each slot the hash names, up to eight |
+| `EDEN_SWAP_HASH_RESOLVE` | 0 | `1`: a unit's hash is resolved in the index before `store.bin` is read. A hash the index does not name causes no read; one it names causes one, and the bytes are compared before the slot is reused. With `0` the lookup reads each slot the hash names, up to eight. The switch reads only the first of several slots that share one hash, so it trades the reuse of a later match for the one read; see `compare_reads` |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait |
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
@@ -583,9 +583,9 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
   one for each slot appended, or one for each call that appends slots with
   `EDEN_SWAP_INDEX_BATCH=1`. `write_ms` above stays the sum of these two.
 - `compress_hash_ms`, `compress_hashes`: the time and the count of zstd on a unit and of its hash.
-- `compare_read_ms`, `compare_reads`: the time and the count of the storage reads that compare a
-  unit with a slot the index names. The service keeps the count whether or not the timers are on;
-  the line prints it only with `EDEN_SWAP_TIMERS=1`.
+- `compare_read_ms`, `compare_reads`: the time of the storage reads that compare a unit with a slot
+  the index names, and the count of the reads that returned data. The service keeps the count
+  whether or not the timers are on; the line prints it only with `EDEN_SWAP_TIMERS=1`.
 - `total_ms`: the sum of the four stages above. `pack_wait_max_us` is reported on its own and is
   not part of it.
 - `end_target`: keeper calls that freed what they asked for.
@@ -597,7 +597,12 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 - `resolve_hits` and `resolve_absent`: with `EDEN_SWAP_HASH_RESOLVE=1`, the units the index named
   (at most one compare read each) and the units it did not (no compare read). Both are `0` with the
   switch off. `compare_reads` falls only where the index names one hash for more than one slot: in
-  a store where no two slots share a hash, each match costs its one read either way.
+  a store where no two slots share a hash, each match costs its one read either way. That is the
+  switch's whole gain, and it is also its price: the switched path reads only the first slot the
+  hash names, so a unit whose bytes equal a later slot that shares the hash is appended again
+  rather than reused. The off path reads up to eight of those slots and reuses the match. The
+  switch is therefore useful only with a store whose index names one hash for several slots; a
+  console measurement to confirm such a share in T1 is still open.
 - `end_room`: keeper calls that stopped because the store had no room.
 - `end_none_idle`: keeper calls that found no Idle slot to take.
 - `pack_wait_max_us`: the longest wait for `pack_mutex` seen by a thread that is not the keeper.

@@ -1925,6 +1925,7 @@ static void CheckReadTrapAreas() {
 // read (EDEN_SWAP_HASH_RESOLVE), and a store that starts over: nearly full only, once a day at
 // most, and never without its time on the storage. Its steps are numbered in eden_swap_check.
 extern "C" int eden_swap_check(const char* folder) noexcept;
+extern "C" int eden_swap_check_last_step; // (the step count comes from the run, not a literal)
 extern "C" int LZ4_versionNumber(void); // (a reference that links LZ4 in: the port's own are weak)
 extern "C" unsigned ZSTD_versionNumber(void); // (and zstd, for the slots in units)
 static void CheckSwapFile() {
@@ -1939,7 +1940,7 @@ static void CheckSwapFile() {
     if (failed != 0) std::fprintf(stderr, "Swap store: step %d failed\n", failed);
     require(failed == 0);
     require(rmdir(folder) == 0); // (the check removes its store)
-    std::printf("Swap store PASS: 84 steps\n");
+    std::printf("Swap store PASS: %d steps\n", eden_swap_check_last_step);
 }
 
 int main(int argc, char** argv) {

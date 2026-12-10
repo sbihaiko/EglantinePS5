@@ -738,11 +738,11 @@ const std::uint8_t* SwapHeld(std::uint32_t slot) noexcept {
             slot == swap_check_last + 1 ? std::min<std::uint32_t>(static_cast<std::uint32_t>(SwapUnits), swap_count - slot) : 1;
         swap_check_slots = 0;
         // (The storage read to compare against, one stage of the EDEN_SWAP_TIME line. Its count is
-        // kept whether or not the timers are on: the host's check reads it; only the time is
-        // conditional.)
+        // kept whether or not the timers are on, and it counts only a read that returned data: the
+        // host's check reads it; only the time is conditional.)
         const std::uint64_t read_start = SwapTimersOn() ? SwapNow() : 0;
         const bool read = SwapReadAt(swap_store_fd, swap_check, std::size_t{slots} * SwapUnit, std::uint64_t{slot} * SwapUnit);
-        swap_compare_reads.fetch_add(1, std::memory_order_relaxed);
+        if (read) swap_compare_reads.fetch_add(1, std::memory_order_relaxed);
         if (read_start != 0) swap_compare_read_ns.fetch_add(SwapNow() - read_start, std::memory_order_relaxed);
         if (!read) return nullptr;
         swap_check_first = slot;
@@ -751,14 +751,24 @@ const std::uint8_t* SwapHeld(std::uint32_t slot) noexcept {
     swap_check_last = slot;
     return swap_check + std::size_t{slot - swap_check_first} * SwapUnit;
 }
+// One step of the index's probe from `hash`: the + 1 of a slot that names `hash`, or 0 when the
+// probe ends. An empty entry ends it, and so does the table's size, so a table gone wrong (one
+// hash thousands of times over, or a table with no empty entry) still ends the lookup. Both
+// lookups below take this same bound (pack_mutex held).
+std::uint32_t SwapProbeStep(std::uint64_t hash, std::size_t& at, std::size_t& steps) noexcept {
+    while (steps < SwapTableSize && swap_table[at] != 0) {
+        const std::uint32_t slot = swap_table[at];
+        at = (at + 1) & (SwapTableSize - 1);
+        ++steps;
+        if (swap_hashes[slot - 1] == hash) return slot;
+    }
+    return 0;
+}
 // The store slot the index names for `hash`, + 1; 0 when it names none (pack_mutex held). It reads
 // the index in memory only, never store.bin.
 std::uint32_t SwapResolve(std::uint64_t hash) noexcept {
-    for (std::size_t at = hash & (SwapTableSize - 1); swap_table[at] != 0; at = (at + 1) & (SwapTableSize - 1)) {
-        const std::uint32_t slot = swap_table[at] - 1;
-        if (swap_hashes[slot] == hash) return slot + 1;
-    }
-    return 0;
+    std::size_t at = hash & (SwapTableSize - 1), steps = 0;
+    return SwapProbeStep(hash, at, steps);
 }
 // The slot of the store that holds these 64 KiB, + 1; 0 when none does (pack_mutex held).
 std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
@@ -772,18 +782,19 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
             return 0;
         }
         // (The first slot the hash names is the one read. Bytes that differ there end the lookup:
-        // an index gone wrong leaves the unit to be appended anew, as SwapTableInsert's slots are.)
+        // an index gone wrong leaves the unit to be appended anew, as SwapTableInsert's slots are.
+        // That trades the reuse of a later slot that shares the hash for the one read: the switch
+        // is a win only where the index names one hash for more than one slot.)
         const std::uint8_t* const held = SwapHeld(slot - 1);
         if (held == nullptr || std::memcmp(held, bytes, SwapUnit) != 0) return 0;
         swap_resolve_hits.fetch_add(1, std::memory_order_relaxed);
         return slot;
     }
     unsigned others = 0;
-    for (std::size_t at = hash & (SwapTableSize - 1); swap_table[at] != 0; at = (at + 1) & (SwapTableSize - 1)) {
-        const std::uint32_t slot = swap_table[at] - 1;
-        if (swap_hashes[slot] != hash) continue;
-        const std::uint8_t* const held = SwapHeld(slot);
-        if (held != nullptr && std::memcmp(held, bytes, SwapUnit) == 0) return slot + 1;
+    std::size_t at = hash & (SwapTableSize - 1), steps = 0;
+    while (const std::uint32_t slot = SwapProbeStep(hash, at, steps)) {
+        const std::uint8_t* const held = SwapHeld(slot - 1);
+        if (held != nullptr && std::memcmp(held, bytes, SwapUnit) == 0) return slot;
         // (Each of those is a read of the storage. A hash that many slots have and none matches
         // says nothing: an index gone wrong, see SwapTableInsert.)
         if (++others == 8) break;
@@ -1037,12 +1048,17 @@ void SwapCheckReset() noexcept {
 }
 } // namespace
 
+// The number of the last step eden_swap_check ran (0 before it runs). Its caller prints it after a
+// pass, so the count comes from the run and never from a literal that a new step can leave behind.
+extern "C" int eden_swap_check_last_step = 0;
+
 // The host's check of the swap store's own parts (headless/memory_check.cpp): a slot there and back,
 // its units found again without a write (in the same session and in the next), units of zeroes and
 // twins, a changed byte in the store, the budget and its refill, the store's limit and the
 // storage's, an index ahead of its store, and when the store starts over. `folder`: where the store
 // may be made. Returns 0, or the number of the step that failed.
 extern "C" int eden_swap_check(const char* folder) noexcept {
+    eden_swap_check_last_step = 0;
     char path[400], store[420], index[420];
     if (std::snprintf(path, sizeof(path), "%s/swap", folder) >= static_cast<int>(sizeof(path))) return 1;
     std::snprintf(store, sizeof(store), "%s/store.bin", path);
@@ -1064,6 +1080,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     int failed = 0;
     auto expect = [&failed, step = 1](bool value) mutable noexcept {
         ++step;
+        eden_swap_check_last_step = step;
         if (!value && failed == 0) failed = step;
         return value;
     };
