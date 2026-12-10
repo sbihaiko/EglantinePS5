@@ -57,6 +57,7 @@ struct WritePlan {
     std::uint32_t units[Units] = {}; // each unit's store slot + 1, or Zero; 0 for a unit that stays
     std::size_t hits = 0;           // units the store already holds
     std::size_t new_units = 0;      // units the plan appends
+    std::size_t writes = 0;         // write calls the new units need: one, or none
     std::size_t twins = 0;          // units that take an earlier unit's place
     bool empty() const noexcept { return victim == None; }
 };
@@ -109,6 +110,7 @@ inline WritePlan Plan(const SlotTable& table, std::uint32_t first_free) noexcept
         }
     }
     plan.new_units = fresh;
+    plan.writes = fresh != 0 ? 1 : 0;
     plan.offset = fresh != 0 ? first_free : 0;
     return plan;
 }

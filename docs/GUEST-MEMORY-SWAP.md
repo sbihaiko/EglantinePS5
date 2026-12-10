@@ -159,7 +159,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_HASH_RESOLVE` | 0 | `1`: a unit's hash is resolved in the index before `store.bin` is read. A hash the index does not name causes no read; one it names causes one, and the bytes are compared before the slot is reused. With `0` the lookup reads each slot the hash names, up to eight. The switch reads only the first of several slots that share one hash, so it trades the reuse of a later match for the one read; see `compare_reads` |
 | `EDEN_SWAP_DATA_BATCH` | 0 | `1`: one `store.bin` write for the bytes of the slots a call that holds `pack_mutex` appends, up to 8 MiB; when the buffer fills, that write goes out and the call gathers more in it for the next write. The store only appends, so those slots land side by side. The call's data write completes before its index write, so the crash rule holds; with this switch on the index entries wait for it even with `EDEN_SWAP_INDEX_BATCH=0`. The on-disk format does not change |
 | `EDEN_SWAP_WRITER` | 0 | `1`: one writer thread does every wait for the storage a swap-out costs. The thread that needs the memory queues the append and gives its slot up instead of waiting for the writes. The block goes back only after both writes, and the data write always comes before the index write: a crash loses at most index entries, never data a slot names. A reader of a slot the writer still holds waits for its data write |
-| `EDEN_SWAP_PLAN` | 0 | `1`: `SwapOutSlot` takes the placement of its units from the pure planner in `src/swap_plan.h` (`Eden::SwapPlan::Plan`), under `pack_mutex`. The planner takes a slot table and returns the write plan: the victim, the store's offset for the new units, and each unit's place. It makes no console call, reads no guest's memory and touches no store. The call checks the plan against `SwapAppend`: the append's first slot must be the plan's offset + 1, and its count must be the plan's new units; a difference ends swapping for the session. The line then adds `plan_slots`, `plan_hit_units` and `plan_new_units` to `EDEN_SWAP_TIME`. The store's on-disk format does not change. Not measured on the console yet |
+| `EDEN_SWAP_PLAN` | 0 | `1`: `SwapOutSlot` takes the placement of its units from the pure planner in `src/swap_plan.h` (`Eden::SwapPlan::Plan`), under `pack_mutex`. The planner takes a slot table and returns the write plan: the victim, the store's offset for the new units, and each unit's place. It makes no console call, reads no guest's memory and touches no store. The call checks the plan against `SwapAppend`: the append's first slot must be the plan's offset + 1, and its count must be the plan's new units; a difference ends swapping for the session. The line then adds `plan_slots`, `plan_hit_units`, `plan_new_units` and `plan_writes` to `EDEN_SWAP_TIME`. A slot's new units go in one write, so `plan_writes` is at most `plan_slots`. The store's on-disk format does not change. Not measured on the console yet |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait. With the writer on, `queue_waits`, `queue_wait_ms` and `queue_wait_max_us` say how long appends waited for a free job. With the memo on, `memo_compress_skips`, `memo_hash_skips`, `memo_find_skips` and `memo_stale` say what the memo saved and caught |
 | `EDEN_SWAP_MEMO` | 0 | `1`: a unit that was looked at and that nothing can have written since is not given to zstd, hashed, or looked up in the store again (see "The memo" below). `2`: the memo is kept but not used; every unit is worked out as with `0` and compared with its memo, and `memo_stale` counts the units that differed. PS5 only. Costs 8 bytes of the heap for each 64 KiB unit of the guest's range, and 12 for each slot |
@@ -686,6 +686,10 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 - `plan_slots`, `plan_hit_units`, `plan_new_units`: with `EDEN_SWAP_PLAN=1`, the write plans the
   pure planner made, and the units they placed from the store and as new. All three are `0` with
   the switch off.
+- `plan_writes`: with `EDEN_SWAP_PLAN=1`, the write calls the plans' new units needed: one for each
+  plan that appended units, none for a plan with no new unit. It is `0` with the switch off, and it
+  is never more than `plan_slots`. Compare it with `data_writes` on the console: with
+  `EDEN_SWAP_DATA_BATCH` off, each new slot is one data write.
 - `end_yield`: keeper calls that ended because a thread wanted `pack_mutex` and the keeper gave the
   lock up between two slots (`EDEN_SWAP_KEEPER_YIELD=1`). It is included in `end_waiter`.
 
@@ -693,8 +697,8 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, when the four stages
 differ from `total_ms` by more than 5%, when only some of the four memo fields, of the three recover
 fields, of the two pack fields, of the two hold fields, or of the three plan fields are there, when
-`memo_stale` is not 0, or when `memo_pack_late` is more than `memo_pack_defers` or `pack_hold_p99_us`
-is more than `pack_hold_max_us`.
+`memo_stale` is not 0, when `memo_pack_late` is more than `memo_pack_defers` or `pack_hold_p99_us`
+is more than `pack_hold_max_us`, or when `plan_writes` is more than `plan_slots`.
 
 ### The memo (`EDEN_SWAP_MEMO`)
 

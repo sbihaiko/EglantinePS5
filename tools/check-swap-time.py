@@ -16,7 +16,7 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - only one of the two pack fields is there, or `memo_pack_late` is more than `memo_pack_defers`,
   - only some of the two hold fields are there, or `pack_hold_p99_us` is more than
     `pack_hold_max_us`,
-  - only some of the three plan fields are there.
+  - only some of the three plan fields are there, or `plan_writes` is more than `plan_slots`.
 
 The total is the sum of data write, index write, compression and hash, and compare read. The
 `pack_wait_max_us` field is reported on its own and is not part of that sum.
@@ -41,7 +41,8 @@ p99 is never more than the maximum.
 
 The plan fields (`plan_slots`, `plan_hit_units`, `plan_new_units`) come with `EDEN_SWAP_PLAN`: the
 plans the pure planner made, and the units it placed from the store and as new. A line has all three
-or none.
+or none. `plan_writes` (optional, with `EDEN_SWAP_PLAN` from the build that adds it) counts the write
+calls the plans' new units needed: one for each plan that appends. It is never more than `plan_slots`.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -249,6 +250,9 @@ def check(text, last_hit=None, index=None):
         if values.get("memo_pack_late", 0) > values.get("memo_pack_defers", 0):
             problems.append("line %d: memo_pack_late=%d is more than memo_pack_defers=%d (malformed)"
                             % (number, values["memo_pack_late"], values["memo_pack_defers"]))
+        if values.get("plan_writes", 0) > values.get("plan_slots", 0):
+            problems.append("line %d: plan_writes=%d is more than plan_slots=%d (malformed)"
+                            % (number, values["plan_writes"], values.get("plan_slots", 0)))
         if values.get("pack_hold_p99_us", 0) > values.get("pack_hold_max_us", 0):
             problems.append("line %d: pack_hold_p99_us=%d is more than pack_hold_max_us=%d (malformed)"
                             % (number, values["pack_hold_p99_us"], values["pack_hold_max_us"]))

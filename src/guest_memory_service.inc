@@ -514,10 +514,12 @@ bool swap_data_kept = false;          // a write failed: the buffer's slots stay
 // the victim, the offset and each unit's place from the pure planner (src/swap_plan.h). Those three
 // are the plan the lock keeps; the planner itself makes no console call, reads no guest's memory
 // and touches no store, so the host test tools/test_swap_plan.py checks it alone (issue #25).
-// `swap_plan_slots`, `swap_plan_hits` and `swap_plan_new_units` are behind plan_slots, plan_hit_units
-// and plan_new_units of the EDEN_SWAP_TIME line.
+// `swap_plan_slots`, `swap_plan_hits`, `swap_plan_new_units` and `swap_plan_writes` are behind
+// plan_slots, plan_hit_units, plan_new_units and plan_writes of the EDEN_SWAP_TIME line. plan_writes
+// is the write calls the plans' new units needed: one for each plan that appends, so it is at most
+// plan_slots.
 bool swap_plan_on = false;
-std::atomic<std::uint64_t> swap_plan_slots{0}, swap_plan_hits{0}, swap_plan_new_units{0};
+std::atomic<std::uint64_t> swap_plan_slots{0}, swap_plan_hits{0}, swap_plan_new_units{0}, swap_plan_writes{0};
 // Readers of the buffer (a fault handler: no lock) count themselves here while they copy a slot
 // out; the writer waits for them before it writes over the buffer. Once an append has published a
 // slot, no one writes that slot's bytes again: the writer appends after it.
@@ -1703,6 +1705,7 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
                 SwapOff("the plan and the append disagree");
                 return false;
             }
+            swap_plan_writes.fetch_add(plan.writes, std::memory_order_relaxed);
             std::uint32_t appended = 0;
             for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
                 if (units[unit] == 0) appended |= 1u << unit;
@@ -5303,7 +5306,7 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "memo_pack_defers=%llu memo_pack_late=%llu "
                 "recover_deadline_cuts=%llu recover_lock_cuts=%llu recover_try_timeouts=%llu "
                 "pack_hold_max_us=%llu pack_hold_p99_us=%llu "
-                "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu\n",
+                "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu plan_writes=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -5338,7 +5341,8 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)PackHoldP99Us(),
                 (unsigned long long)swap_plan_slots.load(std::memory_order_relaxed),
                 (unsigned long long)swap_plan_hits.load(std::memory_order_relaxed),
-                (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed));
+                (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed),
+                (unsigned long long)swap_plan_writes.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
