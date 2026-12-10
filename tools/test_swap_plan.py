@@ -29,6 +29,9 @@ PROGRAM = r'''
 #include <cstdint>
 #include <cstdio>
 
+using Eden::SwapPlan::DirtyMap;
+using Eden::SwapPlan::Keep;
+using Eden::SwapPlan::NeedsWrite;
 using Eden::SwapPlan::Plan;
 using Eden::SwapPlan::SlotEntry;
 using Eden::SwapPlan::SlotTable;
@@ -120,6 +123,53 @@ static int TwinCase() {
     return 0;
 }
 
+// A slot no guest write changed keeps every unit's store slot: the plan appends nothing.
+static int CleanCase() {
+    SlotEntry slot = All(Unit::New);
+    std::uint32_t kept[Units];
+    for (std::size_t unit = 0; unit < Units; ++unit) kept[unit] = static_cast<std::uint32_t>(200 + unit);
+    kept[0] = Zero;
+    const DirtyMap map;
+    Keep(slot, map, kept);
+    const SlotTable table{&slot, 1};
+    const WritePlan plan = Plan(table, 500);
+    if (plan.empty() || plan.victim != 0) return 1;
+    if (NeedsWrite(plan) || plan.new_units != 0 || plan.offset != 0) return 2;
+    if (plan.units[0] != Zero || plan.units[5] != 205) return 3;
+    std::puts("clean ok");
+    return 0;
+}
+
+// Units 3 and 20 changed: only they are appended, from the offset; the others keep their slots.
+static int ChangedCase() {
+    SlotEntry slot = All(Unit::New);
+    std::uint32_t kept[Units];
+    for (std::size_t unit = 0; unit < Units; ++unit) kept[unit] = static_cast<std::uint32_t>(200 + unit);
+    DirtyMap map;
+    map.Mark(3);
+    map.Mark(20);
+    Keep(slot, map, kept);
+    const SlotTable table{&slot, 1};
+    const WritePlan plan = Plan(table, 500);
+    if (!NeedsWrite(plan) || plan.new_units != 2) return 1;
+    if (plan.offset != 500 || plan.units[3] != 501 || plan.units[20] != 502) return 2;
+    if (plan.units[4] != 204 || plan.units[21] != 221) return 3;
+    std::puts("changed ok");
+    return 0;
+}
+
+// A write after the scan's clear marks its unit, and only that unit.
+static int WriteCase() {
+    DirtyMap map;
+    map.Clear();
+    map.Mark(12);
+    if (!map.Has(12) || map.Has(11) || map.Has(13)) return 1;
+    map.Clear();
+    if (map.Has(12)) return 2;
+    std::puts("write ok");
+    return 0;
+}
+
 int main() {
     int failed = 0;
     failed += HitCase();
@@ -127,6 +177,9 @@ int main() {
     failed += EmptyCase();
     failed += VictimCase();
     failed += TwinCase();
+    failed += CleanCase();
+    failed += ChangedCase();
+    failed += WriteCase();
     if (failed != 0) {
         std::printf("failed %d\n", failed);
         return 1;
@@ -182,6 +235,18 @@ def test_the_victim_is_the_slot_that_saves_the_most_writes(check):
 
 def test_a_twin_takes_its_earlier_unit_s_slot(check):
     _ok(check, "twin ok")
+
+
+def test_a_slot_with_no_changed_unit_writes_nothing(check):
+    _ok(check, "clean ok")
+
+
+def test_a_slot_with_changed_units_writes_only_those_units(check):
+    _ok(check, "changed ok")
+
+
+def test_a_guest_write_after_the_scan_marks_its_unit(check):
+    _ok(check, "write ok")
 
 
 def test_the_planner_is_pure():

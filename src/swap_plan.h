@@ -50,6 +50,24 @@ struct SlotTable {
     std::size_t count = 0;
 };
 
+// The units a guest write changed since the scan. The scan clears the map and a write marks its unit,
+// so a unit the map does not name still holds the bytes of its store slot (issue #12).
+struct DirtyMap {
+    std::uint32_t changed = 0; // a bit for each unit
+    void Mark(std::size_t unit) noexcept { changed |= 1u << unit; }
+    void Clear() noexcept { changed = 0; }
+    bool Has(std::size_t unit) const noexcept { return ((changed >> unit) & 1u) != 0; }
+};
+
+// A unit the map does not name keeps the store slot it had at the last swap-out: kept[unit] is that
+// slot + 1, Zero for a unit of zeroes, or 0 for none (the scan's own kind stays).
+inline void Keep(SlotEntry& slot, const DirtyMap& map, const std::uint32_t* kept) noexcept {
+    for (std::size_t unit = 0; unit < Units; ++unit) {
+        if (map.Has(unit) || kept[unit] == 0) continue;
+        slot.unit[unit] = kept[unit] == Zero ? UnitEntry{Unit::Zero, 0} : UnitEntry{Unit::Hit, kept[unit]};
+    }
+}
+
 struct WritePlan {
     static constexpr std::size_t None = static_cast<std::size_t>(-1);
     std::size_t victim = None;      // the index of the slot that goes; None when none may
@@ -60,6 +78,9 @@ struct WritePlan {
     std::size_t twins = 0;          // units that take an earlier unit's place
     bool empty() const noexcept { return victim == None; }
 };
+
+// A swap-out with no new unit writes no data.
+inline bool NeedsWrite(const WritePlan& plan) noexcept { return plan.new_units != 0; }
 
 // The plan for the slot that saves the most writes: the most units the store already holds, then
 // the fewest new units, then the lowest index. `first_free`: the store's next free slot, where the
