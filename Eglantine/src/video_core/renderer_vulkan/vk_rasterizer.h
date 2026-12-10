@@ -823,6 +823,21 @@ private:
     std::array<DAddr, 16> clean_inval_pages_phase14{};
     u32 clean_inval_count{};
     u32 clean_inval_next_phase14{};
+    /// EDEN_NX2_PORT_BACKLOOP (#58): a 128-entry direct-mapped table of the pages verified clean.
+    /// Each entry carries the four generations it was verified under, as the phase 9 lists do, so a
+    /// page whose generation moved since insertion is never reported clean. A collision drops the
+    /// old entry; the next lookup misses and runs the base walk. With the switch off the table
+    /// stays empty and the lists keep their behaviour.
+    struct CleanInvalEntry {
+        DAddr page{~DAddr{0}};
+        u64 pipe_gen{};
+        u64 tex_gen{};
+        u64 qry_gen{};
+        u64 gpu_gen{};
+        bool checked_query{};
+    };
+    static constexpr size_t CleanInvalTableSize = 128;
+    std::array<CleanInvalEntry, CleanInvalTableSize> clean_inval_table{};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
     VideoCommon::VertexInputKey recorded_input_key;
     u64 recorded_input_tick{};

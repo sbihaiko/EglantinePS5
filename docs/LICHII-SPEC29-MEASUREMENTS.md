@@ -39,7 +39,7 @@ no consuming code for those switches.
 | #3166 common and core fast paths | #55 | `8ff6f22848` | `39915e2a10`, landed as `a5e4cabc23` |
 | #3166 zero-drain split sync and pusher fast paths | #56 | `ece7ec6e7a` | `f572458330`; not in this tree |
 | #3166 buffer, texture and Vulkan fast paths | #57 | `2867d5cb6e` | `88863764c5`; not in this tree |
-| Back-loop inline kinds and the 128-entry clean-page table | #58 | `095fa7148b` | `2f3fa2a868`; not in this tree |
+| Back-loop inline kinds and the 128-entry clean-page table | #58 | `095fa7148b` | `2f3fa2a868`, every part behind `EDEN_NX2_PORT_BACKLOOP`; unset runs the base path |
 | 128-entry big-page TLB, cached fast-draw mask, aligned delta | #59 | `dc90a394a5` | `a47ee5a9ce`; not in this tree |
 | MemoryManager false sharing, 4 KiB small-page TLB, inline copies | #60 | `6b68edb32b` | no port commit; not in this tree |
 | GPUBack split sync, buffer cache and pipeline fast paths | #37 | `53e049bf50`, `05c43ff125`, `cf46367f37`, `0f13dd08c9`, `6e429eb4c3`, `12d3d766b5` | not in this tree |
@@ -68,7 +68,7 @@ against the phase before it. A gain is a measurement only when a cited log holds
 | 8 | #3166 common/core (#55) | `EDEN_NX2_PORT_PERF_COMMON` (off) | pending owner console measurement | pending owner console measurement | no phase log; the combined run is in the runs table |
 | 9 | #3166 split sync (#56) | `EDEN_NX2_PORT_PERF_GPU` (off; declared, no consuming code) | pending owner console measurement | pending owner console measurement | no committed log |
 | 10 | #3166 buffer/texture (#57) | `EDEN_NX2_PORT_PERF_CACHES` (off; declared, no consuming code) | pending owner console measurement | pending owner console measurement | no committed log |
-| 11 | Back-loop (#58) | the switch `095fa7148b` carries (not in this tree; #94 removed the declaration) | pending owner console measurement | pending owner console measurement | no committed log |
+| 11 | Back-loop (#58) | `EDEN_NX2_PORT_BACKLOOP` (off) | pending owner console measurement | pending owner console measurement | no committed log |
 | 12 | Page TLB (#59) | `EDEN_NX2_PORT_PAGE_TLB` (off; declared, no consuming code) | pending owner console measurement | pending owner console measurement | no committed log |
 | 13 | MemoryManager (#60) | `EDEN_NX2_PORT_MEM_FAST` (off; declared, no consuming code) | pending owner console measurement | pending owner console measurement | no committed log |
 | 14 | GPUBack split sync (#37) | the switches the Lichii commits carry (not in this tree; off by default when ported) | pending owner console measurement | pending owner console measurement | no committed log |

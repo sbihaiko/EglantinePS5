@@ -5246,6 +5246,9 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     const bool phase9 = VideoCore::PortSwitches::Phase9();
     const bool phase10 = VideoCore::PortSwitches::Phase10();
     const bool phase14 = VideoCore::PortSwitches::Phase14();
+    // EDEN_NX2_PORT_BACKLOOP (#58): the 128-entry clean-page table replaces the list scan. Read
+    // once here, with the other port switches.
+    const bool back_loop = VideoCore::PortSwitches::BackLoop();
     bool check_query{};
     bool single_page{};
     bool ampere{};
@@ -5253,10 +5256,15 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     u64 tex_gen{};
     u64 qry_gen{};
     u64 gpu_gen{};
-    if (phase9 || phase10) {
+    if (phase9 || phase10 || back_loop) {
         ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
         check_query = True(rest & CacheType::QueryCache);
-        if (phase14) {
+        if (back_loop) {
+            pipe_gen = pipeline_cache.page_filter.Generation();
+            tex_gen = texture_cache.page_filter.Generation();
+            qry_gen = check_query ? query_cache.page_filter.Generation() : u64{0};
+            gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0};
+        } else if (phase14) {
             const CleanInvalGens cur_gens{
                 pipeline_cache.page_filter.Generation(), texture_cache.page_filter.Generation(),
                 query_cache.page_filter.Generation(),
@@ -5276,10 +5284,19 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
                       ((ranges[0].first >> Core::DEVICE_PAGEBITS) ==
                        ((ranges[0].first + ranges[0].second - 1) >> Core::DEVICE_PAGEBITS));
     }
+    const auto clean_inval_slot = [](DAddr page_idx) noexcept -> size_t {
+        return static_cast<size_t>((page_idx ^ (page_idx >> 7)) & (CleanInvalTableSize - 1));
+    };
     const auto page_cached_clean = [&](const auto& range) {
         const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
         if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
             return false;
+        }
+        if (back_loop) {
+            const CleanInvalEntry& entry = clean_inval_table[clean_inval_slot(page_idx)];
+            return entry.page == page_idx && entry.pipe_gen == pipe_gen &&
+                   entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
+                   (!check_query || (entry.checked_query && entry.qry_gen == qry_gen));
         }
         if (phase14) {
             for (u32 i = 0; i < clean_inval_count; ++i) {
@@ -5298,8 +5315,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         }
         return false;
     };
-    if ((phase9 || phase10) && ampere && !split.Guarding()) {
-        if (phase10) {
+    if ((phase9 || phase10 || back_loop) && ampere && !split.Guarding()) {
+        if (phase10 || back_loop) {
             bool any_valid = false;
             bool all_cached_clean = true;
             for (const auto& range : ranges) {
@@ -5357,8 +5374,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             return lend(Site::Recheck);
         }
     }
-    const bool insert_clean =
-        (phase9 || phase10) && !first && ampere && (phase10 || single_page);
+    const bool insert_clean = (phase9 || phase10 || back_loop) && !first && ampere &&
+                              (phase10 || back_loop || single_page);
     if (insert_clean) {
         for (const auto& range : ranges) {
             if (!valid(range)) {
@@ -5371,6 +5388,17 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             const DAddr begin = Common::AlignDown(range.first, Core::DEVICE_PAGESIZE);
             const DAddr end = Common::AlignUp(range.first + range.second, Core::DEVICE_PAGESIZE);
             if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                continue;
+            }
+            if (back_loop) {
+                clean_inval_table[clean_inval_slot(page_idx)] = CleanInvalEntry{
+                    .page = page_idx,
+                    .pipe_gen = pipe_gen,
+                    .tex_gen = tex_gen,
+                    .qry_gen = qry_gen,
+                    .gpu_gen = gpu_gen,
+                    .checked_query = check_query,
+                };
                 continue;
             }
             if (phase14) {

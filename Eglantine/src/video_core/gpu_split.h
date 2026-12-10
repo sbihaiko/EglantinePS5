@@ -39,6 +39,7 @@ class MemoryManager;
 
 namespace Tegra::Engines {
 class EngineInterface;
+class Maxwell3D;
 }
 
 namespace VideoCommon {
@@ -1589,6 +1590,11 @@ private:
     }
     /// Runs the entry at `entry` (of the `words` published before the ring's end), returns its size.
     size_t Execute(const u64* entry, size_t words);
+    /// EDEN_NX2_PORT_BACKLOOP (#58): one coalesced constant buffer word run, kept out of line.
+    static size_t ExecuteConstBufferWordsRun(Core::System& system,
+                                             Tegra::Engines::Maxwell3D* maxwell3d,
+                                             const u64* entry, size_t words, u32 method,
+                                             u32 argument);
 
     Core::System* system{};
     bool active{};

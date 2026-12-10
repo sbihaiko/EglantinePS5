@@ -978,8 +978,8 @@ void Maxwell3D::WriteStateRegisters(Core::System& system, std::span<const u64, 4
         return;
     }
     const auto control = shadow_state.shadow_ram_control;
-    const bool tracked =
-        control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
+    const bool tracked = control == Regs::ShadowRamControl::Track ||
+                         control == Regs::ShadowRamControl::TrackWithFilter;
     auto* const rv = render_view_writes.get();
     if (tracked) [[likely]] {
         u32* const shadow_array = shadow_state.reg_array.data();
@@ -1020,10 +1020,49 @@ void Maxwell3D::WriteStateRegisters(Core::System& system, std::span<const u64, 4
     }
 }
 
+void Maxwell3D::WriteConstBufferBlock(Core::System& system, u16 slot_mask,
+                                      const std::array<u8, 16>& slot_last, const u32* words,
+                                      u32 count) {
+    // EDEN_NX2_PORT_BACKLOOP (#58): the back-loop CbData entry. Unset, no caller reaches this
+    // and the base path runs; the body writes guest memory, so it runs only with the switch on.
+    if (!VideoCore::PortSwitches::BackLoop()) {
+        return;
+    }
+    ConsumeSink(system);
+    if (draw_manager.HasDeferredDraw()) [[unlikely]] {
+        draw_manager.DrawDeferred(*this, true);
+    }
+    const auto control = shadow_state.shadow_ram_control;
+    const bool tracked = control == Regs::ShadowRamControl::Track ||
+                         control == Regs::ShadowRamControl::TrackWithFilter;
+    constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+    if (tracked) [[likely]] {
+        for (u32 bits = slot_mask; bits != 0; bits &= bits - 1) {
+            const u32 slot = static_cast<u32>(std::countr_zero(bits));
+            const u32 method = cb_data + slot;
+            const u32 val = words[slot_last[slot]];
+            regs.reg_array[method] = val;
+            shadow_state.reg_array[method] = val;
+            dirty.flags[dirty.tables[0][method]] = true;
+            dirty.flags[dirty.tables[1][method]] = true;
+        }
+    } else {
+        for (u32 bits = slot_mask; bits != 0; bits &= bits - 1) {
+            const u32 slot = static_cast<u32>(std::countr_zero(bits));
+            const u32 method = cb_data + slot;
+            const u32 val = words[slot_last[slot]];
+            regs.reg_array[method] = val;
+            dirty.flags[dirty.tables[0][method]] = true;
+            dirty.flags[dirty.tables[1][method]] = true;
+        }
+    }
+    ProcessCBMultiData(words, count);
+}
+
 void Maxwell3D::StoreStateRegisters(std::span<const u64, 4> flags, std::span<const u64> writes) {
     const auto control = shadow_state.shadow_ram_control;
-    const bool tracked =
-        control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
+    const bool tracked = control == Regs::ShadowRamControl::Track ||
+                         control == Regs::ShadowRamControl::TrackWithFilter;
     auto* const rv = render_view_writes.get();
     if (!VideoCore::PortSwitches::FramePacing()) {
         // EDEN_NX2_PORT_FRAMEPACING unset: the original per-write note.
