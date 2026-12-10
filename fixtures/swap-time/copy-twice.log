@@ -1,0 +1,3 @@
+boot: EglantinePS5
+EDEN_SWAP_COPY now result=skipped why=missing
+EDEN_SWAP_COPY now result=copied copied=2 zero=0 cap=8

@@ -197,6 +197,54 @@ class CheckSwapTime(unittest.TestCase):
                      if '"%s"' % path.name not in source]
         self.assertEqual(uncovered, [])
 
+    def test_filtered_copy_passes(self):
+        done = run("copy-filtered.log", "--last-hit", str(FIXTURES / "copy-hot.bin"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_copy_with_unhit_unit_fails(self):
+        done = run("copy-filtered.log", "--last-hit", str(FIXTURES / "copy-zero-hot.bin"))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("filter", done.stderr + done.stdout)
+
+    def test_copy_out_of_last_hit_order_fails(self):
+        done = run("copy-filtered.log", "--last-hit", str(FIXTURES / "copy-unordered.bin"))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("last-hit order", done.stderr + done.stdout)
+
+    def test_full_store_copy_at_cap_passes(self):
+        done = run("copy-full-store.log", "--last-hit", str(FIXTURES / "copy-full.bin"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_copy_past_cap_fails(self):
+        done = run("copy-over-cap.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("over cap", done.stderr + done.stdout)
+
+    def test_copy_skipped_without_start_over_passes(self):
+        for name in ("copy-skipped-missing.log", "copy-skipped-malformed.log", "copy-skipped-future.log"):
+            with self.subTest(name=name):
+                done = run(name)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_copy_skip_with_unknown_reason_fails(self):
+        done = run("copy-skipped-unknown.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("skipped", done.stderr + done.stdout)
+
+    def test_failed_copy_that_names_failure_passes(self):
+        done = run("copy-failed.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_failed_copy_without_failure_fails(self):
+        done = run("copy-failed-unnamed.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("unnamed failure", done.stderr + done.stdout)
+
+    def test_two_copy_lines_fail(self):
+        done = run("copy-twice.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("one copy per launch", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

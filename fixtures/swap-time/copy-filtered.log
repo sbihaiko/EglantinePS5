@@ -1,0 +1,5 @@
+boot: EglantinePS5
+EDEN_SWAP now on=1 (ok) store=3MiB out=0MiB written=0MiB found=0MiB
+EDEN_SWAP_TIME now data_write_ms=0 data_writes=0 index_write_ms=0 index_writes=0 compress_hash_ms=0 compress_hashes=0 compare_read_ms=0 compare_reads=0 total_ms=0 end_target=0 end_budget=0 end_waiter=0 end_room=0 end_none_idle=0 pack_wait_max_us=0
+EDEN_SWAP_LAST_HIT now session=8 markers=4 writes=0
+EDEN_SWAP_COPY now result=copied copied=3 zero=1 cap=8
