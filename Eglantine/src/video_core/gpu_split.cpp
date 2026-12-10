@@ -403,7 +403,16 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         }
         owner_on_e.store(0, std::memory_order_relaxed);
         owner_on_r.store(0, std::memory_order_relaxed);
-        render_follower.emplace(spin_time, ahead);
+        render_flush_requested.store(false, std::memory_order_relaxed);
+        render_sleeping.store(false, std::memory_order_relaxed);
+        last_quiet_seq = ~u64{0};
+        last_stamp_page = ~u64{0};
+        // EDEN_NX2_PORT_PHASE14: the deeper pipeline gets a larger ring for a longer lead.
+        render_follower.emplace(
+            spin_time, ahead,
+            VideoCore::PortSwitches::Phase14() ? Nx2RenderFollower::Phase14Bytes
+                                               : Nx2RenderFollower::DefaultBytes);
+        render_follower->BindRenderWake(&render_wake, &render_sleeping);
         render_thread = std::jthread([this] { RenderLoop(); });
         LOG_INFO(HW_GPU,
                  "GPU render follower: enabled, polls {} us before parking, {}, front waits "

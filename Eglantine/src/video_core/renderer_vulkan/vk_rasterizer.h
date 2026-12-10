@@ -749,16 +749,17 @@ private:
     /// Engine whose vertex repack layout the back last settled.
     const Tegra::Engines::Maxwell3D* vertex_repack_engine{};
     std::array<u64, Tegra::Engines::Maxwell3D::Regs::NUM_REGS / 64> vulkan_key_mask{};
-    /// Last 8 single-page device addresses verified clean across page filters and GPU-written map.
-    struct CleanInvalPage {
-        DAddr page{~DAddr{0}};
-        u64 pipe_gen{};
-        u64 tex_gen{};
-        u64 qry_gen{};
-        u64 gpu_gen{};
-        bool checked_query{};
+    /// Last 16 single-page device addresses verified clean across all page filters and GPU-written map.
+    struct CleanInvalGens {
+        u64 pipe_gen{~u64{0}};
+        u64 tex_gen{~u64{0}};
+        u64 qry_gen{~u64{0}};
+        u64 gpu_gen{~u64{0}};
+        bool operator==(const CleanInvalGens&) const = default;
     };
-    std::array<CleanInvalPage, 8> clean_inval_pages{};
+    CleanInvalGens clean_inval_gens{};
+    std::array<DAddr, 16> clean_inval_pages{};
+    u32 clean_inval_count{};
     u32 clean_inval_next{};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
     VideoCommon::VertexInputKey recorded_input_key;

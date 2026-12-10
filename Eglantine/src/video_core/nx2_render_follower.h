@@ -34,9 +34,11 @@ class Nx2RenderFollower {
 public:
     static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{30};
     static constexpr size_t DefaultBytes = size_t{1} << 20;
+    /// Phase 14's ring: the deeper pipeline needs room for the packets of a longer render lead.
+    static constexpr size_t Phase14Bytes = size_t{8} << 20;
     static constexpr size_t Align = 16;
 
-    enum class Kind : u8 { Pad, Packet, Lent, Stop };
+    enum class Kind : u8 { Pad, Packet, Lent, Stop, Wake };
 
     struct alignas(Align) Header {
         u32 bytes;

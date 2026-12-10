@@ -4903,27 +4903,28 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     // EDEN_NX2_RENDER_POST_INVAL: GPURender's half (images, queries) is posted at this place.
     const bool posts =
         split.Posts(VideoCommon::GpuSplit::PostedOp::Invalidation) && maxwell3d != nullptr;
-    // SPEC 29, Phase 9/10: pages verified clean across the four generations stay cached, so the
-    // bitmap walks below can be skipped. Phase 10 caches every single-page range of the call over
-    // the last 8 entries. Not while guarding: the caller's stamp has to reach a registration that
-    // races with it.
+    // SPEC 29, Phase 9/10/14: pages verified clean across the four generations stay cached, so
+    // the bitmap walks below can be skipped. Phase 14 stores the clean pages of the last 16 calls
+    // and empties the cache when a generation moves. Not while guarding: the caller's stamp has
+    // to reach a registration that races with it.
     const bool phase9 = VideoCore::PortSwitches::Phase9();
     const bool phase10 = VideoCore::PortSwitches::Phase10();
     bool check_query{};
     bool single_page{};
     bool ampere{};
-    u64 pipe_gen{};
-    u64 tex_gen{};
-    u64 qry_gen{};
-    u64 gpu_gen{};
     DAddr single_page_idx{};
     if (phase9 || phase10) {
         ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
         check_query = True(rest & CacheType::QueryCache);
-        pipe_gen = pipeline_cache.page_filter.Generation();
-        tex_gen = texture_cache.page_filter.Generation();
-        qry_gen = check_query ? query_cache.page_filter.Generation() : 0;
-        gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : 0;
+        const CleanInvalGens cur_gens{
+            pipeline_cache.page_filter.Generation(), texture_cache.page_filter.Generation(),
+            query_cache.page_filter.Generation(),
+            ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0}};
+        if (clean_inval_gens != cur_gens) [[unlikely]] {
+            clean_inval_gens = cur_gens;
+            clean_inval_count = 0;
+            clean_inval_next = 0;
+        }
         single_page = ampere && ranges.size() == 1 && valid(ranges[0]) &&
                       ((ranges[0].first >> Core::DEVICE_PAGEBITS) ==
                        ((ranges[0].first + ranges[0].second - 1) >> Core::DEVICE_PAGEBITS));
@@ -4936,10 +4937,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
             return false;
         }
-        for (const auto& entry : clean_inval_pages) {
-            if (entry.page == page_idx && entry.pipe_gen == pipe_gen && entry.tex_gen == tex_gen &&
-                entry.gpu_gen == gpu_gen &&
-                (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
+        for (u32 i = 0; i < clean_inval_count; ++i) {
+            if (clean_inval_pages[i] == page_idx) {
                 return true;
             }
         }
@@ -4964,10 +4963,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
                 return true;
             }
         } else if (single_page) {
-            for (const auto& entry : clean_inval_pages) {
-                if (entry.page == single_page_idx && entry.pipe_gen == pipe_gen &&
-                    entry.tex_gen == tex_gen && entry.gpu_gen == gpu_gen &&
-                    (!check_query || (entry.checked_query && entry.qry_gen == qry_gen))) {
+            for (u32 i = 0; i < clean_inval_count; ++i) {
+                if (clean_inval_pages[i] == single_page_idx) {
                     split.NoteInvalidation(site);
                     return true;
                 }
@@ -5010,7 +5007,7 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             return lend(Site::Recheck);
         }
     }
-    if ((phase9 || phase10) && !first && ampere && (phase10 || single_page)) {
+    if ((phase9 || phase10) && !first && ampere && check_query && (phase10 || single_page)) {
         for (const auto& range : ranges) {
             if (!valid(range)) {
                 continue;
@@ -5024,25 +5021,21 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
                 continue;
             }
-            const CleanInvalPage entry{
-                .page = page_idx,
-                .pipe_gen = pipe_gen,
-                .tex_gen = tex_gen,
-                .qry_gen = qry_gen,
-                .gpu_gen = gpu_gen,
-                .checked_query = check_query,
-            };
-            if (phase10) {
-                const auto same_page =
-                    std::ranges::find_if(clean_inval_pages, [&](const CleanInvalPage& cached) {
-                        return cached.page == page_idx;
-                    });
-                if (same_page != clean_inval_pages.end()) {
-                    *same_page = entry;
-                    continue;
+            bool present = false;
+            for (u32 i = 0; i < clean_inval_count; ++i) {
+                if (clean_inval_pages[i] == page_idx) {
+                    present = true;
+                    break;
                 }
             }
-            clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] = entry;
+            if (!present) {
+                if (clean_inval_count < clean_inval_pages.size()) {
+                    clean_inval_pages[clean_inval_count++] = page_idx;
+                } else {
+                    clean_inval_pages[clean_inval_next++ & (clean_inval_pages.size() - 1)] =
+                        page_idx;
+                }
+            }
         }
     }
     if (first) {
