@@ -304,11 +304,13 @@ jobs:
   # build 15m30s, so the build set the gate's wall time. The slowest observed run of this job was
   # 18m58s (run 48534619091, a failure). Before this job existed, green gate runs took 10m55s and
   # 12m48s. Each job has its own runner, so this job adds no memory to the release build's.
-  # 30 minutes bounds the job at about 1.6 times its slowest observed run.
+  # This job restores no ccache, so each run compiles the tests from scratch: a cold run took
+  # 24m41s (run 48608903738, success) and another was still at 1422 of 1738 objects when 30
+  # minutes cancelled it (run 48614277342). Sixty minutes bounds a cold run on a slow runner.
   host-tests:
     if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:
