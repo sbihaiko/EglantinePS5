@@ -1176,6 +1176,9 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         half.entries.resize(entry_count, boost::container::default_init);
         std::memcpy(half.entries.data(), capture.UpdateData(),
                     entry_count * sizeof(DescriptorUpdateEntry));
+    } else {
+        // A reused half keeps no update from the previous draw when this one recorded none.
+        half.entries.clear();
     }
     if (buffer_cache.any_buffer_uploaded) {
         buffer_cache.runtime.PostCopyBarrier();

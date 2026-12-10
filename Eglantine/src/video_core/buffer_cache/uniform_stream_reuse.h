@@ -48,9 +48,11 @@ public:
     static constexpr size_t NumStages = 5;
     static constexpr size_t NumSlots = 18; // Maxwell constant buffers per stage
     /// After this many binds in a row with other bytes than the slot's last, the slot's next
-    /// direct burst skips the compare (per-draw matrices change every bind), backing off from
-    /// DirectBinds up to DirectBindsMax on consecutive miss streaks until a reuse hit resets it.
-    static constexpr u16 MissStreak = 3;
+    /// DirectBinds binds skip the compare (per-draw matrices change every bind).
+    static constexpr u16 MissStreak = 8;
+    /// EDEN_NX2_PORT_PHASE13 narrows the streak and backs the burst off from DirectBinds up to
+    /// DirectBindsMax on consecutive miss streaks until a reuse hit resets it.
+    static constexpr u16 Phase13MissStreak = 3;
     static constexpr u16 DirectBinds = 64;
     static constexpr u16 DirectBindsMax = 1024;
 
@@ -155,12 +157,13 @@ template <class Runtime, class DeviceMemory>
     }
     if (slot.size != size) {
         slot.size = size;
+        const bool phase13 = VideoCore::PortSwitches::Phase13();
         const bool enter_direct =
-            VideoCore::PortSwitches::Phase13() && ++slot.misses >= Reuse::MissStreak;
+            ++slot.misses >= (phase13 ? Reuse::Phase13MissStreak : Reuse::MissStreak);
         if (enter_direct) {
             slot.misses = 0;
-            slot.direct = slot.direct_cap;
-            if (slot.direct_cap < Reuse::DirectBindsMax) {
+            slot.direct = phase13 ? slot.direct_cap : Reuse::DirectBinds;
+            if (phase13 && slot.direct_cap < Reuse::DirectBindsMax) {
                 slot.direct_cap = static_cast<u16>((std::min<u32>)(
                     u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
             }
@@ -199,12 +202,13 @@ template <class Runtime, class DeviceMemory>
     const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
     std::memcpy(span.data(), src, size);
     if (!same_bytes) {
+        const bool phase13 = VideoCore::PortSwitches::Phase13();
         const bool enter_direct =
-            VideoCore::PortSwitches::Phase13() && ++slot.misses >= Reuse::MissStreak;
+            ++slot.misses >= (phase13 ? Reuse::Phase13MissStreak : Reuse::MissStreak);
         if (enter_direct) {
             slot.misses = 0;
-            slot.direct = slot.direct_cap;
-            if (slot.direct_cap < Reuse::DirectBindsMax) {
+            slot.direct = phase13 ? slot.direct_cap : Reuse::DirectBinds;
+            if (phase13 && slot.direct_cap < Reuse::DirectBindsMax) {
                 slot.direct_cap = static_cast<u16>((std::min<u32>)(
                     u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
             }

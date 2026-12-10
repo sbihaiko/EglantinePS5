@@ -16,6 +16,7 @@
 #include "common/assert.h"
 #include "core/memory.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
 
 namespace VideoCommon {
@@ -59,23 +60,28 @@ public:
     [[nodiscard]] const u8* GetPagePointer(const MemoryManager& gpu_memory,
                                            GPUVAddr gpu_addr) const noexcept {
         if constexpr (requires { gpu_memory.HostPointerSerial(); }) {
-            const u64 host_serial = gpu_memory.HostPointerSerial();
-            if (host_serial != page_host_serial || &gpu_memory != page_memory) [[unlikely]] {
-                page_host_serial = host_serial;
-                page_memory = &gpu_memory;
-                std::fill(page_ptrs.begin(), page_ptrs.end(), nullptr);
-            }
-            const size_t page_offset = static_cast<size_t>(gpu_addr & Core::Memory::LICHII_PAGEMASK);
-            const size_t page_idx =
-                static_cast<size_t>((gpu_addr >> Core::Memory::LICHII_PAGEBITS) - base_page);
-            if (page_idx < page_ptrs.size()) [[likely]] {
-                const u8* page = page_ptrs[page_idx];
-                if (page == nullptr) [[unlikely]] {
-                    page = gpu_memory.GetPointer(gpu_addr &
-                                                 ~GPUVAddr{Core::Memory::LICHII_PAGEMASK});
-                    page_ptrs[page_idx] = page;
+            // EDEN_NX2_PORT_PHASE12: the host page pointers stay cached while the memory
+            // manager's serial holds. With the switch off, every read asks for the pointer.
+            if (VideoCore::PortSwitches::Phase12()) {
+                const u64 host_serial = gpu_memory.HostPointerSerial();
+                if (host_serial != page_host_serial || &gpu_memory != page_memory) [[unlikely]] {
+                    page_host_serial = host_serial;
+                    page_memory = &gpu_memory;
+                    std::fill(page_ptrs.begin(), page_ptrs.end(), nullptr);
                 }
-                return page != nullptr ? page + page_offset : nullptr;
+                const size_t page_offset =
+                    static_cast<size_t>(gpu_addr & Core::Memory::LICHII_PAGEMASK);
+                const size_t page_idx =
+                    static_cast<size_t>((gpu_addr >> Core::Memory::LICHII_PAGEBITS) - base_page);
+                if (page_idx < page_ptrs.size()) [[likely]] {
+                    const u8* page = page_ptrs[page_idx];
+                    if (page == nullptr) [[unlikely]] {
+                        page = gpu_memory.GetPointer(gpu_addr &
+                                                     ~GPUVAddr{Core::Memory::LICHII_PAGEMASK});
+                        page_ptrs[page_idx] = page;
+                    }
+                    return page != nullptr ? page + page_offset : nullptr;
+                }
             }
             return gpu_memory.GetPointer(gpu_addr);
         } else {

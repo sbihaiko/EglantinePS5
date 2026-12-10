@@ -6,9 +6,9 @@
 #include <atomic>
 #include <cstdlib>
 
-// SPEC 29 follow-up: Lichii's Phase 9 to 11 port (zortos293/Lichii nx2 26c26cb49b, 86d2f62624,
-// c96f32983a). Each phase is one logical patch group and carries one switch, off by default, so
-// a regression names its phase and turns it off from env.txt:
+// SPEC 29 follow-up: Lichii's Phase 9 to 14 port (zortos293/Lichii nx2 26c26cb49b, 86d2f62624,
+// c96f32983a, and the Phase 12 to 14 commits). Each phase is one logical patch group and carries
+// one switch, off by default, so a regression names its phase and turns it off from env.txt:
 // - EDEN_NX2_PORT_PHASE9=1: in-place unlent ring emplacement, constant-buffer page cache, clean
 //   invalidation cache, GPU-written generation, upload and indirect-reset fast paths.
 // - EDEN_NX2_PORT_PHASE10=1: GPUBack hot path, zero-init emplacement, owed-word filter, read
@@ -16,11 +16,11 @@
 // - EDEN_NX2_PORT_PHASE11=1: unlent FlushRegionForRead and early downloads, dynamic-aware
 //   pipeline key mask, tracked engine writes, and the dirty vertex-buffer scan.
 // - EDEN_NX2_PORT_PHASE12=1: deferred render flush, the render image cache, the constant-buffer
-//   bind skip, and local write dedup.
-// - EDEN_NX2_PORT_PHASE13=1: the eight-bucket render image cache, the write-combined uniform
-//   stream path, and the buffer LRU tick.
-// - EDEN_NX2_PORT_PHASE14=1: the deeper follower ring, the clean-invalidation generation cache,
-//   and the front-write dedup fast path.
+//   and uniform binding skips, the queued early host read, and the host descriptor page cache.
+// - EDEN_NX2_PORT_PHASE13=1: the write-combined uniform stream path, local write dedup, and the
+//   buffer LRU tick.
+// - EDEN_NX2_PORT_PHASE14=1: the deeper follower ring and the 16-page clean-invalidation
+//   generation cache.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};

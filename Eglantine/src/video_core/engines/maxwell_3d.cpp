@@ -1254,8 +1254,9 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
     const u64 bind_token =
         phase12 ? (memory_manager.MapSerial() << 1) | (render_view_writes != nullptr ? 1ULL : 0ULL)
                 : 0;
-    if (buffer.enabled == is_enabled && buffer.address == gpu_addr && buffer.size == size &&
-        (!phase12 || stage_state.const_buffer_bind_tokens[slot] == bind_token)) [[likely]] {
+    if (phase12 && buffer.enabled == is_enabled && buffer.address == gpu_addr &&
+        buffer.size == size && stage_state.const_buffer_bind_tokens[slot] == bind_token)
+        [[likely]] {
         return;
     }
     if (VideoCommon::Nx2FastDraw::Enabled() &&
