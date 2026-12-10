@@ -171,15 +171,18 @@ a game ran.
   the session, but `index.bin` does not name them, so the next session does not read them. With
   `EDEN_SWAP_DATA_BATCH=1` the call's data write comes first: a failed data write leaves its slots'
   bytes in the service's own buffer, readable for the rest of the session, and `index.bin` does not
-  name them.
+  name them. With the switch on, that failure also refuses every later append of the session: their
+  bytes would reach `store.bin` with no index entry. With the switch off, a direct write that fails
+  refuses only its own append: the next append tries its own write, as it did before the switch.
 - No slot of the store is ever rewritten while a session runs, so what a fault handler reads is
   never being written: it reads without any lock against the one writer. With
   `EDEN_SWAP_DATA_BATCH=1` a fault handler may read a slot from the service's gather buffer
   instead, before its write. A run of the buffer starts after the slots already in it, so their
   bytes are never written again; and the writer waits for the readers in the buffer before it
   starts a run at the buffer's start. The compare path (`SwapHeld`, which checks a slot the index
-  names) copies a pending slot out of the buffer while it holds such a reader count, so a pointer it
-  hands out cannot be written over by the writer's next run.
+  names) copies a pending slot out of the buffer while it holds such a reader count, into a buffer
+  of its caller, so the bytes it hands out cannot be written over by the writer's next run or by
+  any later call.
 - No slot of the guest's memory is ever readable half-written or half-read: it is locked while it
   changes, has no access until its data is complete, and is filled in a mapping of its own before
   it is shown.
