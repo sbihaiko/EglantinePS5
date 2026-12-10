@@ -501,6 +501,14 @@ bool SwapIndexBatchOpen() noexcept { return swap_batch_depth != 0; }
 bool swap_data_batch_on = false;
 unsigned swap_data_batch_depth = 0;   // (the call's outermost batch does the write)
 bool swap_data_kept = false;          // a write failed: the buffer's slots stay there for readers
+// EDEN_SWAP_PLAN (default off, read when the store starts): the swap-out of a slot's new units takes
+// the victim, the offset and each unit's place from the pure planner (src/swap_plan.h). Those three
+// are the plan the lock keeps; the planner itself makes no console call, reads no guest's memory
+// and touches no store, so the host test tools/test_swap_plan.py checks it alone (issue #25).
+// `swap_plan_slots`, `swap_plan_hits` and `swap_plan_new_units` are behind plan_slots, plan_hit_units
+// and plan_new_units of the EDEN_SWAP_TIME line.
+bool swap_plan_on = false;
+std::atomic<std::uint64_t> swap_plan_slots{0}, swap_plan_hits{0}, swap_plan_new_units{0};
 // Readers of the buffer (a fault handler: no lock) count themselves here while they copy a slot
 // out; the writer waits for them before it writes over the buffer. Once an append has published a
 // slot, no one writes that slot's bytes again: the writer appends after it.
@@ -613,6 +621,48 @@ void PackWaitTook(std::uint64_t start) noexcept {
     while (took > most && !pack_wait_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
 }
 std::uint64_t PackWaitStart() noexcept { return SwapTimersOn() ? SwapNow() : 0; }
+// The hold of pack_mutex, the other side of the wait: the longest one, and a histogram whose p99
+// the EDEN_SWAP_TIME line reports as pack_hold_p99_us (an upper bound, in µs). Both are measured
+// from the lock to its release by PackHold, where the lock is taken (ColdPass, RecoverMemory).
+// `swap_plan_on` is not part of the measure: the hold is what it is, whatever produced the plan.
+std::atomic<std::uint64_t> pack_hold_max_ns{0};
+constexpr std::uint64_t PackHoldEdgeMs[11] = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024};
+std::atomic<std::uint64_t> pack_hold_buckets[12]; // the last: above 1024 ms
+std::atomic<std::uint64_t> pack_hold_count{0};
+void PackHoldTook(std::uint64_t start) noexcept {
+    if (start == 0) return;
+    const std::uint64_t took = SwapNow() - start;
+    std::uint64_t most = pack_hold_max_ns.load(std::memory_order_relaxed);
+    while (took > most && !pack_hold_max_ns.compare_exchange_weak(most, took, std::memory_order_relaxed)) {}
+    std::size_t bucket = 0;
+    while (bucket < 11 && took > PackHoldEdgeMs[bucket] * 1000000ull) ++bucket;
+    pack_hold_buckets[bucket].fetch_add(1, std::memory_order_relaxed);
+    pack_hold_count.fetch_add(1, std::memory_order_relaxed);
+}
+std::uint64_t PackHoldP99Us() noexcept {
+    const std::uint64_t count = pack_hold_count.load(std::memory_order_relaxed);
+    if (count == 0) return 0;
+    const std::uint64_t target = (count * 99 + 99) / 100;
+    std::uint64_t seen = 0;
+    for (std::size_t bucket = 0; bucket < 12; ++bucket) {
+        seen += pack_hold_buckets[bucket].load(std::memory_order_relaxed);
+        if (seen < target) continue;
+        return bucket < 11 ? PackHoldEdgeMs[bucket] * 1000
+                           : pack_hold_max_ns.load(std::memory_order_relaxed) / 1000;
+    }
+    return pack_hold_max_ns.load(std::memory_order_relaxed) / 1000;
+}
+// Made right after pack_mutex is held: its destructor records the hold (EDEN_SWAP_TIMERS only).
+class PackHold {
+public:
+    PackHold() noexcept : start_(SwapTimersOn() ? SwapNow() : 0) {}
+    ~PackHold() { PackHoldTook(start_); }
+    PackHold(const PackHold&) = delete;
+    PackHold& operator=(const PackHold&) = delete;
+
+private:
+    std::uint64_t start_;
+};
 // EDEN_SWAP_KEEPER_YIELD (default off): the keeper gives pack_mutex up between two slots when a
 // thread waits for it. Read once, when the service first asks.
 bool SwapKeeperYield() noexcept {
@@ -938,6 +988,9 @@ bool SwapStart() noexcept {
     // below, when the store's files are open.)
     swap_writer_on.store(EnvOr("EDEN_SWAP_WRITER", 0) != 0, std::memory_order_release);
     swap_data_batch_on = EnvOr("EDEN_SWAP_DATA_BATCH", 0) != 0;
+    // (Read here, once for the store's life, EDEN_SWAP_PLAN, default off. The pure planner then
+    // gives the swap-out its victim, offset and unit places; the lock keeps those three steps.)
+    swap_plan_on = EnvOr("EDEN_SWAP_PLAN", 0) != 0;
     // (EDEN_SWAP_WRITER owns the write path while it is on: the data batch's gathered run and the
     // writer's queued jobs would share one index flush. The batch then stays off, and the log says so.)
     if (swap_writer_on.load(std::memory_order_acquire) && swap_data_batch_on) {
@@ -1542,18 +1595,55 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
             std::memcpy(swap_gather + count * SwapUnit, bytes + unit * SwapUnit, SwapUnit);
             ++count;
         }
+        // EDEN_SWAP_PLAN: the slot table goes to the pure planner (src/swap_plan.h), which gives the
+        // plan back: this slot as the victim, the store's offset for its new units, and each unit's
+        // place. The planner runs here, under pack_mutex, and makes no console call, reads no guest's
+        // memory and touches no store; the lock keeps the three steps the plan needs (issue #25).
+        Eden::SwapPlan::WritePlan plan;
+        if (swap_plan_on) {
+            Eden::SwapPlan::SlotEntry slot_entry;
+            slot_entry.may_swap = true;
+            for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
+                if (units[unit] == SwapZeroUnit) slot_entry.unit[unit] = {Eden::SwapPlan::Unit::Zero, 0};
+                else if (units[unit] != 0) slot_entry.unit[unit] = {Eden::SwapPlan::Unit::Hit, units[unit]};
+                else if (twin[unit] != 0xFF) slot_entry.unit[unit] = {Eden::SwapPlan::Unit::Twin, twin[unit]};
+                else slot_entry.unit[unit] = {Eden::SwapPlan::Unit::New, 0};
+            }
+            const Eden::SwapPlan::SlotTable table{&slot_entry, 1};
+            plan = Eden::SwapPlan::Plan(table, swap_count);
+            swap_plan_slots.fetch_add(1, std::memory_order_relaxed);
+            swap_plan_hits.fetch_add(plan.hits, std::memory_order_relaxed);
+            swap_plan_new_units.fetch_add(plan.new_units, std::memory_order_relaxed);
+        }
         const std::uint32_t first = SwapAppend(swap_gather, gathered, count, deferred);
         if (first == 0) {
             SwapOff("a write failed");
             return false;
         }
-        for (std::size_t unit = 0; unit < SwapUnits; ++unit)
-            if (units[unit] == 0 && twin[unit] == 0xFF) {
-                units[unit] = first + place[unit];
-                twin[unit] = 0xFE; // (appended now: for the memo below)
+        if (swap_plan_on) {
+            // The plan reserved the offset, and the lock did not move the store's count between the
+            // plan and the append: the append's first slot is the plan's own. A difference is a defect.
+            if (plan.empty() || plan.offset + 1 != first || plan.new_units != count) {
+                SwapOff("the plan and the append disagree");
+                return false;
             }
-        for (std::size_t unit = 0; unit < SwapUnits; ++unit)
-            if (twin[unit] < SwapUnits) units[unit] = units[twin[unit]];
+            std::uint32_t appended = 0;
+            for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
+                if (units[unit] == 0) appended |= 1u << unit;
+                units[unit] = plan.units[unit];
+            }
+            // (The units the plan placed are in the store now: for the memo below.)
+            for (std::size_t unit = 0; unit < SwapUnits; ++unit)
+                if ((appended >> unit & 1) != 0) twin[unit] = 0xFE;
+        } else {
+            for (std::size_t unit = 0; unit < SwapUnits; ++unit)
+                if (units[unit] == 0 && twin[unit] == 0xFF) {
+                    units[unit] = first + place[unit];
+                    twin[unit] = 0xFE; // (appended now: for the memo below)
+                }
+            for (std::size_t unit = 0; unit < SwapUnits; ++unit)
+                if (twin[unit] < SwapUnits) units[unit] = units[twin[unit]];
+        }
         if (memo != nullptr) {
             // The store holds them now: appended, or the same bytes as one that was (compared above).
             for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
@@ -1664,6 +1754,7 @@ void SwapCheckReset() noexcept {
     swap_batch_readers.store(0, std::memory_order_relaxed);
     swap_batch_writing.store(false, std::memory_order_relaxed);
     swap_hash_resolve_on = false;
+    swap_plan_on = false;
     swap_state.store(0, std::memory_order_release);
     swap_off_why.store("not needed yet", std::memory_order_release);
     for (auto* counter : {&swap_written, &swap_appended, &swap_found, &swap_zero_units, &swap_compare_reads, &swap_resolve_hits,
@@ -4637,6 +4728,7 @@ void ColdPass(SparseRange& range, std::size_t slots) noexcept {
     PackWaitTook(wait_start);
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
+    const PackHold pack_hold; // (the lock's hold, for pack_hold_max_us and pack_hold_p99_us)
     // Room made once: a pass allocates nothing (the heap may be out of memory when it runs).
     static std::vector<std::size_t> candidates;
     if (cold_hash.size() != slots) {
@@ -5102,7 +5194,9 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 "data_slots=%llu data_slots_failed=%llu queue_waits=%llu queue_wait_ms=%llu queue_wait_max_us=%llu "
                 "memo_compress_skips=%llu memo_hash_skips=%llu memo_find_skips=%llu memo_stale=%llu "
                 "memo_pack_defers=%llu memo_pack_late=%llu "
-                "recover_deadline_cuts=%llu recover_lock_cuts=%llu recover_try_timeouts=%llu\n",
+                "recover_deadline_cuts=%llu recover_lock_cuts=%llu recover_try_timeouts=%llu "
+                "pack_hold_max_us=%llu pack_hold_p99_us=%llu "
+                "plan_slots=%llu plan_hit_units=%llu plan_new_units=%llu\n",
                 when, (unsigned long long)data_ms,
                 (unsigned long long)swap_data_writes.load(std::memory_order_relaxed), (unsigned long long)index_ms,
                 (unsigned long long)swap_index_writes.load(std::memory_order_relaxed), (unsigned long long)compress_ms,
@@ -5132,7 +5226,12 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
                 (unsigned long long)swap_memo_pack_late.load(std::memory_order_relaxed),
                 (unsigned long long)recover_deadline_cuts.load(std::memory_order_relaxed),
                 (unsigned long long)recover_lock_cuts.load(std::memory_order_relaxed),
-                (unsigned long long)recover_try_timeouts.load(std::memory_order_relaxed));
+                (unsigned long long)recover_try_timeouts.load(std::memory_order_relaxed),
+                (unsigned long long)(pack_hold_max_ns.load(std::memory_order_relaxed) / 1000),
+                (unsigned long long)PackHoldP99Us(),
+                (unsigned long long)swap_plan_slots.load(std::memory_order_relaxed),
+                (unsigned long long)swap_plan_hits.load(std::memory_order_relaxed),
+                (unsigned long long)swap_plan_new_units.load(std::memory_order_relaxed));
             if (time_length > 0) Report(swap_line);
         }
 #ifdef PS5_NATIVE
@@ -5705,6 +5804,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     }
     holding_pack = true;
     struct Held { ~Held() { holding_pack = false; } } held;
+    const PackHold pack_hold; // (the lock's hold, for pack_hold_max_us and pack_hold_p99_us)
     // (A game's end clears service_range and then takes this lock once, before the range's tables
     // go: ServiceStop. A request that was on its way here finds that out now.)
     if (service_range.load(std::memory_order_acquire) != range) {

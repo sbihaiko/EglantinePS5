@@ -75,6 +75,25 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("more than", done.stderr + done.stdout)
 
+    def test_hold_and_plan_fields_pass(self):
+        done = run("hold.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_some_hold_fields_missing_fails(self):
+        done = run("hold-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("pack_hold_p99_us", done.stderr + done.stdout)
+
+    def test_p99_hold_more_than_max_fails(self):
+        done = run("hold-inverted.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("more than", done.stderr + done.stdout)
+
+    def test_some_plan_fields_missing_fails(self):
+        done = run("plan-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("plan_hit_units", done.stderr + done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
