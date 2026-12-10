@@ -133,6 +133,31 @@ void CheckOrder() {
     Check(!Has(log, 1, Failed) && !Has(log, 2, Failed), "order: no write failed");
 }
 
+// The writer writes the appends in the order they were published, not the ring's: a later append's
+// index entry never reaches index.bin before an earlier append's data write (issue #11, AC 3). A
+// crash between the two then leaves index.bin no longer than the data the store has.
+void CheckPublishOrder() {
+    Case("CheckPublishOrder");
+    Recorder rec;
+    auto writer = Make(rec);
+    Job* later = writer->Claim();   // the ring's first free place
+    Job* earlier = writer->Claim();
+    Check(later != nullptr && earlier != nullptr, "publish order: two jobs are free");
+    if (later == nullptr || earlier == nullptr) return;
+    Check(later->index < earlier->index, "publish order: the later append has the lower ring index");
+    Fill(later, 2, -1);
+    Fill(earlier, 1, -1);
+    writer->Publish(earlier);
+    writer->Publish(later);
+    writer->Drain();
+    const auto log = rec.Copy();
+    Check(Has(log, 1, Data) && Has(log, 1, Index) && Has(log, 2, Data) && Has(log, 2, Index),
+          "publish order: both appends wrote their data and their index");
+    Check(Find(log, 1, Data) < Find(log, 2, Data), "publish order: the earlier append's data write comes first");
+    Check(Find(log, 1, Data) < Find(log, 2, Index),
+          "publish order: the later append's index write waits for the earlier append's data write");
+}
+
 // A job with nothing to release does not release.
 void CheckNoRelease() {
     Case("CheckNoRelease");
@@ -213,6 +238,36 @@ void CheckReaderWaits() {
     writer->Drain();
 }
 
+// A caller that writes an index entry itself (a synchronous append, or a batch) waits for every
+// queued append below its slot: the index entry of a later slot never passes the data write of an
+// older one (AC 3). A job at or above the caller's slot does not hold it.
+void CheckWaitBelow() {
+    Case("CheckWaitBelow");
+    Recorder rec;
+    rec.gate_job.store(1); // the queued job's data write is held
+    auto writer = Make(rec);
+    Job* queued = writer->Claim();
+    Check(queued != nullptr, "wait below: a job is free");
+    if (queued == nullptr) return;
+    Fill(queued, 1, -1); // store slot 1
+    writer->Publish(queued);
+    std::atomic<bool> returned{false};
+    std::atomic<bool> waited{false};
+    std::thread below{[&] {
+        waited.store(writer->WaitBelow(2, 5000)); // a later append's slot
+        returned.store(true);
+    }};
+    for (int i = 0; i < 200 && rec.blocked.load() < 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    Check(rec.blocked.load() == 1, "wait below: the queued data write is held at the gate");
+    Check(!returned.load(), "wait below: the caller does not pass a queued data write below it");
+    rec.gate.store(true);
+    below.join();
+    Check(returned.load() && waited.load(), "wait below: the caller passes once the data write is done");
+    Check(writer->WaitBelow(1, 0), "wait below: a job at the caller's slot does not hold it");
+    writer->Drain();
+}
+
 // A full ring is not handed out twice, and a stopped writer hands out nothing.
 void CheckStop() {
     Case("CheckStop");
@@ -249,13 +304,15 @@ void CheckPublishDoesNotWait() {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    std::printf("checks: publish, order, no release, data failure, index failure, reader, stop\n");
+    std::printf("checks: publish, order, publish order, no release, data failure, index failure, reader, wait below, stop\n");
     CheckPublishDoesNotWait();
     CheckOrder();
+    CheckPublishOrder();
     CheckNoRelease();
     CheckDataFailure();
     CheckIndexFailure();
     CheckReaderWaits();
+    CheckWaitBelow();
     CheckStop();
     if (failures != 0) {
         std::printf("swap writer: %d check(s) failed\n", failures);
