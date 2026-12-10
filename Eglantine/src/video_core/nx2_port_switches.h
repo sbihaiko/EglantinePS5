@@ -179,6 +179,9 @@ inline void ReadSwitch() {
     return g_backloop.load(std::memory_order_relaxed);
 }
 
+/// EDEN_NX2_PORT_PAGE_TLB=1: the 128-entry big-page TLB, the cached fast-draw parameter mask and
+/// the aligned frame delta. Read once at start. Off, GpuToCpuAddress walks the page table for
+/// every translation and the front asks IsFastDrawParameter for every write, as the base does.
 [[nodiscard]] inline bool PageTlb() noexcept {
     return g_page_tlb.load(std::memory_order_relaxed);
 }

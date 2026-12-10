@@ -3584,6 +3584,9 @@ private:
                              bool from_macro);
     void FrontFlushInstances(VideoCommon::GpuSplit& split, FrontState& state);
     void FrontSyncFastMasks(FrontState& state, u32 method) const;
+    /// EDEN_NX2_PORT_PAGE_TLB: the cached fast-draw parameter mask when the switch is on, and the
+    /// base per-call answer when it is off.
+    static bool FastDrawParameter(const FrontState& state, u32 method) noexcept;
     void FrontNoteWrites(VideoCommon::GpuSplit& split, const FrontState& state, u32 method,
                          u32 amount);
     void FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& state, u32 macro, u32 method,

@@ -352,7 +352,7 @@ struct Delta {
     }
 };
 
-inline Delta g_delta;
+alignas(64) inline Delta g_delta;
 
 /// Moves g_delta into `out` and clears it, copying only the ranges in use (Delta is ~0.5 KiB and
 /// taken for every draw).
@@ -426,6 +426,12 @@ inline void NoteConstantData(GPUVAddr begin, GPUVAddr end) {
 }
 
 /// The device addresses [begin, end) that inline constant buffer data landed on.
+inline void NoteDeviceDataUnchecked(DAddr begin, DAddr end) {
+    Delta& delta = g_delta;
+    delta.no_uniform_keeps |= AppendRange(delta.device_begin, delta.device_end,
+                                          delta.num_device_writes, begin, end);
+}
+
 inline void NoteDeviceData(DAddr begin, DAddr end) {
     if (Enabled()) {
         Delta& delta = g_delta;
