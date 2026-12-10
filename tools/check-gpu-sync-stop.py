@@ -28,7 +28,8 @@ struct Worker {std::thread t;std::atomic_bool stopping{};void Stop(){stopping=tr
 struct GPU {
  std::mutex sync_request_mutex,sync_mutex;
  std::condition_variable sync_request_cv,sync_cv;
- std::list<std::function<void()>> sync_requests;
+ struct SyncRequest {std::function<void()> action;bool needs_render_sync{true};};
+ std::list<SyncRequest> sync_requests;
  bool sync_requests_dropped{},is_async=true;
  std::atomic_bool shutting_down{};
  std::atomic<u64> current_sync_fence{};u64 last_sync_fence{};
