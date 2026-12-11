@@ -105,6 +105,18 @@ struct ConsumeLog {
     }
 };
 
+/// A map's rasterizer half as the back posts it (#61): the ring position it plays at, and the sum
+/// the render side records there.
+struct HalfCall {
+    std::atomic<u64>* played;
+    u64 position;
+};
+
+void PlayHalf(void* argument) {
+    auto& call = *static_cast<HalfCall*>(argument);
+    call.played->fetch_add(call.position, std::memory_order_relaxed);
+}
+
 } // Anonymous namespace
 
 TEST_CASE("Render follower keeps a dequeued packet pending until it plays",
@@ -342,6 +354,53 @@ TEST_CASE("Render follower consumes a lent map position before it waits for the 
     CHECK(consume.lent_ran.load(std::memory_order_relaxed));
     // The consume comes first: GPURender had not played the lent packet when the sink ran.
     CHECK(played_at < pushed_at);
+}
+
+TEST_CASE("Render follower posts a map's call and goes on while the render is in play",
+          "[nx2_render_follower]") {
+    // Issue #61: the trace caught the back parked in map A's lent rasterizer half [46283,46286)
+    // while GPURender held packet 3064 (position 46255). The front's 5 units at [46286,46291) and
+    // map B [46291,46294) stayed unread, so the drain of 46294 stayed 8 units short. The back
+    // posts the half instead, and the packet owns the argument, so the back reaches map B's end
+    // while the render still holds its packet. The wait is bounded: a waiting back fails here.
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}, true};
+    std::latch executing{1};
+    std::latch release{1};
+    std::atomic<u64> halves{};
+    std::atomic<bool> back_done{};
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    follower.Post(46255, [&] {
+        executing.count_down();
+        release.wait();
+    });
+    executing.wait();
+    std::jthread back{[&] {
+        for (const u64 position : {u64{46286}, u64{46294}}) {
+            HalfCall call{&halves, position};
+            follower.PostCall(position, &PlayHalf, &call, sizeof(call));
+            // The packet owns its copy: this store reaches no play.
+            call.position = 0;
+        }
+        back_done.store(true, std::memory_order_release);
+    }};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (!back_done.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    const bool reached_map_end = back_done.load(std::memory_order_acquire);
+    const u64 played_while_in_play = follower.Played();
+    const u64 halves_while_in_play = halves.load(std::memory_order_relaxed);
+    release.count_down();
+    back.join();
+    follower.Stop();
+    render.join();
+
+    REQUIRE(reached_map_end);
+    CHECK(played_while_in_play == 0);
+    CHECK(halves_while_in_play == 0);
+    CHECK(halves.load(std::memory_order_relaxed) == 46286 + 46294);
+    CHECK(follower.Lent() == 0);
 }
 
 TEST_CASE("Render follower floor is the oldest unplayed packet's position",

@@ -205,6 +205,17 @@ public:
         return parked;
     }
 
+    /// Runs call(a copy of the `bytes` at `argument`) on R at its place in the stream, and does
+    /// not wait for it (issue #61, rule (d)): the packet owns the argument, so the back's frame
+    /// can end before R plays the call. Not in use yet: a map's rasterizer half still lends.
+    bool PostCall(u64 position, void (*call)(void*), void* argument, size_t bytes) {
+        (void)bytes;
+        // Issue #61: the split posts a map's rasterizer half through this call, so the back goes
+        // on while GPURender holds the packet in play. Until the split takes it, the call waits as
+        // a lend does.
+        return Lend(position, call, argument);
+    }
+
     /// The last packet: PlayNext returns Kind::Stop for it. It holds no position (Floor).
     void Stop() {
         constexpr u32 bytes = static_cast<u32>(sizeof(Header));
