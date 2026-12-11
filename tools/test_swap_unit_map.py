@@ -339,6 +339,20 @@ def test_the_pack_and_the_fault_handler_use_the_map():
         "UnitsOut is not given the map"
 
 
+def test_the_map_is_published_after_its_units_are_filled():
+    # PackPass fills every map and then publishes the pointer with a release store; UnitMapFor
+    # reads it with an acquire load, so a reader on another thread never sees an `on == false` map.
+    service = SERVICE.read_text()
+    assert "unit_map.store(maps, std::memory_order_release);" in service, \
+        "the map's pointer is not published with a release store"
+    assert "unit_map.load(std::memory_order_acquire)" in service, \
+        "the map's pointer is not read with an acquire load"
+    start = service.index("new (std::nothrow) Eden::SwapUnitMap::Map[slots]")
+    fill = service.index("maps[i].on = true;", start)
+    publish = service.index("unit_map.store(maps, std::memory_order_release);", start)
+    assert fill < publish, "the pointer is published before the maps are filled"
+
+
 def test_the_store_format_does_not_change():
     # A unit's record is the store slot + 1, the zero unit, or a packed piece: the map only chooses
     # which units are written, and a store written with the switch on reads with it off.
@@ -349,6 +363,16 @@ def test_the_store_format_does_not_change():
     assert "map->Stored(unit, record)" in service, \
         "the fault handler does not record the store's own slot for a unit"
     assert "Eden::SwapUnitMap::Zero" in service, "a zero unit is not recorded"
+    # `eden_swap_check` drives UnitMapStore from the pack's own records and from a hand-made
+    # sample, and checks the map keeps the store's number exactly: a store slot + 1 comes back
+    # unchanged, a unit of zeroes comes back as Zero, and the record types a store never writes
+    # come back as nowhere.
+    assert "UnitMapStore(&sample_map, sample, 0xFu);" in service, \
+        "the host check does not drive UnitMapStore from a store record"
+    assert "sample_map.known[3] == 77" in service, \
+        "the host check does not assert the store slot number comes back unchanged"
+    assert "sample_map.known[1] == Eden::SwapUnitMap::None" in service, \
+        "the host check does not assert a non-store record is filtered out"
 
 
 def test_a_whole_slot_clears_the_reading_marks():
@@ -358,6 +382,41 @@ def test_a_whole_slot_clears_the_reading_marks():
     service = SERVICE.read_text()
     assert re.search(r"state\.reading = 0;[^\n]*UnpackSlot", service), \
         "a slot made whole keeps the reading marks of its units"
+    # The fault handler's two whole-slot transitions (all 32 units have memory again) clear them
+    # too, when UnpackSlot made the slot whole. A transition whose block could not be got keeps
+    # them: the slot stays in units, and its marks are still the map's word on it.
+    sites = re.findall(r"if \(state\.here == 0xFFFFFFFFu.*?;", service, re.S)
+    assert len(sites) == 2, f"expected two whole-slot transitions, found {len(sites)}"
+    for site in sites:
+        assert "UnpackSlot" in site and "state.reading = 0" in site, \
+            "a whole-slot transition keeps the reading marks of its units: " + " ".join(site.split())
+
+
+def test_unpack_slot_clears_the_reading_marks_when_it_maps_the_slot_read_write():
+    # UnpackSlot's own path (a slot not in units) maps PROT_READ | PROT_WRITE and makes it Own.
+    # The per-unit reading marks are the map's, and the map watches no whole slot.
+    service = SERVICE.read_text()
+    start = service.index(
+        "bool UnpackSlot(SparseRange& range, std::size_t slot, std::uint8_t* to, bool for_write = false) noexcept {")
+    body = service[start:service.index("\nbool AllZero(", start)]
+    assert "if (!clean && unit_slots != nullptr) unit_slots[slot].reading = 0;" in body, \
+        "UnpackSlot maps the slot read-write and keeps the per-unit reading marks"
+
+
+def test_the_idling_branch_clears_the_reading_marks_before_the_units_go():
+    # UnitSweep takes every mapping away with one reservation and then idles the slot's units. The
+    # clear is in the `reserved == 1` branch, before `state.idle = state.here;`, and it is not
+    # behind `state.idle == 0`: it must run whether or not the slot had idle units already.
+    service = SERVICE.read_text()
+    start = service.index(
+        "const int reserved = ReserveOver(reinterpret_cast<void*>(SlotAddress(range, slot)), SparseSlot, SparseSlot);")
+    stop = service.index("state.idle = state.here;", start)
+    branch = service[start:stop]
+    assert "state.reading = 0;" in branch, \
+        "the idling branch keeps reading marks against a torn-down mapping"
+    guard = branch.find("if (state.idle == 0) {")
+    assert guard == -1 or branch.index("state.reading = 0;") < guard, \
+        "the reading marks are cleared only when the slot had no idle unit"
 
 
 def test_the_time_line_names_the_switch_state():
