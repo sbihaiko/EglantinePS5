@@ -223,6 +223,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     }
     started_accuracy = accuracy;
     system = &system_;
+    front_trace = FollowerTraceOn();
     check_owner = std::getenv("EDEN_NX2_SPLIT_CHECK") != nullptr;
     const char* const verify = std::getenv("EDEN_NX2_ACQUIRE_VERIFY");
     g_acquire_verify = verify != nullptr && verify[0] == '1';
@@ -1101,30 +1102,31 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
         std::this_thread::yield();
         return;
     }
-    const bool trace = FollowerTraceOn();
     // The back checks front_waiting after publishing progress or going quiet. Recheck after
     // registering and taking the wake snapshot so progress before or during registration counts.
     front_waiting.store(true, std::memory_order_seq_cst);
-    u32 seen = front_wake.load(std::memory_order_seq_cst);
+    const u32 seen = front_wake.load(std::memory_order_seq_cst);
     const auto done = [&] {
         return !back_running.load(std::memory_order_seq_cst) ||
                (Reached(target, on_engine, std::memory_order_seq_cst) &&
                 (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
     };
     if (!done()) {
-        if (!trace) {
+        if (!front_trace) {
             front_wake.wait(seen, std::memory_order_seq_cst);
         } else {
-            // EDEN_NX2_FOLLOWER_TRACE=1: a one-second wait names the front's wait every second,
-            // so a console hang shows which thread it waits for (#61).
+            // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
+            // a console hang shows which thread it waits for (#61). A missed notify costs one
+            // slice, never a hang.
             using Clock = std::chrono::steady_clock;
             const Clock::time_point start = Clock::now();
             Clock::time_point next = start + std::chrono::seconds{1};
             for (;;) {
-                front_wake.wait_for(seen, std::chrono::seconds{1}, std::memory_order_seq_cst);
-                seen = front_wake.load(std::memory_order_seq_cst);
-                if (done()) {
-                    break;
+                {
+                    std::unique_lock lock{front_trace_mutex};
+                    if (front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done)) {
+                        break;
+                    }
                 }
                 const Clock::time_point now = Clock::now();
                 if (now >= next) {

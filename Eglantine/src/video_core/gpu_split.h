@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -1387,6 +1388,9 @@ private:
         if (front_waiting.load(std::memory_order_seq_cst)) {
             front_wake.fetch_add(1, std::memory_order_seq_cst);
             front_wake.notify_one();
+            if (front_trace) {
+                front_trace_cv.notify_all();
+            }
         }
     }
 
@@ -1710,6 +1714,12 @@ private:
     /// The front sleeps in Backoff (#161: instead of yielding).
     alignas(128) std::atomic<bool> front_waiting{};
     std::atomic<u32> front_wake{};
+    /// EDEN_NX2_FOLLOWER_TRACE=1: a parked front waits on this condition variable in one-second
+    /// slices so it can name its wait. Set in MaybeStart before the back thread starts; off, the
+    /// front waits on front_wake as before.
+    bool front_trace{};
+    std::mutex front_trace_mutex;
+    std::condition_variable front_trace_cv;
     /// The back's position when it last ran out of work, stored before it waits: while
     /// it equals published_local, the back waits for the words the front holds (Commit). Port of
     /// the publish part of 62db242b34 (jpkto, PR #805).

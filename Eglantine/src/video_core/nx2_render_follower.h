@@ -5,12 +5,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <thread>
 #include <type_traits>
@@ -62,7 +64,7 @@ public:
                                size_t bytes = DefaultBytes)
         : capacity{bytes}, slots{bytes / sizeof(Header) + 1}, spin{spin_}, ahead{ahead_},
           ring{std::make_unique<Block[]>(bytes / Align)},
-          positions{std::make_unique<u64[]>(slots)} {
+          positions{std::make_unique<u64[]>(slots)}, trace_on{TraceFromEnv()} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
     }
 
@@ -75,12 +77,13 @@ public:
     void SetTraceSink(TraceSink sink, void* user) noexcept {
         trace_sink = sink;
         trace_user = user;
+        trace_on.store(sink != nullptr, std::memory_order_release);
     }
 
     /// Whether a parked side logs. A sink alone turns the trace on, so a host test reads lines
     /// without the environment.
     [[nodiscard]] bool Tracing() const noexcept {
-        return trace_sink != nullptr || TraceFromEnv();
+        return trace_on.load(std::memory_order_relaxed);
     }
 
     // E's side.
@@ -346,24 +349,32 @@ private:
             return Waited::Polled;
         }
         e_waiting.store(true, std::memory_order_seq_cst);
-        const bool trace = Tracing();
-        const auto start = Clock::now();
-        auto next = start + TraceSlice;
-        for (;;) {
-            std::atomic_thread_fence(std::memory_order_seq_cst);
-            const u32 seen = e_wake.load(std::memory_order_seq_cst);
-            if (ready()) {
-                break;
-            }
-            if (!trace) {
+        if (!Tracing()) {
+            for (;;) {
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                const u32 seen = e_wake.load(std::memory_order_seq_cst);
+                if (ready()) {
+                    break;
+                }
                 e_wake.wait(seen, std::memory_order_seq_cst);
-                continue;
             }
-            e_wake.wait_for(seen, TraceSlice, std::memory_order_seq_cst);
-            const auto now = Clock::now();
-            if (!ready() && now >= next) {
-                next = now + TraceSlice;
-                TraceLine("back", what != nullptr ? what : "ready", target, start);
+        } else {
+            // One-second slices, logged: the wait ends when "ready" holds, and the wake path
+            // notifies. A missed notify costs one slice, never a hang.
+            const auto start = Clock::now();
+            auto next = start + TraceSlice;
+            for (;;) {
+                {
+                    std::unique_lock lock{trace_mutex};
+                    if (trace_cv.wait_for(lock, TraceSlice, ready)) {
+                        break;
+                    }
+                }
+                const auto now = Clock::now();
+                if (now >= next) {
+                    next = now + TraceSlice;
+                    TraceLine("back", what != nullptr ? what : "ready", target, start);
+                }
             }
         }
         e_waiting.store(false, std::memory_order_relaxed);
@@ -385,7 +396,7 @@ private:
         }
         r_sleeping_ptr->store(true, std::memory_order_seq_cst);
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        u32 seen = r_wake_ptr->load(std::memory_order_seq_cst);
+        const u32 seen = r_wake_ptr->load(std::memory_order_seq_cst);
         const bool is_ready = sent.load(std::memory_order_seq_cst) != read_at ||
                               (wake_flag != nullptr && wake_flag->load(std::memory_order_seq_cst));
         if (!is_ready) {
@@ -395,10 +406,11 @@ private:
                 const auto start = Clock::now();
                 auto next = start + TraceSlice;
                 for (;;) {
-                    r_wake_ptr->wait_for(seen, TraceSlice, std::memory_order_seq_cst);
-                    seen = r_wake_ptr->load(std::memory_order_seq_cst);
-                    if (ready()) {
-                        break;
+                    {
+                        std::unique_lock lock{trace_mutex};
+                        if (trace_cv.wait_for(lock, TraceSlice, ready)) {
+                            break;
+                        }
                     }
                     const auto now = Clock::now();
                     if (now >= next) {
@@ -420,6 +432,9 @@ private:
         if (r_sleeping_ptr->load(std::memory_order_seq_cst)) {
             r_wake_ptr->fetch_add(1, std::memory_order_seq_cst);
             r_wake_ptr->notify_one();
+            if (trace_on.load(std::memory_order_relaxed)) {
+                trace_cv.notify_all();
+            }
         }
     }
 
@@ -428,6 +443,9 @@ private:
         if (e_waiting.load(std::memory_order_seq_cst)) {
             e_wake.fetch_add(1, std::memory_order_seq_cst);
             e_wake.notify_one();
+            if (trace_on.load(std::memory_order_relaxed)) {
+                trace_cv.notify_all();
+            }
         }
     }
 
@@ -534,6 +552,11 @@ private:
     std::atomic<u64> render_pos{};
     TraceSink trace_sink{};
     void* trace_user{};
+    /// With the trace on a parked side waits on this condition variable in one-second slices, so
+    /// it can name its wait; the wake stores still happen first. Off, neither side touches it.
+    std::atomic<bool> trace_on{};
+    std::mutex trace_mutex;
+    std::condition_variable trace_cv;
 };
 
 } // namespace VideoCommon
