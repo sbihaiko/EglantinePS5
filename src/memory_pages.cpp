@@ -106,13 +106,15 @@ constexpr std::size_t LargePage = 0x200000;
 // the console the link wraps open, read and close (tools/link-headless-native.sh) with the NFS
 // layer, which records each descriptor in a table that allocates: from inside the allocator that
 // re-entered the table and aborted the app at start (#47). So call the system's own.
+// The references are weak: a link without the wraps (tools/check-jit-*.py) leaves them null, and
+// there open, read and close are the system's own already.
 #ifdef PS5_NATIVE
-extern "C" int __real_open(const char* path, int flags, ...);
-extern "C" ssize_t __real_read(int fd, void* buf, size_t n);
-extern "C" int __real_close(int fd);
-#define EDEN_RAW_OPEN __real_open
-#define EDEN_RAW_READ __real_read
-#define EDEN_RAW_CLOSE __real_close
+extern "C" [[gnu::weak]] int __real_open(const char* path, int flags, ...);
+extern "C" [[gnu::weak]] ssize_t __real_read(int fd, void* buf, size_t n);
+extern "C" [[gnu::weak]] int __real_close(int fd);
+#define EDEN_RAW_OPEN (__real_open ? __real_open : open)
+#define EDEN_RAW_READ (__real_read ? __real_read : read)
+#define EDEN_RAW_CLOSE (__real_close ? __real_close : close)
 #else
 #define EDEN_RAW_OPEN open
 #define EDEN_RAW_READ read
