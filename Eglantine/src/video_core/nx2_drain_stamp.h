@@ -41,8 +41,14 @@ PollResult Poll(typename Clock::time_point& last, typename Clock::time_point now
     if (now - last < std::chrono::milliseconds{1}) {
         return {false, false};
     }
-    last = now;
-    return {true, drain()};
+    if (!g_after) {
+        last = now;
+    }
+    const bool resumed = drain();
+    if (g_after) {
+        last = Clock::now();
+    }
+    return {true, resumed};
 }
 
 } // namespace VideoCommon::Nx2DrainStamp

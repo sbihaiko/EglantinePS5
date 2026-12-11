@@ -156,6 +156,8 @@ private:
     } regs{};
 
     void ProcessBindMethod(DmaPusher& dma_pusher, const MethodCall& method_call);
+    /// Drains the back for the pending acquire and settles it: true when it may resume.
+    [[nodiscard]] bool DrainAndSettle(DmaPusher& dma_pusher);
     void ProcessFenceActionMethod(DmaPusher& dma_pusher);
     void ProcessSemaphoreAcquire(DmaPusher& dma_pusher);
     void ProcessSemaphoreRelease(DmaPusher& dma_pusher);

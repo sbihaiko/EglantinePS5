@@ -389,6 +389,7 @@ The switches that bound memory and frame work:
 | `EDEN_PIPELINE_FAIL_MEMO` | off | `1`: a pipeline whose build fails with 256 MiB free in one block is remembered and not built again |
 | `EDEN_STAGING_KEEP_FRAMES` | off | Number of recent frames whose staging buffers the cap does not free |
 | `EDEN_NX2_IDLE_FLUSH_US` | 100 | Microseconds an idle GPU may wait before the deferred work is flushed |
+| `EDEN_NX2_DRAIN_STAMP_AFTER` | off | `1`: a waiting acquire's 1 ms drain valve counts from the end of the drain and its fences, not from the poll that drained |
 | `EDEN_NX2_DMA_DEFER` | off | `1`: a DMA's command-list copies go to the deferred flush |
 | `EDEN_RADV_KICK_CPU` | off | CPU number for the driver's kick thread |
 | `EDEN_JIT_NO_RUN_TIMER` | off | `1`: the JIT skips the run timers whose counters nothing reads |

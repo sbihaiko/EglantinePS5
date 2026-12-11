@@ -27,6 +27,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_drain_stamp.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/rasterizer_interface.h"
 
@@ -301,20 +302,30 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
             VideoCommon::Count(stats.latched);
             return true;
         }
-        const auto now = std::chrono::steady_clock::now();
-        if (now - pending_acquire->last_drain < std::chrono::milliseconds{1}) {
+        const auto drain_back = [&] {
+            VideoCommon::Count(stats.drained);
+            return DrainAndSettle(dma_pusher);
+        };
+        // The valve counts from the drain's start, or, with EDEN_NX2_DRAIN_STAMP_AFTER, from
+        // the end of the drain and its fences (Lichii e08c0b3120).
+        const auto polled = VideoCommon::Nx2DrainStamp::Poll(
+            pending_acquire->last_drain, std::chrono::steady_clock::now(), drain_back);
+        if (!polled.drained) {
             VideoCommon::Count(stats.polls);
             VerifyWithoutDrain(dma_pusher, *pending_acquire, check);
             return false;
         }
-        pending_acquire->last_drain = now;
         VideoCommon::Count(stats.valve_drains);
-        break;
+        return polled.resumed;
     }
     case AcquireCheck::Drain:
-        break;
+        VideoCommon::Count(stats.drained);
+        return DrainAndSettle(dma_pusher);
     }
-    VideoCommon::Count(stats.drained);
+    return false;
+}
+
+bool Puller::DrainAndSettle(DmaPusher& dma_pusher) {
     // The release may still be queued for the split GPU thread's back half (and the caches
     // ReadSemaphoreWord asks are its state).
     DrainBack();
@@ -574,6 +585,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         }
         ReleaseFences(dma_pusher);
         if (!waiters.Latched(this) && !acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
+            if (VideoCommon::Nx2DrainStamp::After()) {
+                // The valve counts from the end of this drain and its fences (CanResumeAcquire).
+                acquire.last_drain = std::chrono::steady_clock::now();
+            }
             pending_acquire = acquire;
             dma_pusher.suspensions.fetch_add(1, std::memory_order_release);
             VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::AcquireWaits, 1);
