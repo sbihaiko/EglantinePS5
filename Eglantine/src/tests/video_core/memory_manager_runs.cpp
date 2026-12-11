@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <random>
@@ -12,8 +14,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "common/page_table.h"
+#include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/device_memory.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/memory.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -357,4 +364,64 @@ TEST_CASE("Device unmaps wait for deferred page count changes", "[memory_manager
     device_memory.EndDeferredCachedUpdates();
     unmapper.join();
     REQUIRE(unmapped);
+}
+
+// EDEN_NX2_PORT_PERF_COMMON=1, ticket #55: a tracked write that crosses a page boundary takes the
+// host-span path. The compressed_physical_ptr encoding of +1 must resolve to the mapped page, and
+// a page without tracking must fall back to the page walk.
+TEST_CASE("A tracked device write spans two pages without the page walk", "[memory_manager]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    system.Initialize();
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    device_memory.BindInterface(&rasterizer);
+
+    Kernel::KProcess process{system.Kernel()};
+    SCOPE_EXIT {
+        system.Kernel().UnregisterKernelObject(&process);
+    };
+    process.GetPageTable().GetImpl().Resize(20, 12);
+    u8* const backing = physical.GetPointerFromRaw<u8>(0x10000);
+    std::memset(backing, 0x5a, 0x2000);
+    const auto map_page = [](Kernel::KProcess& owner, u64 page, u8* host) {
+        owner.GetPageTable().GetImpl().entries.GetAndFault(page).Store(
+            false, Common::PageType::Memory, 1,
+            reinterpret_cast<uintptr_t>(host) - (page << 12));
+    };
+    map_page(process, 8, backing);
+    map_page(process, 9, backing + 0x1000);
+    process.GetMemory().SetCurrentPageTable(process);
+    const Core::Asid asid = device_memory.RegisterProcess(&process.GetMemory());
+    SCOPE_EXIT {
+        device_memory.Unmap(0x10000, 0x2000);
+        device_memory.UnregisterProcess(asid);
+    };
+    // The two device pages share one run, so GetSpan accepts the crossing range.
+    device_memory.Map(0x10000, 0x8000, 0x2000, asid, true);
+
+    constexpr DAddr start = 0x10fe0;
+    std::array<u8, 0x30> source{};
+    for (size_t i = 0; i < source.size(); ++i) {
+        source[i] = static_cast<u8>(0xA0 + i);
+    }
+    REQUIRE(device_memory.TryWriteTracked(start, source.data(), source.size()));
+    std::array<u8, 0x30> read{};
+    device_memory.ReadBlock(start, read.data(), read.size());
+    REQUIRE(read == source);
+
+    // The gated callers reach the same bytes.
+    std::array<u8, 0x30> other{};
+    for (size_t i = 0; i < other.size(); ++i) {
+        other[i] = static_cast<u8>(0x30 + i);
+    }
+    device_memory.WriteBlock(start, other.data(), other.size());
+    read.fill(0);
+    device_memory.ReadBlockUnsafe(start, read.data(), read.size());
+    REQUIRE(read == other);
+
+    // A page with no tracked backing returns false, and the page walk stays the path.
+    std::array<u8, 0x10> untracked{};
+    REQUIRE_FALSE(device_memory.TryWriteTracked(0x20000, untracked.data(), untracked.size()));
 }

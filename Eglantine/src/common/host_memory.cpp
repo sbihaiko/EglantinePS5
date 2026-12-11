@@ -1237,6 +1237,10 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
         return {0, 0};
     }
     std::vector<ULONG_PTR> entries(size_t{1} << 22);
+    // The vector reserves 32 MiB of scratch: a stop requested while it was made ends the pass here.
+    if (stop.stop_requested()) {
+        return {0, 0};
+    }
     for (int attempt = 0;; ++attempt) {
         if (K32QueryWorkingSet(GetCurrentProcess(), entries.data(),
                                static_cast<DWORD>(entries.size() * sizeof(ULONG_PTR)))) {
@@ -1265,15 +1269,16 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
     // Pages are only ever read through the backing, which stays mapped and writable: a view page
     // can be unmapped or protected by a guest thread meanwhile. Trimming keeps the contents, so a
     // write that lands after the check costs a soft fault and nothing else.
+    const size_t resident = (backing_pages.size() + view_pages.size()) * PageAlignment;
     std::vector<uintptr_t> trim;
-    size_t zero_bytes = 0;
+    std::vector<uintptr_t> zero;
     for (const uintptr_t page : backing_pages) {
         if (stop.stop_requested()) {
-            return {0, zero_bytes};
+            return {resident, 0};
         }
         if (IsZeroPage(reinterpret_cast<const u8*>(page))) {
             trim.push_back(page);
-            zero_bytes += PageAlignment;
+            zero.push_back(page);
         }
     }
     // The views behind each run of resident view pages (2 MiB at most) are looked up under one
@@ -1285,7 +1290,7 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
     std::vector<Impl::BackingRun> runs;
     for (size_t i = 0; i < view_pages.size();) {
         if (stop.stop_requested()) {
-            return {0, zero_bytes};
+            return {resident, 0};
         }
         size_t j = i + 1;
         while (j < view_pages.size() && j - i < MaxRunPages &&
@@ -1305,7 +1310,7 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
                 const uintptr_t backing_page = backing_begin + run.backing_offset + offset;
                 if (IsZeroPage(reinterpret_cast<const u8*>(backing_page))) {
                     trim.push_back(page);
-                    zero_bytes += PageAlignment;
+                    zero.push_back(page);
                 }
                 // Reading it put the backing page in the working set: take it out again.
                 if (!std::binary_search(backing_pages.begin(), backing_pages.end(),
@@ -1317,6 +1322,8 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
     }
     std::sort(trim.begin(), trim.end());
     trim.erase(std::unique(trim.begin(), trim.end()), trim.end());
+    std::sort(zero.begin(), zero.end());
+    zero.erase(std::unique(zero.begin(), zero.end()), zero.end());
     // A run can span two views, which VirtualUnlock refuses as a whole: then page by page.
     const auto unlock = [](uintptr_t begin, uintptr_t end) {
         if (VirtualUnlock(reinterpret_cast<void*>(begin), end - begin) ||
@@ -1328,6 +1335,10 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
         }
     };
     constexpr size_t MaxUnlockPages = (size_t{1} << 20) / PageAlignment;
+    // Only the zero pages whose unlock ran count as trimmed: a stop between runs reports the work
+    // done, not every page the scan found.
+    size_t trimmed = 0;
+    size_t zero_index = 0;
     for (size_t i = 0; i < trim.size();) {
         if (stop.stop_requested()) {
             break;
@@ -1338,9 +1349,18 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
             ++j;
         }
         unlock(trim[i], trim[j - 1] + PageAlignment);
+        for (size_t k = i; k < j; ++k) {
+            while (zero_index < zero.size() && zero[zero_index] < trim[k]) {
+                ++zero_index;
+            }
+            if (zero_index < zero.size() && zero[zero_index] == trim[k]) {
+                trimmed += PageAlignment;
+                ++zero_index;
+            }
+        }
         i = j;
     }
-    return {(backing_pages.size() + view_pages.size()) * PageAlignment, zero_bytes};
+    return {resident, trimmed};
 #else
     return {0, 0};
 #endif

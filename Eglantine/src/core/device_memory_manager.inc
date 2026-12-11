@@ -255,6 +255,7 @@ DeviceMemoryManager<Traits>::DeviceMemoryManager(const DeviceMemory& device_memo
     : physical_base{uintptr_t(device_memory_.buffer.BackingBasePointer())}
     , device_memory_ptr{&device_memory_}
     , device_inter{nullptr}
+    , perf_common{VideoCore::PortSwitches::PerfCommon()}
     , compressed_device_addr(1ULL << ((Settings::values.memory_layout_mode.GetValue() == Settings::MemoryLayout::Memory_4Gb ? physical_min_bits : physical_max_bits) - Memory::LICHII_PAGEBITS))
     , tracked_entries(device_as_size >> Memory::LICHII_PAGEBITS)
     , mapping_asid_plus1(device_as_size >> Memory::LICHII_PAGEBITS)
@@ -686,7 +687,9 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
-    } else if (VideoCore::PortSwitches::PerfCommon() &&
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the host span that crosses a page
+    // boundary. Off, the page walk below is the base path.
+    } else if (perf_common &&
                tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
         if (const u8* const span = GetSpan(address, size); span != nullptr) {
             std::memcpy(dest_pointer, span, size);
@@ -720,6 +723,8 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
     }
 }
 
+// EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): a single tracked page, or a host span,
+// written without the page walk. A page without tracking returns false, and WalkBlock runs.
 template <typename Traits>
 bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src_pointer,
                                                   size_t size) {
@@ -733,6 +738,7 @@ bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src
         return false;
     }
     if (size <= Memory::LICHII_PAGESIZE - page_offset) {
+        // compressed_physical_ptr is the host physical page number plus one: unpack the page base.
         auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::LICHII_PAGEBITS) + page_offset);
         std::memcpy(mem_ptr, src_pointer, size);
         return true;
@@ -747,7 +753,9 @@ bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
-    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the tracked write, with the same
+    // InvalidateRegion the page walk ends with. Off, WalkBlock is the base path.
+    if (perf_common && TryWriteTracked(address, src_pointer, size)) {
         device_inter->InvalidateRegion(address, size);
         return;
     }
@@ -797,7 +805,9 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
-    } else if (VideoCore::PortSwitches::PerfCommon() &&
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the host span that crosses a page
+    // boundary. Off, the page walk below is the base path.
+    } else if (perf_common &&
                tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
         if (const u8* const span = GetSpan(address, size); span != nullptr) {
             std::memcpy(dest_pointer, span, size);
@@ -834,7 +844,9 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlockUnsafe(DAddr address, const void* src_pointer,
                                                    size_t size) {
-    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the tracked write. Off, WalkBlock
+    // is the base path.
+    if (perf_common && TryWriteTracked(address, src_pointer, size)) {
         return;
     }
     WalkBlock(

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -498,3 +499,15 @@ TEST_CASE("HostMemory: Protect within a view, across views and over a gap", "[co
     REQUIRE(mem.BackingBasePointer()[0x200000] == 7);
 }
 #endif
+
+// The trim pass reports the work it did: a stop requested before the pass, or during it, must not
+// report pages the pass did not trim.
+TEST_CASE("HostMemory: A stop already requested reports no zero-page work", "[common]") {
+    HostMemory mem(BACKING_SIZE, VIRTUAL_SIZE);
+    REQUIRE(mem.BackingBasePointer() != nullptr);
+    std::stop_source source;
+    source.request_stop();
+    const auto [looked_at, trimmed] = mem.TrimZeroPages(source.get_token());
+    REQUIRE(looked_at == 0);
+    REQUIRE(trimmed == 0);
+}
