@@ -82,8 +82,12 @@ struct Option
     bool locked = false; // shown greyed out: it cannot be changed now
 };
 
-// The Performance rows end with Swap file, which says what it writes to the console's storage.
-constexpr int kSwapFileRow = 7;
+// The Performance rows end with Swap file, which says what it writes to the console's storage. The
+// row count and the index come from kPerformanceKeys (performance_switches.hpp).
+constexpr int kSwapFileRow = kSwapFileKey;
+int performance_row_count() {
+    return nx2_perf_common() ? kPerformanceSwitches : kPerformanceSwitches - 1;
+}
 constexpr const char *kSwapFileAbout =
     TR("A game short of memory may write some of it to the console's storage: up to 8 GiB a day, "
     "which wears the flash. Off, a game that runs out of memory ends.");
@@ -93,6 +97,7 @@ bool *performance_switch(Preferences &prefs, int index)
     bool *const switches[] = {&prefs.block_list, &prefs.async_shaders,     &prefs.fast_gpu,
                               &prefs.unsafe_cpu, &prefs.unsafe_dma,        &prefs.reactive_flushing,
                               &prefs.skip_invalidation, &prefs.swap_file};
+    static_assert(sizeof(switches) / sizeof(switches[0]) == kPerformanceSwitches);
     return switches[std::clamp(index, 0, kSwapFileRow)];
 }
 
@@ -149,7 +154,8 @@ std::vector<Option> options(int category, const GameSettings &game, Preferences 
             TR("Compile ahead"),        TR("Asynchronous shaders"), TR("Faster GPU emulation"),
             TR("Faster CPU emulation"), TR("Faster DMA"),           TR("Reactive flushing"),
             TR("Skip CPU invalidation"), TR("Swap file")};
-        for (int i = 0; i <= kSwapFileRow; ++i)
+        static_assert(sizeof(kNames) / sizeof(kNames[0]) == kPerformanceSwitches);
+        for (int i = 0; i < performance_row_count(); ++i)
         {
             // Asynchronous shaders act with Vulkan only (settings.cpp).
             rows.push_back({std::string(tr(kNames[i])) + (i == 1 ? " (Vulkan)" : ""), off_on,
@@ -451,7 +457,8 @@ void Launcher::draw_game_options(Canvas &c, float open)
                        game_settings_.own_mapping;
     const bool types = game_options_ == category_system && option_rows_.selected == kSeedRow;
     // What Swap file means for the console's storage, while it is the row chosen.
-    const bool swap = game_options_ == category_performance && option_rows_.selected == kSwapFileRow;
+    const bool swap = nx2_perf_common() && game_options_ == category_performance &&
+                      option_rows_.selected == kSwapFileRow;
     if (!message_.empty())
     {
         notice_block(c, message_, 592.0f, kHints - 6.0f, th().size_small, 26.0f,

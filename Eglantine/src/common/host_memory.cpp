@@ -1236,7 +1236,12 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
     if (backing_base == nullptr || stop.stop_requested()) {
         return {0, 0};
     }
+    // The base allocation size, whatever the token says: the working-set query fills it.
     std::vector<ULONG_PTR> entries(size_t{1} << 22);
+    // The vector reserves 32 MiB of scratch: a stop requested while it was made ends the pass here.
+    if (stop.stop_requested()) {
+        return {0, 0};
+    }
     for (int attempt = 0;; ++attempt) {
         if (K32QueryWorkingSet(GetCurrentProcess(), entries.data(),
                                static_cast<DWORD>(entries.size() * sizeof(ULONG_PTR)))) {

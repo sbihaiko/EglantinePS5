@@ -331,6 +331,8 @@ With an older RomM than 5.0.0 nothing is synced, and every sync says so with the
 | Skip CPU invalidation | `skip_invalidation` | off | Skips some checks when a game changes memory the GPU uses. Textures can be stale. |
 | Swap file | `swap_file` | on | A game short of memory may write some of it to the console's storage: up to 8 GiB a day, and flash storage wears with every write. Off, nothing of a game is written there, and a game that runs out of memory ends instead (Mario Kart World after about 10 minutes on a PS5 Pro). See [Memory and the swap store](#memory-and-the-swap-store). |
 
+The **Swap file** row and its per-game switch belong to the #3166 port (ticket #55). They appear only with `EDEN_NX2_PORT_PERF_COMMON=1` in `env.txt`; the switch is off by default. With the switch off, the base rule applies: `"swap_file": false` under `"performance"` in the settings file switches the store off for every game.
+
 A Switch 2 game (title IDs that start with `0400`) starts from the emulator core's own defaults: **Faster GPU emulation** on and **Reactive flushing** off. Without them the core's second GPU thread stays off and every GPU fence waits for the console's GPU; Mario Kart World's title screen ran at about 11 FPS with the general defaults and about 24 FPS with these (see [docs/MKW-TITLE-FPS.md](docs/MKW-TITLE-FPS.md)). The game's own values still win.
 
 The Legend of Zelda: Ocarina of Time starts with **Faster CPU emulation** on, which gains about 2.5 to 3% more frames.
@@ -371,7 +373,7 @@ Deleting `cache/swap/` while no game runs is always safe. It is only worth doing
 
 The kept session averaged 37.7 FPS.
 
-**Swap file** in **Settings > Performance** switches the store on or off for every game, and a game's own settings (**Performance**, **Swap file**) for that game. In the settings file, `"swap_file": false` under `"performance"` switches it off for every game. A game with it off writes nothing to the storage; one that then runs out of memory ends. The other limits and the measured results are in [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
+With `EDEN_NX2_PORT_PERF_COMMON=1`, **Swap file** in **Settings > Performance** switches the store on or off for every game, and a game's own settings (**Performance**, **Swap file**) for that game. A game with it off writes nothing to the storage; one that then runs out of memory ends. With the switch off (the default), the base rule applies: `"swap_file": false` under `"performance"` in the settings file switches it off for every game. The other limits and the measured results are in [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
 
 ### Switches in env.txt
 

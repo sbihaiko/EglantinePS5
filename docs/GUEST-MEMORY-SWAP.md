@@ -1,9 +1,13 @@
 # Swap for the guest's memory
 
 Status, 2026-11-23: implemented in `src/guest_memory_service.inc`, on by default, tested with
-Mario Kart World and Ocarina of Time on a PS5 Pro. **Swap file** in Settings > Performance (for
-every game) or in a game's own settings turns it off (`"swap_file": false` under `"performance"`),
-as does `EDEN_SWAP=0` in `env.txt` for the whole run.
+Mario Kart World and Ocarina of Time on a PS5 Pro. `"swap_file": false` under `"performance"` turns
+it off for every game, as does `EDEN_SWAP=0` in `env.txt` for the whole run.
+
+The per-game **Swap file** switch is part of the #3166 port (ticket #55). It appears only with
+`EDEN_NX2_PORT_PERF_COMMON=1` in `env.txt`, which is off by default: with the switch on, Settings >
+Performance (for every game) or a game's own settings turn the store off for that session
+(`eden_swap_session`); with it off, the base rule above applies.
 
 Swap here is a store on the console's storage, built the way PS5_Lichii's is: found by its
 contents, kept between sessions, never rewritten. (This branch's first design was a file per
@@ -136,7 +140,7 @@ From this branch's first design, because they choose what goes:
 
 | Switch (`env.txt`) | Default | Meaning |
 |---|---|---|
-| `EDEN_SWAP` | `1` | `0`: no swap store for the whole run (also `"swap_file": false` in the settings file; the launcher's **Swap file** chooses per game, `eden_swap_session`) |
+| `EDEN_SWAP` | `1` | `0`: no swap store for the whole run (also `"swap_file": false` in the settings file; with `EDEN_NX2_PORT_PERF_COMMON=1`, the launcher's **Swap file** chooses per game, `eden_swap_session`) |
 | `EDEN_SWAP_MIB` | 8192 | Most the store may hold (16384 at most) |
 | `EDEN_SWAP_BURST_MIB` | 1024 | Most that may be written at once |
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |

@@ -18,7 +18,7 @@ release = main[:begin] + main[end:]  # what a release build compiles
 assert 'const auto speed = Eden::LoadPerformance(eden_game_title_id(guest));' in release
 for statement in (
     'Settings::values.use_asynchronous_shaders = speed.async_shaders;',
-    'if (eden_swap_session) eden_swap_session(speed.swap_file ? 1 : 0);',
+    'if (Eden::Nx2PerfCommon() && eden_swap_session) eden_swap_session(speed.swap_file ? 1 : 0);',
     'Settings::values.gpu_accuracy.SetValue(Settings::GpuAccuracy::Low);',
     'Settings::values.current_gpu_accuracy = Settings::GpuAccuracy::Low;',
     'Settings::values.cpu_accuracy = Settings::CpuAccuracy::Unsafe;',
@@ -44,17 +44,19 @@ assert 'Settings::values.use_asynchronous_shaders = false;' not in main
 
 # The block list: off unless the settings turn it on, and block-list.txt still turns it on.
 assert 'if (!dev_block_list) Eden::JitList::enabled = speed.block_list;' in release
+# The swap store: the base global switch applies when EDEN_NX2_PORT_PERF_COMMON is off.
+assert 'if (!Eden::Nx2PerfCommon() && !Eden::LoadSwapFile()) setenv("EDEN_SWAP", "0", 0);' in release
 store = (root / 'headless/settings_store.h').read_text()
 assert 'bool block_list = false;' in store and 'bool block_list = true;' not in store
 assert 'if (std::filesystem::exists(Eden::AppFile("block-list.txt"))) Eden::JitList::enabled = true;' in release
 
-# Settings > Performance in the launcher: its seven switches are the general values.
+# Settings > Performance in the launcher: its eight switches are the general values.
 services = (root / 'headless/eglantineps5/eden_services.cpp').read_text()
 load = services.split('pe::ui::Preferences EdenServices::preferences() {', 1)[1].split('\n}\n', 1)[0]
 save = services.split('bool EdenServices::set_preferences(', 1)[1].split('\n}\n', 1)[0]
 assert 'const Eden::PerformanceSettings speed = Eden::LoadPerformance(0);' in load
 for name in ('block_list', 'async_shaders', 'fast_gpu', 'unsafe_cpu', 'unsafe_dma', 'reactive_flushing',
-             'skip_invalidation'):
+             'skip_invalidation', 'swap_file'):
     assert f'result.{name} = speed.{name};' in load, name
     assert f'speed.{name} = preferences.{name};' in save, name
 assert 'Eden::PerformanceSettings speed = Eden::LoadPerformance(0);' in save

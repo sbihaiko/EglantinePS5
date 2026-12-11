@@ -13,6 +13,7 @@
 #include "pe/gfx/gl_program.hpp"
 #include "pe/gfx/system_fonts.hpp"
 #include "pe/ui/launcher.hpp"
+#include "pe/ui/performance_switches.hpp"
 
 #include <array>
 #include <EGL/egl.h>
@@ -196,10 +197,20 @@ void pictures(Stage &s)
     s.press({Key::circle, Key::down, Key::cross, Key::right, Key::right});
     s.wait(0.6f);
     s.shoot("50-game-performance");
-    // Its Swap file row: what it writes to the console's storage, in place of the hints.
+    // Its Swap file row: what it writes to the console's storage, in place of the hints. The seven
+    // presses only move the cursor: the game still follows Settings for the last row, and the
+    // preference keeps its value.
     s.press({Key::down, Key::down, Key::down, Key::down, Key::down, Key::down, Key::down});
     s.wait(0.6f);
     s.shoot("50b-game-swap-file");
+    {
+        const pe::ui::GameSettings game = s.services.game_settings(0);
+        if (game.performance[pe::ui::kSwapFileKey] != -1 || !s.services.preferences().swap_file)
+        {
+            std::fprintf(stderr, "error: the game's Swap file row did not stay on Settings\n");
+            s.ok = false;
+        }
+    }
     // Its own Controls: a button mapping of its own, and A moved to another button.
     s.press({Key::circle, Key::down, Key::down, Key::cross, Key::down, Key::right});
     s.wait(0.6f);
@@ -472,17 +483,21 @@ void pictures(Stage &s)
         const auto states = [&s]
         {
             const pe::ui::Preferences p = s.services.preferences();
-            return std::array<bool, 8>{p.block_list, p.async_shaders, p.fast_gpu, p.unsafe_cpu,
-                                       p.unsafe_dma, p.reactive_flushing, p.skip_invalidation, p.swap_file};
+            return std::array<bool, pe::ui::kPerformanceSwitches>{
+                p.block_list, p.async_shaders, p.fast_gpu,          p.unsafe_cpu,
+                p.unsafe_dma, p.reactive_flushing, p.skip_invalidation, p.swap_file};
         };
-        const std::array<bool, 8> start = states();
-        bool reached = start == std::array<bool, 8>{false, true, false, false, false, true, false, true};
+        static_assert(pe::ui::kPerformanceSwitches == 8); // the rows these screenshots document
+        const std::array<bool, pe::ui::kPerformanceSwitches> start = states();
+        // The row order after Performance opens: the switches as the settings have them.
+        bool reached = start == std::array<bool, pe::ui::kPerformanceSwitches>{
+                                   false, true, false, false, false, true, false, true};
         for (std::size_t row = 0; row < start.size(); ++row)
         {
             if (row != 0)
                 s.press({Key::down});
             s.press({Key::cross});
-            std::array<bool, 8> expected = start;
+            std::array<bool, pe::ui::kPerformanceSwitches> expected = start;
             for (std::size_t changed = 0; changed <= row; ++changed)
                 expected[changed] = !start[changed];
             reached = reached && states() == expected;
@@ -501,10 +516,20 @@ void pictures(Stage &s)
             s.ok = false;
         }
     }
-    // Settings with Performance chosen: its eight lines inside the panel.
+    // Settings with Performance chosen: its eight lines inside the panel, and the switches keep
+    // what the presses above set.
     s.press({Key::circle});
     s.wait(0.8f);
     s.shoot("48b-performance-overview");
+    {
+        const pe::ui::Preferences p = s.services.preferences();
+        if (!p.block_list || p.async_shaders || !p.fast_gpu || !p.unsafe_cpu || !p.unsafe_dma ||
+            p.reactive_flushing || !p.skip_invalidation || p.swap_file)
+        {
+            std::fprintf(stderr, "error: the overview does not show the switches the presses set\n");
+            s.ok = false;
+        }
+    }
     s.press({Key::down, Key::cross});
     s.wait(0.8f);
     s.shoot("16-audio");
@@ -1059,6 +1084,11 @@ int main(int argc, char **argv)
         ++argument;
     const int width = argc > argument + 1 ? std::atoi(argv[argument]) : 1920;
     const int height = argc > argument + 1 ? std::atoi(argv[argument + 1]) : 1080;
+
+    // The preview draws the gated Swap file row (EDEN_NX2_PORT_PERF_COMMON, ticket #55), so its
+    // Performance screens have the eight rows the screenshots document. Read once, before the
+    // launcher's first screen.
+    setenv("EDEN_NX2_PORT_PERF_COMMON", "1", 1);
 
     if (!open_context())
     {

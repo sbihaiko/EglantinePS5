@@ -3,6 +3,7 @@
 #include "game_name.h"
 #include "preferences.h"
 #include <cassert>
+#include <cstdlib>
 #include <fstream>
 #include <filesystem>
 #include <initializer_list>
@@ -33,6 +34,9 @@ static void CheckGameNames() {
 }
 
 int main() {
+    // EDEN_NX2_PORT_PERF_COMMON=1: the Swap file settings this check covers. The switch is read
+    // once, so set it before the first settings read. Off, the base global switch applies.
+    setenv("EDEN_NX2_PORT_PERF_COMMON", "1", 1);
     CheckGameNames();
     char directory[] = "/tmp/eden-settings-XXXXXX";
     assert(mkdtemp(directory));
@@ -462,9 +466,10 @@ int main() {
         "games": {"0100000000010000": {"performance": {"swap_file": true}}}})";
     assert(!Eden::LoadPerformance(0, by_hand).swap_file && !Eden::LoadPerformance(quest, by_hand).swap_file);
     assert(Eden::LoadPerformance(racer, by_hand).swap_file);
-    assert(Eden::LoadGameSettings(racer, by_hand).performance[7] == 1 &&
-           Eden::LoadGameSettings(quest, by_hand).performance[7] == -1 &&
-           std::string(Eden::kPerformanceKeys[7]) == "swap_file");
+    // The launcher's row order: the key at kSwapFileKey is the last row's, "swap_file".
+    assert(Eden::LoadGameSettings(racer, by_hand).performance[Eden::kSwapFileKey] == 1 &&
+           Eden::LoadGameSettings(quest, by_hand).performance[Eden::kSwapFileKey] == -1 &&
+           std::string(Eden::kPerformanceKeys[Eden::kSwapFileKey]) == "swap_file");
     speed = Eden::LoadPerformance(0, by_hand);
     speed.swap_file = true;
     assert(Eden::SavePerformance(0, speed, by_hand) && Eden::LoadPerformance(0, by_hand).swap_file &&
@@ -473,7 +478,7 @@ int main() {
     {
         // A game's own "off", through the game's settings (Library > Game settings > Performance).
         Eden::GameSettings game = Eden::LoadGameSettings(quest, by_hand);
-        game.performance[7] = 0;
+        game.performance[Eden::kSwapFileKey] = 0;
         assert(Eden::SaveGameSettings(quest, game, by_hand) && !Eden::LoadPerformance(quest, by_hand).swap_file &&
                Eden::LoadPerformance(0, by_hand).swap_file);
     }

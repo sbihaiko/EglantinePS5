@@ -126,6 +126,10 @@ msgstr ""
 msgid "AMD FSR 3"
 msgstr ""
 
+#: pe/ui/settings.cpp
+msgid "AMD FSR 3.1"
+msgstr ""
+
 #: eden_services.cpp
 msgid "Another language"
 msgstr ""
@@ -1974,10 +1978,6 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
-msgstr ""
-
-#: pe/ui/settings.cpp
-msgid "AMD FSR 3.1"
 msgstr ""
 
 #: pe/ui/settings.cpp

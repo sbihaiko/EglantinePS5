@@ -5,6 +5,7 @@
 #pragma once
 
 #include "pe/gfx/image.hpp"
+#include "pe/ui/performance_switches.hpp"
 
 #include <array>
 #include <cstdint>
@@ -354,9 +355,12 @@ struct GameSettings
     int controller = -1; // 0 Pro Controller, 1 handheld, 2 two Joy-Cons, 3 left Joy-Con, 4 right Joy-Con
     bool own_mapping = false; // the game has a button mapping of its own
     ButtonMapping mapping = kDefaultMapping;
-    // The Performance switches, in the order of Preferences: block list, async shaders, fast GPU,
-    // unsafe CPU, unsafe DMA, reactive flushing, skip invalidation, swap file.
-    std::array<int, 8> performance{-1, -1, -1, -1, -1, -1, -1, -1};
+    // The Performance switches, in the order of kPerformanceKeys (performance_switches.hpp).
+    std::array<int, kPerformanceSwitches> performance = [] {
+        std::array<int, kPerformanceSwitches> values{};
+        values.fill(-1);
+        return values;
+    }();
     int64_t rng_seed = -1;
 };
 

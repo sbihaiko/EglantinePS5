@@ -109,6 +109,9 @@ enum PerformanceRow : int
     speed_swap_file,
     kPerformanceRows,
 };
+// The rows come from the one list (performance_switches.hpp); the last row is Swap file.
+static_assert(kPerformanceRows == kPerformanceSwitches);
+static_assert(speed_swap_file == kSwapFileKey);
 constexpr int kPerformanceRowsShown = 4;
 constexpr Rect kPerformanceWindow{592.0f, kVideoRowsTop, 736.0f,
                                   kVideoRowPitch * (kPerformanceRowsShown - 1) + kVideoRowHeight};
@@ -223,7 +226,7 @@ void Launcher::press_settings(Key key)
             open_modal(Modal::performance);
             performance_rows_.visible = kPerformanceRowsShown;
             performance_rows_.pitch = kVideoRowPitch;
-            performance_rows_.reset(kPerformanceRows, 0);
+            performance_rows_.reset(dialog_rows(Modal::performance), 0);
             break;
         case kAudio:
             open_modal(Modal::audio);
@@ -346,8 +349,9 @@ void Launcher::draw_settings(Canvas &c)
                  {tr("FASTER CPU EMULATION"), on_off(prefs_.unsafe_cpu)},
                  {tr("FASTER DMA"), on_off(prefs_.unsafe_dma)},
                  {tr("REACTIVE FLUSHING"), on_off(prefs_.reactive_flushing)},
-                 {tr("SKIP CPU INVALIDATION"), on_off(prefs_.skip_invalidation)},
-                 {tr("SWAP FILE"), on_off(prefs_.swap_file)}};
+                 {tr("SKIP CPU INVALIDATION"), on_off(prefs_.skip_invalidation)}};
+        // EDEN_NX2_PORT_PERF_COMMON=1 adds the Swap file line; off, the base seven lines.
+        if (nx2_perf_common()) lines.push_back({tr("SWAP FILE"), on_off(prefs_.swap_file)});
         break;
     case kAudio:
         about = tr("Game volume, and the sounds of this menu.");
@@ -488,7 +492,8 @@ int Launcher::dialog_rows(Modal modal) const
     case Modal::video:
         return services_.frame_gen_state() == 0 ? static_cast<int>(video_frame_gen) : static_cast<int>(kVideoRows);
     case Modal::performance:
-        return kPerformanceRows;
+        // EDEN_NX2_PORT_PERF_COMMON=1 adds the Swap file row; off, the base seven rows.
+        return nx2_perf_common() ? kPerformanceRows : speed_swap_file;
     case Modal::audio:
         return 3;
     case Modal::accessibility:
@@ -950,6 +955,7 @@ void Launcher::draw_dialog(Canvas &c, Modal modal, float open)
             TR("Compile ahead"),        TR("Asynchronous shaders"), TR("Faster GPU emulation"),
             TR("Faster CPU emulation"), TR("Faster DMA"),           TR("Reactive flushing"),
             TR("Skip CPU invalidation"), TR("Swap file")};
+        static_assert(sizeof(kNames) / sizeof(kNames[0]) == kPerformanceSwitches);
         for (int row = first; row <= last; ++row)
         {
             list.push_opacity(rows_view.row_alpha(row, kVideoRowHeight));
@@ -1047,6 +1053,7 @@ void Launcher::draw_dialog(Canvas &c, Modal modal, float open)
                "can be stale."),
             TR("A game short of memory may write some of it to the console's storage: up to 8 GiB a day, "
                "which wears the flash. Off, a game that runs out of memory ends.")};
+        static_assert(sizeof(kAbout) / sizeof(kAbout[0]) == kPerformanceSwitches);
         text_block(c, tr(kAbout[std::clamp(option_, 0, kPerformanceRows - 1)]), 592.0f,
                    baseline(window.y + window.h + 22.0f, 30.0f, th().size_small), th().size_small, 30.0f,
                    th().meta, 736.0f, 2, kShrink);

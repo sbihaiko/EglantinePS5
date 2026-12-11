@@ -686,6 +686,8 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the host span that crosses a page
+    // boundary. Off, the page walk below is the base path.
     } else if (VideoCore::PortSwitches::PerfCommon() &&
                tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
         if (const u8* const span = GetSpan(address, size); span != nullptr) {
@@ -720,6 +722,8 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
     }
 }
 
+// EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): a single tracked page, or a host span,
+// written without the page walk. A page without tracking returns false, and WalkBlock runs.
 template <typename Traits>
 bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src_pointer,
                                                   size_t size) {
@@ -747,6 +751,8 @@ bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the tracked write, with the same
+    // InvalidateRegion the page walk ends with. Off, WalkBlock is the base path.
     if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
         device_inter->InvalidateRegion(address, size);
         return;
@@ -797,6 +803,8 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the host span that crosses a page
+    // boundary. Off, the page walk below is the base path.
     } else if (VideoCore::PortSwitches::PerfCommon() &&
                tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
         if (const u8* const span = GetSpan(address, size); span != nullptr) {
@@ -834,6 +842,8 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlockUnsafe(DAddr address, const void* src_pointer,
                                                    size_t size) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the tracked write. Off, WalkBlock
+    // is the base path.
     if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
         return;
     }

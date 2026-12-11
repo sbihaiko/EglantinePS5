@@ -1926,8 +1926,8 @@ static void CheckReadTrapAreas() {
 // bytes readable from the buffer before that write, and a pointer that outlives the writer's next
 // run even with a reader on another thread), and a store that starts over: nearly full only, once
 // a day at most, and never without its time on the storage, and a game whose Swap file is off (no
-// store opened, the next game's opens). Its steps are numbered in
-// eden_swap_check.
+// store opened, the next game's opens). Its steps are numbered in eden_swap_check; the count and
+// the number of the last one come from the run (eden_swap_check_last_step), never from a literal.
 extern "C" int eden_swap_check(const char* folder) noexcept;
 extern "C" int eden_swap_check_last_step; // (the step count comes from the run, not a literal)
 extern "C" int LZ4_versionNumber(void); // (a reference that links LZ4 in: the port's own are weak)
@@ -1948,6 +1948,9 @@ static void CheckSwapFile() {
 }
 
 int main(int argc, char** argv) {
+    // The swap check covers the per-game gate (EDEN_NX2_PORT_PERF_COMMON, ticket #55). The switch
+    // is read once, so turn it on before any check can ask for the store.
+    setenv("EDEN_NX2_PORT_PERF_COMMON", "1", 1);
     // The checks run with the defaults: direct table, page reuse and fast paths on.
     CheckSparseTables();
     CheckCodeRanges();

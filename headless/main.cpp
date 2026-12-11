@@ -695,8 +695,11 @@ int main(int argc, char** argv) {
         if (Eden::FilesystemAccess()) {
             (void)mkdir((std::string{Eden::kDataDir} + "/cache").c_str(), 0777);
             setenv("EDEN_SWAP_DIR", (std::string{Eden::kDataDir} + "/cache/swap").c_str(), 0);
-            // Whether a game may use it is chosen per session (Settings > Performance > Swap file,
-            // or the game's own), below where the session's performance settings are applied.
+            // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): whether a game may use it
+            // is chosen per session (Settings > Performance > Swap file, or the game's own), below
+            // where the session's performance settings are applied. Off, the base switch applies:
+            // "performance": { "swap_file": false } in the settings file switches it off.
+            if (!Eden::Nx2PerfCommon() && !Eden::LoadSwapFile()) setenv("EDEN_SWAP", "0", 0);
         }
         // The 64-bit fastmem window (src/host_memory.cpp, Window64): opt-in while it is qualified,
         // EDEN_FASTMEM64=1. Chosen here, before Core::System (and so HostMemory) is made.
@@ -1547,7 +1550,9 @@ int main(int argc, char** argv) {
             if (!dev_block_list) Eden::JitList::enabled = speed.block_list;
             // The swap store (Swap file): for every game in Settings > Performance, or this game's
             // own choice. Off, the game's memory is never written to the console's storage.
-            if (eden_swap_session) eden_swap_session(speed.swap_file ? 1 : 0);
+            // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55) gates this per-game gate;
+            // off, the base global switch above (LoadSwapFile) is all there is.
+            if (Eden::Nx2PerfCommon() && eden_swap_session) eden_swap_session(speed.swap_file ? 1 : 0);
             // The report reads the values back: what the emulator has, whoever set it.
             const auto on = [](bool value) { return value ? "on" : "off"; };
             Eden::Report("launch", (std::string("Performance: block list ") + on(Eden::JitList::enabled) +
@@ -1560,7 +1565,9 @@ int main(int argc, char** argv) {
                                     ", reactive flushing " + on(Settings::values.use_reactive_flushing.GetValue()) +
                                     ", skip invalidation " +
                                     on(Settings::values.skip_cpu_inner_invalidation.GetValue()) +
-                                    ", swap file " + on(speed.swap_file)).c_str());
+                                    ", swap file " +
+                                    on(Eden::Nx2PerfCommon() ? speed.swap_file : Eden::LoadSwapFile()))
+                                    .c_str());
             // What a crash report says was running.
             char title_id[20];
             std::snprintf(title_id, sizeof(title_id), "%016llx",

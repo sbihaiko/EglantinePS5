@@ -99,13 +99,13 @@ void Launcher::open_modal(Modal modal)
     option_cursor_.snap(dialog_row_top(modal, 0));
     message_.clear();
     // Switches show their state at once; they only animate when changed.
-    const std::array<bool, 8> states = switch_states(modal);
+    const std::array<bool, kPerformanceSwitches> states = switch_states(modal);
     for (std::size_t i = 0; i < states.size(); ++i)
         switches_[i].snap(states[i] ? 1.0f : 0.0f);
     cue(Cue::modal_open);
 }
 
-std::array<bool, 8> Launcher::switch_states(Modal modal) const
+std::array<bool, kPerformanceSwitches> Launcher::switch_states(Modal modal) const
 {
     switch (modal)
     {
@@ -339,7 +339,7 @@ void Launcher::update(float dt)
     if (modal_ != Modal::none)
         option_cursor_.target = dialog_row_top(modal_, option_);
     option_cursor_.update(dt, th().cursor_spring);
-    const std::array<bool, 8> states = switch_states(modal_shown_);
+    const std::array<bool, kPerformanceSwitches> states = switch_states(modal_shown_);
     for (std::size_t i = 0; i < states.size(); ++i)
     {
         switches_[i].target = states[i] ? 1.0f : 0.0f;
