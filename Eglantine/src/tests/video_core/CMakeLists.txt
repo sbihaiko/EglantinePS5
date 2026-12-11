@@ -15,6 +15,7 @@ add_executable(video_core_tests
     maxwell_atom_inc.cpp
     mesh_nan_drop.cpp
     nx2_render_follower.cpp
+    spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
     submit_ticks.cpp
     typeless_storage_view.cpp)
