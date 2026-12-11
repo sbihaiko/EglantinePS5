@@ -246,7 +246,9 @@ public:
         return dynamic_features;
     }
 
-    void TickFrame();
+    /// EDEN_NX2_PORT_FRAMEPACING (#46): `allow_evict` is false on the light back-side tick,
+    /// which runs on GPUBack while GPURender is busy.
+    void TickFrame(bool allow_evict = true);
 
     [[nodiscard]] ComputePipeline* CurrentComputePipeline(u64& native_key);
     /// EDEN_NX2_RENDER_UNLEND_DISPATCH, on the back: CurrentComputePipeline when it is a plain

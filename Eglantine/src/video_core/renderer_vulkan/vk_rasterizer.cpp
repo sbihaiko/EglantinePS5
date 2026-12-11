@@ -6281,43 +6281,7 @@ void RasterizerVulkan::FrameDumpPass(const Framebuffer* framebuffer) {
     }
 }
 
-void RasterizerVulkan::TickFrame() {
-    RENDER_LEND(TickFrame())
-    VideoCommon::GpuSplit::CheckParked(VideoCommon::GpuSplit::Unparked::FrameTick);
-    buffer_cache_runtime.Nx2Slots().LandDone(
-        std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
-    if (VideoCore::Nx2Debug::HasRequests()) {
-        if (auto capture = VideoCore::Nx2Debug::TakeCapture()) {
-            frame_dump.Arm(std::move(*capture));
-        }
-        if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
-            pipeline_cache.RefreshDebugRejections(change->unrejected);
-            VideoCore::Nx2Debug::NoteRejectApplied(change->generation);
-        }
-        while (const auto read = VideoCore::Nx2Debug::TakeGpuRead()) {
-            std::vector<Tegra::MemoryManager*> spaces;
-            if (gpu_memory != nullptr) {
-                spaces.push_back(gpu_memory);
-            }
-            {
-                std::scoped_lock lock{config_mutex};
-                for (const auto& [id, space] : address_spaces) {
-                    if (space.gpu_memory != gpu_memory) {
-                        spaces.push_back(space.gpu_memory);
-                    }
-                }
-            }
-            VideoCore::Nx2Debug::FinishGpuRead(read->id,
-                                               ReadGpuMemory(spaces, read->gpu_address, read->size));
-        }
-    }
-    if (fast_draw_on) {
-        ReportFastDraws();
-        VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Frame);
-    }
-    if (DrawReuseProbeEnabled()) {
-        TickDrawReuse();
-    }
+void RasterizerVulkan::TickFrameRender() {
     frame_dump.TickFrame();
     ++render_trace_frame;
     render_trace_draws = 0;
@@ -6375,7 +6339,6 @@ void RasterizerVulkan::TickFrame() {
     ComputePipeline::TickUpscalerTrace();
     draw_counter = 0;
     pending_native_work = false;
-    pipeline_cache.TickFrame();
     guest_descriptor_queue.TickFrame();
     compute_pass_descriptor_queue.TickFrame();
     descriptor_buffer_ring.TickFrame();
@@ -6386,10 +6349,88 @@ void RasterizerVulkan::TickFrame() {
         texture_cache.TickFrame();
     }
     scheduler.JoinRecorders();
+}
+
+void RasterizerVulkan::TickFrameBackFull() {
+    VideoCommon::GpuSplit::CheckParked(VideoCommon::GpuSplit::Unparked::FrameTick);
+    buffer_cache_runtime.Nx2Slots().LandDone(
+        std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
+    if (VideoCore::Nx2Debug::HasRequests()) {
+        if (auto capture = VideoCore::Nx2Debug::TakeCapture()) {
+            frame_dump.Arm(std::move(*capture));
+        }
+        if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
+            pipeline_cache.RefreshDebugRejections(change->unrejected);
+            VideoCore::Nx2Debug::NoteRejectApplied(change->generation);
+        }
+        while (const auto read = VideoCore::Nx2Debug::TakeGpuRead()) {
+            std::vector<Tegra::MemoryManager*> spaces;
+            if (gpu_memory != nullptr) {
+                spaces.push_back(gpu_memory);
+            }
+            {
+                std::scoped_lock lock{config_mutex};
+                for (const auto& [id, space] : address_spaces) {
+                    if (space.gpu_memory != gpu_memory) {
+                        spaces.push_back(space.gpu_memory);
+                    }
+                }
+            }
+            VideoCore::Nx2Debug::FinishGpuRead(read->id,
+                                               ReadGpuMemory(spaces, read->gpu_address, read->size));
+        }
+    }
+    if (fast_draw_on) {
+        ReportFastDraws();
+        VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Frame);
+    }
+    if (DrawReuseProbeEnabled()) {
+        TickDrawReuse();
+    }
+    pipeline_cache.TickFrame(true);
     {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.TickFrame();
     }
+}
+
+void RasterizerVulkan::TickFrameBackLight() {
+    bool need_full = VideoCore::Nx2Debug::HasRequests();
+    if (!need_full) {
+        std::scoped_lock lock{buffer_cache.mutex};
+        need_full = buffer_cache.NeedsFullFrameTick();
+        if (!need_full) {
+            buffer_cache.TickFrameLight();
+        }
+    }
+    if (need_full) {
+        if (VideoCommon::GpuSplit::LendsToRender()) {
+            VideoCommon::GpuSplit::Get().LendRender([this] { TickFrameBackFull(); });
+        } else {
+            TickFrameBackFull();
+        }
+        return;
+    }
+    pipeline_cache.TickFrame(false);
+}
+
+void RasterizerVulkan::TickFrame() {
+    // EDEN_NX2_PORT_FRAMEPACING (#46): while GPURender plays an unlent op it owns the scheduler,
+    // so the back-side frame tick runs on GPUBack, light on most frames.
+    if (VideoCore::PortSwitches::FramePacing() && VideoCommon::GpuSplit::PlayingUnlent()) {
+        TickFrameRender();
+        const bool full = (++unlent_frame_ticks & 7) == 0 || VideoCore::Nx2Debug::HasRequests() ||
+                          frame_dump.Capturing() || fast_draw_on || DrawReuseProbeEnabled();
+        if (full) {
+            gpu.RunOnBackThread([this] { TickFrameBackFull(); }, true);
+        } else {
+            gpu.RunOnBackThread([this] { TickFrameBackLight(); }, false);
+        }
+        return;
+    }
+    RENDER_LEND(TickFrame())
+    TickFrameRender();
+    TickFrameBackFull();
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
@@ -6557,7 +6598,13 @@ bool RasterizerVulkan::PostInlineToMemory(GPUVAddr address, size_t copy_size,
         return false;
     }
     TraceInlineToMemory(address, copy_size, memory, cpu_addr);
-    gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
+    // EDEN_NX2_PORT_FRAMEPACING (#46): a write inside one device page skips the page walk.
+    if (VideoCore::PortSwitches::FramePacing() &&
+        copy_size <= Core::DEVICE_PAGESIZE - (address & Core::DEVICE_PAGEMASK)) [[likely]] {
+        gpu_memory->WriteBlockUnsafeSinglePage(address, *cpu_addr, memory.data(), copy_size);
+    } else {
+        gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
+    }
     bool uploaded;
     {
         // Uploads into GPU-written buffer data go in the op, played where the lent call ran.

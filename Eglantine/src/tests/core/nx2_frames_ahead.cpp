@@ -28,6 +28,16 @@ TEST_CASE("NX2 frames-ahead defaults of the other titles are unchanged",
     REQUIRE(Nx2FramesAhead(Unset, 0) == -1);
 }
 
+TEST_CASE("NX2 Mario Kart World runs ahead only with EDEN_NX2_PORT_FRAMEPACING",
+          "[core][nx2_frames_ahead]") {
+    REQUIRE(Nx2FramesAhead(Unset, Titles::MarioKartWorld) == -1);
+    REQUIRE(Nx2FramesAhead(Unset, Titles::MarioKartWorld, true) == 1);
+    // An explicit setting still wins over the frame-pacing default.
+    REQUIRE(Nx2FramesAhead(0, Titles::MarioKartWorld, true) == 0);
+    // Mario Kart World does not yield its current-frame wait.
+    REQUIRE_FALSE(Service::Nx2AheadWaitYields(Unset, Titles::MarioKartWorld));
+}
+
 TEST_CASE("NX2 EDEN_NX2_FRAMES_AHEAD overrides every title", "[core][nx2_frames_ahead]") {
     for (const u64 title :
          {Titles::FireEmblemFortunesWeave, Titles::OcarinaOfTime, Titles::DonkeyKongBananza,
