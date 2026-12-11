@@ -65,6 +65,7 @@
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/framebuffer_limits.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+#include "video_core/renderer_vulkan/typeless_storage_view.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_ocarina_camera_motion.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
@@ -5530,6 +5531,15 @@ VkImageView ImageView::ColorView() {
     return *color_view;
 }
 
+/// EDEN_NX2_TYPELESS_VIEW_BY_TYPE=1 keys the typeless storage views by texture type. Read once.
+[[nodiscard]] bool TypelessViewKeyedByType() {
+    static const bool keyed = [] {
+        const char* value = std::getenv("EDEN_NX2_TYPELESS_VIEW_BY_TYPE");
+        return value != nullptr && value[0] == '1';
+    }();
+    return keyed;
+}
+
 VkImageView ImageView::StorageView(Shader::TextureType texture_type,
                                    Shader::ImageFormat image_format, bool is_byte_addressed,
                                    std::optional<Shader::TexturePixelFormat> read_format) {
@@ -5552,11 +5562,13 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
                     return view;
                 }
             }
-            if (!typeless_storage_view) {
-                auto info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format);
-                typeless_storage_view = MakeView(info.format, VK_IMAGE_ASPECT_COLOR_BIT, texture_type);
-            }
-            return *typeless_storage_view;
+            return *TypelessStorageView(
+                typeless_storage_views, TypelessViewKeyedByType(), texture_type,
+                [this](Shader::TextureType type) {
+                    const auto info{
+                        MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format)};
+                    return MakeView(info.format, VK_IMAGE_ASPECT_COLOR_BIT, type);
+                });
         }
         if (!storage_views)
             storage_views.emplace();

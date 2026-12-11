@@ -975,7 +975,7 @@ private:
     std::unique_ptr<NullImages> null_images;
     std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> image_views;
     std::optional<StorageViews> storage_views;
-    vk::ImageView typeless_storage_view;
+    std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> typeless_storage_views;
     struct ReadFormatView {
         PixelFormat format;
         Shader::TextureType texture_type;
