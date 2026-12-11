@@ -9,6 +9,7 @@
 #include <atomic>
 #include <mutex>
 #include <span>
+#include <vector>
 
 #include "common/common_types.h"
 #include "hid_core/hid_types.h"
@@ -160,6 +161,9 @@ public:
     void EnableAppletToGetInput(u64 aruid);
 
 private:
+    // Gives HIDCore back the style set of the aruid that set one before the released aruid.
+    void ReleaseSupportedStyleSet(u64 aruid);
+
     struct NpadControllerData {
         NpadInternalState* shared_memory = nullptr;
         Core::HID::EmulatedController* device = nullptr;
@@ -216,6 +220,9 @@ private:
     s32 ref_counter{};
     mutable std::mutex mutex;
     NPadResource npad_resource;
+    // The aruids that set a supported style set, the one HIDCore applies last.
+    std::vector<u64> style_set_aruids;
+    const bool release_supported_style_set;
     AppletResourceHolder applet_resource_holder{};
     std::array<AbstractPad, MaxSupportedNpadIdTypes> abstracted_pads;
     NpadVibration vibration_handler{};
