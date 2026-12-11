@@ -97,6 +97,16 @@ public:
         return trace_on.load(std::memory_order_relaxed);
     }
 
+    /// The back publishes the position of a lent call before it enters the lent wait (issue #61);
+    /// the sink is the split's advance of its consumed count. A test binds one and reads the
+    /// order without the split.
+    using ConsumeSink = void (*)(void* user, u64 position);
+
+    void SetConsumeSink(ConsumeSink sink, void* user) noexcept {
+        consume_sink = sink;
+        consume_user = user;
+    }
+
     /// Where a packet in play sits: one id for the packet body, and one for each wait site of the
     /// packet-play path that a hung packet can be parked in (#61). The in-play line names it.
     enum class Site : u8 {
@@ -760,6 +770,8 @@ private:
     std::atomic<u64> trace_log_ns{};
     TraceSink trace_sink{};
     void* trace_user{};
+    ConsumeSink consume_sink{};
+    void* consume_user{};
     /// With the trace on a parked side waits on this condition variable in one-second slices, so
     /// it can name its wait; the wake stores still happen first. Off, neither side touches it.
     std::atomic<bool> trace_on{};

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <latch>
@@ -81,6 +82,26 @@ struct TraceLog {
             }
             std::this_thread::sleep_for(std::chrono::milliseconds{20});
         }
+    }
+};
+
+/// The consume advance a lent call publishes before it waits: the position it publishes, and the
+/// follower's played and pushed counts at that moment (issue #61).
+struct ConsumeLog {
+    Nx2RenderFollower* follower;
+    std::atomic<u64> position{};
+    std::atomic<u64> played_at{};
+    std::atomic<u64> pushed_at{};
+    std::atomic<bool> fired{};
+    std::atomic<bool> lent_ran{};
+
+    static void Sink(void* user, u64 position) {
+        auto& log = *static_cast<ConsumeLog*>(user);
+        // Pushed() is E's own count and the sink runs on E's thread; Played() is atomic.
+        log.played_at.store(log.follower->Played(), std::memory_order_relaxed);
+        log.pushed_at.store(log.follower->Pushed(), std::memory_order_relaxed);
+        log.position.store(position, std::memory_order_relaxed);
+        log.fired.store(true, std::memory_order_release);
     }
 };
 
@@ -282,6 +303,45 @@ TEST_CASE("Render follower lends a call to GPURender and returns its result and 
     CHECK(call.value == 42);
     CHECK_FALSE(pending_after);
     CHECK(thrown);
+}
+
+TEST_CASE("Render follower consumes a lent map position before it waits for the packet",
+          "[nx2_render_follower]") {
+    // Issue #61: the back parked in the lent wait of a map call, and the front's drain never saw
+    // the map's words consumed. The back consumes the outstanding position before it waits, so
+    // the consumer advances while the back is parked. The wait is bounded, so the pre-fix back
+    // fails here instead of hanging the test.
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}};
+    ConsumeLog consume{&follower};
+    follower.SetConsumeSink(&ConsumeLog::Sink, &consume);
+    std::jthread back{[&] {
+        follower.Lend(
+            43218,
+            [](void* argument) {
+                static_cast<ConsumeLog*>(argument)->lent_ran.store(true,
+                                                                   std::memory_order_release);
+            },
+            &consume);
+    }};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (!consume.fired.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    const bool consumed = consume.fired.load(std::memory_order_acquire);
+    const u64 position = consume.position.load(std::memory_order_relaxed);
+    const u64 played_at = consume.played_at.load(std::memory_order_relaxed);
+    const u64 pushed_at = consume.pushed_at.load(std::memory_order_relaxed);
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    back.join();
+    follower.Stop();
+    render.join();
+
+    REQUIRE(consumed);
+    CHECK(position == 43218);
+    CHECK(consume.lent_ran.load(std::memory_order_relaxed));
+    // The consume comes first: GPURender had not played the lent packet when the sink ran.
+    CHECK(played_at < pushed_at);
 }
 
 TEST_CASE("Render follower floor is the oldest unplayed packet's position",
