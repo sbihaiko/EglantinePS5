@@ -19,6 +19,7 @@
 
 #include "core/device_memory.h"
 #include "hle/kernel/board/nintendo/nx/k_system_control.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Core {
 
@@ -74,6 +75,10 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
     Common::SetCurrentThreadName("ZeroTrim");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
     constexpr size_t Busy = size_t{64} << 20;
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the trim skip, the stop token the
+    // pass takes and the early return after it. Read once, at the start of the pass; off, each
+    // path runs the base code.
+    const bool perf_common = VideoCore::PortSwitches::PerfCommon();
     std::mutex mutex;
     std::condition_variable_any wake;
     std::chrono::seconds interval = 5s;
@@ -84,6 +89,12 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         }
         if (stop.stop_requested()) {
             return;
+        }
+        // EDEN_NX2_PORT_PERF_COMMON=1: skip the trim while at least 6 GiB of physical RAM is free.
+        constexpr u64 TrimSkipAvailPhys = u64{6} << 30;
+        if (perf_common && Common::GetAvailablePhysicalMemory() >= TrimSkipAvailPhys) {
+            interval = 30s;
+            continue;
         }
         // Busy: over 32 MiB mapped, unmapped or protected in the last half second. At most 10
         // waits (5 s), then the pass runs anyway.
@@ -103,7 +114,7 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         const auto start = std::chrono::steady_clock::now();
         std::pair<size_t, size_t> result;
         try {
-            result = buffer.TrimZeroPages();
+            result = buffer.TrimZeroPages(perf_common ? stop : std::stop_token{});
         } catch (const std::bad_alloc&) {
             // A pass needs 32 MiB and more of scratch. When Windows runs out of commit, the
             // exception leaving this thread ended the emulator (#1346); the pass is only a saving.
@@ -115,6 +126,9 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
                         usage.system_commit >> 20, usage.system_commit_limit >> 20,
                         usage.commit >> 20);
             continue;
+        }
+        if (perf_common && stop.stop_requested()) {
+            return;
         }
         const auto [resident, trimmed] = result;
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

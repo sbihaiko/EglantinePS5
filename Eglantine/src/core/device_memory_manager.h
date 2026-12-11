@@ -21,6 +21,7 @@
 #include "common/scratch_buffer.h"
 #include "common/thread_worker.h"
 #include "common/sparse_large_vector.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Core {
 
@@ -140,6 +141,7 @@ public:
 
     u8* GetSpan(const DAddr src_addr, const std::size_t size);
     const u8* GetSpan(const DAddr src_addr, const std::size_t size) const;
+    bool TryWriteTracked(DAddr address, const void* src_pointer, size_t size);
 
     void ReadBlock(DAddr address, void* dest_pointer, size_t size,
                    std::source_location caller = std::source_location::current());
@@ -257,11 +259,15 @@ private:
     const uintptr_t physical_base;
     const DeviceMemory* device_memory_ptr;
     DeviceInterface* device_inter;
+    /// EDEN_NX2_PORT_PERF_COMMON=1, read once when the manager is built.
+    const bool perf_common;
     std::unique_ptr<Common::ThreadWorker> cold_hint_worker;
 
     struct TrackedEntry {
         VAddr cpu_backing_address;
         u32 continuity_tracker;
+        /// Host physical page number plus one; 0 means the page has no tracked backing. The +1
+        /// keeps 0 free for "untracked", so unpack with (value - 1) << LICHII_PAGEBITS.
         u32 compressed_physical_ptr;
     };
     Common::SparseLargeVector<u32> compressed_device_addr;
