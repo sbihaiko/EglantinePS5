@@ -70,6 +70,17 @@ TEST_CASE("With the switch off the valve starts its window at the poll, a drain 
     CHECK(drains == 4);
 }
 
+TEST_CASE("The after-drain stamp ships by default and the switch can restore the old one",
+          "[video_core][drain_stamp]") {
+    using VideoCommon::Nx2DrainStamp::AfterFromValue;
+    // Lichii e08c0b3120 is taken (#75): an unset switch selects the stamp at the end of the drain
+    // and its fences. EDEN_NX2_DRAIN_STAMP_AFTER=0 keeps the port's old stamp for the console A/B
+    // of #49. The value parser is pure, so this case reads no environment.
+    CHECK(AfterFromValue(nullptr));
+    CHECK(AfterFromValue("1"));
+    CHECK_FALSE(AfterFromValue("0"));
+}
+
 TEST_CASE("A shut valve runs no drain and reports the acquire as not resumed",
           "[video_core][drain_stamp]") {
     using VideoCommon::Nx2DrainStamp::Poll;

@@ -306,8 +306,8 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
             VideoCommon::Count(stats.drained);
             return DrainAndSettle(dma_pusher);
         };
-        // The valve counts from the drain's start, or, with EDEN_NX2_DRAIN_STAMP_AFTER, from
-        // the end of the drain and its fences (Lichii e08c0b3120).
+        // The valve counts from the end of the drain and its fences (Lichii e08c0b3120), or, with
+        // EDEN_NX2_DRAIN_STAMP_AFTER=0, from the drain's start for the console A/B of #49.
         const auto polled = VideoCommon::Nx2DrainStamp::Poll(
             pending_acquire->last_drain, std::chrono::steady_clock::now(), drain_back);
         if (!polled.drained) {
