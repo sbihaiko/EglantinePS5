@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/hle/service/nx2_frames_ahead.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace {
 using Service::Nx2FramesAhead;
@@ -26,6 +27,26 @@ TEST_CASE("NX2 frames-ahead defaults of the other titles are unchanged",
     // Every other title keeps the adaptive wait.
     REQUIRE(Nx2FramesAhead(Unset, OtherTitle) == -1);
     REQUIRE(Nx2FramesAhead(Unset, 0) == -1);
+}
+
+TEST_CASE("NX2 Mario Kart World runs ahead only with EDEN_NX2_PORT_FRAMEPACING",
+          "[core][nx2_frames_ahead]") {
+    // The gsv callsite passes this exact switch read as the third argument. The test flips the
+    // switch, so the callsite has to keep passing the same read for Mario Kart World to run ahead.
+    auto& frame_pacing = VideoCore::PortSwitches::g_frame_pacing;
+    const bool saved = frame_pacing.exchange(false, std::memory_order_relaxed);
+    REQUIRE(Nx2FramesAhead(Unset, Titles::MarioKartWorld, VideoCore::PortSwitches::FramePacing()) ==
+            -1);
+    REQUIRE(Nx2FramesAhead(Unset, Titles::MarioKartWorld, true) == 1);
+    // An explicit setting still wins over the frame-pacing default.
+    REQUIRE(Nx2FramesAhead(0, Titles::MarioKartWorld, true) == 0);
+    // Mario Kart World does not yield its current-frame wait.
+    REQUIRE_FALSE(Service::Nx2AheadWaitYields(Unset, Titles::MarioKartWorld));
+    // With the switch on, the same read makes Mario Kart World run one frame ahead.
+    frame_pacing.store(true, std::memory_order_relaxed);
+    REQUIRE(Nx2FramesAhead(Unset, Titles::MarioKartWorld, VideoCore::PortSwitches::FramePacing()) ==
+            1);
+    frame_pacing.store(saved, std::memory_order_relaxed);
 }
 
 TEST_CASE("NX2 EDEN_NX2_FRAMES_AHEAD overrides every title", "[core][nx2_frames_ahead]") {

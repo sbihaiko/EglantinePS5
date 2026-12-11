@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "video_core/nx2_backx.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace VideoCommon {
 
@@ -50,19 +51,25 @@ public:
         recent.fill({~u64{0}, 0});
         full_begin = 0;
         full_end = 0;
+        full2_begin = 0;
+        full2_end = 0;
     }
 
     void Track(u64 offset, u64 size) noexcept {
         // Tracking is idempotent until Reset: skip ranges tracked just before. Draws bind the
         // same (often multi-megabyte) storage buffers again and again, and each Track wrote a
         // word per 4 KiB of the range.
-        for (const auto& [recent_offset, recent_size] : recent) {
+        // EDEN_NX2_PORT_FRAMEPACING (#46) widens the recent list from four to eight ranges.
+        const bool frame_pacing = VideoCore::PortSwitches::FramePacing();
+        const size_t recent_count = frame_pacing ? recent.size() : 4;
+        for (size_t i = 0; i < recent_count; ++i) {
+            const auto& [recent_offset, recent_size] = recent[i];
             if (recent_offset == offset && recent_size == size) {
                 return;
             }
         }
         tracked = true;
-        recent[recent_cursor++ % recent.size()] = {offset, size};
+        recent[recent_cursor++ % recent_count] = {offset, size};
         const size_t page = offset >> BUFFER_PAGE_SHIFT;
         const size_t page_end = (offset + size) >> BUFFER_PAGE_SHIFT;
         if (page_end < page || page_end >= pages.size()) {
@@ -109,37 +116,90 @@ private:
         if (begin >= end) {
             return;
         }
-        // Pages in [full_begin, full_end) are all ones already (only Reset clears a page): fill
-        // around that run and grow it. Keeps tracking a multi-megabyte binding O(1) once filled.
-        if (end < full_begin || begin > full_end) {
-            std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
-            if (end - begin > full_end - full_begin) {
-                full_begin = begin;
-                full_end = end;
+        // EDEN_NX2_PORT_FRAMEPACING unset: the original single-run fill.
+        if (!VideoCore::PortSwitches::FramePacing()) {
+            if (end < full_begin || begin > full_end) {
+                std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+                if (end - begin > full_end - full_begin) {
+                    full_begin = begin;
+                    full_end = end;
+                }
+                return;
             }
+            if (Nx2Perf::Verify()) {
+                static std::atomic<u32> logged{};
+                const size_t check_begin = (std::max)(begin, full_begin);
+                const size_t check_end = (std::min)(end, full_end);
+                if (!std::all_of(pages.begin() + check_begin, pages.begin() + check_end,
+                                 [](u64 page) { return page == ~u64{0}; }) &&
+                    logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    LOG_ERROR(HW_GPU, "Nx2Perf draw-binds: usage pages {}..{} not all tracked",
+                              check_begin, check_end);
+                }
+                std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+            } else {
+                if (begin < full_begin) {
+                    std::fill(pages.begin() + begin, pages.begin() + full_begin, ~u64{0});
+                }
+                if (end > full_end) {
+                    std::fill(pages.begin() + full_end, pages.begin() + end, ~u64{0});
+                }
+            }
+            full_begin = (std::min)(begin, full_begin);
+            full_end = (std::max)(end, full_end);
             return;
         }
-        if (Nx2Perf::Verify()) {
-            static std::atomic<u32> logged{};
-            const size_t check_begin = (std::max)(begin, full_begin);
-            const size_t check_end = (std::min)(end, full_end);
-            if (!std::all_of(pages.begin() + check_begin, pages.begin() + check_end,
-                             [](u64 page) { return page == ~u64{0}; }) &&
-                logged.fetch_add(1, std::memory_order_relaxed) < 64) {
-                LOG_ERROR(HW_GPU, "Nx2Perf draw-binds: usage pages {}..{} not all tracked",
-                          check_begin, check_end);
+        // Pages in [full_begin, full_end) and [full2_begin, full2_end) are all ones already
+        // (only Reset clears a page): fill around those runs and grow them, so a multi-region
+        // multi-megabyte binding stays O(1) once filled (EDEN_NX2_PORT_FRAMEPACING, #46).
+        const auto fill_against = [&](size_t& fb, size_t& fe) -> bool {
+            if (fe == 0) {
+                std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+                fb = begin;
+                fe = end;
+                return true;
             }
-            std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
-        } else {
-            if (begin < full_begin) {
-                std::fill(pages.begin() + begin, pages.begin() + full_begin, ~u64{0});
+            if (end < fb || begin > fe) {
+                return false;
             }
-            if (end > full_end) {
-                std::fill(pages.begin() + full_end, pages.begin() + end, ~u64{0});
+            if (Nx2Perf::Verify()) {
+                static std::atomic<u32> logged{};
+                const size_t check_begin = (std::max)(begin, fb);
+                const size_t check_end = (std::min)(end, fe);
+                if (!std::all_of(pages.begin() + check_begin, pages.begin() + check_end,
+                                 [](u64 page) { return page == ~u64{0}; }) &&
+                    logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    LOG_ERROR(HW_GPU, "Nx2Perf draw-binds: usage pages {}..{} not all tracked",
+                              check_begin, check_end);
+                }
+                std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+            } else {
+                if (begin < fb) {
+                    std::fill(pages.begin() + begin, pages.begin() + fb, ~u64{0});
+                }
+                if (end > fe) {
+                    std::fill(pages.begin() + fe, pages.begin() + end, ~u64{0});
+                }
+            }
+            fb = (std::min)(begin, fb);
+            fe = (std::max)(end, fe);
+            return true;
+        };
+        if (fill_against(full_begin, full_end)) {
+            return;
+        }
+        if (fill_against(full2_begin, full2_end)) {
+            return;
+        }
+        std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+        if (end - begin > full2_end - full2_begin) {
+            full2_begin = begin;
+            full2_end = end;
+            if (full2_end - full2_begin > full_end - full_begin) {
+                std::swap(full_begin, full2_begin);
+                std::swap(full_end, full2_end);
             }
         }
-        full_begin = (std::min)(begin, full_begin);
-        full_end = (std::max)(end, full_end);
     }
 
     void TrackPage(u64 page, u64 offset, u64 size) noexcept {
@@ -172,11 +232,15 @@ private:
 private:
     std::vector<u64> pages;
     /// Ranges tracked last, (offset, size).
-    std::array<std::pair<u64, u64>, 4> recent{{{~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0}}};
+    std::array<std::pair<u64, u64>, 8> recent{{{~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0},
+                                               {~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0},
+                                               {~u64{0}, 0}, {~u64{0}, 0}}};
     size_t recent_cursor{};
-    /// Pages known to be all ones (FillPages).
+    /// Two disjoint runs of pages known to be all ones (FillPages).
     size_t full_begin{};
     size_t full_end{};
+    size_t full2_begin{};
+    size_t full2_end{};
     /// The words set since the last reset lie in [set_begin, set_end) (none when set_end is 0).
     size_t set_begin{};
     size_t set_end{};

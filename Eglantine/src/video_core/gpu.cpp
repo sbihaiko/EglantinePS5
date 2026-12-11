@@ -49,6 +49,7 @@
 #include "video_core/gpu_trace/recorder.h"
 #include "video_core/gpu.h"
 #include "video_core/nx2_back_watch.h"
+#include "video_core/nx2_debug_control.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/gpu_split.h"
 #include "video_core/pending_maps.h"
@@ -588,16 +589,54 @@ struct GPU::Impl {
         // the GPU threads wait for, so it doesn't wait.
         // A posted op playing on GPURender owns the scheduler but not the back's state the
         // composite ticks (the back runs on): it hands the present off as any other thread.
-        due_composites.Reached(
-            layers,
-            VideoCommon::GpuSplit::OwnsScheduler() && !VideoCommon::GpuSplit::PlayingUnlent(),
-            composite, [this, composite] {
-                if (RequestSyncOperation([this, composite] { due_composites.Run(composite); }) !=
-                    0) {
-                    gpu_thread.TickGPU(true);
-                }
-            },
-            std::move(done));
+        //
+        // EDEN_NX2_PORT_FRAMEPACING (#46): GPURender playing an unlent op owns the scheduler, the
+        // texture cache and the swapchain, so it composites at once without parking GPUBack.
+        // When another thread reaches the fence, the back posts it into GPURender's follower ring
+        // instead of parking through LendRender.
+        if (VideoCore::PortSwitches::FramePacing()) {
+            due_composites.Reached(
+                layers,
+                VideoCommon::GpuSplit::OwnsScheduler() &&
+                    (!VideoCommon::GpuSplit::PlayingUnlent() ||
+                     !VideoCore::Nx2Debug::HasRequests()),
+                composite, [this, composite] {
+                    const bool can_post = VideoCommon::GpuSplit::Get().Active() &&
+                                          VideoCommon::GpuSplit::UnlendEnabled();
+                    if (RequestSyncOperation(
+                            [this, composite] {
+                                if (VideoCommon::GpuSplit::LendsToRender()) {
+                                    if (!VideoCore::Nx2Debug::HasRequests()) {
+                                        VideoCommon::GpuSplit::Get().PostRender(
+                                            [this, composite] { due_composites.Run(composite); });
+                                        return;
+                                    }
+                                    VideoCommon::GpuSplit::Get().LendRender([this, composite] {
+                                        VideoCommon::Nx2FastDraw::Break(
+                                            VideoCommon::Nx2FastDraw::Reason::TickWork);
+                                        due_composites.Run(composite);
+                                    });
+                                    return;
+                                }
+                                due_composites.Run(composite);
+                            },
+                            !can_post) != 0) {
+                        gpu_thread.TickGPU(true);
+                    }
+                },
+                std::move(done));
+        } else {
+            due_composites.Reached(
+                layers,
+                VideoCommon::GpuSplit::OwnsScheduler() && !VideoCommon::GpuSplit::PlayingUnlent(),
+                composite, [this, composite] {
+                    if (RequestSyncOperation(
+                            [this, composite] { due_composites.Run(composite); }) != 0) {
+                        gpu_thread.TickGPU(true);
+                    }
+                },
+                std::move(done));
+        }
     }
 
     bool WaitForComposite() {
@@ -862,6 +901,12 @@ bool GPU::HasSuspendedChannels() const {
 
 bool GPU::UseNvdec() const {
     return impl->use_nvdec;
+}
+
+void GPU::RunOnBackThread(std::function<void()>&& action, bool needs_render_sync) {
+    if (impl->RequestSyncOperation(std::move(action), needs_render_sync) != 0) {
+        impl->gpu_thread.TickGPU(true);
+    }
 }
 
 void GPU::RendererFrameEndNotify() {

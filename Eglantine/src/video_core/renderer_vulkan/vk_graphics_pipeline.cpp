@@ -1065,6 +1065,30 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
     buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
     {
         Profile::Scope scope{Profile::Zone::ReadHandles};
+        // EDEN_NX2_PORT_FRAMEPACING (#46): CanUnlend() guarantees no texel buffers, so
+        // num_image_elements equals the number of texture and image handles over all stages. The
+        // handles go into a pre-sized array, and the host page pointer outlives the stage loop.
+        const bool fp = VideoCore::PortSwitches::FramePacing();
+        u32* handle_out = nullptr;
+        u32* handle_end = nullptr;
+        if (fp) {
+            half.handles.resize(num_image_elements, boost::container::default_init);
+            handle_out = half.handles.data();
+            handle_end = handle_out + num_image_elements;
+        }
+        // CanUnlend() promises exactly num_image_elements handles. Keep a bounds check anyway, so
+        // a change to that promise cannot write past the pre-sized array in a release build.
+        const auto put_handle = [&](u32 raw) {
+            if (!fp) {
+                half.handles.push_back(raw);
+                return;
+            }
+            if (handle_out != handle_end) {
+                *handle_out++ = raw;
+            }
+        };
+        GPUVAddr cached_gpu_page = ~GPUVAddr{0};
+        const u8* cached_host_page = nullptr;
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (!stages_present[stage]) {
                 continue;
@@ -1084,8 +1108,6 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
             }};
-            GPUVAddr cached_gpu_page = ~GPUVAddr{0};
-            const u8* cached_host_page = nullptr;
             const auto read_u32{[&](GPUVAddr addr) -> u32 {
                 if (!VideoCore::PortSwitches::Phase9()) [[unlikely]] {
                     return gpu_memory->Read<u32>(addr);
@@ -1130,21 +1152,24 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                     VideoCommon::EvaluateTextureHandles(
                         info, desc.handle_program, *gpu_memory, cbuf_address,
                         device.GetStorageBufferAlignment(), desc.count,
-                        [&](u32, u32 raw) { half.handles.push_back(raw); });
+                        [&](u32, u32 raw) { put_handle(raw); });
                     continue;
                 }
                 for (u32 index = 0; index < desc.count; ++index) {
-                    half.handles.push_back(VideoCommon::HandleIsStoragePointer(info, desc, index)
-                                               ? 0
-                                               : read_raw(desc, index));
+                    const u32 raw = VideoCommon::HandleIsStoragePointer(info, desc, index)
+                                        ? 0
+                                        : read_raw(desc, index);
+                    put_handle(raw);
                 }
             }
             for (const auto& desc : info.image_descriptors) {
                 for (u32 index = 0; index < desc.count; ++index) {
-                    half.handles.push_back(read_raw(desc, index));
+                    const u32 raw = read_raw(desc, index);
+                    put_handle(raw);
                 }
             }
         }
+        ASSERT(!fp || handle_out == handle_end);
     }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         if (stages_present[stage]) {

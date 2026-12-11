@@ -666,6 +666,23 @@ void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buf
     WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
 }
 
+void MemoryManager::WriteBlockUnsafeSinglePage(GPUVAddr gpu_dest_addr, DAddr device_addr,
+                                               const void* src_buffer, std::size_t size) {
+    // EDEN_NX2_PORT_FRAMEPACING (#46): the caller resolved the address and stayed in one device
+    // page, so no walk and no per-page translation is needed.
+    auto& split = VideoCommon::GpuSplit::Get();
+    split.GuardStreamWrite(gpu_dest_addr, size);
+    if (VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
+        FinishReadsBefore(device_addr, size, true);
+    }
+    split.StampWrite(device_addr, size, VideoCommon::GpuSplit::Writer::Block);
+    if (u8* const physical = memory.GetPointer<u8>(device_addr)) [[likely]] {
+        std::memcpy(physical, src_buffer, size);
+    } else {
+        memory.WriteKept(device_addr, src_buffer, size);
+    }
+}
+
 void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size) {
     WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
     accumulator.Add(gpu_dest_addr, size);
