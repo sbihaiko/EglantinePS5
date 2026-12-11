@@ -1780,18 +1780,21 @@ bool UnitZstdStart() noexcept;
 std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_t* units, std::uint16_t* sizes,
                      std::uint8_t* packed, std::size_t used, SwapWrites writes, bool* wrote, UnitMemo* memo = nullptr,
                      std::uint64_t* memo_values = nullptr, std::uint32_t* late = nullptr,
-                     Eden::SwapUnitMap::Map* map = nullptr) noexcept;
+                     std::uint32_t map_epoch = 0, Eden::SwapUnitMap::Map* map = nullptr) noexcept;
 // What the store holds of the slot after a pack, for the units in `mask` (EDEN_SWAP_UNIT_MAP).
-// False when the store started over after the map's lookup: the map was dropped, and the records
-// the caller planned from it are not its own any more.
-bool UnitMapStore(Eden::SwapUnitMap::Map* map, const std::uint32_t* records, std::uint32_t mask) noexcept;
+// `epoch`: the store's epoch the caller read before it planned the units (the value UnitsOut took).
+// False when that value names no store that is here now, or the map's epoch is not it: nothing is
+// recorded, and the map was dropped and stamped for the store that is here.
+bool UnitMapStore(Eden::SwapUnitMap::Map* map, const std::uint32_t* records, std::uint32_t mask,
+                  std::uint32_t epoch) noexcept;
 // The slot's per-unit map, or null (EDEN_SWAP_UNIT_MAP; "Units" further down), and the map table
 // itself (made by a pack pass, freed when the service stops and by the host's check). A map taken
 // from UnitMapFor is held until UnitMapLeave, which the caller makes when it is done with the map.
 Eden::SwapUnitMap::Map* UnitMapFor(std::size_t slot) noexcept;
 void UnitMapLeave() noexcept;
 // A map taken from UnitMapFor, released when the reader is done with it (the caller's scope: the
-// slot's locked region). A replaced table waits for the reader count to fall to 0.
+// slot's locked region). A replaced table waits for the reader count to fall to 0; the reader that
+// leaves last only marks a reclaim as due, and the next point that may free frees the table.
 struct UnitMapScope {
     Eden::SwapUnitMap::Map* const map;
     explicit UnitMapScope(Eden::SwapUnitMap::Map* taken) noexcept : map(taken) {}
@@ -1802,8 +1805,17 @@ struct UnitMapScope {
     UnitMapScope& operator=(const UnitMapScope&) = delete;
 };
 bool UnitMapMake(std::size_t slots) noexcept;
+// (EDEN_SWAP_UNIT_MAP) The store started over after `epoch` was read: every place the map holds
+// names bytes of a store that is gone. The map is dropped and stamped with the store's epoch, and
+// the places it knew are counted (unit_map_stale). True when it was dropped. The caller holds the
+// slot's lock and pack_mutex (PackSlotUnits, UnitsEvict); the host check drives it as well.
+bool UnitMapAbandon(Eden::SwapUnitMap::Map* map, std::uint32_t epoch) noexcept;
 void UnitMapReclaim() noexcept;
 void UnitMapFree() noexcept;
+// (Declared with the map table, further down. The host check runs before that and reads both: the
+// reclaim the last reader marked, and how many tables were freed, which it counts.)
+extern std::atomic<bool> unit_map_reclaim_due;
+extern std::atomic<std::uint64_t> unit_map_tables_freed;
 bool UnitFill(std::uint8_t* to, std::uint32_t record, std::uint16_t size, const std::uint8_t* piece) noexcept;
 // The 2 MiB at `at` (readable, and written by no one meanwhile) into the store: `units` gets the
 // slot + 1 of each of its 64 KiB, SwapZeroUnit for those of zeroes. False when the slot stays as
@@ -2636,15 +2648,19 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
             byte = static_cast<std::uint8_t>((seed = seed * 6364136223846793005ull + 1442695040888963407ull) >> 56);
         Eden::SwapUnitMap::Map map;
         map.on = true;
+        // (The store's epoch the check plans against: UnitsOut reuses a place only while the map's
+        // epoch is this value, and UnitMapStore records against the same one.)
+        const std::uint32_t map_epoch = swap_map_epoch.load(std::memory_order_seq_cst);
+        map.epoch = map_epoch;
         std::uint32_t mapped_units[SwapUnits], clean_units[SwapUnits], one_units[SwapUnits];
         std::uint16_t mapped_sizes[SwapUnits], clean_sizes[SwapUnits], one_sizes[SwapUnits];
         bool mapped_wrote = false;
-        const std::uint32_t held = swap_count;
+        const std::uint64_t held = swap_count;
         const std::uint64_t appends = swap_appends.load();
         UnitsOut(mapped_slot.data(), 0xFFFFFFFFu, mapped_units, mapped_sizes, mapped_packed.data(), 0, SwapWrites::Urgent,
                  &mapped_wrote);
         expect(mapped_wrote && swap_count == held + SwapUnits);                                    // 109
-        UnitMapStore(&map, mapped_units, 0xFFFFFFFFu);
+        UnitMapStore(&map, mapped_units, 0xFFFFFFFFu, map_epoch);
         // (The map keeps the store's own number, as UnitBack records it. Only what a store writes
         // is taken: a unit of zeroes stays Zero, a store slot + 1 stays as it is, and a "here in
         // memory" or "packed in the slot's piece" record is recorded as nowhere.)
@@ -2655,7 +2671,8 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         sample[3] = 77; // (a store slot + 1)
         Eden::SwapUnitMap::Map sample_map;
         sample_map.on = true;
-        UnitMapStore(&sample_map, sample, 0xFu);
+        sample_map.epoch = map_epoch;
+        UnitMapStore(&sample_map, sample, 0xFu, map_epoch);
         const bool sample_exact = sample_map.known[0] == Eden::SwapUnitMap::Zero &&
                                   sample_map.known[1] == Eden::SwapUnitMap::None &&
                                   sample_map.known[2] == Eden::SwapUnitMap::None && sample_map.known[3] == 77 &&
@@ -2664,7 +2681,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         const std::uint64_t reused_before = swap_map_reused.load();
         bool clean_wrote = true;
         UnitsOut(mapped_slot.data(), 0xFFFFFFFFu, clean_units, clean_sizes, mapped_packed.data(), 0, SwapWrites::Urgent,
-                 &clean_wrote, nullptr, nullptr, nullptr, &map);
+                 &clean_wrote, nullptr, nullptr, nullptr, map_epoch, &map);
         expect(sample_exact && !clean_wrote && swap_count == held + SwapUnits && swap_appends.load() == appends + 1 &&
                swap_map_reused.load() == reused_before + SwapUnits &&
                std::memcmp(clean_units, mapped_units, sizeof(clean_units)) == 0);                  // 110
@@ -2678,7 +2695,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         map.Written(5); // (as UnitBack does when a guest write faults on the unit)
         bool one_wrote = false;
         UnitsOut(mapped_slot.data(), 0xFFFFFFFFu, one_units, one_sizes, mapped_packed.data(), 0, SwapWrites::Urgent,
-                 &one_wrote, nullptr, nullptr, nullptr, &map);
+                 &one_wrote, nullptr, nullptr, nullptr, map_epoch, &map);
         std::size_t changes = 0;
         bool kept = true;
         for (std::size_t i = 0; i < SwapUnits; ++i) {
@@ -2698,9 +2715,10 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     // lock gives them, the write is not lost: the unit is due after them, so the pack rewrote it
     // or the next pack does. A place past what the store holds now is dropped, and counted.
     pack_lock.unlock();
+    std::uint64_t freed_before = 0; // (the tables freed before this block, for steps 122 to 127)
     {
         swap_unit_map_on = true;
-        if (!expect(UnitMapMake(8))) {
+        if (!expect(UnitMapMake(8))) {                                                         // 113
             Note("EDEN_SWAP_UNIT_MAP the map's memory was not to be had\n");
         } else {
             // (The pack's own two steps: the lookup of the unit's place, then the record of it.)
@@ -2712,18 +2730,28 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
                 std::uint32_t place = 0;
                 expect(map != nullptr && map->Reuse(7, &place) && place == 900);                   // 114
             }
-            // (The guest's write, on another thread, at the same lock the pack holds.)
-            std::thread writer([&] {
-                const std::lock_guard lock{pack_mutex};
-                const UnitMapScope scope{UnitMapFor(7)};
-                if (scope.map != nullptr) scope.map->Written(7);
-            });
-            writer.join();
+            // (The guest's write, on another thread. It keeps pack_mutex from the mark until the
+            // check lets it go, and the check's try_lock fails meanwhile: the mark is inside the
+            // pack's own lock, not before it and not after it.)
+            std::atomic<bool> marked{false}, release_writer{false};
+            {
+                std::thread writer([&] {
+                    const std::lock_guard lock{pack_mutex};
+                    const UnitMapScope scope{UnitMapFor(7)};
+                    if (scope.map != nullptr) scope.map->Written(7);
+                    marked.store(true);
+                    while (!release_writer.load()) std::this_thread::yield();
+                });
+                while (!marked.load()) std::this_thread::yield();
+                expect(!pack_mutex.try_lock());                                                    // 115
+                release_writer.store(true);
+                writer.join();
+            }
             {
                 const UnitMapScope scope{UnitMapFor(7)};
                 Eden::SwapUnitMap::Map* const map = scope.map;
                 std::uint32_t place = 0;
-                expect(map != nullptr && map->Due(7) && !map->Reuse(7, &place));                   // 115
+                expect(map != nullptr && map->Due(7) && !map->Reuse(7, &place));                   // 116
             }
             // (A place the store no longer holds: the store started over or copied a slot to a
             // new number, so a place past swap_count names no bytes here. UnitsOut drops it from
@@ -2737,36 +2765,42 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
                 Eden::SwapUnitMap::Map* const map = scope.map;
                 const std::uint32_t dead_place = swap_count + 2;
                 if (map != nullptr) map->Stored(7, dead_place);
+                const std::uint32_t dead_epoch = swap_map_epoch.load(std::memory_order_seq_cst);
                 const std::uint64_t stale_before = swap_map_stale.load();
                 bool dead_wrote = false;
                 if (map != nullptr)
                     UnitsOut(dead_slot.data(), 1u << 7, dead_units, dead_sizes, dead_packed.data(), 0,
-                             SwapWrites::Urgent, &dead_wrote, nullptr, nullptr, nullptr, map);
+                             SwapWrites::Urgent, &dead_wrote, nullptr, nullptr, nullptr, dead_epoch, map);
                 std::uint32_t place = 0;
                 expect(map != nullptr && swap_map_stale.load() == stale_before + 1 &&
-                       !map->Reuse(7, &place) && dead_units[7] != dead_place);                     // 116
+                       !map->Reuse(7, &place) && dead_units[7] != dead_place);                     // 117
             }
-            // (The store starts over between the map's lookup and its store: a place of the store
-            // that is gone is not reused, and UnitMapStore says so and drops the map. The check
-            // starts the store over by hand, as SwapStart does under pack_mutex.)
+            // (The store starts over between the pack's read of its epoch and its store: the
+            // records it planned name a store that is gone. The pack abandons them: the map is
+            // dropped and stamped for the store that is here, the places it held are counted, and
+            // the slot is not written. The check starts the store over by hand, as SwapStart does
+            // under pack_mutex.)
             std::vector<std::uint8_t> gone_slot(SparseSlot, 0x3C), gone_packed(SparseSlot);
             std::uint32_t gone_units[SwapUnits];
             std::uint16_t gone_sizes[SwapUnits];
             {
                 const std::lock_guard lock{pack_mutex};
-                const std::uint64_t reused_before = swap_map_reused.load();
                 {
                     const UnitMapScope scope{UnitMapFor(7)};
                     Eden::SwapUnitMap::Map* const map = scope.map;
                     if (map != nullptr) {
                         map->Stored(7, 1);  // (a place of this store's epoch: the store's first slot)
                         map->Written(9);    // (a unit the last store marked written)
+                        const std::uint32_t planned = swap_map_epoch.load(std::memory_order_seq_cst);
+                        const std::uint64_t stale_before = swap_map_stale.load();
                         swap_map_epoch.fetch_add(1, std::memory_order_acq_rel); // (the store starts over)
                         bool gone_wrote = false;
                         UnitsOut(gone_slot.data(), 1u << 7, gone_units, gone_sizes, gone_packed.data(), 0,
-                                 SwapWrites::Urgent, &gone_wrote, nullptr, nullptr, nullptr, map);
-                        expect(swap_map_reused.load() == reused_before);                            // 117
-                        expect(!UnitMapStore(map, gone_units, 1u << 7));                            // 118
+                                 SwapWrites::Urgent, &gone_wrote, nullptr, nullptr, nullptr, planned, map);
+                        expect(UnitMapAbandon(map, planned) && swap_map_stale.load() == stale_before + 1); // 118
+                        // (A record of the store that is gone is refused as well: the map is now
+                        // stamped for the store that is here, and no record is taken.)
+                        expect(!UnitMapStore(map, gone_units, 1u << 7, planned));                  // 119
                     }
                 }
                 // (A map of another store starts over with no dirty bit and no known place: every
@@ -2775,17 +2809,36 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
                 Eden::SwapUnitMap::Map* const map = scope.map;
                 std::uint32_t place = 0;
                 expect(map != nullptr && map->dirty == 0 && map->DueMask() == 0xFFFFFFFFu &&
-                       !map->Reuse(7, &place));                                                    // 119
+                       !map->Reuse(7, &place));                                                    // 120
             }
+            // (A table a later one replaces: a reader that holds the old table keeps it until it
+            // leaves, and the reader that leaves last only marks the reclaim. The next point that
+            // may free, here with no reader left, frees the table once.)
+            freed_before = unit_map_tables_freed.load();
+            {
+                const std::lock_guard lock{pack_mutex};
+                const UnitMapScope reader{UnitMapFor(7)};
+                expect(reader.map != nullptr && UnitMapMake(9));                                   // 121
+                expect(unit_map_tables_freed.load() == freed_before);                              // 122
+                const UnitMapScope newest{UnitMapFor(7)};
+                expect(newest.map != nullptr && newest.map != reader.map);                         // 123
+            }
+            expect(unit_map_reclaim_due.load());                                                   // 124
+            UnitMapReclaim(); // (no reader is left)
+            expect(unit_map_tables_freed.load() == freed_before + 1);                              // 125
         }
         swap_unit_map_on = false;
     }
     // (EDEN_SWAP_UNIT_MAP) The reset and the free are the writer's: pack_mutex is the lock a table
-    // is made under, and the check drops it for the second-thread case above.
-    pack_lock.lock();
+    // is made under, and the check dropped it for the second-thread case above. The lock is taken
+    // again only when this thread does not hold it: a later change that keeps it would make an
+    // unconditional lock() a deadlock of one thread on itself.
+    if (!pack_lock.owns_lock()) pack_lock.lock();
+    expect(pack_lock.owns_lock());                                                            // 126
     unlink(mark);
     SwapCheckReset();
     UnitMapFree(); // (EDEN_SWAP_UNIT_MAP: the table the check made, and its maps)
+    expect(unit_map_tables_freed.load() == freed_before + 2);                                 // 127
     unlink(store);
     unlink(index);
     rmdir(path);
@@ -3085,25 +3138,38 @@ std::atomic<std::uint64_t> unit_moved{0}, unit_whole{0}, unit_packed{0}, unit_st
 // holds each unit's bytes and whether a guest wrote the unit since (made with the packed table,
 // only with the switch on; under the slot's lock).
 // The table carries its slot count with its pointer: a reader bounds a slot by the count of the
-// table it read, never by one made for another table. It is published with a release store once
-// its maps are filled; UnitMapFor reads it with an acquire load, so no reader sees a map before
+// table it read, never by one made for another table. It is published with a seq_cst store once
+// its maps are filled; UnitMapFor reads it with a seq_cst load, so no reader sees a map before
 // its fill. A later pass whose range has more slots publishes a larger table, and the maps of the
 // smaller one start over: a map's places are only as good as the pass that recorded them, and the
 // pack of the new range works those units out once.
 // A replaced table is not freed at once: a fault handler may hold one of its maps while it waits
 // for its slot. `unit_map_readers` counts the readers that hold a map (up at UnitMapFor, down at
 // UnitMapLeave when the reader is done with it), and a replaced table is freed only when that count
-// is 0. A reader takes the count before it reads the table and checks the pointer again after it,
-// so a table freed between the load and the count is never touched; the writer checks the count
-// and never waits for a reader, which may itself wait for pack_mutex.
+// is 0. The pointer and the count are both seq_cst: a reader reads the pointer again after its
+// count is up, so it can never use a table that a writer's count check freed in between. The
+// writer checks the count and never waits for a reader, which may itself wait for pack_mutex.
+// The reader that leaves last does not free the table: it may be a fault handler, and a signal
+// handler must not free memory. It marks a reclaim as due (`unit_map_reclaim_due`), and the next
+// point that may free frees the table: a pack pass, UnitMapMake, the host check's reset, a scan
+// pass (which runs every 20 s and takes only the retired list's lock), or the service's stop,
+// which frees every table left.
 struct UnitMapTable {
     std::size_t slots = 0;                  // the maps this table holds
     Eden::SwapUnitMap::Map* maps = nullptr; // `slots` of them
-    UnitMapTable* retired_next = nullptr;   // (pack_mutex: the table this one replaced, and its own)
+    UnitMapTable* retired_next = nullptr;   // (unit_map_retired_mutex: the table this one replaced, and its own)
 };
 std::atomic<UnitMapTable*> unit_map{nullptr};
 std::atomic<std::uint32_t> unit_map_readers{0}; // (readers that hold a map; pack_mutex not needed to read)
-UnitMapTable* unit_map_retired = nullptr; // (pack_mutex: replaced tables with a reader still to leave)
+// (The replaced tables, and the lock that guards the list. A pack pass pushes while it holds
+// pack_mutex; a reclaim runs where that lock is held (a pass, UnitMapMake, the reset, the stop) or
+// on a scan pass, which holds the list's lock alone. The list's own lock is all either needs, so a
+// reclaim never waits for pack_mutex. The frees stay outside a signal handler: the last reader
+// only marks the reclaim.)
+std::mutex unit_map_retired_mutex;
+UnitMapTable* unit_map_retired = nullptr;       // (unit_map_retired_mutex: replaced tables, held or not)
+std::atomic<bool> unit_map_reclaim_due{false};  // (a reader left last: a reclaim may free now)
+std::atomic<std::uint64_t> unit_map_tables_freed{0}; // (tables freed, for the host check; not a log field)
 // The slot's map, or null: the switch is off, the table is not there, or the GPU's caches hold
 // pages of the slot. A write of the GPU's does not fault, so the map could miss it; such a slot's
 // units are worked out each time, as without the map. (The slot is locked.) The map is cleared
@@ -3122,16 +3188,31 @@ void UnitMapRestart(Eden::SwapUnitMap::Map* map, std::uint32_t epoch) noexcept {
     map->epoch = epoch;
     swap_map_stale.fetch_add(dropped, std::memory_order_relaxed);
 }
+// (EDEN_SWAP_UNIT_MAP) The pack planned its units against the store `epoch` names, and that store
+// is gone: every place the map holds names bytes the store no longer has there. The map is dropped
+// and stamped for the store that is here, and the places it knew are counted (unit_map_stale).
+// True when it was dropped. The caller holds the slot's lock and pack_mutex; on the service's path
+// the store cannot start over while pack_mutex is held, so a true is a caller outside that
+// contract (the host check drives it).
+bool UnitMapAbandon(Eden::SwapUnitMap::Map* map, std::uint32_t epoch) noexcept {
+    if (map == nullptr) return false;
+    const std::uint32_t current = swap_map_epoch.load(std::memory_order_seq_cst);
+    if (map->epoch == epoch && current == epoch) return false;
+    UnitMapRestart(map, current);
+    return true;
+}
 Eden::SwapUnitMap::Map* UnitMapFor(std::size_t slot) noexcept {
     if (!swap_unit_map_on) return nullptr;
     for (;;) {
-        UnitMapTable* const table = unit_map.load(std::memory_order_acquire);
+        UnitMapTable* const table = unit_map.load(std::memory_order_seq_cst);
         if (table == nullptr) return nullptr;
         // (A reader shows itself before it reads the table: a replaced table is freed only when
-        // this count is 0. The pointer is read again after the count, so a table the writer freed
-        // in between is dropped without being touched, and the loop takes the current one.)
-        unit_map_readers.fetch_add(1, std::memory_order_acq_rel);
-        if (unit_map.load(std::memory_order_acquire) != table) {
+        // this count is 0. The pointer is read again after the count, and both the pointer and the
+        // count are seq_cst, so a table the writer's count check freed in between cannot be read
+        // again here: the store that freed it precedes the count check, and the check precedes
+        // this reader's count in the one total order. The loop then takes the current table.)
+        unit_map_readers.fetch_add(1, std::memory_order_seq_cst);
+        if (unit_map.load(std::memory_order_seq_cst) != table) {
             UnitMapLeave();
             continue;
         }
@@ -3150,39 +3231,47 @@ Eden::SwapUnitMap::Map* UnitMapFor(std::size_t slot) noexcept {
         // them. The store starts over and copies hot slots to new numbers, and each of those stamps a
         // new epoch: a map of another epoch has nothing the pack may reuse, so it is cleared and
         // counted, and the pack works its units out again.
-        const std::uint32_t epoch = swap_map_epoch.load(std::memory_order_acquire);
+        const std::uint32_t epoch = swap_map_epoch.load(std::memory_order_seq_cst);
         if (map->epoch != epoch) UnitMapRestart(map, epoch);
         return map; // (the reader stays counted until UnitMapLeave)
     }
 }
-// A reader leaves: the table it held may go once no reader is left.
-void UnitMapLeave() noexcept { unit_map_readers.fetch_sub(1, std::memory_order_release); }
+// A reader leaves: the table it held may go once no reader is left. The reader that leaves last
+// does not free it (it may be a fault handler, and a signal handler must not free memory): it
+// marks a reclaim as due, and the next point that may free frees the table.
+void UnitMapLeave() noexcept {
+    if (unit_map_readers.fetch_sub(1, std::memory_order_seq_cst) == 1)
+        unit_map_reclaim_due.store(true, std::memory_order_seq_cst);
+}
 
 // What the store holds of the slot after a pack (`records`: what swap_units says of each unit): a
 // unit of zeroes, a store slot + 1, or nothing. Only the units in `mask` are recorded: a unit that
-// stayed in memory keeps what the map knew of it. The caller holds the slot's lock. False when the
-// store started over after the map's lookup: nothing is recorded, and the map is dropped, because
-// the records the caller planned from it name a store that is gone. (On the service's path the
-// pack holds pack_mutex from UnitMapFor to here, and every epoch change takes pack_mutex, so the
-// epoch cannot change between the two; the false is the guard for a caller outside that.)
-bool UnitMapStore(Eden::SwapUnitMap::Map* map, const std::uint32_t* records, std::uint32_t mask) noexcept {
+// stayed in memory keeps what the map knew of it. The caller holds the slot's lock. `epoch`: the
+// store's epoch the caller read before it planned the units (the value UnitsOut took); the map must
+// be that store's map and that value must still be the store's. False when either is not: nothing
+// is recorded, and the map is dropped and stamped for the store that is here. (On the service's
+// path the pack holds pack_mutex from UnitMapFor to here, and every epoch change takes pack_mutex,
+// so the value cannot go stale; the false is the guard for a caller outside that.)
+bool UnitMapStore(Eden::SwapUnitMap::Map* map, const std::uint32_t* records, std::uint32_t mask,
+                  std::uint32_t epoch) noexcept {
     if (map == nullptr) return true;
-    // (EDEN_SWAP_UNIT_MAP) A pack pass evicts slots and appends to the store, and the store may
-    // start over between the map's lookup and this call: the map of that store is not this one's.
-    // It starts over at this epoch, and its units are due for the next pack.
-    const std::uint32_t epoch = swap_map_epoch.load(std::memory_order_acquire);
-    if (map->epoch != epoch) {
-        UnitMapRestart(map, epoch);
-        return false;
+    // (EDEN_SWAP_UNIT_MAP) Both halves are the one value the pack read before it planned the units:
+    // the map is this store's (`map->epoch == swap_map_epoch.load()`), and it is the map that plan
+    // used (`map->epoch == epoch`). A store that started over after the read fails both.
+    if (map->epoch == swap_map_epoch.load(std::memory_order_seq_cst) && map->epoch == epoch) {
+        for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
+            if (!(mask >> unit & 1)) continue;
+            const std::uint32_t record = records[unit];
+            if (record == UnitZero) map->Stored(unit, Eden::SwapUnitMap::Zero);
+            else if (record != 0 && (record & (UnitHere | UnitPacked)) == 0) map->Stored(unit, record);
+            else map->Stored(unit, Eden::SwapUnitMap::None);
+        }
+        return true;
     }
-    for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
-        if (!(mask >> unit & 1)) continue;
-        const std::uint32_t record = records[unit];
-        if (record == UnitZero) map->Stored(unit, Eden::SwapUnitMap::Zero);
-        else if (record != 0 && (record & (UnitHere | UnitPacked)) == 0) map->Stored(unit, record);
-        else map->Stored(unit, Eden::SwapUnitMap::None);
-    }
-    return true;
+    // (The plan's store is not this one: the map starts over at this epoch, and its units are due
+    // for the next pack.)
+    UnitMapRestart(map, swap_map_epoch.load(std::memory_order_seq_cst));
+    return false;
 }
 
 // A table of `slots` maps, every map on and stamped with the store's epoch, published once it is
@@ -3204,42 +3293,54 @@ bool UnitMapMake(std::size_t slots) noexcept {
         table->maps[i].epoch = epoch;
     }
     table->slots = slots;
-    if (UnitMapTable* const previous = unit_map.load(std::memory_order_relaxed); previous != nullptr) {
+    UnitMapTable* const previous = unit_map.load(std::memory_order_seq_cst);
+    unit_map.store(table, std::memory_order_seq_cst);
+    // (The table this one replaces goes on the retired list after the pointer stops naming it, so
+    // a reader that leaves last can never free a table the pointer still names.)
+    if (previous != nullptr) {
+        const std::lock_guard retire{unit_map_retired_mutex};
         previous->retired_next = unit_map_retired;
         unit_map_retired = previous;
     }
-    unit_map.store(table, std::memory_order_release);
     UnitMapReclaim(); // (a table replaced earlier and left by its reader may go now)
     return true;
 }
 
-// Frees the tables a later table replaced, once no reader can hold one (pack_mutex held: the pack
-// pass that replaces, the host check's reset, or the service's stop). A table whose reader is
-// still there stays for the next call: a reader may wait for pack_mutex while it holds its map, so
-// the writer checks the count and never waits for it.
-void UnitMapReclaim() noexcept {
-    if (unit_map_readers.load(std::memory_order_acquire) != 0) return;
+// Frees the tables a later table replaced. Each table is freed once: it is on the retired list or
+// it is the current table, never both. The list's lock is held while it is emptied, so a scan pass
+// may call this while a pack under pack_mutex pushes. A reader that left last has already stopped
+// using its map: the count is seq_cst, and it is read here the same way.
+void UnitMapRetiredDrop() noexcept {
+    const std::lock_guard retire{unit_map_retired_mutex};
     while (unit_map_retired != nullptr) {
         UnitMapTable* const next = unit_map_retired->retired_next;
         delete[] unit_map_retired->maps;
         delete unit_map_retired;
         unit_map_retired = next;
+        unit_map_tables_freed.fetch_add(1, std::memory_order_relaxed);
     }
+    unit_map_reclaim_due.store(false, std::memory_order_relaxed);
 }
 
-// Frees the map's tables and their maps. The caller stops every thread that could hold one (the
-// service's stop), or holds the only lock one is made under (the host's check).
+// Frees the tables a later table replaced, once no reader can hold one. It runs at the next point
+// that may free: a pack pass, UnitMapMake, the host check's reset, the service's stop, or a scan
+// pass (which asks for the list's lock alone and never for pack_mutex). A table whose reader is
+// still there stays for the next call: a reader may wait for pack_mutex while it holds its map, so
+// the writer checks the count and never waits for it.
+void UnitMapReclaim() noexcept {
+    if (unit_map_readers.load(std::memory_order_seq_cst) != 0) return;
+    UnitMapRetiredDrop();
+}
+
+// Frees the map's tables and their maps, once each. The caller stops every thread that could hold
+// one (the service's stop), or holds the only lock one is made under (the host's check).
 void UnitMapFree() noexcept {
     if (UnitMapTable* const table = unit_map.exchange(nullptr, std::memory_order_acq_rel); table != nullptr) {
         delete[] table->maps;
         delete table;
+        unit_map_tables_freed.fetch_add(1, std::memory_order_relaxed);
     }
-    while (unit_map_retired != nullptr) {
-        UnitMapTable* const next = unit_map_retired->retired_next;
-        delete[] unit_map_retired->maps;
-        delete unit_map_retired;
-        unit_map_retired = next;
-    }
+    UnitMapRetiredDrop();
 }
 
 bool UnitsWanted() noexcept {
@@ -3301,10 +3402,14 @@ std::size_t SwapCompress(ZSTD_CCtx_s* context, void* to, const void* from) noexc
 // and its 32 values. The caller holds the slot's lock, and `bytes` are the units the memo is about.
 // `map` (EDEN_SWAP_UNIT_MAP; null without it): the slot's per-unit map. A unit the map knows a clean
 // place for takes that place and no work follows, whatever this call's budget and the store's room.
+// `map_epoch`: the store's epoch the caller read before this call. A place the map holds is only
+// reused while the map's epoch is that one value: the caller passes the same value to UnitMapStore,
+// so the plan and the record are of one store, never of two.
 // The caller records the pack's outcome with UnitMapStore.
 std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_t* units, std::uint16_t* sizes,
                      std::uint8_t* packed, std::size_t used, SwapWrites writes, bool* wrote, UnitMemo* memo,
-                     std::uint64_t* memo_values, std::uint32_t* late, Eden::SwapUnitMap::Map* map) noexcept {
+                     std::uint64_t* memo_values, std::uint32_t* late, std::uint32_t map_epoch,
+                     Eden::SwapUnitMap::Map* map) noexcept {
     // `late` (EDEN_SWAP_MEMO_PACK; null without it): gets a bit for each unit that was given its
     // place and size in `packed` from the memo, without its bytes. The caller packs those with
     // UnitsPackLate before it uses `packed`, or drops what this call answered.
@@ -3334,13 +3439,13 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
         // bytes of this store, so the map drops it and the unit is worked out as before.
         std::uint32_t place = 0;
         // (EDEN_SWAP_UNIT_MAP) The map's place is only good for the store that stamped the map.
-        // If the store started over since UnitMapFor, no place the map holds names this store's
-        // bytes: the unit is worked out as before. (The pack holds pack_mutex from UnitMapFor to
-        // UnitMapStore, and every epoch change takes pack_mutex, so on the service's path this
-        // check never fails; it is the guard for a caller outside that, together with the pack's
-        // abandon of what it planned.)
-        if (map != nullptr && map->epoch == swap_map_epoch.load(std::memory_order_acquire) &&
-            map->Reuse(unit, &place)) {
+        // `map_epoch` is the one value the caller read before this call and hands to UnitMapStore,
+        // so a plan never mixes two stores: if the store started over before that read, the map
+        // was already dropped and stamped, and no place it holds names this store's bytes. (The
+        // pack holds pack_mutex from UnitMapFor to UnitMapStore, and every epoch change takes
+        // pack_mutex, so on the service's path this check never fails; it is the guard for a
+        // caller outside that, together with the pack's abandon of what it planned.)
+        if (map != nullptr && map->epoch == map_epoch && map->Reuse(unit, &place)) {
             if (place != Eden::SwapUnitMap::Zero && place > swap_count) {
                 map->Stored(unit, Eden::SwapUnitMap::None);
                 swap_map_stale.fetch_add(1, std::memory_order_relaxed);
@@ -4927,6 +5032,10 @@ bool PackSlotUnits(SparseRange& range, std::size_t slot, Swap swap) noexcept {
     UnitMemo* const memo = UnitMemoFor(slot);
     const UnitMapScope map_scope{UnitMapFor(slot)}; // (EDEN_SWAP_UNIT_MAP: released when the slot is unlocked below)
     Eden::SwapUnitMap::Map* const map = map_scope.map;
+    // (EDEN_SWAP_UNIT_MAP) The store's epoch, read once: UnitsOut plans against this store, and
+    // UnitMapStore records against the same value. Nothing can change it here while pack_mutex is
+    // held, which every epoch change takes; the one value keeps the plan and the record of one store.
+    const std::uint32_t map_epoch = swap_map_epoch.load(std::memory_order_seq_cst);
     std::uint32_t late = 0; // (EDEN_SWAP_MEMO_PACK: units that have a place in unit_scratch and no bytes there yet)
     // (EDEN_SWAP_UNIT_MAP) The mix this call writes: `units` gets a record for each of the 32 units.
     // A unit the map holds clean takes its old store slot (or UnitZero) and adds no byte to `used`;
@@ -4937,18 +5046,15 @@ bool PackSlotUnits(SparseRange& range, std::size_t slot, Swap swap) noexcept {
     constexpr std::uint32_t EveryUnit = 0xFFFFFFFFu;
     std::size_t used = UnitsOut(reinterpret_cast<const std::uint8_t*>(at), EveryUnit, units, sizes, unit_scratch, 0, writes,
                                 &wrote, memo, memo != nullptr ? unit_memo_values + slot * SwapUnits : nullptr,
-                                memo != nullptr && UnitMemoPack() ? &late : nullptr, map);
-    // (EDEN_SWAP_UNIT_MAP) The store started over while the slot's units were planned: the places
-    // the map gave name a store that is gone, and the records would send a later UnitBack to bytes
-    // that are not the unit's. Abandon the pack: the slot stays Idle, and its next pack works every
-    // unit out against the new store (the map is cleared and stamped for it). On the service's path
-    // pack_mutex is held from UnitMapFor to UnitMapStore and every epoch change takes pack_mutex,
-    // so this cannot happen there; it is the guard for a caller outside that.
-    if (map != nullptr && map->epoch != swap_map_epoch.load(std::memory_order_acquire)) {
-        map->Clear();
-        map->epoch = swap_map_epoch.load(std::memory_order_acquire);
-        return leave();
-    }
+                                memo != nullptr && UnitMemoPack() ? &late : nullptr, map_epoch, map);
+    // (EDEN_SWAP_UNIT_MAP) The store started over before this pack read its epoch: the places the
+    // map gave name a store that is gone, and the records would send a later UnitBack to bytes that
+    // are not the unit's. Abandon the pack: the slot stays Idle, and its next pack works every unit
+    // out against the new store (the map is dropped and stamped for it, and unit_map_stale counts
+    // the places that went with the old store). On the service's path pack_mutex is held from
+    // UnitMapFor to UnitMapStore and every epoch change takes pack_mutex, so this cannot happen
+    // there; it is the guard for a caller outside that.
+    if (UnitMapAbandon(map, map_epoch)) return leave();
     std::uint32_t stay = 0;
     std::size_t packed_units = 0;
     for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
@@ -5009,7 +5115,11 @@ bool PackSlotUnits(SparseRange& range, std::size_t slot, Swap swap) noexcept {
         if (stays) slab_owner[taken[unit]] = static_cast<std::uint32_t>(slot * SwapUnits + unit + 1);
     }
     unit_slots[slot] = {stay, stay, idle_since[slot], 0, 0};
-    UnitMapStore(map, swap_units + slot * SwapUnits, 0xFFFFFFFFu); // (EDEN_SWAP_UNIT_MAP: where each unit went)
+    // (EDEN_SWAP_UNIT_MAP) The record of these units is of the store this pack planned against
+    // (`map_epoch`). A false means that store is gone and the records name another store's bytes:
+    // no such record may reach the slot. pack_mutex rules that out on this path, so a false here is
+    // a broken invariant, and the pack stops rather than leave the slot with places it cannot trust.
+    if (!UnitMapStore(map, swap_units + slot * SwapUnits, 0xFFFFFFFFu, map_epoch)) std::abort();
     table[slot] = {data, static_cast<std::uint32_t>(used), 0, 0, true};
     guest_committed.fetch_sub(SparseSlot - staying * SwapUnit, std::memory_order_relaxed);
     packed_count.fetch_add(1, std::memory_order_relaxed);
@@ -5056,19 +5166,18 @@ std::size_t UnitsEvict(std::size_t slot, SwapWrites writes, std::size_t* blocks)
     UnitMemo* const memo = UnitMemoFor(slot);
     const UnitMapScope map_scope{UnitMapFor(slot)}; // (EDEN_SWAP_UNIT_MAP: idle units cannot have been written)
     Eden::SwapUnitMap::Map* const map = map_scope.map;
+    // (EDEN_SWAP_UNIT_MAP) The store's epoch, read once: UnitsOut plans against this store, and
+    // UnitMapStore records against the same value (see PackSlotUnits).
+    const std::uint32_t map_epoch = swap_map_epoch.load(std::memory_order_seq_cst);
     std::uint32_t late = 0; // (EDEN_SWAP_MEMO_PACK)
     used = UnitsOut(unit_stage, mask, units, sizes, unit_scratch, used, writes, &wrote, memo,
                     memo != nullptr ? unit_memo_values + slot * SwapUnits : nullptr,
-                    memo != nullptr && UnitMemoPack() ? &late : nullptr, map);
-    // (EDEN_SWAP_UNIT_MAP) The store started over while the units were planned: no reused place
-    // names its bytes, so nothing goes and the map is cleared and stamped for the new store. (On
+                    memo != nullptr && UnitMemoPack() ? &late : nullptr, map_epoch, map);
+    // (EDEN_SWAP_UNIT_MAP) The store started over before this pack read its epoch: no reused place
+    // names its bytes, so nothing goes, and the map is dropped and stamped for the new store. (On
     // the service's path pack_mutex is held across the plan and every epoch change takes it; this
     // is the guard for a caller outside that.)
-    if (map != nullptr && map->epoch != swap_map_epoch.load(std::memory_order_acquire)) {
-        map->Clear();
-        map->epoch = swap_map_epoch.load(std::memory_order_acquire);
-        return 0;
-    }
+    if (UnitMapAbandon(map, map_epoch)) return 0;
     std::uint32_t going = 0;
     for (std::size_t unit = 0; unit < SwapUnits; ++unit)
         if ((mask >> unit & 1) && units[unit] != 0) going |= 1u << unit;
@@ -5122,7 +5231,10 @@ std::size_t UnitsEvict(std::size_t slot, SwapWrites writes, std::size_t* blocks)
         }
     }
     UnitMemoForgetUnits(slot, going); // (EDEN_SWAP_MEMO: they have no memory to look at any more)
-    UnitMapStore(map, records, going); // (EDEN_SWAP_UNIT_MAP: where the units that went are now)
+    // (EDEN_SWAP_UNIT_MAP) Where the units that went are now, of the store this call planned
+    // against. A false is the broken invariant PackSlotUnits describes: the records must not reach
+    // the slot, so the call stops.
+    if (!UnitMapStore(map, records, going, map_epoch)) std::abort();
     state.here &= ~going;
     state.idle &= ~going;
     guest_committed.fetch_sub(gone * SwapUnit, std::memory_order_relaxed);
@@ -5878,6 +5990,11 @@ void PackPass(SparseRange& range, std::size_t slots, std::vector<std::size_t>& c
 
 void ScanPass(SparseRange& range) noexcept {
     const auto start = std::chrono::steady_clock::now();
+    // (EDEN_SWAP_UNIT_MAP) The reader that left a replaced table last only marks the reclaim as
+    // due: a fault handler may be that reader, and a signal handler must not free memory. This
+    // pass runs every 20 s whether or not packing is on, so a due table never waits for a pack.
+    // The reclaim takes the retired list's lock alone: no pack_mutex is asked for here.
+    if (unit_map_reclaim_due.load(std::memory_order_seq_cst)) UnitMapReclaim();
     const std::size_t slots = (range.end - range.begin.load(std::memory_order_relaxed)) / SparseSlot;
     std::vector<std::pair<std::uint64_t, std::size_t>> samples;
     for (std::size_t slot = 0; slot < slots; ++slot) {

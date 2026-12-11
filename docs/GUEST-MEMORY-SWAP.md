@@ -866,23 +866,32 @@ are filled. A later pass whose range has more slots publishes a larger table; th
 smaller one start over, and that pass works those units out once. The count never comes from a
 table other than the one the reader holds, so a slot is never silently worked out for want of a
 map. A replaced table is not freed at once: a fault handler may still hold one of its maps while
-it waits for its slot. A reader counts itself before it reads the table and releases itself when
-it is done with the map, and a replaced table is freed only while no reader is counted. The writer
-checks the count and never waits for it, because a reader may itself wait for `pack_mutex`. A pass,
-the host check's reset and the service's stop free the tables whose reader has left.
+it waits for its slot. A reader counts itself before it reads the table, reads the pointer again
+to confirm that table is still the current one, and releases itself when it is done with the map.
+A replaced table is freed only while no reader is counted. The reader that leaves last only marks
+a reclaim as due (`unit_map_reclaim_due`): a fault handler must not free memory, because a signal
+handler may be that reader. The next point that may free frees the tables whose reader has left: a
+pack pass, `UnitMapMake`, the host check's reset, or a scan pass, which runs every 20 seconds
+whether or not packing is on. A table left by its last reader is therefore freed at the next scan
+pass at the latest, not held through an idle period. The service's stop frees every table left,
+each once.
 
 A place is only as good as the store that gave it. The store starts over when it is full, and the
 hot copy moves slots to new numbers; each of those changes the store's epoch (`swap_map_epoch`).
 Every map records the epoch it last saw, and a map of another epoch is cleared the next time the
-pack or the fault handler asks for it, and counted in `unit_map_stale`. `UnitsOut` also refuses a
-place the map holds for another store's epoch, and compares each place it would reuse with
+pack or the fault handler asks for it, and counted in `unit_map_stale`. The pack reads the epoch
+once, before `UnitsOut` plans the slot's units, and hands that same value to `UnitsOut` and to
+`UnitMapStore`: a place is reused only while the map's epoch is that value, and a record is taken
+only while the store still has that value. `UnitsOut` also compares each place it would reuse with
 `swap_count`: a place past what the store holds now names no bytes, so the map drops it, the unit
-counts in `unit_map_stale`, and the pack works it out as before. If the store starts over after the
-map's lookup and before the pack records its units, the pack abandons the slot: it stores no record
-planned from the old store and leaves the slot Idle, and the next pack works every unit out
-against the new store. On the service's path `pack_mutex` is held from the lookup to the record,
-and every epoch change takes `pack_mutex`, so that cannot happen there; the abandon and the check
-are the guard for a caller outside that.
+counts in `unit_map_stale`, and the pack works it out as before. If the store starts over between
+the read and the record, `UnitMapAbandon` drops the map, stamps it for the store that is here, and
+counts its places in `unit_map_stale`; the pack stores no record planned from the old store and
+leaves the slot Idle, and the next pack works every unit out against the new store. On the
+service's path `pack_mutex` is held from the lookup to the record, and every epoch change takes
+`pack_mutex`, so that cannot happen there; a false from `UnitMapStore` is then a broken invariant,
+and the pack stops rather than write a record it cannot trust. The abandon and the check are the
+guard for a caller outside that.
 
 The rule that makes a unit due is: due = dirty, or no place. A unit goes out again from its place
 only when it has a place and no write marked it. With the switch off the map keeps nothing, every
@@ -910,9 +919,11 @@ back, so a pack never takes it from an old record.
 
 The store's on-disk format does not change: the map chooses which units are written and remembers
 where the others are, and a record is still the store slot + 1, the zero unit, or a packed piece.
-A store written with the switch on reads with the switch off; `eden_swap_check` steps 108 to 116
+A store written with the switch on reads with the switch off; `eden_swap_check` steps 108 to 127
 prove it on the host, and steps 114 to 116 play the write between the pack's lookup and its store
-on a second thread.
+on a second thread. Steps 117 to 120 drive a dead place and the pack's abandon of a store that
+started over mid-plan; steps 121 to 127 prove that a replaced table stays while a reader holds it
+and is freed once, and that the check relocks `pack_mutex` only when it does not hold it.
 
 The line adds `unit_map_reused` (units the pack took from the map with no work), `unit_map_written`
 (units a write marked, so the pack worked them out), `unit_map_on` (the switch's state) and
