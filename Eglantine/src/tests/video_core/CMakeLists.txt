@@ -12,9 +12,14 @@ add_executable(video_core_tests
     drain_stamp_valve.cpp
     h264_bit_writer.cpp
     heap_cap.cpp
+    lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
+    maxwell_bitfield.cpp
+    maxwell_half_fmz.cpp
     mesh_nan_drop.cpp
     nx2_render_follower.cpp
+    spirv_image_query_levels.cpp
+    spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
     submit_ticks.cpp
     typeless_storage_view.cpp)
