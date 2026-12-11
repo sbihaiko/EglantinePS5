@@ -377,10 +377,10 @@ class CliTests(unittest.TestCase):
             self.run_cli(source, "--lower-only", self.output, code=2)
         capture = self.write("shader.env", environment(46, 5))
         self.run_cli("--environment", capture, "--cache-version", 50, "--output", self.output, code=2)
-        for version in ("45", "55", "5x", "054"):
+        for version in ("45", "56", "5x", "054"):
             result = self.run_cli("--environment", capture, "--cache-version", version,
                                   "--output", self.output, code=2)
-            self.assertEqual(result["error"]["message"], "Expected cache version 46 to 54")
+            self.assertEqual(result["error"]["message"], "Expected cache version 46 to 55")
         source = self.write("native.bin", bytes(16))
         result = self.run_cli(source, "--lower-only", self.output, code=1)
         self.assertEqual(result["phase"], "lower")

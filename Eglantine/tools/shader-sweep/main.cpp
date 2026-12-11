@@ -50,10 +50,10 @@ struct MissingContext : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// Serialized environment layouts this tool reads. 54 has 53's layout (see
+// Serialized environment layouts this tool reads. 55 has 54's layout (see
 // CompatibleVulkanPipelineCacheVersions in video_core/pipeline_cache_files.h).
 constexpr u32 OldestCacheVersion = 46;
-constexpr u32 NewestCacheVersion = 54;
+constexpr u32 NewestCacheVersion = 55;
 
 constexpr std::array StageNames{"vertex",  "tess-control", "tess-eval", "geometry", "fragment",
                                 "compute", "vertex-a",     "task",      "mesh"};
@@ -1174,10 +1174,10 @@ int main(int argc, char** argv) {
                 std::cout << "shader-sweep [INPUT] [--stage "
                              "vertex|tess-control|tess-eval|geometry|fragment|compute|task|mesh]\n"
                              "  [--format instructions|native-header] [--environment FILE "
-                             "--cache-version 46..54]\n"
+                             "--cache-version 46..55]\n"
                              "  [--pipeline-key FILE] [--capture-extent] "
                              "(--output SPV | --lower-only WORDS | --packed-code WORDS)\n"
-                             "shader-sweep --pipeline RECORD --cache-version 46..54 "
+                             "shader-sweep --pipeline RECORD --cache-version 46..55 "
                              "--output-dir DIR [--path legacy|v2]\n"
                              "shader-sweep --list CACHE --output-dir DIR [--path legacy|v2] "
                              "[--programs-log V2LOG]\n";

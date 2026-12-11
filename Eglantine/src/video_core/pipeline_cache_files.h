@@ -18,7 +18,7 @@
 
 namespace VideoCommon {
 
-inline constexpr u32 OpenGLPipelineCacheVersion = 48;
+inline constexpr u32 OpenGLPipelineCacheVersion = 49;
 
 // The Vulkan disk cache holds guest environments (the guest code and the values its translation
 // read), not SPIR-V: whatever is built from it is translated and emitted by the running build, so
@@ -27,12 +27,14 @@ inline constexpr u32 OpenGLPipelineCacheVersion = 48;
 // fail one by one and their pipelines are built when the game uses them; a new version would
 // throw every record away instead. CompatibleVulkanPipelineCacheVersions lists the older versions
 // with this version's record layout.
-inline constexpr u32 VulkanPipelineCacheVersion = 54;
+// 55 follows #50: 32-bit global ATOM and RED INC and DEC now translate to atomics. The record
+// layout is unchanged, so the two versions before it carry over.
+inline constexpr u32 VulkanPipelineCacheVersion = 55;
 
 /// Older Vulkan cache versions with this version's record layout, newest first. A build that
 /// finds no cache of its own version starts from the newest of these on disk, so an update keeps
 /// the pipelines the game has already shown.
-inline constexpr std::array<u32, 2> CompatibleVulkanPipelineCacheVersions{53, 52};
+inline constexpr std::array<u32, 2> CompatibleVulkanPipelineCacheVersions{54, 53};
 
 /// Header magic of the guest environment caches and of the Vulkan driver pipeline cache.
 inline constexpr std::array<char, 8> PipelineCacheMagic{'y', 'u', 'z', 'u', 'c', 'a', 'c', 'h'};
@@ -54,7 +56,7 @@ static_assert(IsOlderVersionList(CompatibleVulkanPipelineCacheVersions,
                                  VulkanPipelineCacheVersion));
 // A version with another record layout must not start from these: their files would be read as
 // its own. Check the list whenever the version changes, then update this.
-static_assert(VulkanPipelineCacheVersion == 54,
+static_assert(VulkanPipelineCacheVersion == 55,
               "Check CompatibleVulkanPipelineCacheVersions against the new version");
 
 // Official Eglantine (cache version 18 at c0cb3325) and this fork (a different version) both

@@ -214,6 +214,8 @@ add_executable(tests
     video_core/descriptor_payload_growth.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
+    video_core/maxwell_atom_inc.cpp
+    video_core/maxwell_atom_inc_execution.cpp
     video_core/global_memory_routes.cpp
     video_core/nvn_storage_descriptor.cpp
     video_core/ampere_f2i.cpp
