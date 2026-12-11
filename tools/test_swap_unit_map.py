@@ -14,6 +14,13 @@ pack that follows takes that one unit and no other; a write that comes after the
 unit due for the next pack. Neither can be lost. With the switch off the map keeps nothing, so
 every unit is due: that is the base path the service keeps when EDEN_SWAP_UNIT_MAP is unset.
 
+A CPU struct cannot show the service's lock: marking the struct, then storing it, always works. So
+the test reads the service too. The host check (`UnitMapLockCheck` in `eden_swap_check`) runs the
+pack's map work under a real slot lock while a second thread contends for it, and the fault
+handler marks a unit through `UnitMapMarkWritten`, which refuses a slot that is not locked. A map
+whose place the store dropped is not reused, and a map made for a smaller range grows (its pointer
+and its slot count are published together).
+
 The test also reads the source: the header includes only standard headers, the service reads
 EDEN_SWAP_UNIT_MAP once and leaves it off by default, the pack passes the map to UnitsOut, and the
 fault handler marks the unit a write reaches. The swap store's on-disk format does not change: a
@@ -133,6 +140,33 @@ static int RaceCase() {
     return 0;
 }
 
+// A clean unit whose place the store dropped (it started over, or the record was never a store's)
+// is not reused: the map hands out only a place the store still holds (`held` is its slot count).
+static int DroppedPlaceCase() {
+    Map map = StoredSlot(); // (unit u at place 100 + u)
+    std::uint32_t place = 0;
+    if (map.ReuseHeld(7, 106, &place) || map.ReuseHeld(7, 99, &place)) {
+        std::fprintf(stderr, "dropped: a unit was reused from a place the store dropped\n");
+        return 1;
+    }
+    if (!map.ReuseHeld(7, 107, &place) || place != 107) {
+        std::fprintf(stderr, "dropped: a unit the store holds is not reused\n");
+        return 2;
+    }
+    map.Stored(1, Zero);
+    if (!map.ReuseHeld(1, 0, &place) || place != Zero) {
+        std::fprintf(stderr, "dropped: the zero unit needs no store slot\n");
+        return 3;
+    }
+    map.Written(9);
+    if (map.ReuseHeld(9, 1000, &place)) {
+        std::fprintf(stderr, "dropped: a written unit was reused\n");
+        return 4;
+    }
+    std::puts("dropped ok");
+    return 0;
+}
+
 // A unit of zeroes has a place of its own, and a unit the store does not hold is due.
 static int PlaceCase() {
     Map map;
@@ -236,6 +270,7 @@ int main() {
     failed += ChangedCase();
     failed += RaceCase();
     failed += PlaceCase();
+    failed += DroppedPlaceCase();
     failed += ClearCase();
     failed += ExactCase();
     failed += SwitchOffCase();
@@ -293,6 +328,10 @@ def test_a_zero_unit_and_an_unknown_unit(check):
     _ok(check, "place ok")
 
 
+def test_a_unit_whose_place_the_store_dropped_is_worked_out(check):
+    _ok(check, "dropped ok")
+
+
 def test_clearing_the_map_makes_every_unit_due(check):
     _ok(check, "clear ok")
 
@@ -314,7 +353,7 @@ def test_the_header_includes_only_standard_headers():
     includes = {line.split("<", 1)[1].rstrip(">\n") for line in text.splitlines()
                 if line.startswith("#include")}
     assert includes == {"cstddef", "cstdint"}, includes
-    for word in ("pack_mutex", "pwrite", "pread", "mprotect", "LZ4", "zstd", "ZSTD", "fopen"):
+    for word in ("pwrite", "pread", "mprotect", "LZ4", "zstd", "ZSTD", "fopen"):
         assert word not in text, f"the unit map names {word}"
 
 
@@ -348,9 +387,70 @@ def test_the_map_is_published_after_its_units_are_filled():
     assert "unit_map.load(std::memory_order_acquire)" in service, \
         "the map's pointer is not read with an acquire load"
     start = service.index("new (std::nothrow) Eden::SwapUnitMap::Map[slots]")
-    fill = service.index("maps[i].on = true;", start)
+    fill = service.index("map_array[i].on = true;", start)
     publish = service.index("unit_map.store(maps, std::memory_order_release);", start)
     assert fill < publish, "the pointer is published before the maps are filled"
+
+
+def test_the_map_grows_when_a_later_pass_has_more_slots():
+    # One PackPass call sized the map by the slots it saw; a later pass may see a range with more.
+    # The map grows, and its slot count travels with its pointer in one word: a reader that loaded
+    # one without the other would name a map past its array.
+    service = SERVICE.read_text()
+    assert "struct UnitMapTable" in service, "the map's slot count is not published with the pointer"
+    assert "slots > table->slots" in service, "a pass with more slots does not grow the map"
+    assert "slot >= table->slots" in service, "UnitMapFor bounds by a count that is not the table's"
+    assert "unit_map_retired.push_back(table);" in service, \
+        "a table a reader may still hold is freed at once"
+
+
+def test_the_store_generation_clears_the_map():
+    # A place the map remembers is a store slot + 1. The store starting over (or its hot copy
+    # renumbering the slots) makes every place dead; the map clears when it sees the new
+    # generation. UnitsOut also checks that the place is one the store still holds.
+    service = SERVICE.read_text()
+    assert "swap_map_stale" in service, "the store's generation is not named"
+    assert "maps[slot].store_gen != stale" in service, "the map does not clear on a new generation"
+    assert "ReuseHeld(" in service, "UnitsOut reuses a place without checking the store holds it"
+    assert "map->Reuse(unit, &place)" not in service, \
+        "a place is reused without checking the store still holds it"
+
+
+def test_the_fault_handler_stores_only_store_records():
+    # UnitBack marked a unit from any non-packed record, including `UnitHere | n` (the unit is in
+    # memory, not in the store). Only a record the store writes (the zero unit, or a store slot +
+    # 1) may become the map's place; the others are nowhere.
+    service = SERVICE.read_text()
+    assert "map->Stored(unit, store_place)" in service, \
+        "the fault handler does not store the store's record"
+    assert "(store_place & (UnitHere | UnitPacked)) == 0" in service, \
+        "the fault handler does not filter the record as UnitMapStore does"
+    assert "map->Stored(unit, record);" not in service, \
+        "the fault handler stores a record the store does not write"
+    # (UnitMapStore, the pack's side, filters the same way.)
+    assert "(record & (UnitHere | UnitPacked)) == 0" in service, \
+        "UnitMapStore does not filter the store's record"
+
+
+def test_the_service_checks_the_map_against_a_writer():
+    # The header's CPU cases cannot fail if the pack stops taking the slot's lock: marking a CPU
+    # struct and storing it always works. The host check runs the pack's map work (UnitsOut and
+    # UnitMapStore) with a real slot lock, and a second thread contends for it. The pack sees no
+    # writer until it lets the lock go, the writer marks a unit through the same helper UnitBack
+    # uses (which refuses a slot it does not have), and the next pack works that unit out.
+    service = SERVICE.read_text()
+    start = service.index("bool UnitMapLockCheck(")
+    body = service[start:service.index('extern "C" int eden_swap_check(', start)]
+    assert "TryLockSlot(" in body, "the service case does not contend for the slot's lock"
+    assert "UnitsOut(" in body and "UnitMapStore(" in body, \
+        "the service case does not run the pack's map work"
+    assert "UnitMapMarkWritten(" in body, "the service case does not mark a unit as UnitBack does"
+    tail = service[service.index('extern "C" int eden_swap_check(', start):]
+    assert "UnitMapLockCheck(" in tail, "the host check does not run the case"
+    assert "pack_" + "mutex" in service, "the service does not hold the pack's lock"
+    # (The switch's one read is the only EnvOr; the host check may unset it for its own steps.)
+    assert service.count('unsetenv("EDEN_SWAP_UNIT_MAP")') == 1, \
+        "the host check does not leave the switch off for its own steps"
 
 
 def test_the_store_format_does_not_change():
@@ -360,7 +460,7 @@ def test_the_store_format_does_not_change():
     assert "UnitPacked" not in header and "UnitHere" not in header, \
         "the map names a record the store does not write"
     service = SERVICE.read_text()
-    assert "map->Stored(unit, record)" in service, \
+    assert "map->Stored(unit, store_place)" in service, \
         "the fault handler does not record the store's own slot for a unit"
     assert "Eden::SwapUnitMap::Zero" in service, "a zero unit is not recorded"
     # `eden_swap_check` drives UnitMapStore from the pack's own records and from a hand-made
