@@ -19,6 +19,7 @@
 
 #include "core/device_memory.h"
 #include "hle/kernel/board/nintendo/nx/k_system_control.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Core {
 
@@ -85,6 +86,13 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         if (stop.stop_requested()) {
             return;
         }
+        // EDEN_NX2_PORT_PERF_COMMON=1: skip the trim while at least 6 GiB of physical RAM is free.
+        constexpr u64 TrimSkipAvailPhys = u64{6} << 30;
+        if (VideoCore::PortSwitches::PerfCommon() &&
+            Common::GetAvailablePhysicalMemory() >= TrimSkipAvailPhys) {
+            interval = 30s;
+            continue;
+        }
         // Busy: over 32 MiB mapped, unmapped or protected in the last half second. At most 10
         // waits (5 s), then the pass runs anyway.
         for (int wait = 0; wait < 10; ++wait) {
@@ -103,7 +111,8 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         const auto start = std::chrono::steady_clock::now();
         std::pair<size_t, size_t> result;
         try {
-            result = buffer.TrimZeroPages();
+            result = buffer.TrimZeroPages(
+                VideoCore::PortSwitches::PerfCommon() ? stop : std::stop_token{});
         } catch (const std::bad_alloc&) {
             // A pass needs 32 MiB and more of scratch. When Windows runs out of commit, the
             // exception leaving this thread ended the emulator (#1346); the pass is only a saving.

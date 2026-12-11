@@ -21,6 +21,7 @@
 #include "common/scratch_buffer.h"
 #include "common/thread_worker.h"
 #include "common/sparse_large_vector.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Core {
 
