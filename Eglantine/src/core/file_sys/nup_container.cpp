@@ -447,8 +447,9 @@ public:
         length = std::min(length, static_cast<std::size_t>(uncompressed_size) - offset);
         const u64 end = static_cast<u64>(offset) + length;
 
-        const auto member = cache->Get(cache_index, uncompressed_size);
-        if (const u64 decoded = member->decoded.load(std::memory_order_acquire); decoded < end) {
+        const auto member = spilled ? spilled_member : cache->Get(cache_index, uncompressed_size);
+        u64 decoded = member->decoded.load(std::memory_order_acquire);
+        if (decoded < end) {
             // A read just past the decoded prefix, like the next chunk of a stream or the start of
             // a file, decodes only that far. A read further in decodes the whole member, as the
             // old reader did, so a random reader stalls once per member rather than repeatedly.
@@ -456,10 +457,16 @@ public:
             if (!DecodeTo(*member, end, target)) {
                 return 0;
             }
+            decoded = member->decoded.load(std::memory_order_acquire);
         }
         if (!spilled) {
             std::memcpy(data, member->data.get() + offset, length);
             return length;
+        }
+        // Once fully decoded and flushed, the spill file is immutable and safe for concurrent
+        // positional reads without serializing on file_mutex.
+        if (decoded >= uncompressed_size) {
+            return member->file.ReadAt(static_cast<u64>(offset), std::span{data, length});
         }
         std::scoped_lock lock{member->file_mutex};
         if (!member->file.Seek(static_cast<s64>(offset))) {
@@ -1244,7 +1251,13 @@ VirtualFile NupContainer::OpenFileAs(std::size_t file_index, const std::string& 
                                         name, cache, file_index, node.sha256);
 }
 
-std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index) const {
+struct NupContainer::ZstdProbeScratch {
+    std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{nullptr, &ZSTD_freeDCtx};
+    std::vector<u8> buffer;
+};
+
+std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index,
+                                               ZstdProbeScratch& scratch) const {
     const FileNode& node = files[file_index];
     if (node.size < ZstdMagic.size()) {
         return false;
@@ -1291,7 +1304,8 @@ std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index) const {
 }
 
 std::optional<std::size_t> NupContainer::FindStandIn(std::size_t damaged,
-                                                     std::span<const std::size_t> siblings) const {
+                                                     std::span<const std::size_t> siblings,
+                                                     ZstdProbeScratch& scratch) const {
     // Same directory and same last name token ("Nrm.bntx.zs"), longest common name prefix,
     // then the closest size: a texture of the same kind and, often, the same resolution.
     const std::string& name = files[damaged].name;
@@ -1317,7 +1331,7 @@ std::optional<std::size_t> NupContainer::FindStandIn(std::size_t damaged,
         if (best && (prefix < best_prefix || (prefix == best_prefix && gap >= best_gap))) {
             continue;
         }
-        if (HasZstdMagic(candidate) != true) {
+        if (HasZstdMagic(candidate, scratch) != true) {
             continue;
         }
         best = candidate;
@@ -1327,7 +1341,8 @@ std::optional<std::size_t> NupContainer::FindStandIn(std::size_t damaged,
     return best;
 }
 
-void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins) {
+void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins,
+                                ZstdProbeScratch& scratch) {
     const DirNode& node = dirs[dir_index];
     const u64 end = static_cast<u64>(node.first_child) + node.child_count;
     std::vector<std::size_t> dir_files;
@@ -1341,7 +1356,7 @@ void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool ser
             // which a zeroed range does: only those members need their header checked.
             const FileNode& member = files[index];
             if (serve_stand_ins && member.codec == CodecZstd && member.name.ends_with(".zs") &&
-                HasZstdMagic(index) == false) {
+                HasZstdMagic(index, scratch) == false) {
                 damaged.push_back(index);
             } else {
                 out.AddFile(OpenFile(index));
@@ -1350,12 +1365,12 @@ void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool ser
             auto sub = std::make_shared<VectorVfsDirectory>(std::vector<VirtualFile>{},
                                                             std::vector<VirtualDir>{},
                                                             dirs[child].name);
-            BuildDirTree(child, *sub, serve_stand_ins);
+            BuildDirTree(child, *sub, serve_stand_ins, scratch);
             out.AddDirectory(sub);
         }
     }
     for (const std::size_t index : damaged) {
-        const std::optional<std::size_t> stand_in = FindStandIn(index, dir_files);
+        const std::optional<std::size_t> stand_in = FindStandIn(index, dir_files, scratch);
         if (!stand_in) {
             LOG_WARNING(Loader,
                         "NUP: {} has no zstd header, so this dump is damaged and the game cannot "

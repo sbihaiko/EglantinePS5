@@ -20,6 +20,7 @@
 #include "common/adpf.h"
 #include "common/assert.h"
 #include "common/core_pinning.h"
+#include "video_core/nx2_port_switches.h"
 #include "common/error.h"
 #include "common/event_wait.h"
 #include "common/logging.h"
@@ -512,8 +513,16 @@ const WindowsCpuSets& CpuSets() {
             if (info->Type == CpuSetInformation) {
                 const u32 core =
                     (static_cast<u32>(info->CpuSet.Group) << 8) | info->CpuSet.CoreIndex;
+                // EDEN_NX2_PORT_PERF_COMMON=1: the planner may keep the GPU threads in one L3
+                // cache domain (core_pinning.cpp). Off, every processor reports domain 0.
+                const u32 cache_domain =
+                    VideoCore::PortSwitches::PerfCommon()
+                        ? (static_cast<u32>(info->CpuSet.Group) << 8) |
+                              info->CpuSet.LastLevelCacheIndex
+                        : 0u;
                 result.processors.push_back({static_cast<u32>(info->CpuSet.Id), core,
-                                             static_cast<u8>(info->CpuSet.EfficiencyClass)});
+                                             static_cast<u8>(info->CpuSet.EfficiencyClass),
+                                             cache_domain});
                 best = (std::max)(best, static_cast<u8>(info->CpuSet.EfficiencyClass));
             }
             offset += info->Size;
@@ -937,10 +946,19 @@ void PinCurrentThread(PinnedRole role) {
                         plan.performance_cores, MinCoresForGpuThreadPinning);
             return PinnedCpuSets{};
         }
-        LOG_INFO(Common,
-                 "GPU thread pinning: front and back on a physical core each, guest cores on the "
-                 "other {} performance cores ({} logical processors)",
-                 plan.performance_cores - 2, plan.guest.size());
+        if (plan.single_cache_domain) {
+            LOG_INFO(Common,
+                     "GPU thread pinning (single L3 domain: {} of {} performance cores): front and "
+                     "back on a physical core each, guest and GPU workers on the other {} cores "
+                     "({} logical processors)",
+                     plan.domain_cores, plan.performance_cores, plan.domain_cores - 2,
+                     plan.guest.size());
+        } else {
+            LOG_INFO(Common,
+                     "GPU thread pinning: front and back on a physical core each, guest cores on "
+                     "the other {} performance cores ({} logical processors)",
+                     plan.performance_cores - 2, plan.guest.size());
+        }
         return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
                              {plan.back.begin(), plan.back.end()},
                              {plan.guest.begin(), plan.guest.end()}};
