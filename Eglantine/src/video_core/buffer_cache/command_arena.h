@@ -170,11 +170,9 @@ public:
     }
 
 private:
-    // Separate GPUBack's stamp counter from GPURender's mapped cursor and tick ring so that a
-    // draw does not bounce one cache line between the two cores.
-    alignas(64) std::atomic<u64> next{1};
-    alignas(64) std::atomic<u64> mapped{};
-    alignas(64) std::array<std::atomic<u64>, Window> ticks{};
+    std::atomic<u64> next{1};
+    std::atomic<u64> mapped{};
+    std::array<std::atomic<u64>, Window> ticks{};
 };
 
 } // namespace VideoCommon

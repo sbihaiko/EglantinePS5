@@ -1108,6 +1108,11 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
             }};
+            if (!fp) {
+                // EDEN_NX2_PORT_FRAMEPACING unset: the base reset the page cache in each stage.
+                cached_gpu_page = ~GPUVAddr{0};
+                cached_host_page = nullptr;
+            }
             const auto read_u32{[&](GPUVAddr addr) -> u32 {
                 if (!VideoCore::PortSwitches::Phase9()) [[unlikely]] {
                     return gpu_memory->Read<u32>(addr);

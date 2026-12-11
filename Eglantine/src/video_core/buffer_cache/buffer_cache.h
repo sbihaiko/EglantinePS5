@@ -3262,17 +3262,27 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     const u32 used_size = (*channel_state->uniform_buffer_sizes)[stage][index];
     const u32 size = (std::min)(binding.size, used_size);
     const bool has_host_buffer = binding.buffer_id != NULL_BUFFER_ID;
+    // EDEN_NX2_PORT_FRAMEPACING (#46): on the paced path the uniform keep is tested before the
+    // slot lookup and the native-bank test on the common small streamed buffer. Unset, the base
+    // order holds: the slot lookup comes first, including for NULL_BUFFER_ID, and the native bank
+    // short-circuits before UniformRangeKept.
+    const bool fp = VideoCore::PortSwitches::FramePacing();
+    Buffer* buffer = fp ? nullptr : &slot_buffers[binding.buffer_id];
+    // Native programs keep tables next to their code in a 64 KiB bank read with indirect offsets
+    // (Splatoon Raiders: the dialogue box corners in c1). Writes to that memory can go unnoticed by
+    // the memory tracker, leaving stale host contents, so upload such a bank again once per frame.
+    const bool native_bank = has_host_buffer && used_size == 0x10000 && size != 0 &&
+                             gpu_memory != nullptr && gpu_memory->UsesNativeTiling();
     bool verify_kept = false;
     if constexpr (!IS_OPENGL && VideoCommon::StreamUniformReusable<Runtime>) {
-        // EDEN_NX2_PORT_FRAMEPACING (#46): check the uniform keep before touching slot_buffers
-        // or the native-bank test on the common small streamed buffer.
         // Unnoticed writes would reach a kept bank too: those stream as before.
         // A range with GPU-written list words owed in it streams: they go over the stream
         // (Nx2ListIndirect).
-        if (UniformRangeKept(stage, index, device_addr, size) &&
-            !(has_host_buffer && used_size == 0x10000 && size != 0 && gpu_memory != nullptr &&
-              gpu_memory->UsesNativeTiling()) &&
-            !Nx2Owes(device_addr, size)) {
+        const bool kept = fp ? UniformRangeKept(stage, index, device_addr, size) && !native_bank &&
+                                  !Nx2Owes(device_addr, size)
+                            : !native_bank && !Nx2Owes(device_addr, size) &&
+                                  UniformRangeKept(stage, index, device_addr, size);
+        if (kept) {
             if (ubo_keep_verify) {
                 // Only the ranges RebindKeptUniform would bind again: the others are streamed.
                 if (VideoCommon::KeptUniformMatches(runtime, stage, index, device_addr, size)) {
@@ -3297,16 +3307,13 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         }
         uniform_keep.clean[stage] &= ~(1u << index);
     }
-    Buffer& buffer = slot_buffers[binding.buffer_id];
-    // Native programs keep tables next to their code in a 64 KiB bank read with indirect offsets
-    // (Splatoon Raiders: the dialogue box corners in c1). Writes to that memory can go unnoticed by
-    // the memory tracker, leaving stale host contents, so upload such a bank again once per frame.
-    const bool native_bank = has_host_buffer && used_size == 0x10000 && size != 0 &&
-                             gpu_memory != nullptr && gpu_memory->UsesNativeTiling();
+    if (buffer == nullptr) {
+        buffer = &slot_buffers[binding.buffer_id];
+    }
     // A kept range binds a stream allocation, not the buffer: the buffer is touched once it is
     // read.
-    TouchBufferOnce(uniform_touches[stage][index], buffer, binding.buffer_id);
-    const u32 offset = has_host_buffer ? buffer.Offset(device_addr) : 0;
+    TouchBufferOnce(uniform_touches[stage][index], *buffer, binding.buffer_id);
+    const u32 offset = has_host_buffer ? buffer->Offset(device_addr) : 0;
     const bool needs_alignment_stream = [&]() {
         if constexpr (IS_OPENGL) {
             return false;
@@ -3339,10 +3346,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             if (upload_size != 0) {
                 std::array<BufferCopy, 1> copies{BufferCopy{
                     .src_offset = 0,
-                    .dst_offset = buffer.Offset(device_addr),
+                    .dst_offset = buffer->Offset(device_addr),
                     .size = upload_size,
                 }};
-                UploadMemory(buffer, upload_size, upload_size, copies);
+                UploadMemory(*buffer, upload_size, upload_size, copies);
             }
         }
         if (phase10) {
@@ -3407,7 +3414,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                   "Uniform keep verify: stage {} slot {} at {:#x}+{:#x} is no longer streamed",
                   stage, index, device_addr, size);
     }
-    if (SynchronizeBuffer(buffer, device_addr, size,
+    if (SynchronizeBuffer(*buffer, device_addr, size,
                           Tegra::Nx2ListIndirect::OwedReader::GraphicsUniform)) {
         ++channel_state->uniform_cache_hits[0];
     }
@@ -3428,11 +3435,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
     }
-    buffer.MarkUsage(offset, size);
+    buffer->MarkUsage(offset, size);
     if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
-        runtime.BindUniformBuffer(stage, binding_index, buffer, offset, size);
+        runtime.BindUniformBuffer(stage, binding_index, *buffer, offset, size);
     } else {
-        runtime.BindUniformBuffer(buffer, offset, size);
+        runtime.BindUniformBuffer(*buffer, offset, size);
     }
     channel_state->fast_bound_uniform_buffers[stage] &= ~(1u << binding_index);
 }

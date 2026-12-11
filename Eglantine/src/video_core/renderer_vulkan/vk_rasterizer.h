@@ -647,6 +647,11 @@ private:
     /// EDEN_NX2_PORT_FRAMEPACING (#46): the frame tick, split into GPURender's half and the
     /// back's full and light halves.
     void TickFrameRender();
+    /// GPURender's half without the descriptor, fence, texture and recorder ticks.
+    void TickFrameRenderBody();
+    /// The descriptor queues, the fence manager, the staging pool, the texture cache and the
+    /// recorder join: the base ran them after pipeline_cache.TickFrame().
+    void TickFrameBackQueues();
     void TickFrameBackPreamble();
     void TickFrameBackTail();
     void TickFrameBackFull();

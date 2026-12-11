@@ -6306,7 +6306,7 @@ void RasterizerVulkan::FrameDumpPass(const Framebuffer* framebuffer) {
     }
 }
 
-void RasterizerVulkan::TickFrameRender() {
+void RasterizerVulkan::TickFrameRenderBody() {
     frame_dump.TickFrame();
     ++render_trace_frame;
     render_trace_draws = 0;
@@ -6364,6 +6364,9 @@ void RasterizerVulkan::TickFrameRender() {
     ComputePipeline::TickUpscalerTrace();
     draw_counter = 0;
     pending_native_work = false;
+}
+
+void RasterizerVulkan::TickFrameBackQueues() {
     guest_descriptor_queue.TickFrame();
     compute_pass_descriptor_queue.TickFrame();
     descriptor_buffer_ring.TickFrame();
@@ -6374,6 +6377,11 @@ void RasterizerVulkan::TickFrameRender() {
         texture_cache.TickFrame();
     }
     scheduler.JoinRecorders();
+}
+
+void RasterizerVulkan::TickFrameRender() {
+    TickFrameRenderBody();
+    TickFrameBackQueues();
 }
 
 void RasterizerVulkan::TickFrameBackPreamble() {
@@ -6461,11 +6469,16 @@ void RasterizerVulkan::TickFrame() {
         }
         return;
     }
-    // EDEN_NX2_PORT_FRAMEPACING unset: the original order of the whole frame tick.
+    // EDEN_NX2_PORT_FRAMEPACING unset: the original whole-frame tick, in the original order.
     RENDER_LEND(TickFrame())
     TickFrameBackPreamble();
-    TickFrameRender();
-    TickFrameBackTail();
+    TickFrameRenderBody();
+    pipeline_cache.TickFrame();
+    TickFrameBackQueues();
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        buffer_cache.TickFrame();
+    }
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
