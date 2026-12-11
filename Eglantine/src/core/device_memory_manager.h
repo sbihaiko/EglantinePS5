@@ -141,6 +141,7 @@ public:
 
     u8* GetSpan(const DAddr src_addr, const std::size_t size);
     const u8* GetSpan(const DAddr src_addr, const std::size_t size) const;
+    bool TryWriteTracked(DAddr address, const void* src_pointer, size_t size);
 
     void ReadBlock(DAddr address, void* dest_pointer, size_t size,
                    std::source_location caller = std::source_location::current());

@@ -665,9 +665,6 @@ void DeviceMemoryManager<Traits>::WalkBlock(DAddr addr, std::size_t size, auto o
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, size_t size,
                                             std::source_location caller) {
-    if (size == 0 && VideoCore::PortSwitches::PerfCommon()) {
-        return;
-    }
     device_inter->FlushRegion(address, size);
     const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
     if (size <= Memory::LICHII_PAGESIZE - page_offset) {
@@ -724,40 +721,35 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
 }
 
 template <typename Traits>
-void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
-    if (VideoCore::PortSwitches::PerfCommon()) {
-        if (size == 0) {
-            return;
-        }
-        const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
-        if (size <= Memory::LICHII_PAGESIZE - page_offset) {
-            const DAddr guest_page = address & ~static_cast<DAddr>(Memory::LICHII_PAGEMASK);
-            TranslationCache& cache = Translations();
-            for (const TranslationEntry& entry : cache.slots) {
-                if (entry.guest_page == guest_page && entry.host_ptr != nullptr) {
-                    std::memcpy(entry.host_ptr + page_offset, src_pointer, size);
-                    device_inter->InvalidateRegion(address, size);
-                    return;
-                }
-            }
+bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src_pointer,
+                                                  size_t size) {
+    if (size == 0) {
+        return true;
+    }
+    const std::size_t page_index = address >> Memory::LICHII_PAGEBITS;
+    const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
+    const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
+    if (phys_addr == 0) {
+        return false;
+    }
+    if (size <= Memory::LICHII_PAGESIZE - page_offset) {
+        auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::LICHII_PAGEBITS) + page_offset);
+        std::memcpy(mem_ptr, src_pointer, size);
+        return true;
+    }
+    u8* const span = GetSpan(address, size);
+    if (span == nullptr) {
+        return false;
+    }
+    std::memcpy(span, src_pointer, size);
+    return true;
+}
 
-            const std::size_t page_index = address >> Memory::LICHII_PAGEBITS;
-            const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
-            if (phys_addr != 0) {
-                auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::LICHII_PAGEBITS));
-                cache.slots[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
-                cache.cursor = (cache.cursor + 1) & 3U;
-                std::memcpy(mem_ptr + page_offset, src_pointer, size);
-                device_inter->InvalidateRegion(address, size);
-                return;
-            }
-        } else if (u8* const span = GetSpan(address, size);
-                   span != nullptr &&
-                   tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
-            std::memcpy(span, src_pointer, size);
-            device_inter->InvalidateRegion(address, size);
-            return;
-        }
+template <typename Traits>
+void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
+    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+        device_inter->InvalidateRegion(address, size);
+        return;
     }
     WalkBlock(
         address, size,
@@ -785,9 +777,6 @@ void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size,
                                                   std::source_location caller) {
-    if (size == 0 && VideoCore::PortSwitches::PerfCommon()) {
-        return;
-    }
     const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
     if (size <= Memory::LICHII_PAGESIZE - page_offset) {
         const DAddr guest_page = address & ~static_cast<DAddr>(Memory::LICHII_PAGEMASK);
@@ -845,36 +834,8 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlockUnsafe(DAddr address, const void* src_pointer,
                                                    size_t size) {
-    if (VideoCore::PortSwitches::PerfCommon()) {
-        if (size == 0) {
-            return;
-        }
-        const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
-        if (size <= Memory::LICHII_PAGESIZE - page_offset) {
-            const DAddr guest_page = address & ~static_cast<DAddr>(Memory::LICHII_PAGEMASK);
-            TranslationCache& cache = Translations();
-            for (const TranslationEntry& entry : cache.slots) {
-                if (entry.guest_page == guest_page && entry.host_ptr != nullptr) {
-                    std::memcpy(entry.host_ptr + page_offset, src_pointer, size);
-                    return;
-                }
-            }
-
-            const std::size_t page_index = address >> Memory::LICHII_PAGEBITS;
-            const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
-            if (phys_addr != 0) {
-                auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::LICHII_PAGEBITS));
-                cache.slots[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
-                cache.cursor = (cache.cursor + 1) & 3U;
-                std::memcpy(mem_ptr + page_offset, src_pointer, size);
-                return;
-            }
-        } else if (u8* const span = GetSpan(address, size);
-                   span != nullptr &&
-                   tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
-            std::memcpy(span, src_pointer, size);
-            return;
-        }
+    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+        return;
     }
     WalkBlock(
         address, size,
