@@ -1232,7 +1232,13 @@ void NPad::ReleaseSupportedNpadStyleSet(u64 aruid) {
         return;
     }
     Core::HID::NpadStyleSet style_set{};
-    if (npad_resource.GetSupportedNpadStyleSet(style_set, style_set_aruids.back()).IsSuccess()) {
+    Result result{ResultSuccess};
+    {
+        // Not held across SetSupportedStyleTag: its controller callbacks take the shared lock.
+        std::scoped_lock shared_lock{*applet_resource_holder.shared_mutex};
+        result = npad_resource.GetSupportedNpadStyleSet(style_set, style_set_aruids.back());
+    }
+    if (result.IsSuccess()) {
         hid_core.SetSupportedStyleTag({style_set});
     }
 }
