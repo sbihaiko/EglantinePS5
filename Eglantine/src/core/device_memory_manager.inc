@@ -686,6 +686,12 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
+    } else if (VideoCore::PortSwitches::PerfCommon() &&
+               tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
+        if (const u8* const span = GetSpan(address, size); span != nullptr) {
+            std::memcpy(dest_pointer, span, size);
+            return;
+        }
     }
     DAddr first_unmapped = 0;
     size_t unmapped_bytes = 0;
@@ -715,7 +721,36 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
 }
 
 template <typename Traits>
+bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src_pointer,
+                                                  size_t size) {
+    if (size == 0) {
+        return true;
+    }
+    const std::size_t page_index = address >> Memory::LICHII_PAGEBITS;
+    const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
+    const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
+    if (phys_addr == 0) {
+        return false;
+    }
+    if (size <= Memory::LICHII_PAGESIZE - page_offset) {
+        auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::LICHII_PAGEBITS) + page_offset);
+        std::memcpy(mem_ptr, src_pointer, size);
+        return true;
+    }
+    u8* const span = GetSpan(address, size);
+    if (span == nullptr) {
+        return false;
+    }
+    std::memcpy(span, src_pointer, size);
+    return true;
+}
+
+template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
+    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+        device_inter->InvalidateRegion(address, size);
+        return;
+    }
     WalkBlock(
         address, size,
         [&](size_t copy_amount, DAddr current_vaddr) {
@@ -762,6 +797,12 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
         }
+    } else if (VideoCore::PortSwitches::PerfCommon() &&
+               tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
+        if (const u8* const span = GetSpan(address, size); span != nullptr) {
+            std::memcpy(dest_pointer, span, size);
+            return;
+        }
     }
     DAddr first_unmapped = 0;
     size_t unmapped_bytes = 0;
@@ -793,6 +834,9 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlockUnsafe(DAddr address, const void* src_pointer,
                                                    size_t size) {
+    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+        return;
+    }
     WalkBlock(
         address, size,
         [&](size_t copy_amount, DAddr current_vaddr) {
