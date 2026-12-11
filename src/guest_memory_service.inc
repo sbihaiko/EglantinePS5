@@ -426,6 +426,10 @@ std::uint32_t swap_session = 0;     // this session's number (1 at the first sta
 std::uint32_t* swap_hits = nullptr; // one marker per store slot
 std::atomic<std::uint64_t> swap_last_hit_writes{0}; // markers written this session
 std::atomic<int> swap_state{0}; // 0 not started, 1 on, 2 off
+// Whether this session's game may use the store (Settings > Performance > Swap file, or the game's
+// own: eden_swap_session at each launch). Not allowed, the store is neither opened nor written, and
+// the session is as one with the store off; the next game may use it again.
+std::atomic<bool> swap_session_allowed{true};
 // The store's slots (pack_mutex held: one writer).
 std::uint32_t swap_count = 0, swap_carried = 0; // held now; left by earlier sessions
 std::uint32_t swap_cap = 0, swap_limit = 0;     // most it may hold (EDEN_SWAP_MIB); and with the storage's free space as it is
@@ -628,7 +632,13 @@ std::uint64_t SwapNow() noexcept {
     clock_gettime(CLOCK_MONOTONIC, &now);
     return static_cast<std::uint64_t>(now.tv_sec) * 1000000000ull + static_cast<std::uint64_t>(now.tv_nsec);
 }
-bool SwapOn() noexcept { return swap_state.load(std::memory_order_acquire) == 1; }
+bool SwapOn() noexcept {
+    return swap_state.load(std::memory_order_acquire) == 1 && swap_session_allowed.load(std::memory_order_acquire);
+}
+// Off for this session: switched off, failed, or not allowed for this game.
+bool SwapOffNow() noexcept {
+    return swap_state.load(std::memory_order_acquire) == 2 || !swap_session_allowed.load(std::memory_order_acquire);
+}
 // EDEN_SWAP_TIMERS (default off): the stage timers and the keeper end reasons behind the
 // EDEN_SWAP_TIME line. Read once, when the service first asks.
 bool SwapTimersOn() noexcept {
@@ -1107,6 +1117,8 @@ const char* SwapHotCopy(int& hits, std::uint32_t& copied, std::uint32_t& zero, b
 // short (the scanner), or when memory is first asked back by the driver (pack_mutex held; never in
 // a fault handler or under the heap's lock: it allocates).
 bool SwapStart() noexcept {
+    // (Not allowed for this game: nothing changes, so a later game may still open the store.)
+    if (!swap_session_allowed.load(std::memory_order_acquire)) return false;
     if (const int state = swap_state.load(std::memory_order_acquire); state != 0) return state == 1;
     errno = 0;
     const char* const off = std::getenv("EDEN_SWAP");
@@ -2151,6 +2163,8 @@ extern "C" int eden_swap_check_last_step = 0;
 // writes), and the per-unit map (EDEN_SWAP_UNIT_MAP: a write on a second thread between the pack's
 // lookup and its store, and a place the store no longer holds). `folder`: where the store may be
 // made. Returns 0, or the number of the step that failed.
+extern "C" void eden_swap_session(int allowed) noexcept;
+extern "C" int eden_swap_numbers(unsigned long long numbers[5]) noexcept;
 extern "C" int eden_swap_check(const char* folder) noexcept {
     eden_swap_check_last_step = 0;
     char path[400], store[420], index[420];
@@ -2835,10 +2849,22 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
     // unconditional lock() a deadlock of one thread on itself.
     if (!pack_lock.owns_lock()) pack_lock.lock();
     expect(pack_lock.owns_lock());                                                            // 126
+    // A game whose Swap file is off: the store is neither opened nor counted on, the numbers say
+    // off, and nothing is left behind, so the next game, allowed, opens it as usual.
+    {
+        SwapCheckReset();
+        eden_swap_session(0);
+        const bool refused = !session("64", "16") && swap_state.load(std::memory_order_acquire) == 0 &&
+                             swap_store_fd < 0 && !SwapOn() && SwapOffNow();
+        unsigned long long numbers[5]{};
+        expect(refused && eden_swap_numbers(numbers) == 2);                                       // 127
+        eden_swap_session(1);
+        expect(session("64", "16") && SwapOn() && !SwapOffNow() && eden_swap_numbers(numbers) == 1); // 128
+    }
     unlink(mark);
     SwapCheckReset();
     UnitMapFree(); // (EDEN_SWAP_UNIT_MAP: the table the check made, and its maps)
-    expect(unit_map_tables_freed.load() == freed_before + 2);                                 // 127
+    expect(unit_map_tables_freed.load() == freed_before + 2);                                 // 129
     unlink(store);
     unlink(index);
     rmdir(path);
@@ -6139,8 +6165,10 @@ void ServiceReport(SparseRange& range, const char* when) noexcept {
             "EDEN_SWAP %s on=%d (%s) store=%lluMiB out=%zuMiB clean=%zuMiB written=%lluMiB found=%lluMiB zeroes=%lluMiB "
             "write_ms=%llu writes=%llu reused=%llu dirtied=%llu reads=%llu read_avg_us=%llu read_max_us=%llu denied_rate=%llu full=%llu "
             "absent=%llu idle_now=%zuMiB idled=%llu woken=%llu kept_free=%lluMiB/%llu last_resort=%llu late_reads=%llu/%llu\n",
-            when, swap_state.load(std::memory_order_relaxed) == 1 ? 1 : 0,
-            swap_state.load(std::memory_order_relaxed) == 1 ? "ok" : swap_off_why.load(std::memory_order_acquire),
+            when, SwapOn() ? 1 : 0,
+            SwapOn()                                                ? "ok"
+            : !swap_session_allowed.load(std::memory_order_acquire) ? "off for this game (Swap file)"
+                                                                    : swap_off_why.load(std::memory_order_acquire),
             (unsigned long long)(std::uint64_t{swap_count} * SwapUnit >> 20), swapped_out * (SparseSlot >> 20),
             clean * (SparseSlot >> 20), (unsigned long long)(written >> 20),
             (unsigned long long)(swap_found.load(std::memory_order_relaxed) * SwapUnit >> 20),
@@ -7006,7 +7034,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             cut = true;
             continue;
         }
-        if (step != 0 && (!idle_mode || keeper == 1 || swap_state.load(std::memory_order_acquire) == 2)) continue;
+        if (step != 0 && (!idle_mode || keeper == 1 || SwapOffNow())) continue;
         static const bool last_resort_on = EnvOr("EDEN_SWAP_LAST_RESORT", 1) != 0;
         if (step == 3 && !last_resort_on) break;
         // (The keeper leaves the quarter of the burst that is kept for failed allocations, and writes
@@ -7140,7 +7168,7 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
             own_at = now;
             const std::size_t slots = cold_since.size();
             if (own_rotor >= slots) own_rotor = 0; // (another game's range)
-            const Swap swap = swap_state.load(std::memory_order_acquire) == 2 ? Swap::Reuse : Swap::Urgent;
+            const Swap swap = SwapOffNow() ? Swap::Reuse : Swap::Urgent;
             PackedSlot* const entries = packed_slots.load(std::memory_order_acquire);
             const std::size_t short_before = bytes - freed - given;
             const std::size_t own_most = 2 * ((short_before + SparseSlot - 1) / SparseSlot);
@@ -7348,7 +7376,13 @@ extern "C" int eden_swap_numbers(unsigned long long numbers[5]) noexcept {
     numbers[2] = swap_written.load(std::memory_order_relaxed) >> 20;
     numbers[3] = swap_denied_rate.load(std::memory_order_relaxed);
     numbers[4] = swap_full.load(std::memory_order_relaxed);
-    return swap_state.load(std::memory_order_relaxed);
+    return swap_session_allowed.load(std::memory_order_relaxed) ? swap_state.load(std::memory_order_relaxed) : 2;
+}
+
+// At each launch, before the game runs: whether its session may use the swap store (Settings >
+// Performance > Swap file, or the game's own choice; headless/main.cpp).
+extern "C" void eden_swap_session(int allowed) noexcept {
+    swap_session_allowed.store(allowed != 0, std::memory_order_release);
 }
 // Whether the last driver's recovery left the swap store room for more pages (1) or full (0): what
 // RecoverMemory reported, for the retry (Eglantine/src/video_core/eden_recovery.cpp).
