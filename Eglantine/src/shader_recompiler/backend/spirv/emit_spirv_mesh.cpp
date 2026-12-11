@@ -234,30 +234,6 @@ void ComputeMeshEpilogue(EmitContext& ctx) {
                 const Id in_range{ctx.OpULessThan(ctx.U1, indices[element], max_vertices)};
                 used = ctx.OpLogicalAnd(ctx.U1, used, in_range);
             }
-            if (ctx.runtime_info.mesh_drop_nan) {
-                // A corner the program never wrote still holds the NaN from the prologue.
-                for (u32 element = 0; element < corners; ++element) {
-                    const Id vertex{Clamped(ctx, indices[element], mesh.max_vertices)};
-                    const Id group{ctx.OpShiftRightLogical(ctx.U32[1], vertex, ctx.Const(5U))};
-                    const Id slot{ctx.OpBitwiseAnd(ctx.U32[1], vertex, ctx.Const(31U))};
-                    const Id base{ctx.OpIAdd(
-                        ctx.U32[1], ctx.OpIMul(ctx.U32[1], group, ctx.Const(vertex_lines * 32)),
-                        slot)};
-                    for (u32 line = 0; line < vertex_lines; ++line) {
-                        const IR::Attribute attribute{mesh.vertex_lines[line]};
-                        if (attribute < IR::Attribute::PositionX ||
-                            attribute > IR::Attribute::PositionW) {
-                            continue;
-                        }
-                        const Id word{ctx.OpLoad(
-                            ctx.U32[1], SharedWord(ctx, ctx.mesh_attributes,
-                                                   ctx.OpIAdd(ctx.U32[1], base,
-                                                              ctx.Const(line * 32))))};
-                        const Id is_nan{ctx.OpIsNan(ctx.U1, ctx.OpBitcast(ctx.F32[1], word))};
-                        used = ctx.OpLogicalAnd(ctx.U1, used, ctx.OpLogicalNot(ctx.U1, is_nan));
-                    }
-                }
-            }
             for (u32 element = 0; element < corners; ++element) {
                 ctx.OpStore(
                     OutputWord(ctx, ctx.OpIAdd(ctx.U32[1], destination, ctx.Const(element))),

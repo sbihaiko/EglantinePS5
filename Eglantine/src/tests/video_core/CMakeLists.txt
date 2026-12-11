@@ -3,12 +3,14 @@
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
 # split fence wait, the submit ticks, the acquire drain valve, the typeless storage view keying, and
-# the Maxwell 32-bit increment and decrement translation. The execution test needs Vulkan, which
+# the Maxwell 32-bit increment and decrement translation, and the compute mesh NaN corner drop. The
+# execution test needs Vulkan, which
 # this build leaves out, so it lives in the full tests target. That target stays off in the release
 # build.
 add_executable(video_core_tests
     drain_stamp_valve.cpp
     maxwell_atom_inc.cpp
+    mesh_nan_drop.cpp
     nx2_render_follower.cpp
     split_fence_wait.cpp
     submit_ticks.cpp
