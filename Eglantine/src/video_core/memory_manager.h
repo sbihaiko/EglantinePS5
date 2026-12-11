@@ -130,6 +130,10 @@ public:
     void ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size,
                          std::source_location caller = std::source_location::current()) const;
     void WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size);
+    /// EDEN_NX2_PORT_FRAMEPACING (#46): WriteBlockUnsafe when the caller already translated
+    /// `gpu_dest_addr` to `device_addr` and verified the write stays within one 4 KiB page.
+    void WriteBlockUnsafeSinglePage(GPUVAddr gpu_dest_addr, DAddr device_addr,
+                                    const void* src_buffer, std::size_t size);
 
     /// Reads `count` consecutive words as Read<u32> would (Switch 2 syncpoint shim included),
     /// without a translation per word.

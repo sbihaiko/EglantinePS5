@@ -298,6 +298,11 @@ public:
     ~BufferCache();
 
     void TickFrame();
+    /// EDEN_NX2_PORT_FRAMEPACING (#46): per-frame tracking on GPUBack while GPURender holds the
+    /// scheduler. It frees no buffer and touches no Vulkan scheduler state.
+    void TickFrameLight();
+    /// Whether TickFrame() has to run parked on this frame (high memory, debug, read downloads).
+    [[nodiscard]] bool NeedsFullFrameTick() const noexcept;
 
     bool BindMultiRangeStorage(const Binding& binding, bool is_written,
                                std::span<const MultiRangeSegment> pool,

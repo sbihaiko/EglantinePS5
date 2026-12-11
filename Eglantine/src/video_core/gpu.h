@@ -238,6 +238,10 @@ public:
 
     void RendererFrameEndNotify();
 
+    /// EDEN_NX2_PORT_FRAMEPACING (#46): queues an action on the GPU back thread and wakes it.
+    /// With `needs_render_sync`, the back parks GPURender through LendRender before it runs.
+    void RunOnBackThread(std::function<void()>&& action, bool needs_render_sync = false);
+
     /// `on_composited` runs on the GPU thread once the renderer has composited these layers.
     void RequestComposite(std::vector<Tegra::FramebufferConfig>&& layers,
                           std::vector<Service::Nvidia::NvFence>&& fences,

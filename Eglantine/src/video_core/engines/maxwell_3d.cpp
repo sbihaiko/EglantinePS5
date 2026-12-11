@@ -749,19 +749,83 @@ void Maxwell3D::WriteStateRegisters(Core::System& system, std::span<const u64, 4
                    SkipSameValueWrites() &&
                    shadow_state.shadow_ram_control != Regs::ShadowRamControl::Replay &&
                    !draw_manager.HasDeferredDraw();
-    for (size_t i = 0; changes && i < writes.size(); ++i) {
-        changes = regs.reg_array[static_cast<u32>(writes[i])] != static_cast<u32>(writes[i] >> 32);
+    // EDEN_NX2_PORT_FRAMEPACING unset: the original per-write path.
+    if (!VideoCore::PortSwitches::FramePacing()) {
+        for (size_t i = 0; changes && i < writes.size(); ++i) {
+            changes =
+                regs.reg_array[static_cast<u32>(writes[i])] != static_cast<u32>(writes[i] >> 32);
+        }
+        if (reg_block_verify) {
+            return VerifyStateRegisters(system, flags, writes, last_break, changes);
+        }
+        if (!changes) {
+            for (const u64 write : writes) {
+                CallMethod(system, static_cast<u32>(write), static_cast<u32>(write >> 32), true);
+            }
+            return;
+        }
+        StoreStateRegisters(flags, writes);
+        if (last_break != NoBreak && VideoCommon::Nx2FastDraw::Enabled()) {
+            VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Register, last_break);
+        }
+        return;
     }
-    if (reg_block_verify) {
+    // EDEN_NX2_PORT_FRAMEPACING (#46): a validated block walks the spans without a bounds read
+    // per entry.
+    u32* const reg_array = regs.reg_array.data();
+    const u64* const write_data = writes.data();
+    const size_t write_count = writes.size();
+    for (size_t i = 0; changes && i < write_count; ++i) {
+        const u64 w = write_data[i];
+        changes = reg_array[static_cast<u32>(w)] != static_cast<u32>(w >> 32);
+    }
+    if (reg_block_verify) [[unlikely]] {
         return VerifyStateRegisters(system, flags, writes, last_break, changes);
     }
-    if (!changes) {
+    if (!changes) [[unlikely]] {
         for (const u64 write : writes) {
             CallMethod(system, static_cast<u32>(write), static_cast<u32>(write >> 32), true);
         }
         return;
     }
-    StoreStateRegisters(flags, writes);
+    const auto control = shadow_state.shadow_ram_control;
+    const bool tracked =
+        control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
+    auto* const rv = render_view_writes.get();
+    if (tracked) [[likely]] {
+        u32* const shadow_array = shadow_state.reg_array.data();
+        for (size_t i = 0; i < write_count; ++i) {
+            const u64 w = write_data[i];
+            const u32 method = static_cast<u32>(w);
+            const u32 value = static_cast<u32>(w >> 32);
+            reg_array[method] = value;
+            shadow_array[method] = value;
+        }
+    } else {
+        for (size_t i = 0; i < write_count; ++i) {
+            const u64 w = write_data[i];
+            reg_array[static_cast<u32>(w)] = static_cast<u32>(w >> 32);
+        }
+    }
+    if (rv != nullptr) [[likely]] {
+        rv->NoteUncheckedBatch(writes);
+    }
+    if constexpr (sizeof(DirtyState::Flags) == 4 * sizeof(u64) &&
+                  std::is_trivially_copyable_v<DirtyState::Flags>) {
+        std::array<u64, 4> cur;
+        std::memcpy(cur.data(), &dirty.flags, sizeof(cur));
+        cur[0] |= flags[0];
+        cur[1] |= flags[1];
+        cur[2] |= flags[2];
+        cur[3] |= flags[3];
+        std::memcpy(&dirty.flags, cur.data(), sizeof(cur));
+    } else {
+        for (size_t word = 0; word < flags.size(); ++word) {
+            for (u64 bits = flags[word]; bits != 0; bits &= bits - 1) {
+                dirty.flags[word * 64 + static_cast<size_t>(std::countr_zero(bits))] = true;
+            }
+        }
+    }
     if (last_break != NoBreak && VideoCommon::Nx2FastDraw::Enabled()) {
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Register, last_break);
     }
@@ -772,29 +836,51 @@ void Maxwell3D::StoreStateRegisters(std::span<const u64, 4> flags, std::span<con
     const bool tracked =
         control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
     auto* const rv = render_view_writes.get();
-    if (tracked && rv != nullptr) [[likely]] {
-        for (const u64 write : writes) {
-            const u32 method = static_cast<u32>(write);
-            const u32 value = static_cast<u32>(write >> 32);
-            regs.reg_array[method] = value;
-            shadow_state.reg_array[method] = value;
-            rv->Note(method);
-        }
-    } else if (rv != nullptr) {
-        for (const u64 write : writes) {
-            const u32 method = static_cast<u32>(write);
-            const u32 value = static_cast<u32>(write >> 32);
-            regs.reg_array[method] = value;
-            rv->Note(method);
+    if (!VideoCore::PortSwitches::FramePacing()) {
+        // EDEN_NX2_PORT_FRAMEPACING unset: the original per-write note.
+        if (tracked && rv != nullptr) [[likely]] {
+            for (const u64 write : writes) {
+                const u32 method = static_cast<u32>(write);
+                const u32 value = static_cast<u32>(write >> 32);
+                regs.reg_array[method] = value;
+                shadow_state.reg_array[method] = value;
+                rv->Note(method);
+            }
+        } else if (rv != nullptr) {
+            for (const u64 write : writes) {
+                const u32 method = static_cast<u32>(write);
+                const u32 value = static_cast<u32>(write >> 32);
+                regs.reg_array[method] = value;
+                rv->Note(method);
+            }
+        } else {
+            for (const u64 write : writes) {
+                const u32 method = static_cast<u32>(write);
+                const u32 value = static_cast<u32>(write >> 32);
+                regs.reg_array[method] = value;
+                if (tracked) {
+                    shadow_state.reg_array[method] = value;
+                }
+            }
         }
     } else {
-        for (const u64 write : writes) {
-            const u32 method = static_cast<u32>(write);
-            const u32 value = static_cast<u32>(write >> 32);
-            regs.reg_array[method] = value;
-            if (tracked) {
-                shadow_state.reg_array[method] = value;
+        u32* const reg_array = regs.reg_array.data();
+        if (tracked) [[likely]] {
+            u32* const shadow_array = shadow_state.reg_array.data();
+            for (const u64 write : writes) {
+                const u32 method = static_cast<u32>(write);
+                const u32 value = static_cast<u32>(write >> 32);
+                reg_array[method] = value;
+                shadow_array[method] = value;
             }
+        } else {
+            for (const u64 write : writes) {
+                const u32 method = static_cast<u32>(write);
+                reg_array[method] = static_cast<u32>(write >> 32);
+            }
+        }
+        if (rv != nullptr) [[likely]] {
+            rv->NoteUncheckedBatch(writes);
         }
     }
     if constexpr (sizeof(DirtyState::Flags) == 4 * sizeof(u64) &&
@@ -1348,11 +1434,19 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     // GPU-written pages can be newer than memory, and memory can be newer than what the last full
     // resolve read (a guest CPU write, watch change or sync since, or a page CPU writes to don't
     // notify): writes there count.
-    if (Tegra::Nx2MayBeGpuWritten(device, bytes) ||
-        !memory_manager.ConstantBufferDataMatches(device, data, bytes) ||
-        !FastDraw::HandleMemoryUnchanged() || !memory_manager.IsDeviceRangeCached(device, bytes)) {
+    const bool cached_unchanged =
+        !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
+        memory_manager.ConstantBufferDataMatches(device, data, bytes) &&
+        FastDraw::HandleMemoryUnchanged() && memory_manager.IsDeviceRangeCached(device, bytes);
+    if (!cached_unchanged) {
         FastDraw::NoteConstantData(begin, begin + bytes);
         FastDraw::NoteDeviceData(device, device + bytes);
+    }
+    // EDEN_NX2_PORT_FRAMEPACING (#46): on a cached page that is not GPU-written and whose data
+    // already matches, the write is a no-op, so skip the stamp, the memcpy and the invalidation.
+    if (VideoCore::PortSwitches::FramePacing() && cached_unchanged &&
+        VideoCore::g_read_downloads.load(std::memory_order_relaxed) == 0) [[likely]] {
+        return true;
     }
     memory_manager.WriteConstantBufferData(device, data, bytes);
     return true;

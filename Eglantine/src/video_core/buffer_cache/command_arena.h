@@ -128,7 +128,9 @@ public:
     }
 
     /// Ends the batch stamped Now(), for a player that maps it later: what is recorded after it
-    /// gets the next stamp. Returns the batch's stamp.
+    /// gets the next stamp. Returns the batch's stamp. Close() runs on the buffer cache's owner and
+    /// on the GPURender paths, so take the stamp with an atomic RMW: a load/store pair could hand
+    /// two concurrent batches the same stamp.
     u64 Close() noexcept {
         return next.fetch_add(1, std::memory_order_acq_rel);
     }
@@ -168,9 +170,11 @@ public:
     }
 
 private:
-    std::atomic<u64> next{1};
-    std::atomic<u64> mapped{};
-    std::array<std::atomic<u64>, Window> ticks{};
+    // Separate GPUBack's stamp counter from GPURender's mapped cursor and tick ring so that a
+    // draw does not bounce one cache line between the two cores.
+    alignas(64) std::atomic<u64> next{1};
+    alignas(64) std::atomic<u64> mapped{};
+    alignas(64) std::array<std::atomic<u64>, Window> ticks{};
 };
 
 } // namespace VideoCommon

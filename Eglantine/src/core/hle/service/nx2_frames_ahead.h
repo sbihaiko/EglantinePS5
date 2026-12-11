@@ -26,13 +26,19 @@ inline constexpr u64 DuskbloodsNetworkTest = 0x0400D1D02399A000ULL;
 // City Trial waited ~5 ms a frame per worker for its own frame; a frame ahead it renders
 // correctly and runs ~17% faster (42 -> 49 fps).
 inline constexpr u64 KirbyAirRiders = 0x040077201BE50000ULL;
+// SPEC 29 / #46: 24-kart race starts blocked ~3.7 ms a frame in PresentClientBuffer on the
+// current GPU fence while leaving GPUBack idle (~2.5 ms a frame); a frame ahead removes that
+// stall cleanly, with no stale-data artifacts (EDEN_NX2_PORT_FRAMEPACING).
+inline constexpr u64 MarioKartWorld = 0x0400C3F00006E000ULL;
 } // namespace Nx2FramesAheadTitles
 
 /// Which fence a present waits for: this frame's (0), the previous frame's, so the game prepares
 /// the next frame meanwhile (1), or this frame's unless a suspended channel needs the present to
 /// return first (-1, every title without its own default). `env_setting` is EDEN_NX2_FRAMES_AHEAD
-/// (-1 when unset), which overrides the per-title choice for every game.
-[[nodiscard]] constexpr int Nx2FramesAhead(int env_setting, u64 program_id) {
+/// (-1 when unset), which overrides the per-title choice for every game. `frame_pacing` is
+/// EDEN_NX2_PORT_FRAMEPACING (#46): it adds Mario Kart World to the frame-ahead titles.
+[[nodiscard]] constexpr int Nx2FramesAhead(int env_setting, u64 program_id,
+                                          bool frame_pacing = false) {
     if (env_setting != -1) {
         return env_setting;
     }
@@ -41,7 +47,8 @@ inline constexpr u64 KirbyAirRiders = 0x040077201BE50000ULL;
         return 0;
     }
     if (program_id == OcarinaOfTime || program_id == FireEmblemFortunesWeave ||
-        program_id == DuskbloodsNetworkTest || program_id == KirbyAirRiders) {
+        program_id == DuskbloodsNetworkTest || program_id == KirbyAirRiders ||
+        (frame_pacing && program_id == MarioKartWorld)) {
         return 1;
     }
     return -1;

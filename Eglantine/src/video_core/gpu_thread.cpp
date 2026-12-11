@@ -37,6 +37,7 @@ namespace Eden { bool LoadingTick(VideoCore::RendererBase&, bool idle); }
 #include "video_core/nx2.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
@@ -192,7 +193,12 @@ void ThreadManager::RunWorker(VideoCore::RendererBase& renderer, Core::Frontend:
                     } else {
                         VideoCommon::Count(acquire_stats.front_sleeps);
                         last_wait = WaitEnd::SleepTimedOut;
-                        woken = wake.Sleep(std::chrono::microseconds{500});
+                        // EDEN_NX2_PORT_FRAMEPACING (#46): a 150 us poll wakes the front sooner,
+                        // for a game that composites a frame ahead.
+                        const auto sleep_for = VideoCore::PortSwitches::FramePacing()
+                                                   ? std::chrono::microseconds{150}
+                                                   : std::chrono::microseconds{500};
+                        woken = wake.Sleep(sleep_for);
                     }
                     if (woken) {
                         VideoCommon::Count(acquire_stats.front_woken);

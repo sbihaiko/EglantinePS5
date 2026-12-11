@@ -71,6 +71,7 @@
 #include "core/hle/kernel/svc_results.h"
 #include "core/memory.h"
 #include "video_core/host_vsync.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nx2_video_decoder.h"
 #include "video_core/nx2.h"
@@ -2116,7 +2117,9 @@ private:
         // Per-title defaults (Nx2FramesAhead). Title 1 runs ahead without the problems listed
         // there.
         const u64 app_program_id = system.GetApplicationProcessProgramID();
-        const int frames_ahead = Nx2FramesAhead(frames_ahead_setting, app_program_id);
+        // EDEN_NX2_PORT_FRAMEPACING (#46): Mario Kart World joins the frame-ahead titles.
+        const int frames_ahead = Nx2FramesAhead(frames_ahead_setting, app_program_id,
+                                                VideoCore::PortSwitches::FramePacing());
         const bool ahead_wait_yields = Nx2AheadWaitYields(frames_ahead_setting, app_program_id);
         const auto entered = std::chrono::steady_clock::now();
         static const bool fence_trace = [] {
