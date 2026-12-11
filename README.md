@@ -62,6 +62,32 @@ Results of the sessions of 9 December 2026, with Ocarina of Time on a PS5 Pro:
 - **A smaller swap burst is much cheaper.** With `EDEN_SWAP_BURST_MIB=4096`, 2,327 writes took 250 s in all, about 107 ms each, and the frames stalled from 0.9 to 8.5 s around a burst; two frames took 11.9 s at 20 minutes. With `EDEN_SWAP_BURST_MIB=1024`, 2,027 writes took 18 s in all over 12 minutes, about 9 ms each. The store gave the memory back: the guest fell from 4,394 to 3,865 MiB, the driver held 1.5 to 3.3 GiB with the pipeline bound on, and the pool kept 200 to 600 MiB free.
 - **The guest's memory still fills.** With every switch that was set, the guest still reached 3.9 to 4.4 GiB before the store took it back, and the pool fell to a few MiB. The switches delay the fall, and the store now gives memory back without ending the session; they do not remove the fall.
 
+### Changes landed on 10 and 11 December 2026
+
+These changes are on the branch `b29-core-update`. Two of them are on by default: the acquire drain change and the start-up fix. Every other change sits behind a switch in `env.txt` and is off unless the file sets it.
+
+On by default:
+
+- **The app no longer aborts at start when `dev-settings.txt` exists** ([#47](https://github.com/sbihaiko/EglantinePS5/issues/47)). The first allocation of the process started the heap from inside the descriptor table's insert, and the heap's read of `/app0/dev-settings.txt` locked that table a second time. The app ended 0.2 s after launch, before it wrote a log. The heap now reads the file with the system's own calls, and the table skips a call that re-enters it.
+- **Equal and mask acquires no longer drain the GPU threads** ([#35](https://github.com/sbihaiko/EglantinePS5/issues/35), a port of Lichii #3197). Ocarina of Time made 7,000 such acquires a second, 87% of its drains. `EDEN_NX2_ACQUIRE_ANY=0` brings the old behaviour back.
+- **A device allocation that needs a long run of memory no longer fails while the pool holds 2 MiB pieces** ([#18](https://github.com/sbihaiko/EglantinePS5/issues/18)).
+- **Ocarina of Time's two pipelines with a vertex stage and no vertex shader** are handled ([#16](https://github.com/sbihaiko/EglantinePS5/issues/16)).
+
+Swap switches (SPEC 21 and the swap issues #8 to #11 and #23 to #33):
+
+- **`EDEN_SWAP_HOT_COPY=1`** copies, at launch, the units the last session used into a new store pair. A failed copy leaves the old pair readable. The index records the last session that hit each unit.
+- **`EDEN_SWAP_WRITER=1`** writes through an asynchronous writer thread. A slot's block goes back only after its data write and its index write.
+- **`EDEN_SWAP_DATA_BATCH=1`** writes the data of several slots in one call.
+- **`EDEN_SWAP_HASH_RESOLVE=1`** resolves a unit by its hash before it reads the store. **`EDEN_SWAP_SECOND_HASH=1`** keeps a second hash in memory for the slots verified this session, so they skip the compare read.
+- **`EDEN_SWAP_VICTIM=1`** prefers a victim whose units already sit in the store. The pack lock now covers only the plan.
+- **`EDEN_SWAP_TIMERS=1`** now gives every slow frame six counters that name its cause, and the checker rejects a malformed or unreconciled stats line.
+
+Video switches (SPEC 29, the port of Lichii's follower work, [#44](https://github.com/sbihaiko/EglantinePS5/issues/44) and [#45](https://github.com/sbihaiko/EglantinePS5/issues/45)):
+
+- **`EDEN_NX2_PORT_PHASE9=1`** to **`EDEN_NX2_PORT_PHASE14=1`** turn on one phase each. They cover the unlent ring emplacement (9), the GPUBack hot paths (10), the unlent read downloads (11), the deferred render flush and the render image cache (12), the write-combined uniform stream and local write dedup (13), and the deeper follower ring (14). These phases are not measured on a console yet.
+
+Tests: the core video tests now run in the release gate beside the build ([#42](https://github.com/sbihaiko/EglantinePS5/issues/42)), and gate builds no longer cancel each other ([#28](https://github.com/sbihaiko/EglantinePS5/issues/28)).
+
 The changes of the earlier releases are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Source code
