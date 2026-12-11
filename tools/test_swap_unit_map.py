@@ -375,16 +375,18 @@ def test_the_pack_and_the_fault_handler_use_the_map():
 
 
 def test_the_map_is_published_after_its_units_are_filled():
-    # PackPass fills every map and then publishes the table with a release store; UnitMapFor reads
-    # it with an acquire load, so a reader on another thread never sees an `on == false` map.
+    # PackPass fills every map and then publishes the table; UnitMapFor reads it, so a reader on
+    # another thread never sees an `on == false` map. Both sides are seq_cst: the reclaim that
+    # frees a replaced table checks the reader count, and the whole proof needs the pointer store,
+    # the count and the check in one total order (see test_a_replaced_table_is_freed_once_no_reader_holds_it).
     service = SERVICE.read_text()
-    assert "unit_map.store(table, std::memory_order_release);" in service, \
-        "the map's pointer is not published with a release store"
-    assert "unit_map.load(std::memory_order_acquire)" in service, \
-        "the map's pointer is not read with an acquire load"
+    assert "unit_map.store(table, std::memory_order_seq_cst);" in service, \
+        "the map's pointer is not published in the order the reader count needs"
+    assert "unit_map.load(std::memory_order_seq_cst)" in service, \
+        "the map's pointer is not read in the order the reader count needs"
     make = _body(service, "bool UnitMapMake(std::size_t slots)")
     fill = make.index("maps[i].on = true;")
-    publish = make.index("unit_map.store(table, std::memory_order_release);")
+    publish = make.index("unit_map.store(table, std::memory_order_seq_cst);")
     assert fill < publish, "the pointer is published before the maps are filled"
 
 
@@ -415,13 +417,16 @@ def test_a_place_the_store_no_longer_holds_is_not_reused():
     start = _body(service, "bool SwapStart()")
     assert "swap_map_epoch.fetch_add(1" in start, "the store's own start leaves the maps' epochs as they were"
     store = _body(service, "bool UnitMapStore(Eden::SwapUnitMap::Map* map")
-    assert "map->epoch != epoch" in store, "UnitMapStore records a pack from the store that is gone"
+    assert "map->epoch == epoch" in store, "UnitMapStore records a pack from a store its caller did not plan against"
 
 
 def test_the_map_is_read_and_marked_under_the_slot_lock():
     # AC 4, at the service's own seam: the pack takes the slot's lock before it reads the map
     # (PackSlot -> PackSlotUnits, and UnitSweep -> UnitsEvict), and the fault handler takes it
-    # before UnitBack marks a unit. Any other order could lose a guest's write.
+    # before UnitBack marks a unit. Any other order could lose a guest's write. The host check
+    # proves the rule at runtime too: a second thread holds pack_mutex (the check's stand-in for
+    # the slot's lock) while it marks the unit, and the checking thread's try_lock fails until
+    # that writer lets the lock go.
     service = SERVICE.read_text()
     pack = _body(service, "bool PackSlot(SparseRange& range")
     assert pack.index("if (!TryLockSlot(range, slot)) return false;") < \
@@ -451,6 +456,13 @@ def test_the_map_is_read_and_marked_under_the_slot_lock():
         "PackSlotUnits works its units outside the slot's locked region"
     out = _body(service, "std::size_t UnitsOut(")
     assert "map->Reuse(unit, &place)" in out, "UnitsOut does not take the map's place inside PackSlotUnits"
+    # The runtime proof, in the host check: the second thread keeps pack_mutex while it marks the
+    # unit, and the checking thread's try_lock fails, so the mark is inside the pack's own lock.
+    check = _body(service, 'extern "C" int eden_swap_check(const char* folder)')
+    assert "expect(!pack_mutex.try_lock());" in check, \
+        "the host check has no runtime proof that the mark is inside the pack's lock"
+    assert "release_writer.store(true" in check, "the host check never lets its writer go"
+    assert "std::this_thread::yield()" in check, "the host check does not wait for its writer"
 
 
 def test_unit_back_records_only_a_record_the_store_writes():
@@ -483,40 +495,105 @@ def test_a_replaced_table_is_freed_once_no_reader_holds_it():
     # A pass whose range has more slots publishes a larger table and replaces the one there. A
     # fault handler may hold the old table while it waits for its slot, so the table is freed only
     # when no reader is counted: a reader shows itself before it reads the table and leaves when it
-    # is done with the map. Nothing else frees a replaced table, so a leak would be a whole table
-    # per replacement.
+    # is done with the map. The reader that leaves last does not free the table itself, because a
+    # fault handler must not free memory: it marks a reclaim as due, and the next holder of
+    # pack_mutex frees it. The service's stop frees every table left, once.
     service = SERVICE.read_text()
     assert "unit_map_readers.fetch_add(1" in service, "a map reader is not counted"
     assert "unit_map_readers.fetch_sub(1" in service, "a map reader is never released"
     assert "struct UnitMapScope" in service, "a map taken from UnitMapFor is not released at its scope"
+    assert "unit_map_reclaim_due" in service, "the last reader cannot mark a reclaim"
+    leave = re.search(r"^void UnitMapLeave\(\) noexcept \{.*?^}\s*$", service, re.S | re.M)
+    assert leave is not None, "UnitMapLeave is not a definition this test can read"
+    assert "unit_map_reclaim_due.store(true" in leave.group(0), \
+        "the reader that leaves last frees the table itself or marks no reclaim"
+    assert "UnitMapReclaim" not in leave.group(0), \
+        "a fault handler would free memory in its own context"
     reclaim = _body(service, "void UnitMapReclaim()")
     assert "unit_map_readers.load" in reclaim, "the reclaim frees a table a reader may still hold"
-    assert "delete[] unit_map_retired->maps" in reclaim, "the reclaim frees no replaced table"
+    assert "UnitMapRetiredDrop();" in reclaim, "the reclaim frees no replaced table"
+    assert service.count("delete[] unit_map_retired->maps") == 1, \
+        "a retired table is freed in more than one place, or not at all"
     make = _body(service, "bool UnitMapMake(std::size_t slots)")
     assert "UnitMapReclaim();" in make, "a replacement never frees the table it replaced"
     pack = _body(service, "void PackPass(SparseRange& range")
     assert "UnitMapReclaim();" in pack, "a pass never frees a table whose reader has left"
     reset = _body(service, "void SwapCheckReset()")
     assert "UnitMapReclaim();" in reset, "the host check's reset does not free a replaced table"
+    free = _body(service, "void UnitMapFree()")
+    assert "unit_map.exchange(nullptr" in free, "the free does not drop the current table"
+    assert "UnitMapRetiredDrop();" in free, "the free leaves the retired chain allocated"
+    scan = _body(service, "void ScanPass(SparseRange& range)")
+    assert "UnitMapReclaim();" in scan, "a scan pass never frees a table whose reader has left"
+    check = _body(service, 'extern "C" int eden_swap_check(const char* folder)')
+    assert "UnitMapReclaim();" in check, "the host check never reclaims a replaced table"
+    assert "unit_map_tables_freed.load()" in check, "the host check cannot see a freed table"
+
+
+def test_the_doc_says_when_a_replaced_table_is_freed():
+    # The doc's prose must match the code: a fault handler only marks a reclaim, and the next
+    # holder of pack_mutex frees the table. The service's stop frees every table left, once.
+    doc = (ROOT / "docs" / "GUEST-MEMORY-SWAP.md").read_text()
+    assert "unit_map_reclaim_due" in doc, "the doc does not name the reclaim a fault handler marks"
+    assert "must not free" in doc, "the doc does not say why a fault handler marks a reclaim"
+    assert "frees every table left" in doc, "the doc does not say when the service's stop frees the tables"
 
 
 def test_a_pack_abandons_its_places_when_the_store_starts_over_mid_plan():
-    # UnitMapFor stamps the store's epoch on the map, and UnitMapStore drops a map of another epoch.
-    # A unit the map would reuse from the store that is gone must not become the slot's record: the
-    # lookup refuses a place of another epoch, and the pack abandons what it planned.
+    # UnitMapFor stamps the store's epoch on the map, and the pack reads that epoch once, before
+    # it plans the slot's units. A store that starts over after the read leaves every place the
+    # map holds naming bytes that are gone: UnitMapAbandon drops the map and counts those places
+    # (unit_map_stale), and the pack abandons what it planned. UnitMapStore records nothing when
+    # the same value no longer names the store.
     service = SERVICE.read_text()
-    out = _body(service, "std::size_t UnitsOut(")
-    assert "map->epoch == swap_map_epoch.load(" in out, \
-        "UnitsOut reuses a place of another store's epoch"
+    abandon = _body(service, "bool UnitMapAbandon(")
+    assert "UnitMapRestart(map, current);" in abandon, "the abandon path does not drop the map"
     units = _body(service, "bool PackSlotUnits(SparseRange& range")
-    abandon = units.split("map->epoch != swap_map_epoch.load(", 1)
-    assert len(abandon) == 2, "PackSlotUnits keeps records planned against another store's epoch"
-    assert "return leave();" in abandon[1][:400], "PackSlotUnits does not abandon the slot on an epoch change"
+    assert "UnitMapAbandon(map, map_epoch)" in units, "PackSlotUnits keeps records planned against another store"
+    assert "return leave();" in units.split("UnitMapAbandon(map, map_epoch)", 1)[1][:200], \
+        "PackSlotUnits does not abandon the slot on an epoch change"
     evict = _body(service, "std::size_t UnitsEvict(")
-    assert "map->epoch != swap_map_epoch.load(" in evict, \
-        "UnitsEvict records units of another store's epoch"
+    assert "UnitMapAbandon(map, map_epoch)" in evict, "UnitsEvict records units of another store's epoch"
     store = _body(service, "bool UnitMapStore(")
     assert "return false;" in store, "UnitMapStore hides a map of another epoch"
+    check = _body(SERVICE.read_text(), 'extern "C" int eden_swap_check(const char* folder)')
+    assert "UnitMapAbandon(map, planned)" in check, "the host check does not drive the abandon path"
+    assert "swap_map_stale.load() == stale_before + 1" in check, \
+        "the host check does not prove the abandon path counts the places it dropped"
+
+
+def test_a_pack_reads_the_store_epoch_once_for_the_plan_and_the_record():
+    # The guard that keeps a place of another store out of a record and that record's check must
+    # compare one value, the epoch the pack read before UnitsOut planned the units. UnitsOut must
+    # not read the store's epoch again for each unit, or a store that starts over mid-plan gives
+    # the same pack places of two stores.
+    service = SERVICE.read_text()
+    out = _body(service, "std::size_t UnitsOut(")
+    assert "swap_map_epoch.load(" not in out, "UnitsOut reads the store's epoch again for each unit"
+    assert "map->epoch == map_epoch" in out, "UnitsOut does not compare the map with the caller's value"
+    units = _body(service, "bool PackSlotUnits(SparseRange& range")
+    read = units.index("const std::uint32_t map_epoch = swap_map_epoch.load(")
+    assert read < units.index("UnitsOut("), "PackSlotUnits plans the units before it reads the epoch"
+    assert "if (!UnitMapStore(map, swap_units + slot * SwapUnits, 0xFFFFFFFFu, map_epoch))" in units, \
+        "PackSlotUnits records the units with another epoch, or hides a false return"
+    evict = _body(service, "std::size_t UnitsEvict(")
+    assert "const std::uint32_t map_epoch = swap_map_epoch.load(" in evict, \
+        "UnitsEvict records units without one epoch read before the plan"
+    assert "if (!UnitMapStore(map, records, going, map_epoch))" in evict, \
+        "UnitsEvict records the units with another epoch, or hides a false return"
+    store = _body(service, "bool UnitMapStore(")
+    assert "std::uint32_t epoch) noexcept" in store, "UnitMapStore does not take the pack's epoch"
+    assert "map->epoch == epoch" in store, "UnitMapStore does not compare the map with the pack's epoch"
+
+
+def test_the_host_check_relocks_pack_mutex_only_when_it_does_not_hold_it():
+    # The check drops pack_mutex for the second-thread cases. It must not relock a lock it still
+    # holds: a later change that unlocks conditionally would double-lock pack_mutex and hang.
+    check = _body(SERVICE.read_text(), 'extern "C" int eden_swap_check(const char* folder)')
+    assert "if (!pack_lock.owns_lock()) pack_lock.lock();" in check, \
+        "the host check relocks pack_mutex without checking that it holds it"
+    assert "expect(pack_lock.owns_lock());" in check, \
+        "the host check does not prove the lock is held after the relock"
 
 
 def test_a_restarted_map_has_no_dirty_bits_and_no_known_places():
@@ -567,7 +644,7 @@ def test_the_store_format_does_not_change():
     # sample, and checks the map keeps the store's number exactly: a store slot + 1 comes back
     # unchanged, a unit of zeroes comes back as Zero, and the record types a store never writes
     # come back as nowhere.
-    assert "UnitMapStore(&sample_map, sample, 0xFu);" in service, \
+    assert "UnitMapStore(&sample_map, sample, 0xFu, map_epoch);" in service, \
         "the host check does not drive UnitMapStore from a store record"
     assert "sample_map.known[3] == 77" in service, \
         "the host check does not assert the store slot number comes back unchanged"
