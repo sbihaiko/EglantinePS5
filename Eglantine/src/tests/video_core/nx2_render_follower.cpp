@@ -3,9 +3,13 @@
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <latch>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -21,6 +25,42 @@ void PlayUntilStop(Nx2RenderFollower& follower) {
     while (follower.PlayNext() != Nx2RenderFollower::Kind::Stop) {
     }
 }
+
+/// The trace the follower writes while a side stays parked: the sink runs on that side's thread.
+struct TraceLog {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+
+    static void Sink(void* user, const char* line) {
+        auto* const log = static_cast<TraceLog*>(user);
+        std::lock_guard lock{log->mutex};
+        log->lines.emplace_back(line);
+    }
+
+    [[nodiscard]] std::optional<std::string> Find(const std::string& needle) {
+        std::lock_guard lock{mutex};
+        for (const std::string& line : lines) {
+            if (line.find(needle) != std::string::npos) {
+                return line;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// Waits up to "timeout" for a line holding "needle"; empty when none came.
+    std::string WaitFor(const std::string& needle, std::chrono::milliseconds timeout) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        for (;;) {
+            if (const auto line = Find(needle)) {
+                return *line;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return {};
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+        }
+    }
+};
 
 } // Anonymous namespace
 
@@ -245,4 +285,75 @@ TEST_CASE("Render follower floor is the oldest unplayed packet's position",
     CHECK(empty_floor == ~u64{0});
     CHECK(blocked_floor == 100);
     CHECK(played_floor == ~u64{0});
+}
+
+TEST_CASE("Render follower traces the back's parked wait for a played packet",
+          "[nx2_render_follower]") {
+    // A console hang left the GPU threads silent and named no wait (#61): a parked side logs the
+    // condition it waits on once a second, and the line carries the ring's state.
+    TraceLog log;
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}};
+    follower.SetTraceSink(&TraceLog::Sink, &log);
+    bool parked = false;
+    std::jthread engine{[&] {
+        follower.Post(0, [] {});
+        parked = follower.Wait();
+    }};
+    const std::string line = log.WaitFor("side=back wait=played", std::chrono::seconds{3});
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    engine.join();
+    follower.Stop();
+    render.join();
+
+    REQUIRE_FALSE(line.empty());
+    CHECK(line.find("target=1") != std::string::npos);
+    CHECK(line.find("played=0") != std::string::npos);
+    CHECK(line.find("pushed=1") != std::string::npos);
+    CHECK(parked);
+}
+
+TEST_CASE("Render follower traces the render side's parked wait for a packet",
+          "[nx2_render_follower]") {
+    TraceLog log;
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}};
+    follower.SetTraceSink(&TraceLog::Sink, &log);
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    const std::string line = log.WaitFor("side=render wait=packet", std::chrono::seconds{3});
+    follower.Post(0, [] {});
+    follower.Stop();
+    render.join();
+
+    REQUIRE_FALSE(line.empty());
+    CHECK(line.find("target=0") != std::string::npos);
+    CHECK(line.find("sent=0") != std::string::npos);
+}
+
+TEST_CASE("Render follower traces the back's parked wait for a lent call",
+          "[nx2_render_follower]") {
+    TraceLog log;
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}};
+    follower.SetTraceSink(&TraceLog::Sink, &log);
+    bool lent_ran = false;
+    std::jthread engine{[&] {
+        follower.Lend(
+            0, [](void* argument) { *static_cast<bool*>(argument) = true; }, &lent_ran);
+    }};
+    const std::string line = log.WaitFor("side=back wait=lent", std::chrono::seconds{3});
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    engine.join();
+    follower.Stop();
+    render.join();
+
+    REQUIRE_FALSE(line.empty());
+    CHECK(line.find("target=1") != std::string::npos);
+    CHECK(lent_ran);
+}
+
+TEST_CASE("Render follower keeps the trace off without its switch", "[nx2_render_follower]") {
+    // EDEN_NX2_FOLLOWER_TRACE=1 is off unless the owner sets it: a test run keeps its defaults.
+    if (std::getenv("EDEN_NX2_FOLLOWER_TRACE") != nullptr) {
+        return;
+    }
+    Nx2RenderFollower follower;
+    CHECK_FALSE(follower.Tracing());
 }

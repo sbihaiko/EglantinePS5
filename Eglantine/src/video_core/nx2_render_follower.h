@@ -5,10 +5,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <thread>
 #include <type_traits>
@@ -60,8 +64,26 @@ public:
                                size_t bytes = DefaultBytes)
         : capacity{bytes}, slots{bytes / sizeof(Header) + 1}, spin{spin_}, ahead{ahead_},
           ring{std::make_unique<Block[]>(bytes / Align)},
-          positions{std::make_unique<u64[]>(slots)} {
+          positions{std::make_unique<u64[]>(slots)}, trace_on{TraceFromEnv()} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
+    }
+
+    // Diagnostics: EDEN_NX2_FOLLOWER_TRACE=1 logs one line per second per parked side, naming the
+    // condition the side waits on (issue #61: the console hang names no wait). A test binds a sink
+    // and reads the lines without the switch.
+
+    using TraceSink = void (*)(void* user, const char* line);
+
+    void SetTraceSink(TraceSink sink, void* user) noexcept {
+        trace_sink = sink;
+        trace_user = user;
+        trace_on.store(sink != nullptr, std::memory_order_release);
+    }
+
+    /// Whether a parked side logs. A sink alone turns the trace on, so a host test reads lines
+    /// without the environment.
+    [[nodiscard]] bool Tracing() const noexcept {
+        return trace_on.load(std::memory_order_relaxed);
     }
 
     // E's side.
@@ -72,8 +94,8 @@ public:
 
     /// Waits until R played every packet. Returns whether E parked.
     bool Wait() {
-        return EngineWait([&] { return played.load(std::memory_order_acquire) == pushed; }) ==
-               Waited::Parked;
+        return EngineWait([&] { return played.load(std::memory_order_acquire) == pushed; },
+                          "played", pushed) == Waited::Parked;
     }
 
     /// Posts a packet for the ring position "position": R calls it once, then destroys it.
@@ -122,7 +144,8 @@ public:
         const u64 number = pushed;
         const bool parked = EngineWait([&] {
                                 return played.load(std::memory_order_acquire) >= number;
-                            }) == Waited::Parked;
+                            },
+                            "lent", number) == Waited::Parked;
         if (lent_error) {
             std::rethrow_exception(std::exchange(lent_error, nullptr));
         }
@@ -169,16 +192,26 @@ public:
             }
             out_of_order += header.number != played.load(std::memory_order_relaxed) + 1 ? 1 : 0;
             void* const payload = at + sizeof(Header);
-            if (header.kind == Kind::Packet) {
-                header.play(payload);
-            } else if (header.kind == Kind::Lent) {
-                void* argument;
-                std::memcpy(&argument, payload, sizeof(argument));
-                ++lent;
-                try {
-                    header.play(argument);
-                } catch (...) {
-                    lent_error = std::current_exception();
+            if (header.kind == Kind::Packet || header.kind == Kind::Lent) {
+                // The packet the trace names while R runs it: a lent call that blocks is the
+                // cycle a back line points at.
+                render_at.store(header.number, std::memory_order_relaxed);
+                render_pos.store(header.position, std::memory_order_relaxed);
+                SCOPE_EXIT {
+                    render_at.store(0, std::memory_order_relaxed);
+                    render_pos.store(0, std::memory_order_relaxed);
+                };
+                if (header.kind == Kind::Packet) {
+                    header.play(payload);
+                } else {
+                    void* argument;
+                    std::memcpy(&argument, payload, sizeof(argument));
+                    ++lent;
+                    try {
+                        header.play(argument);
+                    } catch (...) {
+                        lent_error = std::current_exception();
+                    }
                 }
             }
             read_at += header.bytes;
@@ -208,6 +241,10 @@ public:
     [[nodiscard]] u64 Played() const {
         return played.load(std::memory_order_acquire);
     }
+    /// Either side: the number of the last packet E posted, read atomically.
+    [[nodiscard]] u64 PushedCount() const {
+        return sent_packets.load(std::memory_order_acquire);
+    }
 
     [[nodiscard]] u64 MaxDepth() const {
         return max_depth;
@@ -227,6 +264,10 @@ public:
     }
 
 private:
+    using Clock = std::chrono::steady_clock;
+    /// The trace slice: one line per second while a side stays parked.
+    static constexpr std::chrono::seconds TraceSlice{1};
+
     struct alignas(Align) Block {
         std::byte bytes[Align];
     };
@@ -254,7 +295,8 @@ private:
         if (offset + bytes > capacity) {
             const u64 pad = capacity - offset;
             waited |= RoomWait(
-                [&] { return write + pad - freed.load(std::memory_order_acquire) <= capacity; });
+                [&] { return write + pad - freed.load(std::memory_order_acquire) <= capacity; },
+                "room-pad", write + pad);
             const Header header{static_cast<u32>(pad), Kind::Pad, 0, 0, nullptr};
             std::memcpy(Base() + offset, &header, sizeof(header));
             write += pad;
@@ -265,10 +307,12 @@ private:
         if (!ahead) {
             waited |= EngineWait([&] {
                           return played.load(std::memory_order_acquire) == pushed;
-                      }) != Waited::No;
+                      },
+                          "previous", pushed) != Waited::No;
         }
         waited |= RoomWait(
-            [&] { return write + bytes - freed.load(std::memory_order_acquire) <= capacity; });
+            [&] { return write + bytes - freed.load(std::memory_order_acquire) <= capacity; },
+            "room", write + bytes);
         at = Base() + write % capacity;
         return waited;
     }
@@ -288,14 +332,16 @@ private:
     }
 
     template <typename Ready>
-    bool RoomWait(Ready&& ready) {
-        const bool waited = EngineWait(ready) != Waited::No;
+    bool RoomWait(Ready&& ready, const char* what = nullptr, u64 target = 0) {
+        const bool waited = EngineWait(ready, what, target) != Waited::No;
         room_waits += waited ? 1 : 0;
         return waited;
     }
 
+    /// Parks E until "ready". With the trace on, every wait is a one-second slice that logs the
+    /// line naming the condition; the trace never changes when the wait ends.
     template <typename Ready>
-    Waited EngineWait(Ready&& ready) {
+    Waited EngineWait(Ready&& ready, const char* what = nullptr, u64 target = 0) {
         if (ready()) {
             return Waited::No;
         }
@@ -303,13 +349,33 @@ private:
             return Waited::Polled;
         }
         e_waiting.store(true, std::memory_order_seq_cst);
-        for (;;) {
-            std::atomic_thread_fence(std::memory_order_seq_cst);
-            const u32 seen = e_wake.load(std::memory_order_seq_cst);
-            if (ready()) {
-                break;
+        if (!Tracing()) {
+            for (;;) {
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                const u32 seen = e_wake.load(std::memory_order_seq_cst);
+                if (ready()) {
+                    break;
+                }
+                e_wake.wait(seen, std::memory_order_seq_cst);
             }
-            e_wake.wait(seen, std::memory_order_seq_cst);
+        } else {
+            // One-second slices, logged: the wait ends when "ready" holds, and the wake path
+            // notifies. A missed notify costs one slice, never a hang.
+            const auto start = Clock::now();
+            auto next = start + TraceSlice;
+            for (;;) {
+                {
+                    std::unique_lock lock{trace_mutex};
+                    if (trace_cv.wait_for(lock, TraceSlice, ready)) {
+                        break;
+                    }
+                }
+                const auto now = Clock::now();
+                if (now >= next) {
+                    next = now + TraceSlice;
+                    TraceLine("back", what != nullptr ? what : "ready", target, start);
+                }
+            }
         }
         e_waiting.store(false, std::memory_order_relaxed);
         return Waited::Parked;
@@ -334,7 +400,27 @@ private:
         const bool is_ready = sent.load(std::memory_order_seq_cst) != read_at ||
                               (wake_flag != nullptr && wake_flag->load(std::memory_order_seq_cst));
         if (!is_ready) {
-            r_wake_ptr->wait(seen, std::memory_order_seq_cst);
+            if (Tracing()) {
+                // A one-second slice names what R waits for: the back's line then points at the
+                // packet it played, and the two together name the cycle.
+                const auto start = Clock::now();
+                auto next = start + TraceSlice;
+                for (;;) {
+                    {
+                        std::unique_lock lock{trace_mutex};
+                        if (trace_cv.wait_for(lock, TraceSlice, ready)) {
+                            break;
+                        }
+                    }
+                    const auto now = Clock::now();
+                    if (now >= next) {
+                        next = now + TraceSlice;
+                        TraceLine("render", "packet", read_at, start);
+                    }
+                }
+            } else {
+                r_wake_ptr->wait(seen, std::memory_order_seq_cst);
+            }
         }
         r_sleeping_ptr->store(false, std::memory_order_relaxed);
         return wake_flag != nullptr && wake_flag->load(std::memory_order_acquire) &&
@@ -346,6 +432,9 @@ private:
         if (r_sleeping_ptr->load(std::memory_order_seq_cst)) {
             r_wake_ptr->fetch_add(1, std::memory_order_seq_cst);
             r_wake_ptr->notify_one();
+            if (trace_on.load(std::memory_order_relaxed)) {
+                trace_cv.notify_all();
+            }
         }
     }
 
@@ -354,6 +443,43 @@ private:
         if (e_waiting.load(std::memory_order_seq_cst)) {
             e_wake.fetch_add(1, std::memory_order_seq_cst);
             e_wake.notify_one();
+            if (trace_on.load(std::memory_order_relaxed)) {
+                trace_cv.notify_all();
+            }
+        }
+    }
+
+    /// EDEN_NX2_FOLLOWER_TRACE=1: read once, so a trace never changes a run's waits. Like every
+    /// EDEN_NX2_RENDER_* switch, a value that starts with '0' turns it off.
+    static bool TraceFromEnv() {
+        static const bool on = [] {
+            const char* const value = std::getenv("EDEN_NX2_FOLLOWER_TRACE");
+            return value != nullptr && value[0] != '0';
+        }();
+        return on;
+    }
+
+    /// One line per second while a side is parked: the waited condition, then the ring's state
+    /// when it was still false. Fields are fixed and never reordered.
+    void TraceLine(const char* side, const char* what, u64 target, Clock::time_point start) const {
+        char line[384];
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
+        std::snprintf(line, sizeof(line),
+                      "EDEN_NX2_FOLLOWER_TRACE side=%s wait=%s target=%llu played=%llu "
+                      "pushed=%llu sent=%llu freed=%llu render_at=%llu render_pos=%llu ms=%lld",
+                      side, what, static_cast<unsigned long long>(target),
+                      static_cast<unsigned long long>(played.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(sent_packets.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(sent.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(freed.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(render_at.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(render_pos.load(std::memory_order_relaxed)),
+                      static_cast<long long>(ms.count()));
+        const TraceSink sink = trace_sink;
+        if (sink != nullptr) {
+            sink(trace_user, line);
+        } else {
+            std::fprintf(stderr, "%s\n", line);
         }
     }
 
@@ -420,6 +546,17 @@ private:
     std::atomic<bool>* r_sleeping_ptr{&r_sleeping};
     alignas(64) std::atomic<u32> e_wake{};
     std::atomic<bool> e_waiting{};
+
+    /// The trace's view of R: the packet it plays now, 0 while none.
+    std::atomic<u64> render_at{};
+    std::atomic<u64> render_pos{};
+    TraceSink trace_sink{};
+    void* trace_user{};
+    /// With the trace on a parked side waits on this condition variable in one-second slices, so
+    /// it can name its wait; the wake stores still happen first. Off, neither side touches it.
+    std::atomic<bool> trace_on{};
+    std::mutex trace_mutex;
+    std::condition_variable trace_cv;
 };
 
 } // namespace VideoCommon

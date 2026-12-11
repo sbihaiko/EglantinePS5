@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <cstdlib>
 #include <optional>
@@ -64,6 +65,25 @@ const char* WriterName(u64 writer) {
     static constexpr std::array<const char*, 5> names{
         "word write", "block write", "constant buffer data", "payload release", "CPU write gather"};
     return writer < names.size() ? names[writer] : "unknown";
+}
+
+const char* DrainSiteName(DrainSite site) noexcept {
+    static constexpr std::array<const char*, static_cast<size_t>(DrainSite::Count)> names{
+        "other",       "fetch-drain",    "acquire",       "semaphore-flush", "fence-release",
+        "list-writers", "list-copies",   "list-sync",     "list-flush",      "macro-dma-read",
+        "macro-dma-writes", "macro-dma-flush", "gp-sync-fence", "map",         "front-start",
+        "front-verify", "ring-full",     "back-register", "back-code",       "safe-read"};
+    const auto index = static_cast<size_t>(site);
+    return index < names.size() ? names[index] : "unknown";
+}
+
+/// EDEN_NX2_FOLLOWER_TRACE=1: the front's parked waits log one line per second (#61).
+bool FollowerTraceOn() {
+    static const bool on = [] {
+        const char* const value = std::getenv("EDEN_NX2_FOLLOWER_TRACE");
+        return value != nullptr && value[0] != '0';
+    }();
+    return on;
 }
 
 size_t StampSlot(u64 page) {
@@ -203,6 +223,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     }
     started_accuracy = accuracy;
     system = &system_;
+    front_trace = FollowerTraceOn();
     check_owner = std::getenv("EDEN_NX2_SPLIT_CHECK") != nullptr;
     const char* const verify = std::getenv("EDEN_NX2_ACQUIRE_VERIFY");
     g_acquire_verify = verify != nullptr && verify[0] == '1';
@@ -581,7 +602,7 @@ void GpuSplit::WaitForSpace(size_t words) {
         if (spins < 4096) {
             Pause();
         } else {
-            SleepForBack(target);
+            SleepForBack(target, false, false, DrainSite::RingFull);
         }
     }
 }
@@ -637,11 +658,11 @@ void GpuSplit::Drain(DrainSite site) {
             if (spins < 16384) {
                 Pause();
             } else {
-                SleepForBack(write_position, true, on_engine);
+                SleepForBack(write_position, true, on_engine, site);
             }
             continue;
         }
-        Backoff(spins, write_position, on_engine);
+        Backoff(spins, write_position, on_engine, site);
     }
 }
 
@@ -1005,7 +1026,7 @@ bool GpuSplit::WaitFor(u64 target, DrainSite site) {
         consumed_cache = FrontPosition(std::memory_order_acquire);
         if (past_release && !release_ran) {
             if (!reached(release)) {
-                Backoff(spins, release, on_engine);
+                Backoff(spins, release, on_engine, site);
                 continue;
             }
             release_ran = Clock::now();
@@ -1032,7 +1053,7 @@ bool GpuSplit::WaitFor(u64 target, DrainSite site) {
             }
             return true;
         }
-        Backoff(spins, target, on_engine);
+        Backoff(spins, target, on_engine, site);
     }
 }
 
@@ -1068,15 +1089,15 @@ bool GpuSplit::ReachedOnEngine(u64 target, std::memory_order order) const {
     return played.load(order) >= target;
 }
 
-void GpuSplit::Backoff(u32 spins, u64 target, bool on_engine) {
+void GpuSplit::Backoff(u32 spins, u64 target, bool on_engine, DrainSite site) {
     if (spins < 16384) {
         Pause();
         return;
     }
-    SleepForBack(target, false, on_engine);
+    SleepForBack(target, false, on_engine, site);
 }
 
-void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine) {
+void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, DrainSite site) {
     if (!back_running.load(std::memory_order_acquire)) {
         std::this_thread::yield();
         return;
@@ -1085,12 +1106,60 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine) {
     // registering and taking the wake snapshot so progress before or during registration counts.
     front_waiting.store(true, std::memory_order_seq_cst);
     const u32 seen = front_wake.load(std::memory_order_seq_cst);
-    if (back_running.load(std::memory_order_seq_cst) &&
-        (!Reached(target, on_engine, std::memory_order_seq_cst) ||
-         (wait_for_idle && !back_quiet.load(std::memory_order_seq_cst)))) {
-        front_wake.wait(seen, std::memory_order_seq_cst);
+    const auto done = [&] {
+        return !back_running.load(std::memory_order_seq_cst) ||
+               (Reached(target, on_engine, std::memory_order_seq_cst) &&
+                (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
+    };
+    if (!done()) {
+        if (!front_trace) {
+            front_wake.wait(seen, std::memory_order_seq_cst);
+        } else {
+            // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
+            // a console hang shows which thread it waits for (#61). A missed notify costs one
+            // slice, never a hang.
+            using Clock = std::chrono::steady_clock;
+            const Clock::time_point start = Clock::now();
+            Clock::time_point next = start + std::chrono::seconds{1};
+            for (;;) {
+                {
+                    std::unique_lock lock{front_trace_mutex};
+                    if (front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done)) {
+                        break;
+                    }
+                }
+                const Clock::time_point now = Clock::now();
+                if (now >= next) {
+                    next = now + std::chrono::seconds{1};
+                    TraceFrontWait(target, wait_for_idle, on_engine, site, start);
+                }
+            }
+        }
     }
     front_waiting.store(false, std::memory_order_relaxed);
+}
+
+void GpuSplit::TraceFrontWait(u64 target, bool wait_for_idle, bool on_engine, DrainSite site,
+                              std::chrono::steady_clock::time_point start) const {
+    char line[384];
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start);
+    const u64 follower_pushed = render_follower ? render_follower->PushedCount() : 0;
+    const u64 follower_played = render_follower ? render_follower->Played() : 0;
+    std::snprintf(
+        line, sizeof(line),
+        "EDEN_NX2_FOLLOWER_TRACE side=front wait=drain site=%s target=%llu write=%llu "
+        "consumed=%llu played=%llu engine=%u idle=%u quiet=%u back_at=%llu pushed=%llu "
+        "fplayed=%llu ms=%lld",
+        DrainSiteName(site), static_cast<unsigned long long>(target),
+        static_cast<unsigned long long>(write_position),
+        static_cast<unsigned long long>(consumed.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(played.load(std::memory_order_relaxed)),
+        on_engine ? 1u : 0u, wait_for_idle ? 1u : 0u, BackQuiet() ? 1u : 0u,
+        static_cast<unsigned long long>(back_idle_at.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(follower_pushed),
+        static_cast<unsigned long long>(follower_played), static_cast<long long>(ms.count()));
+    std::fprintf(stderr, "%s\n", line);
 }
 
 void GpuSplit::FlushStateSlow() {
