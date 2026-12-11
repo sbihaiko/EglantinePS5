@@ -3631,7 +3631,12 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
         if (mesh_emulation && (program.stage == Shader::Stage::Mesh ||
                                program.stage == Shader::Stage::Task)) {
+            static const bool mesh_nan_drop = [] {
+                const char* const value = std::getenv("EDEN_NX2_MESH_NAN_DROP");
+                return value != nullptr && value[0] == '1';
+            }();
             runtime_info.mesh_as_compute = true;
+            runtime_info.mesh_drop_nan = mesh_nan_drop;
             runtime_info.mesh_output_binding = mesh_emulation->output_binding;
             if (mesh_emulation->has_task) {
                 runtime_info.mesh_task_payload_binding = mesh_emulation->payload_binding;
