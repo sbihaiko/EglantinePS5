@@ -644,6 +644,8 @@ private:
     /// The buffer half of an inline upload: uploads into GPU-written buffer data. Whether it
     /// uploaded.
     bool InlineBufferHalf(DAddr cpu_addr, size_t copy_size, std::span<const u8> memory, bool defer);
+    /// EDEN_NX2_PORT_FRAMEPACING unset: the base whole-frame tick, unchanged.
+    void TickFrameBase();
     /// EDEN_NX2_PORT_FRAMEPACING (#46): the frame tick, split into GPURender's half and the
     /// back's full and light halves.
     void TickFrameRender();

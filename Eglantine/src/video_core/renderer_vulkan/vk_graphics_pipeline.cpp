@@ -1087,8 +1087,14 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 *handle_out++ = raw;
             }
         };
-        GPUVAddr cached_gpu_page = ~GPUVAddr{0};
-        const u8* cached_host_page = nullptr;
+        // EDEN_NX2_PORT_FRAMEPACING (#46): the base declared the page cache inside the stage
+        // loop, so each stage started with an empty cache. The paced path hoists one cache across
+        // stages; the unset path builds a fresh cache object per stage, as the base did.
+        struct PageCache {
+            GPUVAddr gpu_page = ~GPUVAddr{0};
+            const u8* host_page = nullptr;
+        };
+        PageCache shared_page_cache;
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (!stages_present[stage]) {
                 continue;
@@ -1108,11 +1114,8 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
             }};
-            if (!fp) {
-                // EDEN_NX2_PORT_FRAMEPACING unset: the base reset the page cache in each stage.
-                cached_gpu_page = ~GPUVAddr{0};
-                cached_host_page = nullptr;
-            }
+            PageCache stage_page_cache;
+            PageCache& page_cache = fp ? shared_page_cache : stage_page_cache;
             const auto read_u32{[&](GPUVAddr addr) -> u32 {
                 if (!VideoCore::PortSwitches::Phase9()) [[unlikely]] {
                     return gpu_memory->Read<u32>(addr);
@@ -1120,13 +1123,13 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 const GPUVAddr page = addr & ~GPUVAddr{0xfff};
                 const u32 offset = static_cast<u32>(addr & 0xfff);
                 if (offset <= 0xffc) [[likely]] {
-                    if (page != cached_gpu_page) {
-                        cached_gpu_page = page;
-                        cached_host_page = gpu_memory->GetPointer(page);
+                    if (page != page_cache.gpu_page) {
+                        page_cache.gpu_page = page;
+                        page_cache.host_page = gpu_memory->GetPointer(page);
                     }
-                    if (cached_host_page != nullptr) [[likely]] {
+                    if (page_cache.host_page != nullptr) [[likely]] {
                         u32 value;
-                        std::memcpy(&value, cached_host_page + offset, sizeof(value));
+                        std::memcpy(&value, page_cache.host_page + offset, sizeof(value));
                         return value;
                     }
                 }

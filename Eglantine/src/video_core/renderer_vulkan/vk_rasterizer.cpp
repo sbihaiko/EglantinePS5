@@ -6451,6 +6451,13 @@ void RasterizerVulkan::TickFrame() {
         return;
     }
     // EDEN_NX2_PORT_FRAMEPACING unset: the original whole-frame tick, in the original order.
+    TickFrameBase();
+}
+
+void RasterizerVulkan::TickFrameBase() {
+    // The base whole-frame tick (40bdb1ee20:6290-6399), in the base order: the preamble, the
+    // render body, pipeline_cache's tick, the descriptor, fence, staging, texture and recorder
+    // ticks, then the buffer cache tick under its own lock. Only the switch-unset path calls it.
     RENDER_LEND(TickFrame())
     TickFrameBackPreamble();
     TickFrameRenderBody();

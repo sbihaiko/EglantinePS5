@@ -3261,13 +3261,13 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     const DAddr device_addr = binding.device_addr;
     const u32 used_size = (*channel_state->uniform_buffer_sizes)[stage][index];
     const u32 size = (std::min)(binding.size, used_size);
-    const bool has_host_buffer = binding.buffer_id != NULL_BUFFER_ID;
     // EDEN_NX2_PORT_FRAMEPACING (#46): on the paced path the uniform keep is tested before the
     // slot lookup and the native-bank test on the common small streamed buffer. Unset, the base
-    // order holds: the slot lookup comes first, including for NULL_BUFFER_ID, and the native bank
-    // short-circuits before UniformRangeKept.
+    // order holds: the slot lookup comes first, including for NULL_BUFFER_ID, then the native-bank
+    // test, which short-circuits before UniformRangeKept.
     const bool fp = VideoCore::PortSwitches::FramePacing();
     Buffer* buffer = fp ? nullptr : &slot_buffers[binding.buffer_id];
+    const bool has_host_buffer = binding.buffer_id != NULL_BUFFER_ID;
     // Native programs keep tables next to their code in a 64 KiB bank read with indirect offsets
     // (Splatoon Raiders: the dialogue box corners in c1). Writes to that memory can go unnoticed by
     // the memory tracker, leaving stale host contents, so upload such a bank again once per frame.
