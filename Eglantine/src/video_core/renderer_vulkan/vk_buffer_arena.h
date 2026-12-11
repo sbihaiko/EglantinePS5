@@ -264,6 +264,21 @@ private:
     u64 bound_index_epoch = 0;
     bool bound_index_valid = false;
 
+    /// Per-slot vertex buffers bound last, keyed by scheduler recording epoch, so unlent draws
+    /// avoid dirtying all vertex bindings on every draw and skip redundant binds in the same epoch.
+    struct BoundVertexState {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceSize offset = 0;
+        VkDeviceSize size = 0;
+        VkDeviceSize stride = 0;
+        u64 epoch = 0;
+        bool extended = false;
+        bool valid = false;
+    };
+    std::array<BoundVertexState, 32> bound_vertices{};
+    u64 last_vertex_epoch = 0;
+    u32 bound_in_epoch_mask = 0;
+
     /// EDEN_NX2_VERTEX_BIND_CHECK: the vertex buffers bound in the current command buffer, and
     /// what the check found.
     VertexBindTracker vertex_binds;
