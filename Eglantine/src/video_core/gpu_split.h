@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -1363,9 +1364,12 @@ private:
     void SwitchEngine(Tegra::Engines::EngineInterface* engine);
     bool WaitFor(u64 target, DrainSite site);
 
-    /// One step of a front wait for the back to consume `target`.
-    void Backoff(u32 spins, u64 target, bool on_engine = false);
-    void SleepForBack(u64 target, bool wait_for_idle = false, bool on_engine = false);
+    /// One step of a front wait for the back to consume `target`: `site` names the wait.
+    void Backoff(u32 spins, u64 target, bool on_engine, DrainSite site);
+    void SleepForBack(u64 target, bool wait_for_idle, bool on_engine, DrainSite site);
+    /// EDEN_NX2_FOLLOWER_TRACE=1: one line per second naming what the parked front waits on.
+    void TraceFrontWait(u64 target, bool wait_for_idle, bool on_engine, DrainSite site,
+                        std::chrono::steady_clock::time_point start) const;
     /// EDEN_NX2_RENDER_WAITS_E (Fritchii 347d15c12): whether a wait at `site` reads the back's
     /// position. Game memory, the buffer cache and the lists are the back's, and what GPURender
     /// does there runs lent; acquires, fences, maps, safe reads and macro DMA flushes wait for
