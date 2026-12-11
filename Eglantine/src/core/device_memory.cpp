@@ -75,6 +75,10 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
     Common::SetCurrentThreadName("ZeroTrim");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
     constexpr size_t Busy = size_t{64} << 20;
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the trim skip, the stop token the
+    // pass takes and the early return after it. Read once, at the start of the pass; off, each
+    // path runs the base code.
+    const bool perf_common = VideoCore::PortSwitches::PerfCommon();
     std::mutex mutex;
     std::condition_variable_any wake;
     std::chrono::seconds interval = 5s;
@@ -88,8 +92,7 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         }
         // EDEN_NX2_PORT_PERF_COMMON=1: skip the trim while at least 6 GiB of physical RAM is free.
         constexpr u64 TrimSkipAvailPhys = u64{6} << 30;
-        if (VideoCore::PortSwitches::PerfCommon() &&
-            Common::GetAvailablePhysicalMemory() >= TrimSkipAvailPhys) {
+        if (perf_common && Common::GetAvailablePhysicalMemory() >= TrimSkipAvailPhys) {
             interval = 30s;
             continue;
         }
@@ -111,8 +114,7 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         const auto start = std::chrono::steady_clock::now();
         std::pair<size_t, size_t> result;
         try {
-            result = buffer.TrimZeroPages(
-                VideoCore::PortSwitches::PerfCommon() ? stop : std::stop_token{});
+            result = buffer.TrimZeroPages(perf_common ? stop : std::stop_token{});
         } catch (const std::bad_alloc&) {
             // A pass needs 32 MiB and more of scratch. When Windows runs out of commit, the
             // exception leaving this thread ended the emulator (#1346); the pass is only a saving.
@@ -125,7 +127,7 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
                         usage.commit >> 20);
             continue;
         }
-        if (VideoCore::PortSwitches::PerfCommon() && stop.stop_requested()) {
+        if (perf_common && stop.stop_requested()) {
             return;
         }
         const auto [resident, trimmed] = result;
