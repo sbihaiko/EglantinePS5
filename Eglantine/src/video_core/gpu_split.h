@@ -926,6 +926,9 @@ public:
 
     /// Defer flag: the call doesn't end fast draw reuse (nx2_fast_draw.h).
     static constexpr u64 FastDrawNeutral = 1 << 7;
+    /// Defer flag: the call is a GPU memory map (RunCommand::before_later_reads). The back
+    /// consumes the entry when it enters the lent wait inside it, before it parks (issue #61).
+    static constexpr u64 MapEntry = u64{1} << 32;
 
     /// Runs `func` on the back after everything sent before it. Must be trivially copyable.
     /// `flags`: FastDrawNeutral when `func` can't change what a draw resolves to.
@@ -960,6 +963,9 @@ public:
         NoteWrites(writes);
     }
     void DeferFunction(std::function<void()>&& func, Writes writes = Writes::Anywhere);
+    /// Defer a GPU memory map. The back consumes the entry before it enters the lent wait inside
+    /// it (issue #61, rule (c)): the front's map drain reads that consume, not GPURender.
+    void DeferMapFunction(std::function<void()>&& func, Writes writes = Writes::Anywhere);
     /// Runs `func` on the back and waits for it: for work on back-owned state, such as a buffer
     /// cache download that records into the Vulkan scheduler. A drained back still submits from
     /// its idle hook, so the front never touches that state itself.
@@ -1386,6 +1392,12 @@ private:
     [[nodiscard]] bool UsesEngine(DrainSite site) const {
         return waits_e && SiteOnEngine(site);
     }
+    /// Whether a wait at `site` reads the back's consumed position, not GPURender's: a map's
+    /// consume lands before the back lends the rasterizer half, so it holds the front's drain
+    /// without GPURender advancing (issue #61, rule (c)).
+    [[nodiscard]] static bool ReadsConsumed(DrainSite site) noexcept {
+        return site == DrainSite::Map;
+    }
     /// Whether the front's wait for `target` is over: GPURender played it, or with `on_engine`
     /// the back ran it and GPURender played the newest op before it that writes game memory
     /// without a lend (MarkGuestWrite).
@@ -1410,8 +1422,19 @@ private:
     [[nodiscard]] bool Reached(u64 target, bool on_engine, std::memory_order order) const {
         return on_engine ? ReachedOnEngine(target, order) : FrontPosition(order) >= target;
     }
+    /// Reached, with `site` deciding whether the wait reads the back's consumed position.
+    [[nodiscard]] bool Reached(DrainSite site, u64 target, bool on_engine,
+                               std::memory_order order) const {
+        return on_engine ? ReachedOnEngine(target, order)
+                         : (ReadsConsumed(site) ? consumed.load(order) : FrontPosition(order)) >=
+                               target;
+    }
     /// The back after storing "consumed", GPURender after each packet: raises "played".
     void RaisePlayed();
+    /// The follower's consume sink (issue #61): the back publishes a lent map's entry end before
+    /// it enters the lent wait inside it.
+    static void ConsumeLentSink(void* user, u64 position);
+    void ConsumeLent(u64 position);
 
     void BackLoop(std::stop_token stop_token);
     void RenderLoop();
@@ -1481,6 +1504,8 @@ private:
     // Back side, in its own block.
     alignas(128) Tegra::Engines::EngineInterface* back_engine{};
     u64 back_entry_start{}; ///< Where the entry the back runs starts (TrackFencedWrite)
+    u64 back_entry_end{};   ///< Where it ends, for a lent map's consume (issue #61)
+    bool back_entry_map{};  ///< The entry is a map (MapEntry): its consume moves the front
 
     /// An entry's position as fenced writes name it, with this start of the split in the high
     /// bits: a hold of an earlier start released late lands nothing of this one (positions stay

@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <utility>
+#include <vector>
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -149,12 +151,22 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr de
         page_table.ReserveRange(gpu_addr, size);
     }
     // The caches hear about each run of pages whose entry changed in one call, not page by page
-    // (a 1.45 GB Switch 2 region made ~370,000 texture cache scans).
+    // (a 1.45 GB Switch 2 region made ~370,000 texture cache scans). With the render follower the
+    // call parks the back in the lent wait (issue #61): the runs are then told after the loop and
+    // the page table's own writes, so the consume the lend publishes covers them. Without a lent
+    // call the caches hear about a run at once, as before.
+    const bool lend_child = VideoCommon::GpuSplit::LendsToRender() &&
+                            VideoCommon::GpuSplit::Get().RenderFollowerRunning();
+    std::vector<std::pair<GPUVAddr, u64>> modified;
     GPUVAddr modified_start{};
     u64 modified_size{};
-    const auto flush_modified = [&] {
+    const auto close_run = [&] {
         if (modified_size != 0) {
-            rasterizer->ModifyGPUMemory(unique_identifier, modified_start, modified_size);
+            if (lend_child) {
+                modified.emplace_back(modified_start, modified_size);
+            } else {
+                rasterizer->ModifyGPUMemory(unique_identifier, modified_start, modified_size);
+            }
             modified_size = 0;
         }
     };
@@ -168,7 +180,7 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr de
             }
             modified_size += page_size;
         } else {
-            flush_modified();
+            close_run();
         }
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
@@ -178,13 +190,16 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr de
         }
         remaining_size -= page_size;
     }
-    flush_modified();
+    close_run();
     {
         std::unique_lock<std::mutex> lock(guard);
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
     }
     UpdateContinuousRuns(gpu_addr, size);
     map_serial.fetch_add(1, std::memory_order_release);
+    for (const auto& [start, run_size] : modified) {
+        rasterizer->ModifyGPUMemory(unique_identifier, start, run_size);
+    }
     return gpu_addr;
 }
 
@@ -197,11 +212,20 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr
         return gpu_addr;
     }
     [[maybe_unused]] u64 remaining_size{size};
+    // As PageTableOp: with a lent call the runs are told after the loop, when the mapping's own
+    // writes are done (issue #61); without one they are told at once.
+    const bool lend_child = VideoCommon::GpuSplit::LendsToRender() &&
+                            VideoCommon::GpuSplit::Get().RenderFollowerRunning();
+    std::vector<std::pair<GPUVAddr, u64>> modified;
     GPUVAddr modified_start{};
     u64 modified_size{};
-    const auto flush_modified = [&] {
+    const auto close_run = [&] {
         if (modified_size != 0) {
-            rasterizer->ModifyGPUMemory(unique_identifier, modified_start, modified_size);
+            if (lend_child) {
+                modified.emplace_back(modified_start, modified_size);
+            } else {
+                rasterizer->ModifyGPUMemory(unique_identifier, modified_start, modified_size);
+            }
             modified_size = 0;
         }
     };
@@ -215,7 +239,7 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr
             }
             modified_size += big_page_size;
         } else {
-            flush_modified();
+            close_run();
         }
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
@@ -242,13 +266,16 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr
         }
         remaining_size -= big_page_size;
     }
-    flush_modified();
+    close_run();
     {
         std::unique_lock<std::mutex> lock(guard);
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
     }
     UpdateContinuousRuns(gpu_addr, size);
     map_serial.fetch_add(1, std::memory_order_release);
+    for (const auto& [start, run_size] : modified) {
+        rasterizer->ModifyGPUMemory(unique_identifier, start, run_size);
+    }
     return gpu_addr;
 }
 

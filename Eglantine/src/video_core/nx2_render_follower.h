@@ -189,6 +189,11 @@ public:
         Reserve(bytes, at);
         std::memcpy(at + sizeof(Header), &argument, sizeof(argument));
         Commit(at, bytes, Kind::Lent, call, position);
+        // Issue #61, rule (c): the back consumes the lent position before it enters the wait, so
+        // the split's consumer can advance while this side is parked.
+        if (consume_sink != nullptr) {
+            consume_sink(consume_user, position);
+        }
         const u64 number = pushed;
         const bool parked = EngineWait([&] {
                                 return played.load(std::memory_order_acquire) >= number;

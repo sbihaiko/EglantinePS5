@@ -434,6 +434,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
             VideoCore::PortSwitches::Phase14() ? Nx2RenderFollower::Phase14Bytes
                                                : Nx2RenderFollower::DefaultBytes);
         render_follower->BindRenderWake(&render_wake, &render_sleeping);
+        // Issue #61, rule (c): the back consumes a lent map's entry end before it parks.
+        render_follower->SetConsumeSink(&GpuSplit::ConsumeLentSink, this);
         render_thread = std::jthread([this] { RenderLoop(); });
         LOG_INFO(HW_GPU,
                  "GPU render follower: enabled, polls {} us before parking, {}, front waits "
@@ -624,12 +626,22 @@ void GpuSplit::Publish() {
 void GpuSplit::Drain(DrainSite site) {
     FlushState();
     const bool on_engine = UsesEngine(site);
+    // Issue #61, rule (c): a map's consume lands before the back lends the rasterizer half to
+    // GPURender, so this wait reads the back's position even with EDEN_NX2_RENDER_PLAYED, and
+    // needs no idle back: the back parks in the lent call next, not in its idle hook.
+    const bool raw_consumed = ReadsConsumed(site);
+    const auto position = [&](std::memory_order order) {
+        return raw_consumed ? consumed.load(order) : FrontPosition(order);
+    };
+    const auto quiet = [&] {
+        return raw_consumed || BackQuiet();
+    };
     const auto reached = [&] {
         return on_engine ? ReachedOnEngine(write_position, std::memory_order_acquire)
-                         : consumed_cache >= write_position;
+                         : position(std::memory_order_acquire) >= write_position;
     };
-    consumed_cache = FrontPosition(std::memory_order_acquire);
-    if (reached() && BackQuiet()) {
+    consumed_cache = position(std::memory_order_acquire);
+    if (reached() && quiet()) {
         return;
     }
     Publish();
@@ -641,9 +653,9 @@ void GpuSplit::Drain(DrainSite site) {
     // from its idle hook afterwards, and the caller may use the scheduler once this returns.
     bool hook_asked = false;
     for (u32 spins = 0;; ++spins) {
-        consumed_cache = FrontPosition(std::memory_order_acquire);
+        consumed_cache = position(std::memory_order_acquire);
         if (reached()) {
-            if (BackQuiet()) {
+            if (quiet()) {
                 if (on_engine && consumed_cache < write_position) {
                     engine_early.fetch_add(1, std::memory_order_relaxed);
                 }
@@ -1106,9 +1118,10 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
     // registering and taking the wake snapshot so progress before or during registration counts.
     front_waiting.store(true, std::memory_order_seq_cst);
     const u32 seen = front_wake.load(std::memory_order_seq_cst);
+    // The same predicate as the caller's: a map's wait reads the back's consume (issue #61).
     const auto done = [&] {
         return !back_running.load(std::memory_order_seq_cst) ||
-               (Reached(target, on_engine, std::memory_order_seq_cst) &&
+               (Reached(site, target, on_engine, std::memory_order_seq_cst) &&
                 (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
     };
     if (!done()) {
@@ -1227,6 +1240,16 @@ void GpuSplit::DeferFunction(std::function<void()>&& func, Writes writes) {
             delete heap;
         },
         0, writes);
+}
+
+void GpuSplit::DeferMapFunction(std::function<void()>&& func, Writes writes) {
+    auto* const heap = new std::function<void()>(std::move(func));
+    Defer(
+        [heap] {
+            (*heap)();
+            delete heap;
+        },
+        MapEntry, writes);
 }
 
 size_t GpuSplit::Execute(const u64* entry, size_t words) {
@@ -1352,7 +1375,12 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             Nx2FastDraw::Break(Nx2FastDraw::Reason::Call);
         }
         const size_t payload = static_cast<size_t>((head >> 8) & 0xffffff);
+        // A map's lent consume names this entry's end (issue #61): its page tables, kind map and
+        // serial are written by the time the back lends the rasterizer half.
+        back_entry_end = back_entry_start + 2 + payload;
+        back_entry_map = (head & MapEntry) != 0;
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
+        back_entry_map = false;
         return 2 + payload;
     }
     }
@@ -1363,7 +1391,10 @@ void GpuSplit::LendRenderCall(const std::source_location& site, void (*call)(voi
                               void* argument) {
     CheckRenderLocks();
     const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
-    const bool parked = render_follower->Lend(back_entry_start, call, argument);
+    // A map publishes its entry's end: the front's map drain waits for the entry it sent, whose
+    // page tables, kind map and serial the back has written before this lend (issue #61).
+    const u64 position = back_entry_map ? back_entry_end : back_entry_start;
+    const bool parked = render_follower->Lend(position, call, argument);
     render_parks += parked ? 1 : 0;
     lend_sites.Note(site, parked);
     // GPURender's raise after the lent packet may have read the back's position from before it
@@ -1371,6 +1402,22 @@ void GpuSplit::LendRenderCall(const std::source_location& site, void (*call)(voi
     if (two_positions) {
         RaisePlayed();
     }
+}
+
+void GpuSplit::ConsumeLentSink(void* user, u64 position) {
+    static_cast<GpuSplit*>(user)->ConsumeLent(position);
+}
+
+void GpuSplit::ConsumeLent(u64 position) {
+    if (!back_entry_map) {
+        return;
+    }
+    // Issue #61, rule (c): the back consumes the map before it enters the lent wait. The front's
+    // map drain reads this consume and returns while the back is parked; GPURender plays the
+    // rasterizer half afterwards. It raises nothing: "played" stays behind the lent packet.
+    SealFencedEntries(position);
+    consumed.store(position, std::memory_order_seq_cst);
+    NotifyFront();
 }
 
 void GpuSplit::RaisePlayed() {
