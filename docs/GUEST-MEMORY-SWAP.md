@@ -729,8 +729,9 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 - `unit_map_reused`, `unit_map_written`, `unit_map_on`: with `EDEN_SWAP_UNIT_MAP=1`, the units the
   pack took from the per-unit map with no zstd, no hash, no compare read and no data write, the
   units a guest wrote, which the pack worked them out as before, and the switch's state (`1` when
-  the map ran, `0` when it did not). The counts are both `0` with the switch off, so a pair of
-  pulled logs is told apart by `unit_map_on` alone. They are the last fields of the line.
+  the map ran, `0` when it did not). With the switch off `unit_map_reused` and `unit_map_written`
+  are both `0`, and `unit_map_on` is `0` too: the field is present, with value `0`, not absent. A
+  pair of pulled logs is told apart by `unit_map_on` alone. They are the last fields of the line.
 
 `tools/check-swap-time.py` reads a pulled `stderr.log` and exits non-zero when a `EDEN_SWAP now`
 line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, when the four stages
@@ -851,7 +852,10 @@ already, unchanged. The map keeps, for each of the slot's 32 units, the place it
 store slot + 1, the zero unit, or none) and a dirty bit. The service makes a map for a slot only
 with the switch on, only when the slot goes in units, and not at all when the GPU's caches hold
 pages of the slot: a write of the GPU's does not fault, so the map could miss it, and such a slot
-is worked out as before (`UnitMapFor` clears what it knew).
+is worked out as before (`UnitMapFor` clears what it knew). A slot that flakes between GPU-cached
+and not therefore clears its map at each transition and works every unit out on the next pack. We
+accept that cost: a generation counter could keep the places across the clear, but it cannot show
+that no GPU write reached them meanwhile.
 
 The rule that makes a unit due is: due = dirty, or no place. A unit goes out again from its place
 only when it has a place and no write marked it. With the switch off the map keeps nothing, every
@@ -884,7 +888,8 @@ prove it on the host.
 
 The line adds `unit_map_reused` (units the pack took from the map with no work), `unit_map_written`
 (units a write marked, so the pack worked them out) and `unit_map_on` (the switch's state). With the
-switch off all three are `0`.
+switch off `unit_map_reused` and `unit_map_written` are `0`, and `unit_map_on` is `0` too: the field
+is present, with value `0`, not absent.
 
 Not measured on the console yet. AC 5 is an owner step: a console session with `EDEN_SWAP_TIMERS=1`
 and the switch off, then the same work with it on, comparing `compress_hash_ms` and `total_ms`.
