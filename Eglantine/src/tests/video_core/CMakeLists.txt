@@ -13,6 +13,7 @@ add_executable(video_core_tests
     drain_stamp_valve.cpp
     h264_bit_writer.cpp
     heap_cap.cpp
+    lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
     mesh_nan_drop.cpp
     nx2_render_follower.cpp
