@@ -9,11 +9,14 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <tuple>
+#include <utility>
 
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
@@ -94,6 +97,12 @@ void ReleaseFences(DmaPusher& dma_pusher) {
         VideoCommon::DrainSite::FenceRelease);
 }
 
+void KickPendingFences(DmaPusher& dma_pusher) {
+    VideoCommon::GpuSplit::Get().Run(
+        [rasterizer = dma_pusher.rasterizer] { rasterizer->KickPendingFences(); },
+        VideoCommon::DrainSite::FenceRelease);
+}
+
 // A release was just sent to the back: tell the front what it writes (CheckWithoutDrain).
 void NoteRelease(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, bool four_words,
                  VideoCommon::GpuSplit::Landing landing) {
@@ -101,7 +110,11 @@ void NoteRelease(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, bool four
     if (!split.Active()) {
         return;
     }
-    if (four_words) {
+    // EDEN_NX2_PORT_PERF_GPU: one note covers the whole release. Off, a four-word release is a
+    // write and a word release is one word, as before the port.
+    if (VideoCore::PortSwitches::PerfGpu()) {
+        split.NoteSemaphoreRelease(dma_pusher.memory_manager, address, four_words ? 16 : 4);
+    } else if (four_words) {
         split.NoteWrite(dma_pusher.memory_manager, address, 16);
     } else {
         split.NoteSemaphoreRelease(dma_pusher.memory_manager, address);
@@ -163,6 +176,20 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
         VideoCommon::Count(stats.drain_settings);
         return AcquireCheck::Drain;
     }
+    // EDEN_NX2_PORT_PERF_GPU: a shim word whose increment landed is read in memory, and a
+    // diverted word settles from the mirror notes. Off, both drain as before the port.
+    const bool perf_gpu = VideoCore::PortSwitches::PerfGpu();
+    if (perf_gpu &&
+        dma_pusher.memory_manager.OverlapsSyncpointShim(acquire.address, sizeof(u32))) {
+        const auto syncpoint_id = dma_pusher.memory_manager.SyncpointShimId(acquire.address);
+        if (!syncpoint_id || !split.SyncpointIncrementLanded(*syncpoint_id)) {
+            VideoCommon::Count(stats.drain_word);
+            return AcquireCheck::Drain;
+        }
+        return acquire.Matches(dma_pusher.memory_manager.Read<u32>(acquire.address))
+                   ? AcquireCheck::Met
+                   : AcquireCheck::NotMet;
+    }
     const auto device = dma_pusher.memory_manager.GpuToCpuAddress(acquire.address);
     // A word the buffer cache may hold newer than memory is read through the back.
     if (!device || Nx2MayBeGpuWritten(*device, sizeof(u32))) {
@@ -189,10 +216,36 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
         VideoCommon::Count(stats.unsettled[static_cast<size_t>(why)]);
         return AcquireCheck::Drain;
     }
-    if (const auto queued = split.QueuedSemaphoreWriteAt(*device)) {
+    auto queued = split.QueuedSemaphoreWriteAt(*device);
+    const bool diverted = perf_gpu && Nx2MirrorShadow::Get().Diverts(*device);
+    if (diverted) {
+        if (const auto mirrored = split.QueuedMirrorSemaphoreWriteAt(*device)) {
+            if (!queued) {
+                queued = mirrored;
+            } else {
+                const bool mirror_newer = mirrored->position >= queued->position;
+                const auto& earlier = mirror_newer ? *queued : *mirrored;
+                auto merged = mirror_newer ? *mirrored : *queued;
+                if (!merged.fenced && earlier.fenced) {
+                    merged.known = false;
+                    merged.fenced = true;
+                }
+                queued = merged;
+            }
+        }
+    }
+    const auto read_current = [&] {
+        const u32 guest = dma_pusher.memory_manager.Read<u32>(acquire.address);
+        return diverted ? Nx2MirrorShadow::Get().Read(*device, guest).value_or(guest) : guest;
+    };
+    if (queued) {
         if (queued->known && acquire.Matches(queued->payload)) {
             release = queued->position;
             return AcquireCheck::MetByQueued;
+        }
+        if (diverted && queued->fenced) {
+            VideoCommon::Count(stats.drain_queued);
+            return AcquireCheck::Drain;
         }
         // Else a fenced release the back ran whose fence has yet to run decides nothing: memory
         // does, as once it landed.
@@ -205,16 +258,14 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
             VideoCommon::Count(stats.drain_queued);
             if (VideoCommon::g_acquire_counting && !queued->known) {
                 VideoCommon::Count(stats.queued_unknown);
-                if (acquire.Matches(dma_pusher.memory_manager.Read<u32>(acquire.address))) {
+                if (acquire.Matches(read_current())) {
                     VideoCommon::Count(stats.queued_unknown_met);
                 }
             }
             return AcquireCheck::Drain;
         }
     }
-    return acquire.Matches(dma_pusher.memory_manager.Read<u32>(acquire.address))
-               ? AcquireCheck::Met
-               : AcquireCheck::NotMet;
+    return acquire.Matches(read_current()) ? AcquireCheck::Met : AcquireCheck::NotMet;
 }
 
 // EDEN_NX2_ACQUIRE_VERIFY=1: drains anyway and counts where the word after the drain disagrees
@@ -279,6 +330,10 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
         return true;
     }
     auto& stats = VideoCommon::g_acquire_stats;
+    if (VideoCore::PortSwitches::PerfGpu() && Nx2SemaphoreWaiters::Get().Latched(this)) {
+        VideoCommon::Count(stats.latched);
+        return true;
+    }
     u64 release = 0;
     switch (const AcquireCheck check = CheckWithoutDrain(dma_pusher, *pending_acquire, release);
             check) {
@@ -338,10 +393,17 @@ bool Puller::CanResumeAcquire(DmaPusher& dma_pusher) {
                              ? Settings::IsGPULevelHigh()
                              : Settings::IsGPUFenceBehaviorBalanced() ||
                                    Settings::IsGPUFenceBehaviorAccurate();
+    // EDEN_NX2_PORT_PERF_GPU: without a delayed fence, the tick kicks the fence thread instead of
+    // releasing fences, and runs even when fences are not delayed. Off, as before the port.
     if (const auto now = std::chrono::steady_clock::now();
-        delayed && now - pending_acquire->last_fences >= std::chrono::milliseconds{1}) {
+        (delayed || VideoCore::PortSwitches::PerfGpu()) &&
+        now - pending_acquire->last_fences >= std::chrono::milliseconds{1}) {
         pending_acquire->last_fences = now;
-        ReleaseFences(dma_pusher);
+        if (delayed || !VideoCore::PortSwitches::PerfGpu()) {
+            ReleaseFences(dma_pusher);
+        } else {
+            KickPendingFences(dma_pusher);
+        }
         if (Nx2SemaphoreWaiters::Get().Latched(this) ||
             pending_acquire->Matches(ReadSemaphoreWord(dma_pusher, pending_acquire->address))) {
             return true;
@@ -443,11 +505,26 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
         VideoCommon::GpuSplit::Get().NoteSync();
         VideoCommon::Nx2FastDraw::NoteSync();
         break;
-    case Puller::FenceOperation::Increment:
-        OnBack([rasterizer = dma_pusher.rasterizer, id = static_cast<u32>(regs.fence_action.syncpoint_id.Value())] {
+    case Puller::FenceOperation::Increment: {
+        // EDEN_NX2_PORT_PERF_GPU: the increment is noted to the front as a shim write. Off, it
+        // stays fence work with the pre-port flags.
+        const bool perf_gpu = VideoCore::PortSwitches::PerfGpu();
+        const u32 syncpoint_id = static_cast<u32>(regs.fence_action.syncpoint_id.Value());
+        if (!perf_gpu) {
+            OnBack([rasterizer = dma_pusher.rasterizer, id = syncpoint_id] {
+                rasterizer->SignalSyncPoint(id);
+            }, FenceWrites, SyncNeutral());
+            break;
+        }
+        OnBack([rasterizer = dma_pusher.rasterizer, id = syncpoint_id] {
             rasterizer->SignalSyncPoint(id);
-        }, FenceWrites, SyncNeutral());
+        }, VideoCommon::GpuSplit::Writes::Noted, SyncNeutral());
+        if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
+            split.NoteShimWrite();
+            split.NoteSyncpointIncrement(syncpoint_id, VideoCommon::GpuSplit::Landing::AtRun);
+        }
         break;
+    }
     default:
         UNIMPLEMENTED_MSG("Unimplemented operation {}", regs.fence_action.op.Value());
         break;
@@ -495,13 +572,26 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         NoteRelease(dma_pusher, sequence_address, payload, four_words, landing);
         if (auto& split = VideoCommon::GpuSplit::Get(); mirror != 0 && split.Active()) {
             const u64 size = four_words ? 16 : 4;
-            split.NoteWrite(dma_pusher.memory_manager, mirror, size);
-            // It lands in guest memory as the release does, unless mirrored releases into the
-            // word go to Nx2MirrorShadow (which only grows): unvalued, it keeps QMD reductions
-            // there from taking memory for their base until it landed.
-            if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(mirror);
-                device && !Nx2MirrorShadow::Get().Diverts(*device)) {
-                split.NoteUnknownWrites(*device, size, landing);
+            // EDEN_NX2_PORT_PERF_GPU: the mirror is noted as a valued release the acquire can
+            // match. Off, it is noted as a plain write, as before the port.
+            if (!VideoCore::PortSwitches::PerfGpu()) {
+                split.NoteWrite(dma_pusher.memory_manager, mirror, size);
+                if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(mirror);
+                    device && !Nx2MirrorShadow::Get().Diverts(*device)) {
+                    split.NoteUnknownWrites(*device, size, landing);
+                }
+            } else {
+                split.NoteSemaphoreRelease(dma_pusher.memory_manager, mirror, size);
+                const auto device = dma_pusher.memory_manager.GpuToCpuAddress(mirror);
+                // It lands in guest memory as the release does, unless mirrored releases into
+                // the word go to Nx2MirrorShadow (which only grows): unvalued, it keeps QMD
+                // reductions there from taking memory for their base until it landed.
+                if (device) {
+                    split.NoteMirrorSemaphoreWrite(*device, payload, true, landing);
+                    if (!Nx2MirrorShadow::Get().Diverts(*device)) {
+                        split.NoteUnknownWrites(*device, size, landing);
+                    }
+                }
             }
         }
     } else if (g_nx2_ampere) {
@@ -660,20 +750,38 @@ void Puller::ProcessSemaphoreExecute(DmaPusher& dma_pusher, u32 argument) {
         NoteRelease(dma_pusher, address, payload, false, VideoCommon::GpuSplit::Landing::Fenced);
         return;
     }
-    // Acquires: check once after flushing pending fences; never block the GPU thread on them.
+    // Acquires: check once after draining; flush pending fences only if not yet met.
     DrainBack();
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Fence);
-    ReleaseFences(dma_pusher);
-    u32 word = dma_pusher.memory_manager.Read<u32>(address);
-    if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
-        word = Nx2MirrorShadow::Get().Read(*device, word).value_or(word);
+    const auto is_ready = [operation, payload](u32 w) {
+        return operation == 0   ? w == payload
+               : operation == 2 ? w >= payload
+               : operation == 3 ? static_cast<s32>(w - payload) >= 0
+               : operation == 4 ? (w & payload) != 0
+               : operation == 5 ? (w & payload) == 0
+                                : true;
+    };
+    u32 word = 0;
+    bool ready = false;
+    if (VideoCore::PortSwitches::PerfGpu()) {
+        const auto check_word = [&] {
+            const u32 w = ReadSemaphoreWord(dma_pusher, address);
+            return std::pair{w, is_ready(w)};
+        };
+        std::tie(word, ready) = check_word();
+        if (!ready) {
+            ReleaseFences(dma_pusher);
+            std::tie(word, ready) = check_word();
+        }
+    } else {
+        // Before the port: flush every pending fence, then read once.
+        ReleaseFences(dma_pusher);
+        word = dma_pusher.memory_manager.Read<u32>(address);
+        if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
+            word = Nx2MirrorShadow::Get().Read(*device, word).value_or(word);
+        }
+        ready = is_ready(word);
     }
-    const bool ready = operation == 0   ? word == payload
-                       : operation == 2 ? word >= payload
-                       : operation == 3 ? static_cast<s32>(word - payload) >= 0
-                       : operation == 4 ? (word & payload) != 0
-                       : operation == 5 ? (word & payload) == 0
-                                        : true;
     if (!ready) {
         static std::atomic<u32> reported{};
         if (reported.fetch_add(1) < 8) {

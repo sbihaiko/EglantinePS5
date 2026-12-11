@@ -18,6 +18,7 @@
 #include "video_core/native_qmd.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_drain_check.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace VideoCommon {
 
@@ -595,7 +596,11 @@ private:
         if (device && (reduction || maximum)) {
             base = WordAt(split, memory, address, *device, landing == GpuSplit::Landing::Fenced);
         }
-        if (four_words) {
+        // EDEN_NX2_PORT_PERF_GPU: one note covers the whole release, four-word ones included.
+        // Off, a four-word release is noted as a write and a word release as one word.
+        if (VideoCore::PortSwitches::PerfGpu()) {
+            memory.NoteSemaphoreRelease(split, address, size);
+        } else if (four_words) {
             memory.NoteWrite(split, address, size);
         } else {
             memory.NoteSemaphoreRelease(split, address);
