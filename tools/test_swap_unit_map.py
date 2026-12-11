@@ -175,6 +175,31 @@ static int ClearCase() {
     return 0;
 }
 
+// The map keeps the store's own number, unchanged: a small store slot + 1 is not read as the zero
+// unit, and Zero comes back as Zero. (The on-disk format does not change and no record type can be
+// confused with another in the map.)
+static int ExactCase() {
+    Map map;
+    map.on = true;
+    map.Stored(0, 3); // (the store slot 2, + 1)
+    map.Stored(1, Zero);
+    std::uint32_t place = 0;
+    if (!map.Reuse(0, &place) || place != 3) {
+        std::fprintf(stderr, "exact: a store slot + 1 came back as %u, not 3\n", place);
+        return 1;
+    }
+    if (!map.Reuse(1, &place) || place != Zero) {
+        std::fprintf(stderr, "exact: a unit of zeroes came back as %u, not Zero\n", place);
+        return 2;
+    }
+    if (map.known[0] != 3 || map.known[1] != Zero) {
+        std::fprintf(stderr, "exact: the map changed the store's number\n");
+        return 3;
+    }
+    std::puts("exact ok");
+    return 0;
+}
+
 // AC 1, the base path: with the switch off the map keeps nothing, so every unit is worked out even
 // when nothing was written. This is the current code's cost that the map removes.
 static int SwitchOffCase() {
@@ -212,6 +237,7 @@ int main() {
     failed += RaceCase();
     failed += PlaceCase();
     failed += ClearCase();
+    failed += ExactCase();
     failed += SwitchOffCase();
     failed += BoundsCase();
     if (failed != 0) {
@@ -271,6 +297,10 @@ def test_clearing_the_map_makes_every_unit_due(check):
     _ok(check, "clear ok")
 
 
+def test_a_unit_keeps_the_store_slot_number_exactly(check):
+    _ok(check, "exact ok")
+
+
 def test_the_switch_off_keeps_the_base_path(check):
     _ok(check, "switch off ok")
 
@@ -319,6 +349,23 @@ def test_the_store_format_does_not_change():
     assert "map->Stored(unit, record)" in service, \
         "the fault handler does not record the store's own slot for a unit"
     assert "Eden::SwapUnitMap::Zero" in service, "a zero unit is not recorded"
+
+
+def test_a_whole_slot_clears_the_reading_marks():
+    # UnpackUnits maps the whole slot PROT_READ | PROT_WRITE and makes it Own (from UnpackSlot).
+    # No per-unit reading mark may survive that: a whole slot is not swapped unit by unit, and a
+    # later write to one of its units must not fault on a stale mark.
+    service = SERVICE.read_text()
+    assert re.search(r"state\.reading = 0;[^\n]*UnpackSlot", service), \
+        "a slot made whole keeps the reading marks of its units"
+
+
+def test_the_time_line_names_the_switch_state():
+    # An operator comparing two logs of AC 5 tells them apart by unit_map_on, since both counts are
+    # 0 when the switch is off.
+    service = SERVICE.read_text()
+    assert "unit_map_on=%d" in service, "the EDEN_SWAP_TIME line has no unit_map_on"
+    assert "swap_unit_map_on ? 1 : 0" in service, "unit_map_on does not name the switch's state"
 
 
 if __name__ == "__main__":

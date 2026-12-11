@@ -17,7 +17,8 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - only some of the two hold fields are there, or `pack_hold_p99_us` is more than
     `pack_hold_max_us`,
   - only some of the three plan fields are there,
-  - only one of the two unit-map fields is there, or
+  - only some of the three unit-map fields are there, a unit-map count is not 0 with
+    `unit_map_on=0`, or `unit_map_on` is not 0 or 1, or
   - only some of the twelve new fields are there (a line has all of them or none), or
   - `hash_bytes` is not `found_bytes` + `append_bytes` + `zero_bytes`, or
   - a byte counter (`hash_bytes`, `found_bytes`, `append_bytes`, `zero_bytes`) is less than on the
@@ -56,9 +57,11 @@ The plan fields (`plan_slots`, `plan_hit_units`, `plan_new_units`) come with `ED
 plans the pure planner made, and the units it placed from the store and as new. A line has all three
 or none.
 
-The unit-map fields (`unit_map_reused`, `unit_map_written`) come with `EDEN_SWAP_UNIT_MAP`: units
-that went out again from the store slot the map remembered, with no compression call, hash, lookup
-or write, and units a guest wrote after the map recorded them. A line has both or neither.
+The unit-map fields (`unit_map_reused`, `unit_map_written`, `unit_map_on`) come with
+`EDEN_SWAP_UNIT_MAP`: units that went out again from the store slot the map remembered, with no
+compression call, hash, lookup or write, units a guest wrote after the map recorded them, and the
+switch's state (`1` when the map ran, `0` when it did not). A line has all three or none, and both
+counts are 0 when `unit_map_on` is 0. These fields let an operator tell the two logs of AC 5 apart.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -125,7 +128,7 @@ RECOVER = ("recover_deadline_cuts", "recover_lock_cuts", "recover_try_timeouts")
 PACK = ("memo_pack_defers", "memo_pack_late")
 HOLD = ("pack_hold_max_us", "pack_hold_p99_us")
 PLAN = ("plan_slots", "plan_hit_units", "plan_new_units")
-UNIT_MAP = ("unit_map_reused", "unit_map_written")
+UNIT_MAP = ("unit_map_reused", "unit_map_written", "unit_map_on")
 BYTES = ("hash_bytes", "found_bytes", "append_bytes", "zero_bytes")
 COUNTS = ("fsyncs", "write_calls")
 FRAME = ("frame_pack_wait_ms", "frame_fault_read_ms", "frame_alloc_wait_ms")
@@ -397,6 +400,17 @@ def check(text, last_hit=None, index=None):
                 problems.append("line %d: missing %s (malformed)"
                                 % (number, ", ".join(key for key in group if key not in values)))
                 broken = True
+        if "unit_map_on" in values and values["unit_map_on"] not in (0, 1):
+            problems.append("line %d: unit_map_on=%d is not 0 or 1 (malformed)"
+                            % (number, values["unit_map_on"]))
+            broken = True
+        elif ("unit_map_on" in values and values["unit_map_on"] == 0 and
+              (values.get("unit_map_reused", 0) != 0 or values.get("unit_map_written", 0) != 0)):
+            problems.append("line %d: unit_map_reused=%d and unit_map_written=%d with unit_map_on=0"
+                            " (the map cannot count with the switch off)"
+                            % (number, values.get("unit_map_reused", 0),
+                               values.get("unit_map_written", 0)))
+            broken = True
         found = [key for key in NEW if key in values]
         if found and not token_broken and len(found) != len(NEW):
             problems.append("line %d: missing %s (malformed)"

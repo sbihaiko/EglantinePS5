@@ -103,6 +103,11 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("unit_map_written", done.stderr + done.stdout)
 
+    def test_unit_map_counts_with_the_switch_off_fail(self):
+        done = run("dirty-off.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("unit_map_on=0", done.stderr + done.stdout)
+
     def test_a_line_without_unit_map_fields_passes(self):
         done = run("dirty-none.log")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
