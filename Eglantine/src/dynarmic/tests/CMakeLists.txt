@@ -22,6 +22,7 @@ add_executable(dynarmic_tests
     A64/host_call_return.cpp
     A64/misaligned_page_table.cpp
     A64/test_invalidation.cpp
+    A64/block_range_information.cpp
     A64/real_world.cpp
     A64/testenv.h
 )
