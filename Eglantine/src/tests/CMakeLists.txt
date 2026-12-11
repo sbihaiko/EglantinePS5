@@ -110,6 +110,9 @@ add_executable(tests
     common/queue_timed_wait.cpp
     common/range_set_move.cpp
     common/range_set_subtract.cpp
+    common/range_set_behaviour.cpp
+    common/spin_recursive_mutex.cpp
+    common/fs_file_behaviour.cpp
     video_core/uniform_cache_history.cpp
     video_core/x8d24_conversion.cpp
     video_core/ampere_ported_half_compare.cpp

@@ -1,0 +1,125 @@
+// SPDX-FileCopyrightText: Copyright 2026 Lichii Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <span>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "common/common_types.h"
+#include "common/fs/file.h"
+#include "temp_dir.h"
+
+namespace {
+
+using Common::FS::FileAccessMode;
+using Common::FS::IOFile;
+using Common::FS::SeekOrigin;
+
+using Bytes = std::array<u8, 256>;
+
+Bytes Pattern() {
+    Bytes bytes{};
+    for (size_t index = 0; index < bytes.size(); ++index) {
+        bytes[index] = static_cast<u8>(index);
+    }
+    return bytes;
+}
+
+bool Matches(const u8* chunk, size_t size, const Bytes& pattern, size_t offset) {
+    return std::equal(chunk, chunk + size, pattern.begin() + offset);
+}
+
+} // Anonymous namespace
+
+TEST_CASE("IOFile writes bytes and reports the size it wrote", "[fs_file]") {
+    const Tests::TempDir dir{"fs-file-write"};
+    const auto path = dir / "pattern.bin";
+    const Bytes pattern = Pattern();
+
+    {
+        const IOFile file{path, FileAccessMode::Write};
+        REQUIRE(file.IsOpen());
+        CHECK(file.GetPath() == path);
+        CHECK(file.Write(pattern) == pattern.size());
+        CHECK(file.GetSize() == pattern.size());
+    }
+
+    REQUIRE(std::filesystem::is_regular_file(path));
+    CHECK(std::filesystem::file_size(path) == pattern.size());
+
+    const IOFile reopened{path, FileAccessMode::Read};
+    REQUIRE(reopened.IsOpen());
+    CHECK(reopened.GetSize() == pattern.size());
+}
+
+TEST_CASE("IOFile reads from a seek on each origin", "[fs_file]") {
+    const Tests::TempDir dir{"fs-file-seek"};
+    const auto path = dir / "pattern.bin";
+    const Bytes pattern = Pattern();
+    {
+        const IOFile file{path, FileAccessMode::Write};
+        REQUIRE(file.Write(pattern) == pattern.size());
+    }
+
+    const IOFile file{path, FileAccessMode::Read};
+    REQUIRE(file.IsOpen());
+
+    // A sequential read from the start returns the whole file.
+    Bytes whole{};
+    REQUIRE(file.Read(whole) == whole.size());
+    CHECK(whole == pattern);
+
+    // SetOrigin.
+    std::array<u8, 4> chunk{};
+    REQUIRE(file.Seek(10, SeekOrigin::SetOrigin));
+    REQUIRE(file.ReadSpan<u8>(std::span<u8>{chunk}) == chunk.size());
+    CHECK(Matches(chunk.data(), chunk.size(), pattern, 10));
+
+    // CurrentPosition: after the 4 bytes above, skip 2 and read 4 more.
+    REQUIRE(file.Seek(2, SeekOrigin::CurrentPosition));
+    REQUIRE(file.ReadSpan<u8>(std::span<u8>{chunk}) == chunk.size());
+    CHECK(Matches(chunk.data(), chunk.size(), pattern, 16));
+
+    // End.
+    REQUIRE(file.Seek(-4, SeekOrigin::End));
+    REQUIRE(file.ReadSpan<u8>(std::span<u8>{chunk}) == chunk.size());
+    CHECK(Matches(chunk.data(), chunk.size(), pattern, pattern.size() - 4));
+
+    // A read at the end returns nothing.
+    REQUIRE(file.Seek(0, SeekOrigin::End));
+    CHECK(file.ReadSpan<u8>(std::span<u8>{chunk}) == 0);
+}
+
+TEST_CASE("IOFile keeps its stream when it is moved", "[fs_file]") {
+    const Tests::TempDir dir{"fs-file-move"};
+    const auto path = dir / "pattern.bin";
+    const Bytes pattern = Pattern();
+    {
+        const IOFile file{path, FileAccessMode::Write};
+        REQUIRE(file.Write(pattern) == pattern.size());
+    }
+
+    IOFile source{path, FileAccessMode::Read};
+    REQUIRE(source.IsOpen());
+    std::array<u8, 8> chunk{};
+    REQUIRE(source.ReadSpan<u8>(std::span<u8>{chunk}) == chunk.size());
+    CHECK(Matches(chunk.data(), chunk.size(), pattern, 0));
+
+    // The move carries the open stream and its position.
+    IOFile moved{std::move(source)};
+    REQUIRE(moved.IsOpen());
+    CHECK(moved.GetSize() == pattern.size());
+    REQUIRE(moved.ReadSpan<u8>(std::span<u8>{chunk}) == chunk.size());
+    CHECK(Matches(chunk.data(), chunk.size(), pattern, 8));
+
+    // Move assignment carries the stream the same way.
+    IOFile assigned{path, FileAccessMode::Read};
+    REQUIRE(assigned.IsOpen());
+    assigned = std::move(moved);
+    REQUIRE(assigned.IsOpen());
+    REQUIRE(assigned.ReadSpan<u8>(std::span<u8>{chunk}) == chunk.size());
+    CHECK(Matches(chunk.data(), chunk.size(), pattern, 16));
+}
