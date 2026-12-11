@@ -60,8 +60,10 @@ or none.
 The unit-map fields (`unit_map_reused`, `unit_map_written`, `unit_map_on`) come with
 `EDEN_SWAP_UNIT_MAP`: units that went out again from the store slot the map remembered, with no
 compression call, hash, lookup or write, units a guest wrote after the map recorded them, and the
-switch's state (`1` when the map ran, `0` when it did not). A line has all three or none, and both
-counts are 0 when `unit_map_on` is 0. These fields let an operator tell the two logs of AC 5 apart.
+switch's state (`1` when the map ran, `0` when it did not). A line has all three or none. Both
+counts are session totals, like `data_writes` (not per-interval like `hit_victims`): they count
+from the session's start and never go back, and both are 0 when `unit_map_on` is 0, because the
+switch is read once. These fields let an operator tell the two logs of AC 5 apart.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -371,6 +373,7 @@ def check(text, last_hit=None, index=None):
         problems.append("%d EDEN_SWAP_TIME line(s) for %d EDEN_SWAP now line(s)"
                         % (len(times), nows))
     previous_bytes = None
+    previous_map = None
     for number, tokens in times:
         if len(tokens) < 2 or tokens[1] != "now":
             problems.append("line %d: EDEN_SWAP_TIME must be followed by now (malformed)" % number)
@@ -437,6 +440,14 @@ def check(text, last_hit=None, index=None):
         if values.get("pack_hold_p99_us", 0) > values.get("pack_hold_max_us", 0):
             problems.append("line %d: pack_hold_p99_us=%d is more than pack_hold_max_us=%d (malformed)"
                             % (number, values["pack_hold_p99_us"], values["pack_hold_max_us"]))
+        if "unit_map_reused" in values:
+            if previous_map is not None:
+                for key in ("unit_map_reused", "unit_map_written"):
+                    if values[key] < previous_map[key]:
+                        problems.append("line %d: %s=%d is less than %d on the line before"
+                                        " (session totals never go back)"
+                                        % (number, key, values[key], previous_map[key]))
+            previous_map = {key: values[key] for key in ("unit_map_reused", "unit_map_written")}
         if values.get("memo_stale", 0) != 0:
             problems.append("line %d: memo_stale=%d, the memo did not agree with a unit's bytes"
                             " (stale)" % (number, values["memo_stale"]))

@@ -19,6 +19,12 @@
 // scan that takes a unit's access away and the pack that sends it out faults, and the fault
 // handler marks the unit (AC 4). Where a write could go unseen, the map is not used.
 //
+// A place is a store slot + 1, and a store that starts over drops every one of them. The map keeps
+// the store generation its places are of (`store_gen`, the service's `swap_map_stale`); the caller
+// clears the map when the store's generation changed. The caller also checks, before it takes a
+// place, that the store still holds it (`ReuseHeld` with the store's slot count): a place that is
+// dead is never written into a record.
+//
 // The map trusts the place the store gave: a unit it reuses is not compressed, hashed or compared
 // again, so damage to that store slot's bytes is not detected at pack time. The map never changes
 // the record it keeps: `Stored` takes only a value the store writes (a store slot + 1, or Zero),
@@ -42,6 +48,8 @@ struct Map {
     bool on = false;                 // EDEN_SWAP_UNIT_MAP: off, the map keeps nothing (the base path)
     std::uint32_t dirty = 0;         // a bit for each unit a guest wrote since it was recorded
     std::uint32_t known[Units] = {}; // per unit: the store slot + 1, Zero, or None
+    std::uint32_t store_gen = 0;     // the store generation these places are of (the service's
+                                     // `swap_map_stale`; a new generation clears the map)
 
     // The unit's bytes are at `place` (a store slot + 1, or Zero), and nothing has written the
     // unit since: the next pack takes that place as it is. The caller passes only a value the
@@ -63,6 +71,15 @@ struct Map {
         if (!on || unit >= Units || (dirty >> unit & 1u) != 0 || known[unit] == None) return false;
         *place = known[unit];
         return true;
+    }
+    // True when the unit can go out with no work and its place is one the store still holds: the
+    // zero unit, or a store slot below `held` (the store's slot count). A store that started over
+    // makes every place dead, and a record that was never a store's (a "here in memory" or
+    // "packed in the slot's piece" value) names none. Such a place is not handed out: the caller
+    // works the unit out again.
+    bool ReuseHeld(std::size_t unit, std::uint32_t held, std::uint32_t* place) const noexcept {
+        if (!Reuse(unit, place)) return false;
+        return *place == Zero || *place <= held;
     }
     // True when the next pack must work the unit out: written, or with no place in the store.
     bool Due(std::size_t unit) const noexcept {
