@@ -1,0 +1,5 @@
+boot: EglantinePS5
+EDEN_SWAP now on=1 (ok) store=5500MiB out=900MiB clean=36MiB written=5500MiB found=2387MiB zeroes=70MiB
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 unit_map_reused=96 unit_map_written=4 unit_map_on=1 unit_map_stale=2
+EDEN_SWAP now on=1 (ok) store=5500MiB out=900MiB clean=36MiB written=5500MiB found=2387MiB zeroes=70MiB
+EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index_writes=3112 compress_hash_ms=2100 compress_hashes=49792 compare_read_ms=2600 compare_reads=5017 total_ms=48519 end_target=40 end_budget=2 end_waiter=1 end_room=0 end_none_idle=5 pack_wait_max_us=412000 unit_map_reused=95 unit_map_written=4 unit_map_on=1 unit_map_stale=2

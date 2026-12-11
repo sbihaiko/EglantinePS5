@@ -12,13 +12,17 @@ test compiles it on the host and runs it.
 The test also plays the race of AC 4: a scan finds every unit clean, a write marks one, and the
 pack that follows takes that one unit and no other; a write that comes after the pack leaves its
 unit due for the next pack. Neither can be lost. With the switch off the map keeps nothing, so
-every unit is due: that is the base path the service keeps when EDEN_SWAP_UNIT_MAP is unset.
+every unit is due: that is the base path the service keeps when EDEN_SWAP_UNIT_MAP is unset. The
+host check (`eden_swap_check`) drives the same window at the service's own seam, a second thread
+that takes `pack_mutex` between the pack's lookup and its store.
 
 The test also reads the source: the header includes only standard headers, the service reads
 EDEN_SWAP_UNIT_MAP once and leaves it off by default, the pack passes the map to UnitsOut, and the
-fault handler marks the unit a write reaches. The swap store's on-disk format does not change: a
-unit's record is still the store slot + 1, the zero unit, or a packed piece, so a store written
-with the switch on reads with the switch off.
+fault handler marks the unit a write reaches. It checks that the pack and the fault handler hold
+the slot's lock around the map, that the map's slot count is published with its pointer, and that a
+place the store no longer holds is dropped and counted. The swap store's on-disk format does not
+change: a unit's record is still the store slot + 1, the zero unit, or a packed piece, so a store
+written with the switch on reads with the switch off.
 """
 import os
 import pathlib
@@ -133,6 +137,25 @@ static int RaceCase() {
     return 0;
 }
 
+// The store's first slot has record 1 (the slot + 1). The zero unit has a value of its own: a
+// place of 1 must not be read as a unit of zeroes, or the pack would drop the store's first unit.
+static int FirstSlotCase() {
+    Map map;
+    map.on = true;
+    map.Stored(0, 1); // (the store slot 0, + 1)
+    std::uint32_t place = 0;
+    if (!map.Reuse(0, &place) || place != 1) {
+        std::fprintf(stderr, "first slot: a place of 1 is not the store's first slot\n");
+        return 1;
+    }
+    if (Zero == 1) {
+        std::fprintf(stderr, "first slot: the zero unit is 1, the store's first slot's record\n");
+        return 2;
+    }
+    std::puts("first slot ok");
+    return 0;
+}
+
 // A unit of zeroes has a place of its own, and a unit the store does not hold is due.
 static int PlaceCase() {
     Map map;
@@ -235,6 +258,7 @@ int main() {
     failed += CleanCase();
     failed += ChangedCase();
     failed += RaceCase();
+    failed += FirstSlotCase();
     failed += PlaceCase();
     failed += ClearCase();
     failed += ExactCase();
@@ -289,6 +313,10 @@ def test_a_write_between_the_scan_and_the_pack_is_not_lost(check):
     _ok(check, "race ok")
 
 
+def test_the_zero_unit_does_not_hide_the_stores_first_slot(check):
+    _ok(check, "first slot ok")
+
+
 def test_a_zero_unit_and_an_unknown_unit(check):
     _ok(check, "place ok")
 
@@ -307,6 +335,13 @@ def test_the_switch_off_keeps_the_base_path(check):
 
 def test_a_unit_past_the_slot_does_not_touch_the_map(check):
     _ok(check, "bounds ok")
+
+
+def _body(text, header):
+    """The definition that begins with `header` (the last one: a forward declaration comes first),
+    to its own closing brace in the first column."""
+    start = text.rindex(header)
+    return text[start:text.index("\n}\n", start)]
 
 
 def test_the_header_includes_only_standard_headers():
@@ -340,17 +375,93 @@ def test_the_pack_and_the_fault_handler_use_the_map():
 
 
 def test_the_map_is_published_after_its_units_are_filled():
-    # PackPass fills every map and then publishes the pointer with a release store; UnitMapFor
-    # reads it with an acquire load, so a reader on another thread never sees an `on == false` map.
+    # PackPass fills every map and then publishes the table with a release store; UnitMapFor reads
+    # it with an acquire load, so a reader on another thread never sees an `on == false` map.
     service = SERVICE.read_text()
-    assert "unit_map.store(maps, std::memory_order_release);" in service, \
+    assert "unit_map.store(table, std::memory_order_release);" in service, \
         "the map's pointer is not published with a release store"
     assert "unit_map.load(std::memory_order_acquire)" in service, \
         "the map's pointer is not read with an acquire load"
-    start = service.index("new (std::nothrow) Eden::SwapUnitMap::Map[slots]")
-    fill = service.index("maps[i].on = true;", start)
-    publish = service.index("unit_map.store(maps, std::memory_order_release);", start)
+    make = _body(service, "bool UnitMapMake(std::size_t slots)")
+    fill = make.index("maps[i].on = true;")
+    publish = make.index("unit_map.store(table, std::memory_order_release);")
     assert fill < publish, "the pointer is published before the maps are filled"
+
+
+def test_a_later_pass_with_more_slots_makes_a_table_that_holds_them():
+    # A pass names the slots of its own range. A later range with more slots used to find a map
+    # table sized for the first one: UnitMapFor answered null for the extra slots and worked them
+    # out with no note, while the count another thread read said otherwise. The count now travels
+    # with the pointer, and a pass with more slots publishes a larger table.
+    service = SERVICE.read_text()
+    assert "struct UnitMapTable" in service, "the map's slot count is not published with its pointer"
+    assert "slot >= table->slots" in service, "UnitMapFor bounds the slot by a count published apart"
+    pack = _body(service, "void PackPass(SparseRange& range")
+    assert "slots > current->slots" in pack, "a pass with more slots keeps the smaller table"
+
+
+def test_a_place_the_store_no_longer_holds_is_not_reused():
+    # A place is only as good as the store that gave it. The store starts over and copies its hot
+    # slots into new numbers; a place past what the store holds now is dead. UnitsOut compares
+    # every place it would reuse with swap_count, and the store's own changes stamp an epoch that
+    # drops the maps that saw the old numbers.
+    service = SERVICE.read_text()
+    out = _body(service, "std::size_t UnitsOut(")
+    assert "place > swap_count" in out, "UnitsOut reuses a place past what the store holds"
+    assert "swap_map_stale" in service, "a place that went dead is not counted"
+    assert "swap_map_stale.fetch_add(1" in service, "a stale map is not counted"
+    assert "map->epoch == epoch" in service, "a map stamped with an older store is kept"
+    start = _body(service, "bool SwapStart()")
+    assert "swap_map_epoch.fetch_add(1" in start, "the store's own start leaves the maps' epochs as they were"
+    store = _body(service, "void UnitMapStore(Eden::SwapUnitMap::Map* map")
+    assert "map->epoch != epoch" in store, "UnitMapStore records a pack from the store that is gone"
+
+
+def test_the_map_is_read_and_marked_under_the_slot_lock():
+    # AC 4, at the service's own seam: the pack takes the slot's lock before it reads the map
+    # (PackSlot -> PackSlotUnits, and UnitSweep -> UnitsEvict), and the fault handler takes it
+    # before UnitBack marks a unit. Any other order could lose a guest's write.
+    service = SERVICE.read_text()
+    pack = _body(service, "bool PackSlot(SparseRange& range")
+    assert pack.index("if (!TryLockSlot(range, slot)) return false;") < \
+        pack.index("PackSlotUnits(range, slot, swap)"), "the pack reads the map with the slot unlocked"
+    assert service.count("PackSlotUnits(range, slot, swap)") == 1
+    sweep = _body(service, "std::size_t UnitSweep(")
+    assert sweep.index("if (!TryLockSlot(range, slot)) continue;") < \
+        sweep.index("UnitsEvict(slot, writes, &blocks)") < \
+        sweep.index("UnlockSlot(range, slot, found);"), "the sweep works a slot's map with its lock"
+    fault = _body(service, "bool HandleGuestWriteFault(void* fault, int write)")
+    assert fault.index("const bool waited = LockSlot(*range, slot, true);") < \
+        fault.index("done = UnitBack(*range, slot, address") < \
+        fault.index("UnlockSlot(*range, slot, ok ? to : state);"), "the fault handler marks a unit unlocked"
+    back = _body(service, "bool UnitBack(SparseRange& range")
+    assert "map->Written(unit);" in back and "map->Stored(unit," in back
+
+
+def test_unit_back_records_only_a_record_the_store_writes():
+    # A record of "here in memory" (UnitHere | index) or "in the slot's piece" (UnitPacked | index)
+    # is not a place in the store. UnitBack must take exactly what UnitMapStore takes, or a pack
+    # would later hand the store a record it never wrote.
+    service = SERVICE.read_text()
+    back = _body(service, "bool UnitBack(SparseRange& range")
+    assert "record == UnitZero || (record != 0 && (record & (UnitHere | UnitPacked)) == 0)" in back, \
+        "UnitBack marks a unit with a record the store does not write"
+    assert "map->Stored(unit, Eden::SwapUnitMap::None)" in back, \
+        "UnitBack keeps the map's old place for a record the store does not write"
+
+
+def test_the_host_check_drives_the_map_from_a_second_thread_under_pack_mutex():
+    # The race of AC 4 at the service's seam: eden_swap_check runs the pack's lookup and its store
+    # under pack_mutex, with a writer on another thread that takes the same lock between them, and
+    # asserts the pack left the unit due. The check compiles for the host only; the gate builds the
+    # console path, where the same window is the slot's lock.
+    check = _body(SERVICE.read_text(), 'extern "C" int eden_swap_check(const char* folder)')
+    assert "std::thread" in check, "the host check has no write on a second thread"
+    assert "const std::lock_guard lock{pack_mutex};" in check, "the host case takes no pack_mutex"
+    assert "UnitMapMake(" in check, "the host case does not publish a map table"
+    assert "map->Reuse(7, &place)" in check and "map->Due(7)" in check, \
+        "the host case does not drive the pack's lookup and leave the unit due"
+    assert "swap_map_stale.load()" in check, "the host case does not prove a dead place is dropped"
 
 
 def test_the_store_format_does_not_change():
@@ -421,10 +532,13 @@ def test_the_idling_branch_clears_the_reading_marks_before_the_units_go():
 
 def test_the_time_line_names_the_switch_state():
     # An operator comparing two logs of AC 5 tells them apart by unit_map_on, since both counts are
-    # 0 when the switch is off.
+    # 0 when the switch is off. unit_map_stale is the third count: places the map dropped because
+    # the store no longer held them, so the pack worked those units out again.
     service = SERVICE.read_text()
     assert "unit_map_on=%d" in service, "the EDEN_SWAP_TIME line has no unit_map_on"
     assert "swap_unit_map_on ? 1 : 0" in service, "unit_map_on does not name the switch's state"
+    assert "unit_map_stale=%llu" in service, "the EDEN_SWAP_TIME line has no unit_map_stale"
+    assert "swap_map_stale.load(" in service, "unit_map_stale does not read the stale count"
 
 
 if __name__ == "__main__":

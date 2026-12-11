@@ -104,9 +104,23 @@ class CheckSwapTime(unittest.TestCase):
         self.assertIn("unit_map_written", done.stderr + done.stdout)
 
     def test_unit_map_counts_with_the_switch_off_fail(self):
-        done = run("dirty-off.log")
+        done = run("dirty-off-counts.log")
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("unit_map_on=0", done.stderr + done.stdout)
+
+    def test_unit_map_fields_with_the_switch_off_pass(self):
+        # With the switch off the map keeps nothing: a real off log has 0 in all three counts,
+        # and exactly that log passes (the doc says "both 0 with the switch off").
+        done = run("dirty-off.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_unit_map_count_that_decreases_fails(self):
+        # The unit-map counts are session-monotonic, like data_writes: the line never resets them,
+        # so a count below the line before is a defect in the log or the build.
+        done = run("dirty-decrease.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("unit_map_reused", done.stderr + done.stdout)
+        self.assertIn("not monotonic", done.stderr + done.stdout)
 
     def test_a_line_without_unit_map_fields_passes(self):
         done = run("dirty-none.log")
