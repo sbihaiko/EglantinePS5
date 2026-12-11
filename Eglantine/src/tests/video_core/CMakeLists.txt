@@ -9,6 +9,7 @@
 # build.
 add_executable(video_core_tests
     drain_stamp_valve.cpp
+    heap_cap.cpp
     maxwell_atom_inc.cpp
     mesh_nan_drop.cpp
     nx2_render_follower.cpp
