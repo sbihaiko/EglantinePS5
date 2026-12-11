@@ -34,13 +34,16 @@ inline bool TessellationAttributeRefusalEnabled() {
     return enabled;
 }
 
-// Lichii nx2 f2bd3813b5 refuses physical ALD/AST in both tessellation stages, and
-// da098f6bc7 keeps physical AST refused in tessellation control. A literal port would relax
-// the check below, which refuses every .PHYS access in every stage, so it would reopen a
-// failing path elsewhere. This predicate applies only the commits' refusals; the general
-// check below stays unchanged.
-inline bool RefusesTessellationAttributeAccess(TessellationStage stage, bool physical) {
-    return stage != TessellationStage::None && physical;
+// Lichii nx2 f2bd3813b5 refuses physical ALD/AST in both tessellation stages, b441f4a6bd
+// refuses indexed AST in tessellation control, and da098f6bc7 keeps physical AST refused
+// there. A literal port would relax the check below, which refuses every .PHYS access and
+// every index register in every stage, so it would reopen a failing path elsewhere. This
+// predicate applies only the commits' refusals; the general check below stays unchanged.
+inline bool RefusesTessellationAttributeAccess(TessellationStage stage, u32 opcode, bool physical,
+                                               u32 indexing) {
+    if (stage == TessellationStage::None) return false;
+    if (physical) return true;
+    return opcode == 0x322 && stage == TessellationStage::Control && indexing != 255;
 }
 
 struct LoweringOptions {
@@ -3183,7 +3186,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 tessellation_stage == TessellationStage::Evaluation && opcode == 0x321 &&
                 !patch && address >= 0x2f0 && address + components * 4 <= 0x2f8;
             if (tessellation_attribute_refusal &&
-                RefusesTessellationAttributeAccess(tessellation_stage, physical)) {
+                RefusesTessellationAttributeAccess(tessellation_stage, opcode, physical, indexing)) {
                 return fail(index, "tessellation attribute access");
             }
             if (physical || (patch && tessellation_stage == TessellationStage::None) ||
