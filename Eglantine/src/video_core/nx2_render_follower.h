@@ -111,11 +111,16 @@ public:
         DispatchPlay,      ///< The unlent dispatch body outside a known wait.
     };
 
-    /// GPURender, while it plays a packet: publishes the point the packet sits at. A relaxed store,
-    /// and none with the trace off, so a run without the switch is unchanged.
+    /// GPURender, while it plays a packet: publishes the point the packet sits at, keyed to the
+    /// packet in play so the watcher drops a note that belongs to another packet. The note is a
+    /// relaxed store, released by the key, and there is none with the trace off, so a run without
+    /// the switch is unchanged.
     void NoteRenderSite(Site site) noexcept {
         if (Tracing()) {
+            // GPURender stores render_at itself, so its own relaxed read is the packet in play.
+            const u64 packet = render_at.load(std::memory_order_relaxed);
             render_site.store(site, std::memory_order_relaxed);
+            render_site_packet.store(packet, std::memory_order_release);
         }
     }
 
@@ -228,12 +233,15 @@ public:
             if (header.kind == Kind::Packet || header.kind == Kind::Lent) {
                 // The packet the trace names while R runs it: a lent call that blocks is the
                 // cycle a back line points at. With the trace on, its start and its kind go out
-                // before render_at, so the watcher reads a start for every packet it sees.
+                // before render_at, with the start keyed to the packet number, so the watcher
+                // pairs a start only with the packet it began.
                 if (Tracing()) {
                     trace_start_ns.store(NowNs(), std::memory_order_relaxed);
+                    trace_start_packet.store(header.number, std::memory_order_relaxed);
                     trace_read_at.store(read_at, std::memory_order_relaxed);
                     trace_kind.store(header.kind == Kind::Lent ? 1 : 0, std::memory_order_relaxed);
                     render_site.store(Site::PacketPlay, std::memory_order_relaxed);
+                    render_site_packet.store(header.number, std::memory_order_relaxed);
                 }
                 render_at.store(header.number, std::memory_order_release);
                 render_pos.store(header.position, std::memory_order_relaxed);
@@ -241,8 +249,10 @@ public:
                     render_at.store(0, std::memory_order_relaxed);
                     render_pos.store(0, std::memory_order_relaxed);
                     if (Tracing()) {
+                        trace_start_packet.store(0, std::memory_order_relaxed);
                         trace_start_ns.store(0, std::memory_order_relaxed);
                         render_site.store(Site::None, std::memory_order_relaxed);
+                        render_site_packet.store(0, std::memory_order_relaxed);
                     }
                 };
                 if (header.kind == Kind::Packet) {
@@ -564,9 +574,11 @@ private:
     }
 
     /// One line for a packet that stays in play: its number, its kind, the site the play path last
-    /// named, how long it has played, and the ring's counters. Fields are fixed and never
-    /// reordered.
-    void TracePacketLine(u64 packet, u64 elapsed_ns) const {
+    /// named for this packet, how long it has played, and the ring's counters. Fields are fixed and
+    /// never reordered. The site is advisory: a note can land just after a sample, so it names the
+    /// point the packet reaches next, never a point of a finished packet (the packet key drops a
+    /// matched read that belongs to another packet).
+    void TracePacketLine(u64 packet, u64 elapsed_ns, Site site) const {
         char line[448];
         std::snprintf(line, sizeof(line),
                       "EDEN_NX2_FOLLOWER_TRACE side=render wait=in-play packet=%llu kind=%s "
@@ -574,7 +586,7 @@ private:
                       "render_pos=%llu read_at=%llu",
                       static_cast<unsigned long long>(packet),
                       trace_kind.load(std::memory_order_relaxed) != 0 ? "lent" : "packet",
-                      SiteName(render_site.load(std::memory_order_relaxed)),
+                      SiteName(site),
                       static_cast<long long>(elapsed_ns / 1'000'000),
                       static_cast<unsigned long long>(played.load(std::memory_order_relaxed)),
                       static_cast<unsigned long long>(sent_packets.load(std::memory_order_relaxed)),
@@ -590,9 +602,14 @@ private:
         }
     }
 
-    /// Starts the in-play watcher once. The trace never starts it while off.
+    /// Starts the in-play watcher once, unless teardown has begun. The stopping flag and the
+    /// jthread sit under the same mutex, so a SetTraceSink that races the follower's teardown
+    /// either starts the watcher before StopTraceWatch joins or not at all.
     void StartTraceWatch() noexcept {
         std::lock_guard lock{trace_watch_mutex};
+        if (trace_watch_stopping) {
+            return;
+        }
         if (!trace_watch.joinable()) {
             try {
                 trace_watch = std::jthread{[this](std::stop_token stop) { TraceWatchLoop(stop); }};
@@ -601,7 +618,12 @@ private:
         }
     }
 
+    /// Stops the watcher and keeps it stopped. The flag goes on under the mutex first, so no
+    /// watcher starts after the join. The watcher takes no lock this function holds, so the join
+    /// under the mutex cannot deadlock with it.
     void StopTraceWatch() noexcept {
+        std::lock_guard lock{trace_watch_mutex};
+        trace_watch_stopping = true;
         if (trace_watch.joinable()) {
             trace_watch.request_stop();
             trace_watch.join();
@@ -620,8 +642,17 @@ private:
                 continue;
             }
             const u64 packet = render_at.load(std::memory_order_acquire);
-            const u64 start_ns = trace_start_ns.load(std::memory_order_relaxed);
-            if (packet == 0 || start_ns == 0) {
+            if (packet == 0) {
+                continue;
+            }
+            // The start is keyed to the packet. A sample that reads the packet before its own
+            // start is visible, or after the next packet's start replaced it, drops the read
+            // instead of giving one packet another packet's elapsed time. The key is read first:
+            // once render_at is acquired its packet's start is visible, so a stale start from an
+            // earlier packet cannot pass the key.
+            const u64 start_packet = trace_start_packet.load(std::memory_order_acquire);
+            const u64 start_ns = trace_start_ns.load(std::memory_order_acquire);
+            if (start_packet != packet || start_ns == 0) {
                 continue;
             }
             const u64 now_ns = NowNs();
@@ -637,7 +668,13 @@ private:
             }
             trace_log_packet.store(packet, std::memory_order_relaxed);
             trace_log_ns.store(now_ns, std::memory_order_relaxed);
-            TracePacketLine(packet, elapsed_ns);
+            // The site is read only when its key names this packet: a note from a finished packet
+            // is dropped, so site= never names a point the packet in play is not at.
+            Site site = Site::PacketPlay;
+            if (render_site_packet.load(std::memory_order_acquire) == packet) {
+                site = render_site.load(std::memory_order_acquire);
+            }
+            TracePacketLine(packet, elapsed_ns, site);
         }
     }
 
@@ -708,12 +745,16 @@ private:
     /// The trace's view of R: the packet it plays now, 0 while none.
     std::atomic<u64> render_at{};
     std::atomic<u64> render_pos{};
-    /// The trace's view of the packet in play, published before render_at: its start, its ring read
-    /// position, whether it is a lent call, and the site the play path last named.
+    /// The trace's view of the packet in play, published before render_at: its start (keyed to
+    /// trace_start_packet, so a sample pairs a start only with the packet it began), its ring read
+    /// position, whether it is a lent call, and the site the play path last named (keyed to
+    /// render_site_packet, so a sample drops a note of another packet).
     std::atomic<u64> trace_start_ns{};
+    std::atomic<u64> trace_start_packet{};
     std::atomic<u64> trace_read_at{};
     std::atomic<u32> trace_kind{};
     std::atomic<Site> render_site{};
+    std::atomic<u64> render_site_packet{};
     /// The in-play line's rate limit: the packet it last named and the time it did.
     std::atomic<u64> trace_log_packet{};
     std::atomic<u64> trace_log_ns{};
@@ -727,6 +768,8 @@ private:
     /// With the trace on, one watcher samples the packet in play and names a packet that stays
     /// there. Off, it is never started. Declared last so it stops before the atomics it reads.
     std::mutex trace_watch_mutex;
+    /// Set under trace_watch_mutex when teardown begins: no watcher starts after that.
+    bool trace_watch_stopping{};
     std::jthread trace_watch;
 };
 

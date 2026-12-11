@@ -47,6 +47,28 @@ struct TraceLog {
         return std::nullopt;
     }
 
+    /// Every line holding "needle", in the order the sink wrote them.
+    [[nodiscard]] std::vector<std::string> FindAll(const std::string& needle) {
+        std::lock_guard lock{mutex};
+        std::vector<std::string> found;
+        for (const std::string& line : lines) {
+            if (line.find(needle) != std::string::npos) {
+                found.push_back(line);
+            }
+        }
+        return found;
+    }
+
+    /// The elapsed_ms field of a line, -1 when the line has none.
+    [[nodiscard]] static long long ElapsedMs(const std::string& line) {
+        static const std::string key = "elapsed_ms=";
+        const auto at = line.find(key);
+        if (at == std::string::npos) {
+            return -1;
+        }
+        return std::stoll(line.substr(at + key.size()));
+    }
+
     /// Waits up to "timeout" for a line holding "needle"; empty when none came.
     std::string WaitFor(const std::string& needle, std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -353,9 +375,11 @@ TEST_CASE("Render follower traces a packet that stays in play past the threshold
           "[nx2_render_follower]") {
     // A console hang left GPURender inside one packet, and no line named what it waited for (#61):
     // a packet still in play after the threshold logs one line a second, naming the site the play
-    // path published for that packet.
+    // path published for that packet. The rate limit is per packet, so a second stuck packet logs
+    // again.
     TraceLog log;
-    Nx2RenderFollower follower{std::chrono::nanoseconds{0}};
+    // Ahead, so the test posts the second packet while the first is still in play.
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}, true};
     follower.SetTraceSink(&TraceLog::Sink, &log);
     std::latch executing{1};
     std::latch release{1};
@@ -368,15 +392,41 @@ TEST_CASE("Render follower traces a packet that stays in play past the threshold
     executing.wait();
     const std::string line =
         log.WaitFor("side=render wait=in-play", std::chrono::milliseconds{3000});
-    release.count_down();
-    follower.Stop();
-    render.join();
-
     REQUIRE_FALSE(line.empty());
     CHECK(line.find("packet=1") != std::string::npos);
     CHECK(line.find("kind=packet") != std::string::npos);
     CHECK(line.find("site=texture-cache-lock") != std::string::npos);
     CHECK(line.find("elapsed_ms=") != std::string::npos);
+
+    // At most one line for the same packet within one second: hold packet 1 past the threshold
+    // and past one slice, then name every line it produced. Two lines are allowed only when the
+    // second is a slice after the first; a third line would mean the rate limit leaked.
+    std::this_thread::sleep_for(std::chrono::milliseconds{1300});
+    const std::vector<std::string> first_packet =
+        log.FindAll("side=render wait=in-play packet=1 ");
+    REQUIRE(first_packet.size() >= 1);
+    CHECK(first_packet.size() <= 2);
+    if (first_packet.size() == 2) {
+        CHECK(TraceLog::ElapsedMs(first_packet[1]) - TraceLog::ElapsedMs(first_packet[0]) >= 1000);
+    }
+
+    // A second packet that reaches the threshold emits again: its own rate limit starts over.
+    std::latch executing2{1};
+    std::latch release2{1};
+    follower.Post(1, [&] {
+        follower.NoteRenderSite(Nx2RenderFollower::Site::PipelineConfigure);
+        executing2.count_down();
+        release2.wait();
+    });
+    release.count_down();
+    executing2.wait();
+    const std::string second =
+        log.WaitFor("side=render wait=in-play packet=2 ", std::chrono::milliseconds{3000});
+    REQUIRE_FALSE(second.empty());
+    CHECK(second.find("site=pipeline-configure") != std::string::npos);
+    release2.count_down();
+    follower.Stop();
+    render.join();
 }
 
 TEST_CASE("Render follower keeps the trace off without its switch", "[nx2_render_follower]") {
