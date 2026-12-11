@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 
@@ -98,6 +99,7 @@ TEST_CASE("An applet's supported styles don't outlive it for the application", "
         kernel.Shutdown();
         kernel.SetCurrentEmuThread(nullptr);
         kernel.UnregisterKernelObject(&bootstrap);
+        unsetenv("EDEN_HID_RELEASE_SUPPORTED_STYLE_SET");
     };
 
     constexpr u64 application = 1;
@@ -106,6 +108,7 @@ TEST_CASE("An applet's supported styles don't outlive it for the application", "
     Service::KernelHelpers::ServiceContext service_context{system, "npad-test"};
     auto applet_resource = std::make_shared<AppletResource>(system);
     std::recursive_mutex shared_mutex;
+    REQUIRE(setenv("EDEN_HID_RELEASE_SUPPORTED_STYLE_SET", "1", 1) == 0);
     NPad npad{system.HIDCore(), service_context};
     npad.SetNpadExternals(applet_resource, &shared_mutex, std::make_shared<HandheldConfig>(),
                           nullptr, nullptr, nullptr);
@@ -139,9 +142,11 @@ TEST_CASE("An applet's supported styles don't outlive it for the application", "
                                           NpadStyleSet::Fullkey | NpadStyleSet::Handheld |
                                               NpadStyleSet::JoyDual)
                 .IsSuccess());
-    applet_resource->UnregisterAppletResourceUserId(applet);
-    npad.UnregisterAppletResourceUserId(applet);
-    npad.ReleaseSupportedNpadStyleSet(applet);
+    {
+        std::scoped_lock lock{shared_mutex};
+        applet_resource->UnregisterAppletResourceUserId(applet);
+        npad.UnregisterAppletResourceUserId(applet);
+    }
 
     CHECK(controller->IsConnected());
     CHECK(controller->GetNpadStyleIndex() == NpadStyleIndex::JoyconDual);
