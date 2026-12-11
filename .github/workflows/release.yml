@@ -358,6 +358,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libdrm-dev
 
+      # The descriptor table must not lock itself when its insert starts the heap (#47): the app
+      # aborted at start on the console. A standalone check, so it runs before the long build.
+      - name: Check the descriptor table re-entry
+        run: |
+          clang++-18 -std=c++20 -O1 -pthread -o "$RUNNER_TEMP/fd-path-reentry-check" tools/check-fd-path-reentry.cpp
+          timeout 30 "$RUNNER_TEMP/fd-path-reentry-check"
+
       # The same source tree `make test` builds (tools/build-headless-host.sh): the emulator
       # source copied to a scratch tree, so the port's own files sit beside it.
       - name: Sync the source tree

@@ -86,3 +86,7 @@ bash tools/check-headless-devices.sh
 # block given back only after both. Its own check: no part of Eden is built or linked for it.
 ${CXX:-c++} -std=c++20 -O1 -pthread -I "$root/src" -o "$root/.local/swap-writer-check" "$root/tools/check-swap-writer.cpp"
 "$root/.local/swap-writer-check"
+# The descriptor table (headless/nfs/fd_paths.h): a record made from inside the table's own insert
+# (the first allocation starts the heap, which opens a file) must not lock it twice (#47).
+${CXX:-c++} -std=c++20 -O1 -pthread -o "$root/.local/fd-path-reentry-check" "$root/tools/check-fd-path-reentry.cpp"
+"$root/.local/fd-path-reentry-check"

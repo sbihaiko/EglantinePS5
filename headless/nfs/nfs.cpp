@@ -12,6 +12,7 @@
  * compressed one) small ones. A share's calls are one at a time (libnfs's context is not thread safe).
  */
 #include "nfs.h"
+#include "fd_paths.h"
 #include "../diagnostics.h"
 #include "../ntfs/ntfsfs.h"
 
@@ -1641,43 +1642,25 @@ extern "C" void nfs_alias_commit(void)
     g_alias_any.store(!g_alias.empty(), std::memory_order_release);
 }
 
-// ---- which paths hold the process's descriptors (EDEN_FD_PATHS in stderr.log, every 20 s):
-// the console allows ~267, far fewer than RLIMIT_NOFILE says.
+// ---- which paths hold the process's descriptors: headless/nfs/fd_paths.h.
 namespace
 {
-    std::mutex g_fd_paths_mutex;
-    std::unordered_map<int, std::string> &fd_paths()
-    {
-        static std::unordered_map<int, std::string> paths;
-        return paths;
-    }
-    void remember_fd(int fd, const char *path)
-    {
-        if (fd < 0 || path == nullptr)
-            return;
-        std::lock_guard lock{g_fd_paths_mutex};
-        fd_paths()[fd] = path;
-    }
-    void forget_fd(int fd)
-    {
-        std::lock_guard lock{g_fd_paths_mutex};
-        fd_paths().erase(fd);
-    }
+    void remember_fd(int fd, const char *path) { EdenFdPaths::Remember(fd, path); }
+    void forget_fd(int fd) { EdenFdPaths::Forget(fd); }
 }
 
 extern "C" void eden_fd_paths_report(FILE *out)
 {
     std::map<std::string, int> folders;
     size_t total = 0;
-    {
-        std::lock_guard lock{g_fd_paths_mutex};
-        total = fd_paths().size();
-        for (const auto &[fd, path] : fd_paths())
+    EdenFdPaths::Visit([&](const auto &table) {
+        total = table.size();
+        for (const auto &[fd, path] : table)
         {
             const auto slash = path.find_last_of('/');
             ++folders[slash == std::string::npos ? path : path.substr(0, slash)];
         }
-    }
+    });
     std::vector<std::pair<int, std::string>> largest;
     for (auto &[folder, count] : folders)
         largest.emplace_back(count, folder);
