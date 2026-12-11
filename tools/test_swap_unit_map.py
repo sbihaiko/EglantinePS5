@@ -148,7 +148,7 @@ static int PlaceCase() {
         return 2;
     }
     map.Stored(1, None);
-    if (map.DueMask() != (1u << 1)) {
+    if (map.DueMask() != (0xFFFFFFFFu & ~1u)) { // (only unit 0 has a place)
         std::fprintf(stderr, "place: a unit the store does not hold is not due\n");
         return 3;
     }
@@ -304,8 +304,8 @@ def test_the_pack_and_the_fault_handler_use_the_map():
     assert "Eden::SwapUnitMap::Map" in service, "the service does not hold the map"
     assert "UnitMapFor(" in service, "the service has no map lookup for a slot"
     assert "UnitMapStore(" in service, "the service does not record what the store holds"
-    assert "dirty->Written(" in service, "the fault handler does not mark a written unit"
-    assert re.search(r"UnitsOut\([^;]*dirty\)", service, re.S), \
+    assert "map->Written(" in service, "the fault handler does not mark a written unit"
+    assert re.search(r"UnitsOut\([^;]*map\)", service, re.S), \
         "UnitsOut is not given the map"
 
 
@@ -316,7 +316,7 @@ def test_the_store_format_does_not_change():
     assert "UnitPacked" not in header and "UnitHere" not in header, \
         "the map names a record the store does not write"
     service = SERVICE.read_text()
-    assert "dirty->Stored(unit, record)" in service, \
+    assert "map->Stored(unit, record)" in service, \
         "the fault handler does not record the store's own slot for a unit"
     assert "Eden::SwapUnitMap::Zero" in service, "a zero unit is not recorded"
 
