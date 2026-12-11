@@ -14,6 +14,7 @@ add_executable(video_core_tests
     heap_cap.cpp
     lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
+    maxwell_bitfield.cpp
     maxwell_half_fmz.cpp
     mesh_nan_drop.cpp
     nx2_render_follower.cpp
