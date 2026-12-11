@@ -34,6 +34,7 @@ LoweringOptions Options(TessellationStage stage, bool refusal) {
 } // namespace
 
 TEST_CASE("Tessellation attribute refusal follows the switch default", "[video_core][ampere]") {
+    // EDEN_NX2_TESS_ATTRIBUTE_REFUSAL is read once and defaults off.
     REQUIRE(LoweringOptions{}.tessellation_attribute_refusal ==
             Shader::Ampere::TessellationAttributeRefusalEnabled());
 }
@@ -66,6 +67,19 @@ TEST_CASE("Tessellation stages refuse indexed attribute stores by default",
         REQUIRE_FALSE(lowered);
         REQUIRE(lowered.error == IndexRefusal);
     }
+}
+
+TEST_CASE("Switch refuses indexed attribute stores in tessellation control",
+          "[video_core][ampere]") {
+    const auto control = LowerToMaxwell(std::array{IndexedAst, Exit},
+                                        Options(TessellationStage::Control, true));
+    REQUIRE_FALSE(control);
+    REQUIRE(control.error == TessellationRefusal);
+    // b441f4a6bd covers stores in control only; evaluation keeps the general refusal.
+    const auto evaluation = LowerToMaxwell(std::array{IndexedAst, Exit},
+                                           Options(TessellationStage::Evaluation, true));
+    REQUIRE_FALSE(evaluation);
+    REQUIRE(evaluation.error == IndexRefusal);
 }
 
 TEST_CASE("Switch keeps the plain attribute store in tessellation control",
