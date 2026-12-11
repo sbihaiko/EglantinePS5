@@ -1925,7 +1925,8 @@ static void CheckReadTrapAreas() {
 // read (EDEN_SWAP_HASH_RESOLVE), one data write for their bytes (EDEN_SWAP_DATA_BATCH, with the
 // bytes readable from the buffer before that write, and a pointer that outlives the writer's next
 // run even with a reader on another thread), and a store that starts over: nearly full only, once
-// a day at most, and never without its time on the storage. Its steps are numbered in
+// a day at most, and never without its time on the storage, and a game whose Swap file is off (no
+// store opened, the next game's opens). Its steps are numbered in
 // eden_swap_check.
 extern "C" int eden_swap_check(const char* folder) noexcept;
 extern "C" int eden_swap_check_last_step; // (the step count comes from the run, not a literal)
