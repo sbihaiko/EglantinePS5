@@ -373,7 +373,7 @@ Deleting `cache/swap/` while no game runs is always safe. It is only worth doing
 
 The kept session averaged 37.7 FPS.
 
-With `EDEN_NX2_PORT_PERF_COMMON=1`, **Swap file** in **Settings > Performance** switches the store on or off for every game, and a game's own settings (**Performance**, **Swap file**) for that game. A game with it off writes nothing to the storage; one that then runs out of memory ends. With the switch off (the default), the base rule applies: `"swap_file": false` under `"performance"` in the settings file switches it off for every game. The other limits and the measured results are in [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
+With `EDEN_NX2_PORT_PERF_COMMON=1`, **Swap file** in **Settings > Performance** switches the store on or off for every game, and a game's own settings (**Performance**, **Swap file**) for that game. A global `"swap_file": false` under `"performance"` still wins over a game's own `true`: the two are combined with AND. A game with it off writes nothing to the storage; one that then runs out of memory ends. With the switch off (the default), the base rule applies: `"swap_file": false` under `"performance"` in the settings file switches it off for every game. The other limits and the measured results are in [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
 
 ### Switches in env.txt
 

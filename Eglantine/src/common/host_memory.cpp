@@ -1233,12 +1233,17 @@ u64 HostMemory::MappedBytes() noexcept {
 
 std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const {
 #ifdef _WIN32
-    if (backing_base == nullptr || stop.stop_requested()) {
+    if (backing_base == nullptr) {
+        return {0, 0};
+    }
+    // The vector reserves 32 MiB of scratch: a stop requested before it is made ends the pass
+    // here, before the memory is taken.
+    if (stop.stop_requested()) {
         return {0, 0};
     }
     // The base allocation size, whatever the token says: the working-set query fills it.
     std::vector<ULONG_PTR> entries(size_t{1} << 22);
-    // The vector reserves 32 MiB of scratch: a stop requested while it was made ends the pass here.
+    // A stop requested while it was made ends the pass here too.
     if (stop.stop_requested()) {
         return {0, 0};
     }
@@ -1274,7 +1279,9 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
     size_t zero_bytes = 0;
     for (const uintptr_t page : backing_pages) {
         if (stop.stop_requested()) {
-            return {0, zero_bytes};
+            // Pages are already trimmed below: report the resident size with the count, rather
+            // than a zero that pairs a real number of trimmed bytes with an empty resident size.
+            return {(backing_pages.size() + view_pages.size()) * PageAlignment, zero_bytes};
         }
         if (IsZeroPage(reinterpret_cast<const u8*>(page))) {
             trim.push_back(page);
@@ -1290,7 +1297,9 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
     std::vector<Impl::BackingRun> runs;
     for (size_t i = 0; i < view_pages.size();) {
         if (stop.stop_requested()) {
-            return {0, zero_bytes};
+            // Pages are already trimmed below: report the resident size with the count, rather
+            // than a zero that pairs a real number of trimmed bytes with an empty resident size.
+            return {(backing_pages.size() + view_pages.size()) * PageAlignment, zero_bytes};
         }
         size_t j = i + 1;
         while (j < view_pages.size() && j - i < MaxRunPages &&

@@ -34,6 +34,9 @@
 // EDEN_HEAP_CAP_MB: the heap's fault-injection ceiling, spent by the heap's committed range and
 // by the guest's committed memory together (issue #19).
 #include "heap_cap.h"
+// Eden::Nx2PerfCommon (EDEN_NX2_PORT_PERF_COMMON, the #3166 port, ticket #55): guest_memory_service.inc
+// calls it from inside namespace Common, so its header is included here, at global scope.
+#include "nx2_perf_common.h"
 // Eden::SwapPlan::Plan: the pure plan of a slot's swap-out, taken under pack_mutex (issue #25).
 // The host test tools/test_swap_plan.py compiles the header on its own.
 #include "swap_plan.h"

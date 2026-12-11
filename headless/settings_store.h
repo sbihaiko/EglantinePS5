@@ -59,6 +59,9 @@
 #include "hud.h"
 #include "storage_paths.h"
 #include "multiplayer.h"
+// Eden::Nx2PerfCommon (EDEN_NX2_PORT_PERF_COMMON, the #3166 port, ticket #55): one process-wide
+// value, shared with src/guest_memory_service.inc and the launcher.
+#include "../src/nx2_perf_common.h"
 
 namespace Eden {
 enum class GraphicsBackend { OpenGL, Vulkan };
@@ -512,16 +515,10 @@ inline bool SaveGameDocked(uint64_t title_id, bool docked, const std::string& fi
     return Settings::Write(document, file);
 }
 
-// EDEN_NX2_PORT_PERF_COMMON=1: the #3166 common paths (ticket #55), read once. The Swap file
-// setting and its per-game session gate are part of that port; off, the settings keep the base
-// file format and the base global switch.
-inline bool Nx2PerfCommon() noexcept {
-    static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_PORT_PERF_COMMON");
-        return value != nullptr && value[0] == '1';
-    }();
-    return enabled;
-}
+// EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 common paths, ticket #55) is Eden::Nx2PerfCommon, in
+// src/nx2_perf_common.h: one process-wide value. The Swap file setting and its per-game session
+// gate are part of that port; off, the settings keep the base file format and the base global
+// switch.
 
 // The Performance switches by name, in the order of PerformanceSettings and of the launcher.
 inline constexpr const char* kPerformanceKeys[] = {"block_list", "async_shaders", "fast_gpu", "unsafe_cpu",

@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <cstdlib>
+#include "../../../../src/nx2_perf_common.h"
 
 namespace pe::ui
 {
@@ -19,14 +19,12 @@ inline constexpr const char *kPerformanceKeys[] = {"block_list", "async_shaders"
 inline constexpr int kPerformanceSwitches = int(sizeof(kPerformanceKeys) / sizeof(kPerformanceKeys[0]));
 inline constexpr int kSwapFileKey = kPerformanceSwitches - 1;
 
-// EDEN_NX2_PORT_PERF_COMMON=1: the #3166 common paths (ticket #55), read once. The Swap file row
-// of a game's performance settings belongs to that port; off, the screens keep the base rows.
+// EDEN_NX2_PORT_PERF_COMMON=1: the #3166 common paths (ticket #55). The value is read once, by
+// Eden::Nx2PerfCommon (src/nx2_perf_common.h): the launcher, the settings store and the guest
+// memory service all call that one function. The Swap file row of a game's performance settings
+// belongs to that port; off, the screens keep the base rows.
 [[nodiscard]] inline bool nx2_perf_common() noexcept {
-    static const bool enabled = [] {
-        const char *const value = std::getenv("EDEN_NX2_PORT_PERF_COMMON");
-        return value != nullptr && value[0] == '1';
-    }();
-    return enabled;
+    return Eden::Nx2PerfCommon();
 }
 
 } // namespace pe::ui

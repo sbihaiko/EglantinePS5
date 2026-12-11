@@ -18,7 +18,8 @@ release = main[:begin] + main[end:]  # what a release build compiles
 assert 'const auto speed = Eden::LoadPerformance(eden_game_title_id(guest));' in release
 for statement in (
     'Settings::values.use_asynchronous_shaders = speed.async_shaders;',
-    'if (Eden::Nx2PerfCommon() && eden_swap_session) eden_swap_session(speed.swap_file ? 1 : 0);',
+    'const bool swap_file = speed.swap_file && Eden::LoadSwapFile();',
+    'if (Eden::Nx2PerfCommon() && eden_swap_session) eden_swap_session(swap_file ? 1 : 0);',
     'Settings::values.gpu_accuracy.SetValue(Settings::GpuAccuracy::Low);',
     'Settings::values.current_gpu_accuracy = Settings::GpuAccuracy::Low;',
     'Settings::values.cpu_accuracy = Settings::CpuAccuracy::Unsafe;',
@@ -44,8 +45,9 @@ assert 'Settings::values.use_asynchronous_shaders = false;' not in main
 
 # The block list: off unless the settings turn it on, and block-list.txt still turns it on.
 assert 'if (!dev_block_list) Eden::JitList::enabled = speed.block_list;' in release
-# The swap store: the base global switch applies when EDEN_NX2_PORT_PERF_COMMON is off.
-assert 'if (!Eden::Nx2PerfCommon() && !Eden::LoadSwapFile()) setenv("EDEN_SWAP", "0", 0);' in release
+# The swap store: a global "swap_file": false switches it off for the whole run, also when
+# EDEN_NX2_PORT_PERF_COMMON chooses the switch per game.
+assert 'if (!Eden::LoadSwapFile()) setenv("EDEN_SWAP", "0", 0);' in release
 store = (root / 'headless/settings_store.h').read_text()
 assert 'bool block_list = false;' in store and 'bool block_list = true;' not in store
 assert 'if (std::filesystem::exists(Eden::AppFile("block-list.txt"))) Eden::JitList::enabled = true;' in release

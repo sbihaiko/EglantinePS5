@@ -7,7 +7,8 @@ it off for every game, as does `EDEN_SWAP=0` in `env.txt` for the whole run.
 The per-game **Swap file** switch is part of the #3166 port (ticket #55). It appears only with
 `EDEN_NX2_PORT_PERF_COMMON=1` in `env.txt`, which is off by default: with the switch on, Settings >
 Performance (for every game) or a game's own settings turn the store off for that session
-(`eden_swap_session`); with it off, the base rule above applies.
+(`eden_swap_session`). A global `"swap_file": false` still wins over a game's own `true`: the two
+are combined with AND. With it off, the base rule above applies.
 
 Swap here is a store on the console's storage, built the way PS5_Lichii's is: found by its
 contents, kept between sessions, never rewritten. (This branch's first design was a file per
@@ -140,7 +141,7 @@ From this branch's first design, because they choose what goes:
 
 | Switch (`env.txt`) | Default | Meaning |
 |---|---|---|
-| `EDEN_SWAP` | `1` | `0`: no swap store for the whole run (also `"swap_file": false` in the settings file; with `EDEN_NX2_PORT_PERF_COMMON=1`, the launcher's **Swap file** chooses per game, `eden_swap_session`) |
+| `EDEN_SWAP` | `1` | `0`: no swap store for the whole run (also `"swap_file": false` in the settings file, which wins over a game's own choice; with `EDEN_NX2_PORT_PERF_COMMON=1`, the launcher's **Swap file** chooses per game, `eden_swap_session`) |
 | `EDEN_SWAP_MIB` | 8192 | Most the store may hold (16384 at most) |
 | `EDEN_SWAP_BURST_MIB` | 1024 | Most that may be written at once |
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |
@@ -647,6 +648,10 @@ kept_free=18822MiB/9901 last_resort=2534 late_reads=0/0`
 - `kept_free`: what the keeper freed before any allocation failed, and in how many passes.
 - `last_resort`: slots the game reuses that went because a request had nothing else.
 - `late_reads`: read faults that found their slot back already, and those that faulted again.
+
+With `EDEN_NX2_PORT_PERF_COMMON=1`, a game whose **Swap file** is off adds one line of its own
+after the `EDEN_SWAP` line: `EDEN_SWAP_SESSION off=1 reason=Swap file`. The `EDEN_SWAP` line
+itself keeps exactly the fields above.
 
 `EDEN_SWAP_TIMERS=1` adds one `EDEN_SWAP_TIME now` line after each `EDEN_SWAP now` line. It splits
 the swap's work into four timed stages and counts why each keeper call ended:

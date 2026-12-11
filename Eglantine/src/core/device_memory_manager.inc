@@ -665,6 +665,10 @@ void DeviceMemoryManager<Traits>::WalkBlock(DAddr addr, std::size_t size, auto o
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, size_t size,
                                             std::source_location caller) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): read once, on the first call (not
+    // at static initialization: a nx2_switches.txt entry reaches the environment after the program
+    // starts). Off, the page walk below is the base path.
+    static const bool perf_common = VideoCore::PortSwitches::PerfCommon();
     device_inter->FlushRegion(address, size);
     const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
     if (size <= Memory::LICHII_PAGESIZE - page_offset) {
@@ -688,7 +692,7 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
         }
     // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the host span that crosses a page
     // boundary. Off, the page walk below is the base path.
-    } else if (VideoCore::PortSwitches::PerfCommon() &&
+    } else if (perf_common &&
                tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
         if (const u8* const span = GetSpan(address, size); span != nullptr) {
             std::memcpy(dest_pointer, span, size);
@@ -732,6 +736,10 @@ bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src
     }
     const std::size_t page_index = address >> Memory::LICHII_PAGEBITS;
     const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
+    // compressed_physical_ptr holds the page's raw physical address >> PAGEBITS, plus one: 0 means
+    // the page is unmapped (Map writes `GetRawPhysicalAddr(ptr) >> PAGEBITS + 1U`). So the raw
+    // address comes back as `(phys_addr - 1) << PAGEBITS`, as in WalkBlock and
+    // GetPhysicalRawAddressFromDAddr.
     const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
     if (phys_addr == 0) {
         return false;
@@ -751,9 +759,12 @@ bool DeviceMemoryManager<Traits>::TryWriteTracked(DAddr address, const void* src
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_pointer, size_t size) {
-    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the tracked write, with the same
-    // InvalidateRegion the page walk ends with. Off, WalkBlock is the base path.
-    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): read once, on the first call (not
+    // at static initialization: a nx2_switches.txt entry reaches the environment after the program
+    // starts). The tracked write keeps the same InvalidateRegion the page walk ends with. Off,
+    // WalkBlock is the base path.
+    static const bool perf_common = VideoCore::PortSwitches::PerfCommon();
+    if (perf_common && TryWriteTracked(address, src_pointer, size)) {
         device_inter->InvalidateRegion(address, size);
         return;
     }
@@ -783,6 +794,10 @@ void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size,
                                                   std::source_location caller) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): read once, on the first call (not
+    // at static initialization: a nx2_switches.txt entry reaches the environment after the program
+    // starts). Off, the page walk below is the base path.
+    static const bool perf_common = VideoCore::PortSwitches::PerfCommon();
     const std::size_t page_offset = address & Memory::LICHII_PAGEMASK;
     if (size <= Memory::LICHII_PAGESIZE - page_offset) {
         const DAddr guest_page = address & ~static_cast<DAddr>(Memory::LICHII_PAGEMASK);
@@ -805,7 +820,7 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
         }
     // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the host span that crosses a page
     // boundary. Off, the page walk below is the base path.
-    } else if (VideoCore::PortSwitches::PerfCommon() &&
+    } else if (perf_common &&
                tracked_entries[address >> Memory::LICHII_PAGEBITS].compressed_physical_ptr != 0) {
         if (const u8* const span = GetSpan(address, size); span != nullptr) {
             std::memcpy(dest_pointer, span, size);
@@ -842,9 +857,11 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
 template <typename Traits>
 void DeviceMemoryManager<Traits>::WriteBlockUnsafe(DAddr address, const void* src_pointer,
                                                    size_t size) {
-    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): the tracked write. Off, WalkBlock
-    // is the base path.
-    if (VideoCore::PortSwitches::PerfCommon() && TryWriteTracked(address, src_pointer, size)) {
+    // EDEN_NX2_PORT_PERF_COMMON=1 (the #3166 port, ticket #55): read once, on the first call (not
+    // at static initialization: a nx2_switches.txt entry reaches the environment after the program
+    // starts). The tracked write. Off, WalkBlock is the base path.
+    static const bool perf_common = VideoCore::PortSwitches::PerfCommon();
+    if (perf_common && TryWriteTracked(address, src_pointer, size)) {
         return;
     }
     WalkBlock(
