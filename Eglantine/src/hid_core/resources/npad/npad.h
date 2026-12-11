@@ -128,8 +128,6 @@ public:
 
     Result RegisterAppletResourceUserId(u64 aruid);
     void UnregisterAppletResourceUserId(u64 aruid);
-    // Gives HIDCore back the supported style set of the aruid that set one before this aruid.
-    void ReleaseSupportedNpadStyleSet(u64 aruid);
     void SetNpadExternals(std::shared_ptr<AppletResource> resource,
                           std::recursive_mutex* shared_mutex,
                           std::shared_ptr<HandheldConfig> handheld_config,
@@ -163,6 +161,9 @@ public:
     void EnableAppletToGetInput(u64 aruid);
 
 private:
+    // Gives HIDCore back the style set of the aruid that set one before the released aruid.
+    void ReleaseSupportedStyleSet(u64 aruid);
+
     struct NpadControllerData {
         NpadInternalState* shared_memory = nullptr;
         Core::HID::EmulatedController* device = nullptr;
@@ -221,6 +222,7 @@ private:
     NPadResource npad_resource;
     // The aruids that set a supported style set, the one HIDCore applies last.
     std::vector<u64> style_set_aruids;
+    const bool release_supported_style_set;
     AppletResourceHolder applet_resource_holder{};
     std::array<AbstractPad, MaxSupportedNpadIdTypes> abstracted_pads;
     NpadVibration vibration_handler{};

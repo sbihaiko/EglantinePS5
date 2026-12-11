@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 
 #include "common/assert.h"
@@ -29,10 +30,18 @@
 
 namespace Service::HID {
 
+namespace {
+bool ReleasesSupportedStyleSetOnExit() {
+    const char* const value = std::getenv("EDEN_HID_RELEASE_SUPPORTED_STYLE_SET");
+    return value != nullptr && value[0] == '1';
+}
+}
+
 NPad::NPad(Core::HID::HIDCore& hid_core_, KernelHelpers::ServiceContext& service_context_)
     : hid_core{hid_core_}
     , service_context{service_context_}
     , npad_resource{hid_core_.kernel, service_context}
+    , release_supported_style_set{ReleasesSupportedStyleSetOnExit()}
     , abstracted_pads{{
         AbstractPad{hid_core_.kernel},
         AbstractPad{hid_core_.kernel},
@@ -703,8 +712,10 @@ Result NPad::SetSupportedNpadStyleSet(Kernel::KernelCore& kernel, u64 aruid, Cor
     std::scoped_lock lock{mutex};
     const Result result = npad_resource.SetSupportedNpadStyleSet(aruid, supported_style_set);
     if (result.IsSuccess()) {
-        std::erase(style_set_aruids, aruid);
-        style_set_aruids.push_back(aruid);
+        if (release_supported_style_set) {
+            std::erase(style_set_aruids, aruid);
+            style_set_aruids.push_back(aruid);
+        }
         hid_core.SetSupportedStyleTag({supported_style_set});
         OnUpdate(kernel, {});
     }
@@ -1210,6 +1221,7 @@ Result NPad::RegisterAppletResourceUserId(u64 aruid) {
 }
 
 void NPad::UnregisterAppletResourceUserId(u64 aruid) {
+    std::scoped_lock lock{mutex};
     // TODO: Remove this once abstract pad is emulated properly
     auto aruid_index = npad_resource.GetIndexFromAruid(aruid);
     if (aruid_index >= AruidIndexMax) {
@@ -1222,24 +1234,22 @@ void NPad::UnregisterAppletResourceUserId(u64 aruid) {
         controller.shared_memory = nullptr;
     }
     npad_resource.UnregisterAppletResourceUserId(aruid);
+    if (release_supported_style_set) {
+        ReleaseSupportedStyleSet(aruid);
+    }
 }
 
-void NPad::ReleaseSupportedNpadStyleSet(u64 aruid) {
-    std::scoped_lock lock{mutex};
-    const bool applied = !style_set_aruids.empty() && style_set_aruids.back() == aruid;
+void NPad::ReleaseSupportedStyleSet(u64 aruid) {
     std::erase(style_set_aruids, aruid);
-    if (!applied || style_set_aruids.empty()) {
-        return;
-    }
-    Core::HID::NpadStyleSet style_set{};
-    Result result{ResultSuccess};
-    {
-        // Not held across SetSupportedStyleTag: its controller callbacks take the shared lock.
-        std::scoped_lock shared_lock{*applet_resource_holder.shared_mutex};
-        result = npad_resource.GetSupportedNpadStyleSet(style_set, style_set_aruids.back());
-    }
-    if (result.IsSuccess()) {
-        hid_core.SetSupportedStyleTag({style_set});
+    while (!style_set_aruids.empty()) {
+        Core::HID::NpadStyleSet style_set{};
+        const Result result =
+            npad_resource.GetSupportedNpadStyleSet(style_set, style_set_aruids.back());
+        if (result.IsSuccess()) {
+            hid_core.SetSupportedStyleTag({style_set});
+            return;
+        }
+        style_set_aruids.pop_back();
     }
 }
 
