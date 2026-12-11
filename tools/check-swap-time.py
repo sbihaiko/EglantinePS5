@@ -17,6 +17,7 @@ ended. This check reads a stderr.log pulled from the console and fails when:
   - only some of the two hold fields are there, or `pack_hold_p99_us` is more than
     `pack_hold_max_us`,
   - only some of the three plan fields are there,
+  - only one of the two unit-map fields is there, or
   - only some of the twelve new fields are there (a line has all of them or none), or
   - `hash_bytes` is not `found_bytes` + `append_bytes` + `zero_bytes`, or
   - a byte counter (`hash_bytes`, `found_bytes`, `append_bytes`, `zero_bytes`) is less than on the
@@ -54,6 +55,10 @@ p99 is never more than the maximum.
 The plan fields (`plan_slots`, `plan_hit_units`, `plan_new_units`) come with `EDEN_SWAP_PLAN`: the
 plans the pure planner made, and the units it placed from the store and as new. A line has all three
 or none.
+
+The unit-map fields (`unit_map_reused`, `unit_map_written`) come with `EDEN_SWAP_UNIT_MAP`: units
+that went out again from the store slot the map remembered, with no compression call, hash, lookup
+or write, and units a guest wrote after the map recorded them. A line has both or neither.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -120,6 +125,7 @@ RECOVER = ("recover_deadline_cuts", "recover_lock_cuts", "recover_try_timeouts")
 PACK = ("memo_pack_defers", "memo_pack_late")
 HOLD = ("pack_hold_max_us", "pack_hold_p99_us")
 PLAN = ("plan_slots", "plan_hit_units", "plan_new_units")
+UNIT_MAP = ("unit_map_reused", "unit_map_written")
 BYTES = ("hash_bytes", "found_bytes", "append_bytes", "zero_bytes")
 COUNTS = ("fsyncs", "write_calls")
 FRAME = ("frame_pack_wait_ms", "frame_fault_read_ms", "frame_alloc_wait_ms")
@@ -385,7 +391,7 @@ def check(text, last_hit=None, index=None):
         if absent:
             problems.append("line %d: missing %s (malformed)" % (number, ", ".join(absent)))
             broken = True
-        for group in (MEMO, PACK, HOLD, PLAN, RECOVER):
+        for group in (MEMO, PACK, HOLD, PLAN, RECOVER, UNIT_MAP):
             found = [key for key in group if key in values]
             if found and len(found) != len(group):
                 problems.append("line %d: missing %s (malformed)"

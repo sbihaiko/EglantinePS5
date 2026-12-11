@@ -41,21 +41,35 @@ struct Map {
     // The unit's bytes are at `place` (a store slot + 1, or Zero), and nothing has written the
     // unit since: the next pack takes that place as it is.
     void Stored(std::size_t unit, std::uint32_t place) noexcept {
-        (void)unit;
-        (void)place;
+        if (!on || unit >= Units) return;
+        known[unit] = place;
+        dirty &= ~(1u << unit);
     }
     // A guest wrote the unit: its bytes are not the ones `known` names any more.
-    void Written(std::size_t unit) noexcept { (void)unit; }
+    void Written(std::size_t unit) noexcept {
+        if (!on || unit >= Units) return;
+        known[unit] = None;
+        dirty |= 1u << unit;
+    }
     // True when the unit can go out with no work; `place` gets what Stored took.
     bool Reuse(std::size_t unit, std::uint32_t* place) const noexcept {
-        (void)unit;
-        (void)place;
-        return false;
+        if (!on || unit >= Units || (dirty >> unit & 1u) != 0 || known[unit] == None) return false;
+        *place = known[unit];
+        return true;
     }
     // True when the next pack must work the unit out: written, or with no place in the store.
-    bool Due(std::size_t unit) const noexcept { return unit < Units; }
+    bool Due(std::size_t unit) const noexcept {
+        if (!on) return unit < Units;
+        return unit < Units && (known[unit] == None || (dirty >> unit & 1u) != 0);
+    }
     // The units the next pack must work on.
-    std::uint32_t DueMask() const noexcept { return 0xFFFFFFFFu; }
+    std::uint32_t DueMask() const noexcept {
+        if (!on) return 0xFFFFFFFFu;
+        std::uint32_t due = 0;
+        for (std::size_t unit = 0; unit < Units; ++unit)
+            if (known[unit] == None || (dirty >> unit & 1u) != 0) due |= 1u << unit;
+        return due;
+    }
     // The slot's units are none of the map's any more (it was made whole, or its memory is gone).
     void Clear() noexcept {
         dirty = 0;
