@@ -374,6 +374,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         const bool query_flush_wanted = RenderSwitch("EDEN_NX2_RENDER_QUERY_FLUSH_E");
         query_flush_e = query_flush_wanted && render_unlend;
         query_flushes_nothing_pending = 0;
+        query_flushes_skipped = 0;
+        posted_reports_moved.store(0, std::memory_order_relaxed);
         reports_landed_untracked.store(0, std::memory_order_relaxed);
         posted_waits_synced.store(0, std::memory_order_relaxed);
         guest_syncs_unlent.store(0, std::memory_order_relaxed);
@@ -415,9 +417,11 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         }
         pool_ranges = {};
         if (render_unlend) {
-            if (!stamps) {
-                stamps = std::make_unique<std::atomic<u64>[]>(StampSlots);
+            stamps = std::make_unique<std::atomic<u64>[]>(StampSlots);
+            for (auto& post : idle_posts) {
+                post.store(0, std::memory_order_relaxed);
             }
+            idle_post_count = 0;
             // Fast draws' delta reads GPURender's scheduler state at the back's draw, and the
             // packet does not carry it yet: they stay off while draws go unlent.
             fast_draw_restore = Nx2FastDraw::g_enabled.exchange(false, std::memory_order_relaxed);
