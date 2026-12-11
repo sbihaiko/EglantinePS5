@@ -139,7 +139,7 @@ Profile MakeProfile() {
 std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
                              Profile profile = MakeProfile(), bool lane_id = false,
                              bool culled = false, const MeshInfo& mesh = TriangleMesh(),
-                             u32 task_payload_stride = 0) {
+                             u32 task_payload_stride = 0, bool drop_nan = false) {
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     IR::Program program;
@@ -179,6 +179,7 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
     RuntimeInfo runtime_info;
     runtime_info.mesh_as_compute = as_compute;
     runtime_info.mesh_output_binding = OUTPUT_BINDING;
+    runtime_info.mesh_drop_nan = drop_nan;
     if (with_task) {
         runtime_info.mesh_task_payload_binding = PAYLOAD_BINDING;
         runtime_info.mesh_task_offsets_binding = OFFSETS_BINDING;
@@ -809,4 +810,26 @@ TEST_CASE("Mesh fallback initialization preserves entry-block phi predecessors",
     }
     CHECK(entry_branches_to_merge);
     CHECK(phi_uses_entry);
+}
+
+TEST_CASE("Mesh emulation tests each primitive corner for NaN only when the drop is on",
+          "[video_core][spirv][mesh_fallback][nan_drop]") {
+    const MeshInfo mesh{TriangleMesh()};
+    const u32 corners{mesh.PrimitiveVertices()};
+    const u32 position_lines{static_cast<u32>(mesh.vertex_lines.size())};
+    const auto nan_tests = [](const std::vector<u32>& code) {
+        return std::ranges::count_if(Instructions(code), [](const Instruction& inst) {
+            return inst.op == spv::Op::OpIsNan;
+        });
+    };
+
+    const std::vector<u32> off{EmitProgram(Stage::Mesh, true, false, MakeProfile(), false, false,
+                                           mesh, 0, false)};
+    Dump(off, "mesh-nan-drop-off");
+    REQUIRE(nan_tests(off) == 0);
+
+    const std::vector<u32> on{EmitProgram(Stage::Mesh, true, false, MakeProfile(), false, false,
+                                          mesh, 0, true)};
+    Dump(on, "mesh-nan-drop-on");
+    REQUIRE(nan_tests(on) == mesh.max_primitives * corners * position_lines);
 }
