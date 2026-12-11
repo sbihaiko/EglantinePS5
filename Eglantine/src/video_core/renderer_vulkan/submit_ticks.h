@@ -30,7 +30,7 @@ public:
 
     /// Whether the submission for `tick` reached the worker queue.
     [[nodiscard]] bool IsDispatched(u64 tick) const noexcept {
-        return tick < allocated.load(std::memory_order_acquire);
+        return tick < dispatched.load(std::memory_order_acquire);
     }
 
 private:

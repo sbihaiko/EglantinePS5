@@ -31,6 +31,7 @@
 #include "video_core/renderer_vulkan/vk_buffer_arena.h"
 #include "video_core/renderer_vulkan/fragment_barrier_state.h"
 #include "video_core/renderer_vulkan/frame_pacer.h"
+#include "video_core/renderer_vulkan/submit_ticks.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -91,7 +92,8 @@ public:
     /// EDEN_NX2_GPU_PROFILE counts the deferred ones by `location` ("Flushes deferred ... at").
     bool DeferFlush(std::source_location location = std::source_location::current());
     /// Submits deferred work (the split's back, from its idle hook). The submission is counted at
-    /// the caller's `location` with `cause` (see Flush), not at one line of the scheduler.
+    /// the caller's `location` with `cause` (see Flush), not at one line of the scheduler. On
+    /// another thread, asks the back to submit it and waits until it is dispatched.
     void FlushDeferred(const char* cause = nullptr,
                        std::source_location location = std::source_location::current());
     /// Whether the last submit is old enough, the GPU has completed it, and work is waiting
@@ -102,9 +104,10 @@ public:
     /// submit deferred work (logged every 2 s while it waits). False only when the back thread
     /// is not running, so nothing will submit it: the caller then submits it itself.
     bool WaitSubmitted(u64 tick);
-    /// Whether everything up to tick has been handed to the worker for submission.
+    /// Whether everything up to tick has been handed to the worker for submission. A tick is
+    /// allocated before its submit is dispatched; a waiter must not count the allocation.
     [[nodiscard]] bool IsSubmitted(u64 tick) const noexcept {
-        return tick < master_semaphore->CurrentTick();
+        return submit_owner ? submit_ticks.IsDispatched(tick) : submit_ticks.IsAllocated(tick);
     }
 
     /// Waits for the worker thread to finish executing everything. After this function returns it's
@@ -344,7 +347,7 @@ public:
     /// Whether the recording thread submitted `tick` within 20 ms.
     [[nodiscard]] bool WaitForSubmission(u64 tick) const {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{20};
-        while (tick >= master_semaphore->CurrentTick()) {
+        while (!IsSubmitted(tick)) {
             if (std::chrono::steady_clock::now() >= deadline) {
                 return false;
             }
@@ -378,6 +381,13 @@ public:
     /// `location`: where EDEN_NX2_GPU_PROFILE counts the submission of a tick not submitted yet.
     void Wait(u64 tick, std::source_location location = std::source_location::current()) {
         if (tick == 0) {
+            return;
+        }
+        if (SubmitsOnOwner()) {
+            if (!AwaitOwnerSubmit(tick)) {
+                Flush({}, {}, location, "wait");
+            }
+            master_semaphore->Wait(tick);
             return;
         }
         if (tick >= master_semaphore->CurrentTick()) {
@@ -619,6 +629,16 @@ private:
 
     u64 SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore);
 
+    /// Whether a thread other than the split's owner must ask the back to submit (EDEN_NX2_SUBMIT_OWNER).
+    [[nodiscard]] bool SubmitsOnOwner() const {
+        return submit_owner && VideoCommon::GpuSplit::Get().Active() &&
+               !VideoCommon::GpuSplit::OwnsScheduler();
+    }
+
+    /// Asks the back to submit `tick` and waits until it is dispatched. False when the back stopped
+    /// before that, so nothing else submits it.
+    bool AwaitOwnerSubmit(u64 tick);
+
     void AllocateNewContext();
 
     void EndPendingOperations();
@@ -633,8 +653,12 @@ private:
     StateTracker& state_tracker;
     const bool render_recorders;
     const bool buffer_arena;
+    const bool submit_owner;
 
     std::unique_ptr<MasterSemaphore> master_semaphore;
+    SubmitTicks submit_ticks;
+    /// The highest tick a thread other than the split's owner asked the owner to submit.
+    std::atomic<u64> submit_requested{};
     FragmentBarrierState fragment_barrier;
     bool render_pass_has_stores{};
     bool compute_writes_pending{};

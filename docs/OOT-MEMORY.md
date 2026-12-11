@@ -485,6 +485,7 @@ Nothing in this section is measured. The code was not compiled locally; CI compi
 | --- | --- | --- | --- |
 | `EDEN_NX2_IDLE_FLUSH_US=<us>` | unset = 100 | Sets the age the last submission must have before a draw or dispatch submits recorded work to an idle GPU. The same value spaces the checks while the GPU is busy. `0` turns the rule off. Range: 1 to 10000000. | A larger value, or `0`, sends work to the GPU later. The front's command list reads and the fence-delayed semaphore releases can wait longer. A value under 100 makes more submissions. |
 | `EDEN_NX2_DMA_DEFER=1` | unset or `0` = off | A DMA clear or copy that copied command list pages leaves its submission to the deferred flush. It defers only while the last submission is younger than `EDEN_NX2_FENCE_FLUSH_US` (default 500). | The front's read of that list waits for the back to submit, between two ring entries or when the back goes idle. Before, the GPU had the copy at once. |
+| `EDEN_NX2_SUBMIT_OWNER=0` | unset = on; `0` = off | With the split GPU thread, a thread other than the back asks the back to submit a tick it waits for, and waits until the back dispatches it. `IsSubmitted` follows dispatched ticks. `0` restores the old path: the waiting thread submits itself, and `IsSubmitted` follows allocated ticks. | Not measured on the console. The Deku Tree A/B is open. Without the switch, a wait from the fencing or present thread can wedge the GPU or lose the device. |
 
 Each switch is read once. A switch that is on prints one stderr line with its name and value.
 

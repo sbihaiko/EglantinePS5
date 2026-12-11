@@ -288,6 +288,7 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
     : device{device_}, state_tracker{state_tracker_},
       render_recorders{VideoCommon::GpuSplit::RenderThreadOn()},
       buffer_arena{render_recorders && VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_BUFFER_ARENA")},
+      submit_owner{VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_SUBMIT_OWNER")},
       master_semaphore{std::make_unique<MasterSemaphore>(device)},
       command_pool{std::make_unique<CommandPool>(*master_semaphore, device)},
       upload_batch{std::make_unique<UploadBatch>()} {
@@ -347,6 +348,10 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
     } else if (Common::DkbFrameTrace::Enabled()) {
         LOG_INFO(Render_Vulkan, "DKB gpu_timestamp unsupported: valid_bits={} period_ns={}",
                  trace_timestamp_bits, trace_timestamp_period);
+    }
+
+    if (submit_owner) {
+        std::fprintf(stderr, "EDEN_NX2_SUBMIT_OWNER=1\n");
     }
 
     AcquireNewChunk();
@@ -441,9 +446,25 @@ bool Scheduler::DeferFlush(std::source_location location) {
 
 void Scheduler::FlushDeferred(const char* cause, std::source_location location) {
     JoinRecorders();
-    if (flush_pending) {
-        Flush({}, {}, location, cause);
+    if (!SubmitsOnOwner()) {
+        if (flush_pending || !IsSubmitted(submit_requested.load(std::memory_order_acquire))) {
+            Flush({}, {}, location, cause);
+        }
+        return;
     }
+    if (flush_pending) {
+        if (!AwaitOwnerSubmit(CurrentTick())) {
+            Flush({}, {}, location, cause);
+        }
+    }
+}
+
+bool Scheduler::AwaitOwnerSubmit(u64 tick) {
+    u64 requested = submit_requested.load(std::memory_order_acquire);
+    while (requested < tick &&
+           !submit_requested.compare_exchange_weak(requested, tick, std::memory_order_acq_rel)) {
+    }
+    return WaitSubmitted(tick);
 }
 
 bool Scheduler::IdleGpuAwaitsWork() {
@@ -1495,6 +1516,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     InvalidateState();
 
     const u64 signal_value = master_semaphore->NextTick();
+    submit_ticks.Allocate(signal_value);
     RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value,
                             submit_origin = gpu_submit_origin,
                             this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
@@ -1570,6 +1592,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     });
     chunk->MarkSubmit();
     DispatchWork();
+    submit_ticks.Dispatch(signal_value);
     return signal_value;
 }
 
