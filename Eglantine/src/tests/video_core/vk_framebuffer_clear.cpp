@@ -496,3 +496,20 @@ TEST_CASE("A sparse-MRT clear touches only its slot, channels and aspects",
     CHECK(ReadImage(h, depth.image.Handle(), VK_IMAGE_ASPECT_STENCIL_BIT, 1) ==
           std::vector<u8>(SIZE * SIZE, 0x5A));
 }
+
+TEST_CASE("Rescaling state is defined again after a render pass ends",
+          "[video_core][vulkan][scheduler]") {
+    ClearHarness h;
+    Target target(h.runtime, 0x100000);
+    std::array<Vulkan::ImageView*, VideoCommon::NUM_RT> color_buffers{};
+    color_buffers[0] = &target.view;
+    Vulkan::Framebuffer framebuffer(h.runtime, color_buffers, nullptr, TargetsKey());
+
+    h.scheduler.RequestRenderpass(&framebuffer);
+    h.scheduler.Record([](Vulkan::vk::CommandBuffer) {});
+    REQUIRE(h.scheduler.UpdateRescaling(true, false));
+    REQUIRE_FALSE(h.scheduler.UpdateRescaling(true, false));
+
+    h.scheduler.RequestOutsideRenderPassOperationContext();
+    CHECK(h.scheduler.UpdateRescaling(true, false));
+}
