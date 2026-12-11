@@ -102,13 +102,28 @@ namespace {
 struct Header { std::int64_t physical; std::size_t total; std::size_t lead; };
 constexpr std::size_t LargePage = 0x200000;
 // Development A/B: dev-settings large_pages=off keeps every block 16 KiB-aligned. The heap takes
-// its blocks before the frontend parses the file, so read it here with plain system calls.
+// its blocks before the frontend parses the file, so read it here with plain system calls. On
+// the console the link wraps open, read and close (tools/link-headless-native.sh) with the NFS
+// layer, which records each descriptor in a table that allocates: from inside the allocator that
+// re-entered the table and aborted the app at start (#47). So call the system's own.
+#ifdef PS5_NATIVE
+extern "C" int __real_open(const char* path, int flags, ...);
+extern "C" ssize_t __real_read(int fd, void* buf, size_t n);
+extern "C" int __real_close(int fd);
+#define EDEN_RAW_OPEN __real_open
+#define EDEN_RAW_READ __real_read
+#define EDEN_RAW_CLOSE __real_close
+#else
+#define EDEN_RAW_OPEN open
+#define EDEN_RAW_READ read
+#define EDEN_RAW_CLOSE close
+#endif
 bool DevSetting(const char* entry) {
     char text[4096];
-    const int fd = open("/app0/dev-settings.txt", O_RDONLY);
+    const int fd = EDEN_RAW_OPEN("/app0/dev-settings.txt", O_RDONLY);
     if (fd < 0) return false;
-    const auto count = read(fd, text, sizeof(text) - 1);
-    close(fd);
+    const auto count = EDEN_RAW_READ(fd, text, sizeof(text) - 1);
+    EDEN_RAW_CLOSE(fd);
     text[count > 0 ? count : 0] = '\0';
     return std::strstr(text, entry) != nullptr;
 }
