@@ -7112,9 +7112,14 @@ void RasterizerVulkan::HandleTransformFeedback() {
 }
 
 void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchViewports()) {
+    const bool uses_rt_fallback = !regs.viewport_scale_offset_enabled &&
+                                  (regs.surface_clip.width == 0 || regs.surface_clip.height == 0);
+    const std::array<u32, 2> rt_extent{regs.rt[0].width, regs.rt[0].height};
+    const bool fallback_changed = uses_rt_fallback && rt_extent != unclipped_rt_extent;
+    if (!state_tracker.TouchViewports() && !fallback_changed) {
         return;
     }
+    unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
 
     DrawEngine().dirty.flags[Dirty::Scissors] = true;
 
@@ -7228,7 +7233,7 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
 
 void RasterizerVulkan::UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs) {
     // The slope term is per pixel, so a rescaled viewport needs it scaled back to guest pixels.
-    const float slope_scale = texture_cache.IsRescaling() && regs.viewport_scale_offset_enabled
+    const float slope_scale = texture_cache.IsRescaling()
                                   ? Settings::values.resolution_info.up_factor
                                   : 1.0f;
     if (!state_tracker.TouchDepthBias() && slope_scale == depth_bias_slope_scale) {
