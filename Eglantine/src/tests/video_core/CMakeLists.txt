@@ -9,6 +9,7 @@
 # this build leaves out, so it lives in the full tests target. That target stays off in the release
 # build.
 add_executable(video_core_tests
+    ampere_fsel_capture.cpp
     ampere_tessellation_refusals.cpp
     drain_stamp_valve.cpp
     h264_bit_writer.cpp
