@@ -865,14 +865,24 @@ The map table carries its slot count with its pointer, and a pack pass publishes
 are filled. A later pass whose range has more slots publishes a larger table; the maps of the
 smaller one start over, and that pass works those units out once. The count never comes from a
 table other than the one the reader holds, so a slot is never silently worked out for want of a
-map.
+map. A replaced table is not freed at once: a fault handler may still hold one of its maps while
+it waits for its slot. A reader counts itself before it reads the table and releases itself when
+it is done with the map, and a replaced table is freed only while no reader is counted. The writer
+checks the count and never waits for it, because a reader may itself wait for `pack_mutex`. A pass,
+the host check's reset and the service's stop free the tables whose reader has left.
 
 A place is only as good as the store that gave it. The store starts over when it is full, and the
 hot copy moves slots to new numbers; each of those changes the store's epoch (`swap_map_epoch`).
 Every map records the epoch it last saw, and a map of another epoch is cleared the next time the
-pack or the fault handler asks for it, and counted in `unit_map_stale`. `UnitsOut` also compares
-each place it would reuse with `swap_count`: a place past what the store holds now names no bytes,
-so the map drops it, the unit counts in `unit_map_stale`, and the pack works it out as before.
+pack or the fault handler asks for it, and counted in `unit_map_stale`. `UnitsOut` also refuses a
+place the map holds for another store's epoch, and compares each place it would reuse with
+`swap_count`: a place past what the store holds now names no bytes, so the map drops it, the unit
+counts in `unit_map_stale`, and the pack works it out as before. If the store starts over after the
+map's lookup and before the pack records its units, the pack abandons the slot: it stores no record
+planned from the old store and leaves the slot Idle, and the next pack works every unit out
+against the new store. On the service's path `pack_mutex` is held from the lookup to the record,
+and every epoch change takes `pack_mutex`, so that cannot happen there; the abandon and the check
+are the guard for a caller outside that.
 
 The rule that makes a unit due is: due = dirty, or no place. A unit goes out again from its place
 only when it has a place and no write marked it. With the switch off the map keeps nothing, every
@@ -907,8 +917,10 @@ on a second thread.
 The line adds `unit_map_reused` (units the pack took from the map with no work), `unit_map_written`
 (units a write marked, so the pack worked them out), `unit_map_on` (the switch's state) and
 `unit_map_stale` (places the map dropped because the store no longer held them, so the pack worked
-those units out). The three counts are session-monotonic. With the switch off all three counts are
-`0`, and `unit_map_on` is `0` too: each field is present, with value `0`, not absent.
+those units out). The three counts are session-monotonic: neither `SwapStart` nor the host check's
+`SwapCheckReset` resets them, so the checker's rule that a count never lowers on the line before
+holds. With the switch off all three counts are `0`, and `unit_map_on` is `0` too: each field is
+present, with value `0`, not absent.
 
 Not measured on the console yet. AC 5 is an owner step: a console session with `EDEN_SWAP_TIMERS=1`
 and the switch off, then the same work with it on, comparing `compress_hash_ms` and `total_ms`.

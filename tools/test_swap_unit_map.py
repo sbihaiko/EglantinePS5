@@ -410,10 +410,11 @@ def test_a_place_the_store_no_longer_holds_is_not_reused():
     assert "place > swap_count" in out, "UnitsOut reuses a place past what the store holds"
     assert "swap_map_stale" in service, "a place that went dead is not counted"
     assert "swap_map_stale.fetch_add(1" in service, "a stale map is not counted"
-    assert "map->epoch == epoch" in service, "a map stamped with an older store is kept"
+    assert "if (map->epoch != epoch) UnitMapRestart(map, epoch);" in service, \
+        "a map stamped with an older store is kept"
     start = _body(service, "bool SwapStart()")
     assert "swap_map_epoch.fetch_add(1" in start, "the store's own start leaves the maps' epochs as they were"
-    store = _body(service, "void UnitMapStore(Eden::SwapUnitMap::Map* map")
+    store = _body(service, "bool UnitMapStore(Eden::SwapUnitMap::Map* map")
     assert "map->epoch != epoch" in store, "UnitMapStore records a pack from the store that is gone"
 
 
@@ -439,7 +440,10 @@ def test_the_map_is_read_and_marked_under_the_slot_lock():
     # The map read and the map mark, inside the locked regions the two paths hold: UnitBack's
     # Written is called between the fault handler's LockSlot and its UnlockSlot, and the map
     # lookup that UnitsOut answers Reuse from is taken in PackSlotUnits, before its UnlockSlot.
-    assert fault.index("LockSlot(") < fault.index("UnitBack(") < fault.index("UnlockSlot("), \
+    lock_call = fault.index("const bool waited = LockSlot(*range, slot, true);")
+    mark_call = fault.index("done = UnitBack(*range, slot, address")
+    unlock_call = fault.index("UnlockSlot(*range, slot, ok ? to : state);")
+    assert lock_call < mark_call < unlock_call, \
         "the fault handler does not mark a unit between LockSlot and UnlockSlot"
     units = _body(service, "bool PackSlotUnits(SparseRange& range")
     assert units.index("UnitMapFor(slot)") < units.index("UnitsOut(") < \
