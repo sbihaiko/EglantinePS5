@@ -6,6 +6,7 @@ Build them in the `prospero-win` container from the repository root (the lowerin
     clang++-18 -std=c++20 -O1 -I Eglantine/src -o lowering_stats tools/ampere/lowering_stats.cpp
     clang++-18 -std=c++20 -O1 -I Eglantine/src -o expand_examples tools/ampere/expand_examples.cpp
     clang++-18 -std=c++20 -O1 -o hmma_sim tools/ampere/hmma_sim.cpp
+    clang++-18 -std=c++20 -O1 -I Eglantine/src -o fsel_capture_check tools/ampere/fsel_capture_check.cpp
 
 - `lowering_stats DIR...` — runs the lowering over dumped native programs and lists, per Ampere opcode,
   how many instructions it becomes (HMMA programs are included; `EDEN_NX2_SOFT_HMMA=0` leaves them out).
