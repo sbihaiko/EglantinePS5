@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <stop_token>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -66,6 +67,13 @@ public:
           ring{std::make_unique<Block[]>(bytes / Align)},
           positions{std::make_unique<u64[]>(slots)}, trace_on{TraceFromEnv()} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
+        if (trace_on.load(std::memory_order_relaxed)) {
+            StartTraceWatch();
+        }
+    }
+
+    ~Nx2RenderFollower() {
+        StopTraceWatch();
     }
 
     // Diagnostics: EDEN_NX2_FOLLOWER_TRACE=1 logs one line per second per parked side, naming the
@@ -78,12 +86,37 @@ public:
         trace_sink = sink;
         trace_user = user;
         trace_on.store(sink != nullptr, std::memory_order_release);
+        if (sink != nullptr) {
+            StartTraceWatch();
+        }
     }
 
     /// Whether a parked side logs. A sink alone turns the trace on, so a host test reads lines
     /// without the environment.
     [[nodiscard]] bool Tracing() const noexcept {
         return trace_on.load(std::memory_order_relaxed);
+    }
+
+    /// Where a packet in play sits: one id for the packet body, and one for each wait site of the
+    /// packet-play path that a hung packet can be parked in (#61). The in-play line names it.
+    enum class Site : u8 {
+        None,              ///< No packet in play.
+        PacketPlay,        ///< The packet's own play call, with no known wait.
+        FlushWork,         ///< The draw's or dispatch's scheduler flush and its submit.
+        TextureCacheLock,  ///< The texture cache's mutex.
+        PipelineConfigure, ///< The graphics or compute pipeline's configure.
+        DynamicState,      ///< The dynamic state's buffer cache binds.
+        QueryCache,        ///< The query cache's segment and counter calls.
+        SchedulerRecord,   ///< The scheduler's record of a command.
+        DispatchPlay,      ///< The unlent dispatch body outside a known wait.
+    };
+
+    /// GPURender, while it plays a packet: publishes the point the packet sits at. A relaxed store,
+    /// and none with the trace off, so a run without the switch is unchanged.
+    void NoteRenderSite(Site site) noexcept {
+        if (Tracing()) {
+            render_site.store(site, std::memory_order_relaxed);
+        }
     }
 
     // E's side.
@@ -194,12 +227,23 @@ public:
             void* const payload = at + sizeof(Header);
             if (header.kind == Kind::Packet || header.kind == Kind::Lent) {
                 // The packet the trace names while R runs it: a lent call that blocks is the
-                // cycle a back line points at.
-                render_at.store(header.number, std::memory_order_relaxed);
+                // cycle a back line points at. With the trace on, its start and its kind go out
+                // before render_at, so the watcher reads a start for every packet it sees.
+                if (Tracing()) {
+                    trace_start_ns.store(NowNs(), std::memory_order_relaxed);
+                    trace_read_at.store(read_at, std::memory_order_relaxed);
+                    trace_kind.store(header.kind == Kind::Lent ? 1 : 0, std::memory_order_relaxed);
+                    render_site.store(Site::PacketPlay, std::memory_order_relaxed);
+                }
+                render_at.store(header.number, std::memory_order_release);
                 render_pos.store(header.position, std::memory_order_relaxed);
                 SCOPE_EXIT {
                     render_at.store(0, std::memory_order_relaxed);
                     render_pos.store(0, std::memory_order_relaxed);
+                    if (Tracing()) {
+                        trace_start_ns.store(0, std::memory_order_relaxed);
+                        render_site.store(Site::None, std::memory_order_relaxed);
+                    }
                 };
                 if (header.kind == Kind::Packet) {
                     header.play(payload);
@@ -267,6 +311,10 @@ private:
     using Clock = std::chrono::steady_clock;
     /// The trace slice: one line per second while a side stays parked.
     static constexpr std::chrono::seconds TraceSlice{1};
+    /// The in-play line: a packet still in play after the threshold logs, at most once a second
+    /// per packet, so one stuck packet cannot flood the log. The watcher samples this often.
+    static constexpr std::chrono::milliseconds TraceInPlayThreshold{250};
+    static constexpr std::chrono::milliseconds TraceWatchPeriod{25};
 
     struct alignas(Align) Block {
         std::byte bytes[Align];
@@ -483,6 +531,116 @@ private:
         }
     }
 
+    /// The trace's clock: nanoseconds of the steady clock, one base for every line.
+    static u64 NowNs() noexcept {
+        return static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch())
+                .count());
+    }
+
+    /// The id the in-play line carries for a site. Fixed strings, one per Site value.
+    static const char* SiteName(Site site) noexcept {
+        switch (site) {
+        case Site::None:
+            return "none";
+        case Site::PacketPlay:
+            return "packet-play";
+        case Site::FlushWork:
+            return "flush-work";
+        case Site::TextureCacheLock:
+            return "texture-cache-lock";
+        case Site::PipelineConfigure:
+            return "pipeline-configure";
+        case Site::DynamicState:
+            return "dynamic-state";
+        case Site::QueryCache:
+            return "query-cache";
+        case Site::SchedulerRecord:
+            return "scheduler-record";
+        case Site::DispatchPlay:
+            return "dispatch-play";
+        }
+        return "none";
+    }
+
+    /// One line for a packet that stays in play: its number, its kind, the site the play path last
+    /// named, how long it has played, and the ring's counters. Fields are fixed and never
+    /// reordered.
+    void TracePacketLine(u64 packet, u64 elapsed_ns) const {
+        char line[448];
+        std::snprintf(line, sizeof(line),
+                      "EDEN_NX2_FOLLOWER_TRACE side=render wait=in-play packet=%llu kind=%s "
+                      "site=%s elapsed_ms=%lld played=%llu pushed=%llu sent=%llu freed=%llu "
+                      "render_pos=%llu read_at=%llu",
+                      static_cast<unsigned long long>(packet),
+                      trace_kind.load(std::memory_order_relaxed) != 0 ? "lent" : "packet",
+                      SiteName(render_site.load(std::memory_order_relaxed)),
+                      static_cast<long long>(elapsed_ns / 1'000'000),
+                      static_cast<unsigned long long>(played.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(sent_packets.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(sent.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(freed.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(render_pos.load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(trace_read_at.load(std::memory_order_relaxed)));
+        const TraceSink sink = trace_sink;
+        if (sink != nullptr) {
+            sink(trace_user, line);
+        } else {
+            std::fprintf(stderr, "%s\n", line);
+        }
+    }
+
+    /// Starts the in-play watcher once. The trace never starts it while off.
+    void StartTraceWatch() noexcept {
+        std::lock_guard lock{trace_watch_mutex};
+        if (!trace_watch.joinable()) {
+            try {
+                trace_watch = std::jthread{[this](std::stop_token stop) { TraceWatchLoop(stop); }};
+            } catch (...) {
+            }
+        }
+    }
+
+    void StopTraceWatch() noexcept {
+        if (trace_watch.joinable()) {
+            trace_watch.request_stop();
+            trace_watch.join();
+        }
+    }
+
+    /// Samples the packet in play. After the threshold it logs at most one line a second for the
+    /// same packet; a new packet starts the rate limit over.
+    void TraceWatchLoop(std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            std::this_thread::sleep_for(TraceWatchPeriod);
+            if (stop.stop_requested()) {
+                break;
+            }
+            if (!Tracing()) {
+                continue;
+            }
+            const u64 packet = render_at.load(std::memory_order_acquire);
+            const u64 start_ns = trace_start_ns.load(std::memory_order_relaxed);
+            if (packet == 0 || start_ns == 0) {
+                continue;
+            }
+            const u64 now_ns = NowNs();
+            const u64 elapsed_ns = now_ns > start_ns ? now_ns - start_ns : 0;
+            if (elapsed_ns < static_cast<u64>(TraceInPlayThreshold.count()) * 1'000'000) {
+                continue;
+            }
+            if (trace_log_packet.load(std::memory_order_relaxed) == packet) {
+                const u64 logged_ns = trace_log_ns.load(std::memory_order_relaxed);
+                if (now_ns < logged_ns + static_cast<u64>(TraceSlice.count()) * 1'000'000'000) {
+                    continue;
+                }
+            }
+            trace_log_packet.store(packet, std::memory_order_relaxed);
+            trace_log_ns.store(now_ns, std::memory_order_relaxed);
+            TracePacketLine(packet, elapsed_ns);
+        }
+    }
+
     static void Relax() {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
         _mm_pause();
@@ -550,6 +708,15 @@ private:
     /// The trace's view of R: the packet it plays now, 0 while none.
     std::atomic<u64> render_at{};
     std::atomic<u64> render_pos{};
+    /// The trace's view of the packet in play, published before render_at: its start, its ring read
+    /// position, whether it is a lent call, and the site the play path last named.
+    std::atomic<u64> trace_start_ns{};
+    std::atomic<u64> trace_read_at{};
+    std::atomic<u32> trace_kind{};
+    std::atomic<Site> render_site{};
+    /// The in-play line's rate limit: the packet it last named and the time it did.
+    std::atomic<u64> trace_log_packet{};
+    std::atomic<u64> trace_log_ns{};
     TraceSink trace_sink{};
     void* trace_user{};
     /// With the trace on a parked side waits on this condition variable in one-second slices, so
@@ -557,6 +724,10 @@ private:
     std::atomic<bool> trace_on{};
     std::mutex trace_mutex;
     std::condition_variable trace_cv;
+    /// With the trace on, one watcher samples the packet in play and names a packet that stays
+    /// there. Off, it is never started. Declared last so it stops before the atomics it reads.
+    std::mutex trace_watch_mutex;
+    std::jthread trace_watch;
 };
 
 } // namespace VideoCommon

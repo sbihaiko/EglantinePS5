@@ -349,6 +349,36 @@ TEST_CASE("Render follower traces the back's parked wait for a lent call",
     CHECK(lent_ran);
 }
 
+TEST_CASE("Render follower traces a packet that stays in play past the threshold",
+          "[nx2_render_follower]") {
+    // A console hang left GPURender inside one packet, and no line named what it waited for (#61):
+    // a packet still in play after the threshold logs one line a second, naming the site the play
+    // path published for that packet.
+    TraceLog log;
+    Nx2RenderFollower follower{std::chrono::nanoseconds{0}};
+    follower.SetTraceSink(&TraceLog::Sink, &log);
+    std::latch executing{1};
+    std::latch release{1};
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    follower.Post(0, [&] {
+        follower.NoteRenderSite(Nx2RenderFollower::Site::TextureCacheLock);
+        executing.count_down();
+        release.wait();
+    });
+    executing.wait();
+    const std::string line =
+        log.WaitFor("side=render wait=in-play", std::chrono::milliseconds{3000});
+    release.count_down();
+    follower.Stop();
+    render.join();
+
+    REQUIRE_FALSE(line.empty());
+    CHECK(line.find("packet=1") != std::string::npos);
+    CHECK(line.find("kind=packet") != std::string::npos);
+    CHECK(line.find("site=texture-cache-lock") != std::string::npos);
+    CHECK(line.find("elapsed_ms=") != std::string::npos);
+}
+
 TEST_CASE("Render follower keeps the trace off without its switch", "[nx2_render_follower]") {
     // EDEN_NX2_FOLLOWER_TRACE=1 is off unless the owner sets it: a test run keeps its defaults.
     if (std::getenv("EDEN_NX2_FOLLOWER_TRACE") != nullptr) {

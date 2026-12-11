@@ -718,6 +718,13 @@ public:
     static void SetPlayingPosition(u64 position) {
         playing_position = position;
     }
+    /// GPURender, while it plays a packet: names the point the packet sits at, for the in-play
+    /// trace line (#61). A no-op with no follower or with the trace off.
+    static void NoteRenderSite(Nx2RenderFollower::Site site) {
+        if (instance.render_follower) {
+            instance.render_follower->NoteRenderSite(site);
+        }
+    }
     /// Entry points of GPURender's objects: a use on the back is counted (owner on E, must be 0).
     static void RenderOwned(const char* where,
                             std::source_location site = std::source_location::current()) {

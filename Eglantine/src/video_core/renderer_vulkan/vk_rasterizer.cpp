@@ -2386,6 +2386,7 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
 
 void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     namespace Profile = VideoCommon::Nx2Profile;
+    using Site = VideoCommon::Nx2RenderFollower::Site;
     Tegra::Engines::Maxwell3D& view = draw.engine->render_view_writes->View();
     VideoCommon::Nx2RenderView::Apply(view, draw.view);
     VideoCommon::GpuSplit::SetPlayingPosition(draw.position);
@@ -2403,14 +2404,20 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     {
         // A submit here invalidates the view's flags: the dynamic state is GPURender's.
         Profile::Scope scope{Profile::Zone::FlushWork};
+        VideoCommon::GpuSplit::NoteRenderSite(Site::FlushWork);
         FlushWork();
+        VideoCommon::GpuSplit::NoteRenderSite(Site::PacketPlay);
     }
+    VideoCommon::GpuSplit::NoteRenderSite(Site::TextureCacheLock);
     std::scoped_lock lock{texture_cache.mutex};
+    VideoCommon::GpuSplit::NoteRenderSite(Site::PacketPlay);
     GraphicsPipeline& pipeline = *draw.pipeline;
     bool configured;
     {
         Profile::Scope scope{Profile::Zone::Configure};
+        VideoCommon::GpuSplit::NoteRenderSite(Site::PipelineConfigure);
         configured = pipeline.ConfigureRender(draw.half, view);
+        VideoCommon::GpuSplit::NoteRenderSite(Site::PacketPlay);
     }
     if (!configured) {
         VideoCommon::GpuSplit::Get().NoteUnlentFailed();
@@ -2419,6 +2426,7 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     }
     {
         Profile::Scope scope{Profile::Zone::DynamicState};
+        VideoCommon::GpuSplit::NoteRenderSite(Site::DynamicState);
         if (draw.ocarina) {
             ApplyOcarinaFacts(*draw.ocarina);
         }
@@ -2444,12 +2452,15 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
                 split.NoteVertexInputDiffers();
             }
         }
+        VideoCommon::GpuSplit::NoteRenderSite(Site::PacketPlay);
     }
+    VideoCommon::GpuSplit::NoteRenderSite(Site::QueryCache);
     query_cache.NotifySegment(true);
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64,
                               view.regs.zpass_pixel_count_enable);
     {
         Profile::Scope scope{Profile::Zone::DrawRecord};
+        VideoCommon::GpuSplit::NoteRenderSite(Site::SchedulerRecord);
         const auto& hashes = pipeline.ShaderHashes();
         scheduler.TraceGraphicsPipeline(hashes);
         trace_draw_hashes = {hashes[1], hashes[5]};
@@ -2469,6 +2480,7 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
             RecordDirectDraw(scheduler, draw.params, trace_draw_hashes);
         }
     }
+    VideoCommon::GpuSplit::NoteRenderSite(Site::PacketPlay);
     NoteOcarinaDraw(pipeline);
 }
 
@@ -3756,6 +3768,7 @@ bool RasterizerVulkan::TryUnlendDispatch() {
 
 void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     namespace Profile = VideoCommon::Nx2Profile;
+    using Site = VideoCommon::Nx2RenderFollower::Site;
     auto& split = VideoCommon::GpuSplit::Get();
     VideoCommon::GpuSplit::SetPlayingPosition(dispatch.position);
     // Its submits invalidate the view's flags, not the back's engine's.
@@ -3766,13 +3779,17 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
         VideoCommon::GpuSplit::SetPlayingPosition(~u64{0});
     };
     Profile::Scope profile_scope{Profile::Zone::Compute};
+    VideoCommon::GpuSplit::NoteRenderSite(Site::FlushWork);
     FlushWork(true);
+    VideoCommon::GpuSplit::NoteRenderSite(Site::DispatchPlay);
     auto& slots = buffer_cache_runtime.Nx2Slots();
     if (dispatch.list_slot && !slots.Held(*dispatch.list_slot)) {
         split.NoteUnlentSlotUnheld();
         return;
     }
+    VideoCommon::GpuSplit::NoteRenderSite(Site::TextureCacheLock);
     std::scoped_lock lock{texture_cache.mutex};
+    VideoCommon::GpuSplit::NoteRenderSite(Site::DispatchPlay);
     ComputePipeline* const pipeline = dispatch.pipeline;
     const bool direct = !dispatch.indirect && !dispatch.list_slot;
     // Until a dispatch overwrites the scene, each direct one binds only after the effects are
@@ -3783,9 +3800,11 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     bool configured;
     {
         Profile::Scope scope{Profile::Zone::Configure};
+        VideoCommon::GpuSplit::NoteRenderSite(Site::PipelineConfigure);
         configured = pipeline->ConfigureRender(dispatch.half, dispatch.pools, scheduler,
                                                texture_cache, buffer_cache_runtime,
                                                marking_effects ? &deferred_bind : nullptr);
+        VideoCommon::GpuSplit::NoteRenderSite(Site::DispatchPlay);
     }
     if (!configured) {
         split.NoteUnlentDispatchFailed();
