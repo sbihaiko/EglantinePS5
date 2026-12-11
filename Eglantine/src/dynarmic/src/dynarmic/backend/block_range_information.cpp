@@ -8,10 +8,25 @@
 
 #include "dynarmic/backend/block_range_information.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include <boost/icl/interval_set.hpp>
 #include "common/common_types.h"
 
 namespace Dynarmic::Backend {
+
+// Read once per process, when the first range table is made; each table keeps the answer.
+bool EdenJitPageBuckets() {
+    static const bool on = [] {
+        const char* const value = std::getenv("EDEN_JIT_PAGE_BUCKETS");
+        const bool set = value != nullptr && value[0] == '1';
+        if (set)
+            std::fprintf(stderr, "EDEN_JIT_PAGE_BUCKETS=1\n");
+        return set;
+    }();
+    return on;
+}
 
 template<typename P>
 void BlockRangeInformation<P>::AddRange(boost::icl::discrete_interval<P> range, IR::LocationDescriptor location) {
@@ -19,9 +34,15 @@ void BlockRangeInformation<P>::AddRange(boost::icl::discrete_interval<P> range, 
         return;
     const P first = boost::icl::first(range);
     const P last = boost::icl::last(range);
-    for (P page = first >> page_bits;; ++page) {
+    const P first_page = first >> page_bits;
+    const P last_page = last >> page_bits;
+    if (page_buckets && static_cast<u64>(last_page - first_page) + 1 >= MaxPagesPerRange) {
+        large_ranges.push_back({first, last, location});
+        return;
+    }
+    for (P page = first_page;; ++page) {
         pages[page].push_back({first, last, location});
-        if (page == (last >> page_bits))
+        if (page == last_page)
             break;
     }
 }
@@ -29,6 +50,7 @@ void BlockRangeInformation<P>::AddRange(boost::icl::discrete_interval<P> range, 
 template<typename P>
 void BlockRangeInformation<P>::ClearCache() {
     pages.clear();
+    large_ranges.clear();
 }
 
 template<typename P>
@@ -55,18 +77,29 @@ template<typename P>
         const P last_page = last >> page_bits;
         if (static_cast<u64>(last_page - first_page) < pages.size()) {
             for (P page = first_page;; ++page) {
-                if (const auto it = pages.find(page); it != pages.end())
+                if (const auto it = pages.find(page); it != pages.end()) {
+                    ++bucket_reads;
                     visit(it->second);
+                }
                 if (page == last_page)
                     break;
             }
         } else {
             // A range wider than the pages holding blocks visits those pages only.
             for (auto& [page, entries] : pages) {
-                if (page >= first_page && page <= last_page)
+                if (page >= first_page && page <= last_page) {
+                    ++bucket_reads;
                     visit(entries);
+                }
             }
         }
+        std::erase_if(large_ranges, [&](const Entry& entry) {
+            if (entry.first <= last && first <= entry.last) {
+                erase_locations.insert(entry.location);
+                return true;
+            }
+            return false;
+        });
     }
     return erase_locations;
 }
