@@ -136,7 +136,7 @@ From this branch's first design, because they choose what goes:
 
 | Switch (`env.txt`) | Default | Meaning |
 |---|---|---|
-| `EDEN_SWAP` | `1` | `0`: no swap store for the whole run (also `"swap_file": false` in the settings file; the launcher's **Swap file** chooses per game, `eden_swap_session`) |
+| `EDEN_SWAP` | `1` | `0`: no swap store for the whole run, and it wins over every setting. Otherwise the launcher's **Swap file** decides: a game's own value wins over the one for every game (both are `"swap_file"` in the settings file) |
 | `EDEN_SWAP_MIB` | 8192 | Most the store may hold (16384 at most) |
 | `EDEN_SWAP_BURST_MIB` | 1024 | Most that may be written at once |
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |
