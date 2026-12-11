@@ -246,6 +246,12 @@ public:
     [[nodiscard]] static bool LendsToRender() {
         return on_back_thread && instance.render_owns;
     }
+    /// The back, inside a map entry, while GPURender owns the caches: the entry's rasterizer half
+    /// belongs to GPURender's stream, not to a lend the back waits for (issue #61, rule (d)).
+    [[nodiscard]] static bool InMapRaster() {
+        return on_back_thread && instance.back_entry_map && instance.render_owns &&
+               instance.render_follower.has_value();
+    }
     /// EDEN_NX2_RENDER_UNLEND=1: the back resolves a warm direct draw's pipeline and buffer half,
     /// and GPURender records the rest from its register view while the back goes on (Fritchii
     /// 036fe4b23's step 4).
@@ -593,6 +599,20 @@ public:
             idle_posts[idle_post_count++ % idle_posts.size()].store(render_follower->Pushed(),
                                                                     std::memory_order_relaxed);
         }
+    }
+    /// The back, inside a map entry (issue #61, rule (d)): posts the entry's rasterizer half as a
+    /// packet that owns `bytes` of `argument`, and goes on, so the map's end and the entries after
+    /// it are consumed while GPURender holds a packet. False outside a map entry, where the caller
+    /// lends the half and waits for it.
+    bool PostMapRaster(void (*call)(void*), const void* argument, size_t bytes) {
+        if (!InMapRaster()) {
+            return false;
+        }
+        ++posted[static_cast<size_t>(PostedOp::Invalidation)];
+        if (render_follower->PostCall(back_entry_start, call, argument, bytes)) {
+            CheckRenderLocks();
+        }
+        return true;
     }
     enum class UnlentKind : u8 { Draw, Clear, Dispatch };
     /// The back: posts an unlent draw, clear or dispatch to GPURender.
@@ -964,7 +984,9 @@ public:
     }
     void DeferFunction(std::function<void()>&& func, Writes writes = Writes::Anywhere);
     /// Defer a GPU memory map. The back consumes the entry before it enters the lent wait inside
-    /// it (issue #61, rule (c)): the front's map drain reads that consume, not GPURender.
+    /// it (issue #61, rule (c)): the front's map drain reads that consume, not GPURender. Inside
+    /// the entry the back posts its rasterizer half and goes on instead (rule (d), PostMapRaster),
+    /// so the entry ends while GPURender holds a packet.
     void DeferMapFunction(std::function<void()>&& func, Writes writes = Writes::Anywhere);
     /// Runs `func` on the back and waits for it: for work on back-owned state, such as a buffer
     /// cache download that records into the Vulkan scheduler. A drained back still submits from

@@ -1376,7 +1376,9 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
         }
         const size_t payload = static_cast<size_t>((head >> 8) & 0xffffff);
         // A map's lent consume names this entry's end (issue #61): its page tables, kind map and
-        // serial are written by the time the back lends the rasterizer half.
+        // serial are written by the time the back lends or posts the rasterizer half. A posted
+        // half consumes nothing before this end: the back finishes the entry, and the batch's
+        // store publishes the position (rule (d)).
         back_entry_end = back_entry_start + 2 + payload;
         back_entry_map = (head & MapEntry) != 0;
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);

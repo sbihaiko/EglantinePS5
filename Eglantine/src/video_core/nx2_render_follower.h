@@ -32,9 +32,11 @@ namespace VideoCommon {
 /// Packets from the GPU back (E) to GPURender (R) in order: an SPSC byte ring of a header and a
 /// typed payload each, built in place, so a packet allocates nothing (port of Fritchii's follower
 /// ring, ead877857). A packet never straddles the ring's end: a pad fills the tail. A lent packet
-/// runs a call on R while E waits for it (Lend). Both sides poll for a while before they park: a
-/// futex wake-up costs more than a packet. Each side wakes only a parked peer, with a full fence
-/// between its store and its look at the peer's flag (Fritchii 3cc04f7e6, the lost wake-up).
+/// runs a call on R while E waits for it (Lend). A posted call runs on R and E does not wait
+/// (PostCall, issue #61, rule (d)): the packet owns the call's argument. Both sides poll for a
+/// while before they park: a futex wake-up costs more than a packet. Each side wakes only a parked
+/// peer, with a full fence between its store and its look at the peer's flag (3cc04f7e6, the lost
+/// wake-up).
 class Nx2RenderFollower {
 public:
     static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{30};
@@ -207,13 +209,20 @@ public:
 
     /// Runs call(a copy of the `bytes` at `argument`) on R at its place in the stream, and does
     /// not wait for it (issue #61, rule (d)): the packet owns the argument, so the back's frame
-    /// can end before R plays the call. Not in use yet: a map's rasterizer half still lends.
-    bool PostCall(u64 position, void (*call)(void*), void* argument, size_t bytes) {
-        (void)bytes;
-        // Issue #61: the split posts a map's rasterizer half through this call, so the back goes
-        // on while GPURender holds the packet in play. Until the split takes it, the call waits as
-        // a lend does.
-        return Lend(position, call, argument);
+    /// can end before R plays the call. Returns whether E had to wait for room. The copy starts
+    /// at an 8-byte-aligned offset, so `argument` needs no alignment above 8.
+    bool PostCall(u64 position, void (*call)(void*), const void* argument, size_t bytes) {
+        constexpr u32 call_bytes = static_cast<u32>(sizeof(void (*)(void*)));
+        const u32 copy = static_cast<u32>((bytes + sizeof(u64) - 1) / sizeof(u64) * sizeof(u64));
+        const u32 total = static_cast<u32>(PacketBytes(call_bytes + copy));
+        std::byte* at;
+        const bool waited = Reserve(total, at);
+        std::memcpy(at + sizeof(Header), &call, sizeof(call));
+        if (bytes != 0) {
+            std::memcpy(at + sizeof(Header) + call_bytes, argument, bytes);
+        }
+        Commit(at, total, Kind::Packet, &PlayCall, position);
+        return waited;
     }
 
     /// The last packet: PlayNext returns Kind::Stop for it. It holds no position (Floor).
@@ -365,6 +374,14 @@ private:
             std::destroy_at(packet);
         };
         (*packet)();
+    }
+
+    /// A posted call's play: the function pointer in the packet, then the packet's copy of its
+    /// argument at the 8-byte-aligned offset that follows it.
+    static void PlayCall(void* payload) {
+        void (*call)(void*);
+        std::memcpy(&call, payload, sizeof(call));
+        call(static_cast<std::byte*>(payload) + sizeof(call));
     }
 
     std::byte* Base() const {

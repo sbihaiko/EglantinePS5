@@ -4854,15 +4854,54 @@ void RasterizerVulkan::PrepareRegionWrite(DAddr addr, u64 size, VideoCommon::Cac
     buffer_cache.ClearReplacedDownload(addr, size);
 }
 
+namespace {
+/// A map entry's rasterizer half, posted to GPURender (issue #61, rule (d)): plain values, so the
+/// packet owns the call after the back's frame ends. The copy in the ring is 8-byte-aligned.
+struct MapInvalidateCall {
+    RasterizerVulkan* rasterizer;
+    DAddr addr;
+    u64 size;
+    VideoCommon::CacheType which;
+};
+static_assert(alignof(MapInvalidateCall) <= alignof(u64));
+
+void PlayMapInvalidate(void* argument) {
+    auto& call = *static_cast<MapInvalidateCall*>(argument);
+    call.rasterizer->InvalidateRegion(call.addr, call.size, call.which);
+}
+
+struct MapModifyCall {
+    RasterizerVulkan* rasterizer;
+    size_t as_id;
+    GPUVAddr addr;
+    u64 size;
+};
+static_assert(alignof(MapModifyCall) <= alignof(u64));
+
+void PlayMapModify(void* argument) {
+    auto& call = *static_cast<MapModifyCall*>(argument);
+    call.rasterizer->ModifyGPUMemory(call.as_id, call.addr, call.size);
+}
+} // Anonymous namespace
+
 void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     const std::array<std::pair<DAddr, u64>, 1> range{{{addr, size}}};
-    const bool buffer_half_only =
+    bool buffer_half_only =
         VideoCommon::GpuSplit::InvalidatesOnBack() &&
         BackTakesInvalidation(
             std::span<const std::pair<DAddr, u64>>{range}, VideoCommon::GpuSplit::InvalSite::Region,
             which & (VideoCommon::CacheType::TextureCache | VideoCommon::CacheType::QueryCache));
     if (!buffer_half_only) {
-        RENDER_LEND(InvalidateRegion(addr, size, which))
+        // Issue #61, rule (d): inside a map entry the back posts its rasterizer half to
+        // GPURender's stream and goes on, so the map's end and the entries after it are consumed
+        // while GPURender holds a packet. The packet owns the half's values; the back keeps the
+        // buffer half, as it does when the range holds no page the render's caches read.
+        MapInvalidateCall half{this, addr, size, which};
+        if (VideoCommon::GpuSplit::Get().PostMapRaster(&PlayMapInvalidate, &half, sizeof(half))) {
+            buffer_half_only = true;
+        } else {
+            RENDER_LEND(InvalidateRegion(addr, size, which))
+        }
     }
     if (addr == 0 || size == 0) {
         return;
@@ -5408,8 +5447,11 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
-    RENDER_LEND(ModifyGPUMemory(as_id, addr, size))
-    {
+    // Issue #61, rule (d): inside a map entry the back posts the unmap to GPURender's stream and
+    // goes on; the packet owns the call's values. The back keeps the buffer half, which it owns.
+    MapModifyCall half{this, as_id, addr, size};
+    if (!VideoCommon::GpuSplit::Get().PostMapRaster(&PlayMapModify, &half, sizeof(half))) {
+        RENDER_LEND(ModifyGPUMemory(as_id, addr, size))
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.UnmapGPUMemory(as_id, addr, size);
     }

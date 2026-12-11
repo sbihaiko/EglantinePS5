@@ -274,7 +274,8 @@ void ThreadManager::RunWorker(VideoCore::RendererBase& renderer, Core::Frontend:
                 } else if (auto* run = std::get_if<RunCommand>(&next.data)) {
                     if (run->before_later_reads) {
                         // GPU memory maps unmap caches (UnmapMemory downloads): the back's state.
-                        // The back consumes the map before it lends the rasterizer half (#61).
+                        // The back consumes the map and posts its rasterizer half, so the drain
+                        // reaches the entries after it while GPURender holds a packet (#61).
                         split.DeferMapFunction(std::move(run->func));
                         split.Drain(VideoCommon::DrainSite::Map);
                     } else {
