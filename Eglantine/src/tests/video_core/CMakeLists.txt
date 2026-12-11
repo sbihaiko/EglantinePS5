@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
-# split fence wait, the submit ticks, the acquire drain valve, the typeless storage view keying, and
-# the Maxwell 32-bit increment and decrement translation, and the compute mesh NaN corner drop. The
+# split fence wait, the submit ticks, the acquire drain valve, the typeless storage view keying, the
+# Maxwell 32-bit increment and decrement translation, the compute mesh NaN corner drop, and the
+# H.264 Exp-Golomb codes. The
 # execution test needs Vulkan, which
 # this build leaves out, so it lives in the full tests target. That target stays off in the release
 # build.
 add_executable(video_core_tests
     drain_stamp_valve.cpp
+    h264_bit_writer.cpp
     heap_cap.cpp
     maxwell_atom_inc.cpp
     mesh_nan_drop.cpp
