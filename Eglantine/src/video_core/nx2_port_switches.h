@@ -71,4 +71,10 @@ inline void ReadSwitch() {
     return g_phase14.load(std::memory_order_relaxed);
 }
 
+/// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
+[[nodiscard]] inline bool PerfCommon() noexcept {
+    static const bool enabled = Parse("EDEN_NX2_PORT_PERF_COMMON");
+    return enabled;
+}
+
 } // namespace VideoCore::PortSwitches
