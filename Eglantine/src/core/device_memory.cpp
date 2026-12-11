@@ -125,6 +125,9 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
                         usage.commit >> 20);
             continue;
         }
+        if (VideoCore::PortSwitches::PerfCommon() && stop.stop_requested()) {
+            return;
+        }
         const auto [resident, trimmed] = result;
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
