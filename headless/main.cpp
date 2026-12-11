@@ -55,6 +55,8 @@ extern "C" [[gnu::weak]] size_t eden_memory_recover_for(size_t bytes, std::uint6
 #include "hud.h"
 #include "display_refresh.h"
 #include "log_flusher.h"
+#include "heap_recover.h"
+#include "../src/heap_cap.h"
 #include "multiplayer_logging.h"
 #include "mods.h"
 #include "controller_applet.h"
@@ -372,6 +374,11 @@ int main(int argc, char** argv) {
         // unless Settings > Diagnostics asks for every line at once (to find a crash).
         static Eden::LogFlusher log_flusher;
         if (!log_flusher.Start(Eden::LoadPreferences().immediate_logs)) return 2;
+        // EDEN_HEAP_CAP_MB=<MiB>: a fault-injection ceiling on the pool budget the heap grows
+        // from (src/heap_cap.h), so a console session reaches the new-handler's recovery in
+        // minutes instead of after an area load that runs the pool out. Read once here; unset
+        // runs the base path with no cap decision and no line.
+        eden_heap_cap_start();
         Eden::Crash::Install(Eden::LogsDir(), Eden::kAppVersion, last_crash.restarted);
         Eden::BootTrace::Ready(Eden::LogsDir(), Eden::FilesystemAccess());
         Eden::BootTrace::Line("logs and crash handler ready (%s)", Eden::LogsDir().c_str());
@@ -402,17 +409,14 @@ int main(int argc, char** argv) {
                 // EDEN_HEAP_RECOVER_MS=<ms> (0, the default: no limit): the request stops waiting
                 // for the service's lock and takes no further slot after that time. A request
                 // that is cut brings less back, and with nothing back the allocation fails.
-                // (Read each time: getenv does not allocate, and this runs once a burst.)
-                const char* const limit = std::getenv("EDEN_HEAP_RECOVER_MS");
-                const std::uint64_t limit_ms =
-                    limit != nullptr && &eden_memory_recover_for != nullptr
-                        ? static_cast<std::uint64_t>(std::strtoull(limit, nullptr, 10))
-                        : std::uint64_t{0};
-                const size_t back = limit_ms != 0
-                                        ? eden_memory_recover_for(bytes + (size_t{16} << 20), limit_ms)
-                                        : eden_memory_recover(bytes + (size_t{16} << 20));
+                // (headless/heap_recover.h keeps the round in one place, so the host check
+                // Eglantine/src/tests/video_core/heap_cap.cpp runs the same bytes the console
+                // writes, EDEN_HEAP_RECOVER included.)
+                const size_t back = Eden::HeapRecovery::Round(
+                    bytes, &eden_memory_recover,
+                    &eden_memory_recover_for != nullptr ? &eden_memory_recover_for : nullptr,
+                    std::getenv("EDEN_HEAP_RECOVER_MS"));
                 if (back > 0 && recoveries.fetch_add(1) < 64) {
-                    std::fprintf(stderr, "EDEN_HEAP_RECOVER requested=%zu back=%zu\n", bytes, back);
                     return; // operator new tries the allocation again
                 }
             }

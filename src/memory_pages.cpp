@@ -31,6 +31,9 @@
 // guest_memory_service.inc, included below (line 824), which must name them `::Eden::GuestMemory`
 // from inside namespace Common. Include the header here, at global scope.
 #include "guest_recovery_plan.h"
+// EDEN_HEAP_CAP_MB: the heap's fault-injection ceiling, spent by the heap's committed range and
+// by the guest's committed memory together (issue #19).
+#include "heap_cap.h"
 // Eden::SwapPlan::Plan: the pure plan of a slot's swap-out, taken under pack_mutex (issue #25).
 // The host test tools/test_swap_plan.py compiles the header on its own.
 #include "swap_plan.h"
@@ -146,6 +149,19 @@ void Report(const char* line) noexcept {
     std::fputs(line, stderr);
 #endif
 }
+// EDEN_HEAP_CAP_MB (issue #19): reads the fault-injection ceiling once and names the value it
+// holds, so a session's log says the cap was on. Unset, or 0: off, and no line.
+extern "C" void eden_heap_cap_start() noexcept {
+    const std::size_t bytes = Eden::HeapCap::ReadOnce(std::getenv("EDEN_HEAP_CAP_MB"));
+    if (bytes == 0) return;
+    char line[48];
+    const int length = std::snprintf(line, sizeof(line), "EDEN_HEAP_CAP mib=%zu\n", bytes >> 20);
+    if (length > 0) Report(line);
+}
+extern "C" std::size_t eden_heap_cap_bytes() noexcept {
+    return Eden::HeapCap::Global().bytes.load(std::memory_order_relaxed);
+}
+
 bool LargePagesEnabled() {
     static std::atomic<int> state{0}; // 0 unknown, 1 on, 2 off
     int value = state.load(std::memory_order_acquire);
@@ -943,6 +959,14 @@ bool CommitMemoryRangeFrom(void* address, std::size_t size, bool high) noexcept 
     if (address == nullptr || size == 0 || size % LargePage != 0 ||
         reinterpret_cast<std::uintptr_t>(address) % LargePage != 0)
         return false;
+    // EDEN_HEAP_CAP_MB (issue #19): the heap's committed range and the guest's committed memory
+    // share one pool budget. A take that would pass it is refused as a full pool refuses one; the
+    // new-handler's recovery pages guest memory out, so the retry finds room. Off (unset), this
+    // reads 0 and takes no decision.
+    const std::size_t cap = Eden::HeapCap::Global().bytes.load(std::memory_order_relaxed);
+    if (cap != 0 && !Eden::HeapCap::Fits(cap, Eden::HeapCap::Global().held.load(std::memory_order_relaxed),
+                                         guest_committed.load(std::memory_order_relaxed), size))
+        return false;
 #ifdef PS5_NATIVE
     const auto begin = reinterpret_cast<std::uintptr_t>(address);
     std::size_t done = 0, block = size;
@@ -975,6 +999,9 @@ bool CommitMemoryRangeFrom(void* address, std::size_t size, bool high) noexcept 
         }
         done += block;
         ++blocks;
+        // The cap counts the heap's committed range: each block as it is taken, so the give-back
+        // of a partial commit (below) takes exactly these bytes back.
+        Eden::HeapCap::Add(block);
     }
     if (done < size) {
         // What was taken goes back: the caller has no use for part of a range.
@@ -991,7 +1018,9 @@ bool CommitMemoryRangeFrom(void* address, std::size_t size, bool high) noexcept 
     return true;
 #else
     (void)high;
-    return mprotect(address, size, PROT_READ | PROT_WRITE) == 0;
+    if (mprotect(address, size, PROT_READ | PROT_WRITE) != 0) return false;
+    Eden::HeapCap::Add(size);
+    return true;
 #endif
 }
 
@@ -1026,10 +1055,14 @@ int DecommitMemoryRange(void* address, std::size_t size) noexcept {
     }
     UnlockCommitted();
     if (covered != size) result = covered == 0 ? 0 : -1;
+    // The cap's heap side: only what the console's memory really gave back goes down.
+    Eden::HeapCap::Subtract(covered);
     return result;
 #else
     void* at = mmap(address, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
-    return at == address ? 1 : 0;
+    if (at != address) return 0;
+    Eden::HeapCap::Subtract(size);
+    return 1;
 #endif
 }
 
@@ -1094,15 +1127,23 @@ int PageOutRange(void* address, std::size_t size) noexcept {
         *owner = end < owner_end ? right : CommittedBlock{};
     }
     UnlockCommitted();
+    Eden::HeapCap::Subtract(size); // the heap no longer holds this part of its range
     return 1;
 #else
     void* at = mmap(address, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
-    return at == address ? 1 : 0;
+    if (at != address) return 0;
+    Eden::HeapCap::Subtract(size);
+    return 1;
 #endif
 }
 int PageInRange(void* address, std::size_t size) noexcept {
     const auto begin = reinterpret_cast<std::uintptr_t>(address);
     if (address == nullptr || size == 0 || size % SmallPage != 0 || begin % SmallPage != 0) return 0;
+    // Taking memory again after a page-out: it must fit the same budget.
+    const std::size_t cap = Eden::HeapCap::Global().bytes.load(std::memory_order_relaxed);
+    if (cap != 0 && !Eden::HeapCap::Fits(cap, Eden::HeapCap::Global().held.load(std::memory_order_relaxed),
+                                         guest_committed.load(std::memory_order_relaxed), size))
+        return 0;
 #ifdef PS5_NATIVE
     std::int64_t physical = -1;
     if (eden_direct_high(size, SmallPage, 12, &physical) != 0) return 0;
@@ -1115,10 +1156,13 @@ int PageInRange(void* address, std::size_t size) noexcept {
         if (ReserveOver(at, size, SmallPage) >= 0) (void)sceKernelReleaseDirectMemory(physical, size);
         return 0;
     }
+    Eden::HeapCap::Add(size);
     return 1;
 #else
     void* at = mmap(address, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    return at == address ? 1 : 0;
+    if (at != address) return 0;
+    Eden::HeapCap::Add(size);
+    return 1;
 #endif
 }
 
@@ -1135,6 +1179,7 @@ void ReleaseMemoryRange(void* address, std::size_t size) noexcept {
         if (munmap(reinterpret_cast<void*>(block.address), block.size) != 0 ||
             sceKernelReleaseDirectMemory(block.physical, block.size) != 0)
             std::abort();
+        Eden::HeapCap::Subtract(block.size); // a whole range given back
         block = CommittedBlock{};
     }
     UnlockCommitted();
