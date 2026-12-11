@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Host test of the per-unit swap map (src/swap_unit_map.h), issue #12.
+
+A slot that goes to the swap store in 64 KiB units is worked out unit by unit each time it goes:
+zstd, a hash, a lookup and often a data write. The map keeps, for each unit, the place its bytes
+are in and whether a guest wrote it since. A unit that no write has reached goes out again from
+the place the map remembers, with no work; a unit a guest wrote is worked out as before (AC 2 and
+AC 3). The header holds the map and its arithmetic alone: no console, no guest, no store. This
+test compiles it on the host and runs it.
+
+The test also plays the race of AC 4: a scan finds every unit clean, a write marks one, and the
+pack that follows takes that one unit and no other; a write that comes after the pack leaves its
+unit due for the next pack. Neither can be lost. With the switch off the map keeps nothing, so
+every unit is due: that is the base path the service keeps when EDEN_SWAP_UNIT_MAP is unset.
+
+The test also reads the source: the header includes only standard headers, the service reads
+EDEN_SWAP_UNIT_MAP once and leaves it off by default, the pack passes the map to UnitsOut, and the
+fault handler marks the unit a write reaches. The swap store's on-disk format does not change: a
+unit's record is still the store slot + 1, the zero unit, or a packed piece, so a store written
+with the switch on reads with the switch off.
+"""
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HEADER = ROOT / "src" / "swap_unit_map.h"
+SERVICE = ROOT / "src" / "guest_memory_service.inc"
+MEMORY_PAGES = ROOT / "src" / "memory_pages.cpp"
+
+PROGRAM = r'''
+#include "swap_unit_map.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+
+using Eden::SwapUnitMap::Map;
+using Eden::SwapUnitMap::None;
+using Eden::SwapUnitMap::Units;
+using Eden::SwapUnitMap::Zero;
+
+// A map with the switch on and every unit in the store, unit u at place 100 + u.
+static Map StoredSlot() {
+    Map map;
+    map.on = true;
+    for (std::size_t unit = 0; unit < Units; ++unit)
+        map.Stored(unit, static_cast<std::uint32_t>(100 + unit));
+    return map;
+}
+
+// AC 2: a slot with no changed unit causes no data write. Every unit is clean, so the pack has
+// nothing due and each unit goes out from its place.
+static int CleanCase() {
+    Map map = StoredSlot();
+    if (map.DueMask() != 0) {
+        std::fprintf(stderr, "clean: DueMask=%#x, every unit would be written\n",
+                     static_cast<unsigned>(map.DueMask()));
+        return 1;
+    }
+    for (std::size_t unit = 0; unit < Units; ++unit) {
+        std::uint32_t place = 0;
+        if (map.Due(unit) || !map.Reuse(unit, &place) || place != 100 + unit) {
+            std::fprintf(stderr, "clean: unit %zu is not reused from its place\n", unit);
+            return 2;
+        }
+    }
+    std::puts("clean ok");
+    return 0;
+}
+
+// AC 3: a slot with changed units writes only those units. Two units were written: they are due,
+// and the other 30 still go out from their places.
+static int ChangedCase() {
+    Map map = StoredSlot();
+    map.Written(5);
+    map.Written(19);
+    const std::uint32_t expected = (1u << 5) | (1u << 19);
+    if (map.DueMask() != expected) {
+        std::fprintf(stderr, "changed: DueMask=%#x, expected %#x\n",
+                     static_cast<unsigned>(map.DueMask()), static_cast<unsigned>(expected));
+        return 1;
+    }
+    for (std::size_t unit = 0; unit < Units; ++unit) {
+        std::uint32_t place = 0;
+        const bool due = map.Due(unit);
+        if (due != ((expected >> unit & 1u) != 0)) {
+            std::fprintf(stderr, "changed: unit %zu due=%d\n", unit, due ? 1 : 0);
+            return 2;
+        }
+        if (!due && !map.Reuse(unit, &place)) {
+            std::fprintf(stderr, "changed: unit %zu is not reused\n", unit);
+            return 3;
+        }
+    }
+    std::puts("changed ok");
+    return 0;
+}
+
+// AC 4: a guest write between the scan and the pack marks its unit. The scan finds nothing due; the
+// write marks unit 7; the pack that follows takes unit 7 and no other. A write after the pack marks
+// unit 9, which stays due for the next pack: neither write is lost.
+static int RaceCase() {
+    Map map = StoredSlot();
+    if (map.DueMask() != 0) {
+        std::fprintf(stderr, "race: the scan found a unit due\n");
+        return 1;
+    }
+    map.Written(7); // (the guest write faults, and UnitBack marks the unit)
+    if (map.DueMask() != (1u << 7)) {
+        std::fprintf(stderr, "race: after the write DueMask=%#x, expected %#x\n",
+                     static_cast<unsigned>(map.DueMask()), 1u << 7);
+        return 2;
+    }
+    map.Stored(7, 900); // (the pack rewrites the unit, at a new place)
+    if (map.DueMask() != 0) {
+        std::fprintf(stderr, "race: the written unit is still due after the pack\n");
+        return 3;
+    }
+    map.Written(9); // (a write that reaches the slot after the pack)
+    if (map.DueMask() != (1u << 9)) {
+        std::fprintf(stderr, "race: the later write is lost, DueMask=%#x\n",
+                     static_cast<unsigned>(map.DueMask()));
+        return 4;
+    }
+    std::puts("race ok");
+    return 0;
+}
+
+// A unit of zeroes has a place of its own, and a unit the store does not hold is due.
+static int PlaceCase() {
+    Map map;
+    map.on = true;
+    map.Stored(0, Zero);
+    std::uint32_t place = 0;
+    if (!map.Reuse(0, &place) || place != Zero) {
+        std::fprintf(stderr, "place: a unit of zeroes is not reused as a zero unit\n");
+        return 1;
+    }
+    if (map.Reuse(1, &place) || !map.Due(1)) {
+        std::fprintf(stderr, "place: unit 1, which the store does not hold, is not due\n");
+        return 2;
+    }
+    map.Stored(1, None);
+    if (map.DueMask() != (1u << 1)) {
+        std::fprintf(stderr, "place: a unit the store does not hold is not due\n");
+        return 3;
+    }
+    std::puts("place ok");
+    return 0;
+}
+
+// Clearing the map makes every unit due: a slot made whole starts over.
+static int ClearCase() {
+    Map map = StoredSlot();
+    map.Written(2);
+    map.Clear();
+    if (map.DueMask() != 0xFFFFFFFFu) {
+        std::fprintf(stderr, "clear: DueMask=%#x, expected every unit\n",
+                     static_cast<unsigned>(map.DueMask()));
+        return 1;
+    }
+    std::uint32_t place = 0;
+    if (map.Reuse(2, &place)) {
+        std::fprintf(stderr, "clear: a unit survived the clear\n");
+        return 2;
+    }
+    std::puts("clear ok");
+    return 0;
+}
+
+// AC 1, the base path: with the switch off the map keeps nothing, so every unit is worked out even
+// when nothing was written. This is the current code's cost that the map removes.
+static int SwitchOffCase() {
+    Map map; // (on = false)
+    map.Stored(0, 100);
+    map.Written(1);
+    std::uint32_t place = 0;
+    if (map.Reuse(0, &place) || !map.Due(0) || map.DueMask() != 0xFFFFFFFFu) {
+        std::fprintf(stderr, "switch off: the map kept something\n");
+        return 1;
+    }
+    std::puts("switch off ok");
+    return 0;
+}
+
+// A unit with no place in the slot does not touch the map's words.
+static int BoundsCase() {
+    Map map;
+    map.on = true;
+    map.Stored(Units, 1);
+    map.Written(Units + 5);
+    std::uint32_t place = 0;
+    if (map.Reuse(Units, &place) || map.DueMask() != 0xFFFFFFFFu) {
+        std::fprintf(stderr, "bounds: a unit past the slot changed the map\n");
+        return 1;
+    }
+    std::puts("bounds ok");
+    return 0;
+}
+
+int main() {
+    int failed = 0;
+    failed += CleanCase();
+    failed += ChangedCase();
+    failed += RaceCase();
+    failed += PlaceCase();
+    failed += ClearCase();
+    failed += SwitchOffCase();
+    failed += BoundsCase();
+    if (failed != 0) {
+        std::printf("failed %d\n", failed);
+        return 1;
+    }
+    std::puts("unit map ok");
+    return 0;
+}
+'''
+
+
+def _compiler():
+    for name in (os.environ.get("CXX"), "clang++-18", "clang++", "g++"):
+        if name and shutil.which(name):
+            return name
+    pytest.skip("no C++ compiler (CXX, clang++-18, clang++ or g++)")
+
+
+@pytest.fixture(scope="module")
+def check():
+    compiler = _compiler()
+    with tempfile.TemporaryDirectory(prefix="eden-swap-unit-map-") as work:
+        work = pathlib.Path(work)
+        (work / "check.cpp").write_text(PROGRAM)
+        binary = work / "check"
+        built = subprocess.run(
+            [compiler, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror",
+             "-I", str(ROOT / "src"), str(work / "check.cpp"), "-o", str(binary)],
+            capture_output=True, text=True, timeout=120)
+        assert built.returncode == 0, built.stderr
+        return subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+
+
+def _ok(check, marker):
+    assert check.returncode == 0, check.stdout + check.stderr
+    assert marker in check.stdout, check.stdout + check.stderr
+
+
+def test_a_slot_with_no_changed_unit_writes_nothing(check):
+    _ok(check, "clean ok")
+
+
+def test_a_slot_with_changed_units_writes_only_those_units(check):
+    _ok(check, "changed ok")
+
+
+def test_a_write_between_the_scan_and_the_pack_is_not_lost(check):
+    _ok(check, "race ok")
+
+
+def test_a_zero_unit_and_an_unknown_unit(check):
+    _ok(check, "place ok")
+
+
+def test_clearing_the_map_makes_every_unit_due(check):
+    _ok(check, "clear ok")
+
+
+def test_the_switch_off_keeps_the_base_path(check):
+    _ok(check, "switch off ok")
+
+
+def test_a_unit_past_the_slot_does_not_touch_the_map(check):
+    _ok(check, "bounds ok")
+
+
+def test_the_header_includes_only_standard_headers():
+    text = HEADER.read_text()
+    includes = {line.split("<", 1)[1].rstrip(">\n") for line in text.splitlines()
+                if line.startswith("#include")}
+    assert includes == {"cstddef", "cstdint"}, includes
+    for word in ("pack_mutex", "pwrite", "pread", "mprotect", "LZ4", "zstd", "ZSTD", "fopen"):
+        assert word not in text, f"the unit map names {word}"
+
+
+def test_the_switch_is_read_once_and_off_by_default():
+    service = SERVICE.read_text()
+    assert service.count('EnvOr("EDEN_SWAP_UNIT_MAP", 0)') == 1, \
+        "EDEN_SWAP_UNIT_MAP is not read exactly once"
+    assert "swap_unit_map_on = EnvOr(\"EDEN_SWAP_UNIT_MAP\", 0) != 0;" in service, \
+        "EDEN_SWAP_UNIT_MAP is not read once, off by default"
+    assert "bool swap_unit_map_on = false;" in service, "the switch does not default to off"
+
+
+def test_the_pack_and_the_fault_handler_use_the_map():
+    service = SERVICE.read_text()
+    assert '#include "swap_unit_map.h"' in MEMORY_PAGES.read_text(), \
+        "the service does not include the header"
+    assert "Eden::SwapUnitMap::Map" in service, "the service does not hold the map"
+    assert "UnitMapFor(" in service, "the service has no map lookup for a slot"
+    assert "UnitMapStore(" in service, "the service does not record what the store holds"
+    assert "dirty->Written(" in service, "the fault handler does not mark a written unit"
+    assert re.search(r"UnitsOut\([^;]*dirty\)", service, re.S), \
+        "UnitsOut is not given the map"
+
+
+def test_the_store_format_does_not_change():
+    # A unit's record is the store slot + 1, the zero unit, or a packed piece: the map only chooses
+    # which units are written, and a store written with the switch on reads with it off.
+    header = HEADER.read_text()
+    assert "UnitPacked" not in header and "UnitHere" not in header, \
+        "the map names a record the store does not write"
+    service = SERVICE.read_text()
+    assert "dirty->Stored(unit, record)" in service, \
+        "the fault handler does not record the store's own slot for a unit"
+    assert "Eden::SwapUnitMap::Zero" in service, "a zero unit is not recorded"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
