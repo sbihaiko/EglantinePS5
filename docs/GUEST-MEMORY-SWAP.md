@@ -165,7 +165,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_WRITER` | 0 | `1`: one writer thread does every wait for the storage a swap-out costs. The thread that needs the memory queues the append and gives its slot up instead of waiting for the writes. The block goes back only after both writes, and the data write always comes before the index write: a crash loses at most index entries, never data a slot names. A reader of a slot the writer still holds waits for its data write |
 | `EDEN_SWAP_PLAN` | 0 | `1`: `SwapOutSlot` takes the placement of its units from the pure planner in `src/swap_plan.h` (`Eden::SwapPlan::Plan`), under `pack_mutex`. The planner takes a slot table and returns the write plan: the victim, the store's offset for the new units, and each unit's place. It makes no console call, reads no guest's memory and touches no store. The call checks the plan against `SwapAppend`: the append's first slot must be the plan's offset + 1, and its count must be the plan's new units; a difference ends swapping for the session. The line then adds `plan_slots`, `plan_hit_units` and `plan_new_units` to `EDEN_SWAP_TIME`. The store's on-disk format does not change. Not measured on the console yet |
 | `EDEN_SWAP_VICTIM` | 0 | `1`: the scanner's pack pass takes first the slots whose bytes the store holds (a hit writes no data), then the Idle rule's order (longest idle first), then the slots woken least (`touch_times`, a refault count). The order decides which slots the pass sends first; it does not change which slots may go. The line adds `hit_victims` and `cold_victims`, which count the slots the pass packed with and without such a hit, per interval. The store's on-disk format does not change. Not measured on the console yet |
-| `EDEN_SWAP_UNIT_MAP` | 0 | `1`: a slot that goes in units keeps a map of its 32 units: where the store holds each unit's bytes (the store slot + 1, the zero unit, or nowhere) and whether a guest wrote it since. A unit no write reached goes out again from the place the map remembers: no zstd, no hash, no compare read, and no data write. A unit a guest wrote is worked out as before. A unit that came back from the store or the packed store for a read is mapped read-only, so its write faults and `UnitBack` marks it; a unit brought back by a write was marked then. The slot's lock covers the marking and the pack, so a write between the scan and the pack is either rewritten by that pack or stays due for the next. A slot the GPU's caches hold gets no map and is worked out as before. A unit the map reuses is not hashed or compared again, so damage to its store slot is not detected at pack time (run with the switch off to verify). The store's on-disk format does not change, and a store written with the switch on reads with the switch off. The line adds `unit_map_reused`, `unit_map_written` and `unit_map_on`. Not measured on the console yet |
+| `EDEN_SWAP_UNIT_MAP` | 0 | `1`: a slot that goes in units keeps a map of its 32 units: where the store holds each unit's bytes (the store slot + 1, the zero unit, or nowhere) and whether a guest wrote it since. A unit no write reached goes out again from the place the map remembers: no zstd, no hash, no compare read, and no data write. A unit a guest wrote is worked out as before. A unit that came back from the store or the packed store for a read is mapped read-only, so its write faults and `UnitBack` marks it; a unit brought back by a write was marked then. The slot's lock covers the marking and the pack, so a write between the scan and the pack is either rewritten by that pack or stays due for the next. A place the store no longer holds (the store started over, or copied a slot to a new number) is dropped and counted, and the unit is worked out again. A slot the GPU's caches hold gets no map and is worked out as before. A unit the map reuses is not hashed or compared again, so damage to its store slot is not detected at pack time (run with the switch off to verify). The store's on-disk format does not change, and a store written with the switch on reads with the switch off. The line adds `unit_map_reused`, `unit_map_written`, `unit_map_on` and `unit_map_stale`. Not measured on the console yet |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times, the keeper end reasons, and the longest `pack_mutex` wait. With the writer on, `queue_waits`, `queue_wait_ms` and `queue_wait_max_us` say how long appends waited for a free job. With the memo on, `memo_compress_skips`, `memo_hash_skips`, `memo_find_skips` and `memo_stale` say what the memo saved and caught |
 | `EDEN_SWAP_MEMO` | 0 | `1`: a unit that was looked at and that nothing can have written since is not given to zstd, hashed, or looked up in the store again (see "The memo" below). `2`: the memo is kept but not used; every unit is worked out as with `0` and compared with its memo, and `memo_stale` counts the units that differed. PS5 only. Costs 8 bytes of the heap for each 64 KiB unit of the guest's range, and 12 for each slot |
@@ -726,21 +726,25 @@ EDEN_SWAP_TIME now data_write_ms=43000 data_writes=3112 index_write_ms=819 index
 - `hit_victims`, `cold_victims`: slots the pack pass packed in the interval whose bytes the store held
   (no data write) and slots that needed one (`EDEN_SWAP_VICTIM` orders the pass; the counts come with
   it off too). The unit-map pair below follows them.
-- `unit_map_reused`, `unit_map_written`, `unit_map_on`: with `EDEN_SWAP_UNIT_MAP=1`, the units the
-  pack took from the per-unit map with no zstd, no hash, no compare read and no data write, the
-  units a guest wrote, which the pack worked them out as before, and the switch's state (`1` when
-  the map ran, `0` when it did not). With the switch off `unit_map_reused` and `unit_map_written`
-  are both `0`, and `unit_map_on` is `0` too: the field is present, with value `0`, not absent. A
-  pair of pulled logs is told apart by `unit_map_on` alone. They are the last fields of the line.
+- `unit_map_reused`, `unit_map_written`, `unit_map_on`, `unit_map_stale`: with `EDEN_SWAP_UNIT_MAP=1`,
+  the units the pack took from the per-unit map with no zstd, no hash, no compare read and no data
+  write, the units a guest wrote, which the pack worked them out as before, the switch's state (`1`
+  when the map ran, `0` when it did not), and the places the map dropped because the store no
+  longer held them, which the pack worked out again. The three counts are session-monotonic, like
+  the byte counters: nothing on the line resets them. With the switch off all three counts are
+  `0`, and `unit_map_on` is `0` too: each field is present, with value `0`, not absent. A pair of
+  pulled logs is told apart by `unit_map_on` alone. They are the last fields of the line, in that
+  order.
 
 `tools/check-swap-time.py` reads a pulled `stderr.log` and exits non-zero when a `EDEN_SWAP now`
 line has no `EDEN_SWAP_TIME` line, when a field is missing or malformed, when the four stages
 differ from `total_ms` by more than 5%, when only some of the four memo fields, of the three recover
-fields, of the two pack fields, of the two hold fields, of the three plan fields, or of the three
+fields, of the two pack fields, of the two hold fields, of the three plan fields, or of the four
 unit-map fields are there, when a unit-map count is not `0` while `unit_map_on` is `0`, when
 `memo_stale` is not 0, or when `memo_pack_late` is more than `memo_pack_defers` or `pack_hold_p99_us`
 is more than `pack_hold_max_us`. It also fails when `hash_bytes` is not `found_bytes` + `append_bytes`
-+ `zero_bytes`, or when one of those four byte counters is less than on the line before. With
++ `zero_bytes`, or when one of those four byte counters, or one of the three unit-map counts, is
+less than on the line before. With
 the two switches above it also fails when only one of `copy_bytes` and `copy_ms` is there, when
 `copy_bytes` is not `copied` units of 64 KiB, when only one of `hash_hit_pct` and
 `store_growth_mib` is there, or when `hash_hit_pct` is more than 100.
@@ -857,6 +861,19 @@ and not therefore clears its map at each transition and works every unit out on 
 accept that cost: a generation counter could keep the places across the clear, but it cannot show
 that no GPU write reached them meanwhile.
 
+The map table carries its slot count with its pointer, and a pack pass publishes it once its maps
+are filled. A later pass whose range has more slots publishes a larger table; the maps of the
+smaller one start over, and that pass works those units out once. The count never comes from a
+table other than the one the reader holds, so a slot is never silently worked out for want of a
+map.
+
+A place is only as good as the store that gave it. The store starts over when it is full, and the
+hot copy moves slots to new numbers; each of those changes the store's epoch (`swap_map_epoch`).
+Every map records the epoch it last saw, and a map of another epoch is cleared the next time the
+pack or the fault handler asks for it, and counted in `unit_map_stale`. `UnitsOut` also compares
+each place it would reuse with `swap_count`: a place past what the store holds now names no bytes,
+so the map drops it, the unit counts in `unit_map_stale`, and the pack works it out as before.
+
 The rule that makes a unit due is: due = dirty, or no place. A unit goes out again from its place
 only when it has a place and no write marked it. With the switch off the map keeps nothing, every
 unit is due, and the code runs the path the service had before.
@@ -883,13 +900,15 @@ back, so a pack never takes it from an old record.
 
 The store's on-disk format does not change: the map chooses which units are written and remembers
 where the others are, and a record is still the store slot + 1, the zero unit, or a packed piece.
-A store written with the switch on reads with the switch off; `eden_swap_check` steps 108-112
-prove it on the host.
+A store written with the switch on reads with the switch off; `eden_swap_check` steps 108 to 116
+prove it on the host, and steps 114 to 116 play the write between the pack's lookup and its store
+on a second thread.
 
 The line adds `unit_map_reused` (units the pack took from the map with no work), `unit_map_written`
-(units a write marked, so the pack worked them out) and `unit_map_on` (the switch's state). With the
-switch off `unit_map_reused` and `unit_map_written` are `0`, and `unit_map_on` is `0` too: the field
-is present, with value `0`, not absent.
+(units a write marked, so the pack worked them out), `unit_map_on` (the switch's state) and
+`unit_map_stale` (places the map dropped because the store no longer held them, so the pack worked
+those units out). The three counts are session-monotonic. With the switch off all three counts are
+`0`, and `unit_map_on` is `0` too: each field is present, with value `0`, not absent.
 
 Not measured on the console yet. AC 5 is an owner step: a console session with `EDEN_SWAP_TIMERS=1`
 and the switch off, then the same work with it on, comparing `compress_hash_ms` and `total_ms`.

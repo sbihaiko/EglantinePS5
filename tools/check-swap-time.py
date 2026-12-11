@@ -57,11 +57,14 @@ The plan fields (`plan_slots`, `plan_hit_units`, `plan_new_units`) come with `ED
 plans the pure planner made, and the units it placed from the store and as new. A line has all three
 or none.
 
-The unit-map fields (`unit_map_reused`, `unit_map_written`, `unit_map_on`) come with
-`EDEN_SWAP_UNIT_MAP`: units that went out again from the store slot the map remembered, with no
-compression call, hash, lookup or write, units a guest wrote after the map recorded them, and the
-switch's state (`1` when the map ran, `0` when it did not). A line has all three or none, and both
-counts are 0 when `unit_map_on` is 0. These fields let an operator tell the two logs of AC 5 apart.
+The unit-map fields (`unit_map_reused`, `unit_map_written`, `unit_map_stale`, `unit_map_on`)
+come with `EDEN_SWAP_UNIT_MAP`: units that went out again from the store slot the map remembered,
+with no compression call, hash, lookup or write, units a guest wrote after the map recorded them,
+places the map dropped because the store no longer held them (the store started over or copied a
+slot to a new number, and the unit was worked out again), and the switch's state (`1` when the
+map ran, `0` when it did not). A line has all four or none, and all three counts are 0 when
+`unit_map_on` is 0. The three counts are session-monotonic, like the byte counters: a line that
+lowers one is an error. These fields let an operator tell the two logs of AC 5 apart.
 
 A log with no `EDEN_SWAP now` line has no swap report to check and passes: swap may never have
 started, or the report may not have come before the log was pulled.
@@ -128,7 +131,7 @@ RECOVER = ("recover_deadline_cuts", "recover_lock_cuts", "recover_try_timeouts")
 PACK = ("memo_pack_defers", "memo_pack_late")
 HOLD = ("pack_hold_max_us", "pack_hold_p99_us")
 PLAN = ("plan_slots", "plan_hit_units", "plan_new_units")
-UNIT_MAP = ("unit_map_reused", "unit_map_written", "unit_map_on")
+UNIT_MAP = ("unit_map_reused", "unit_map_written", "unit_map_stale", "unit_map_on")
 BYTES = ("hash_bytes", "found_bytes", "append_bytes", "zero_bytes")
 COUNTS = ("fsyncs", "write_calls")
 FRAME = ("frame_pack_wait_ms", "frame_fault_read_ms", "frame_alloc_wait_ms")
@@ -371,6 +374,7 @@ def check(text, last_hit=None, index=None):
         problems.append("%d EDEN_SWAP_TIME line(s) for %d EDEN_SWAP now line(s)"
                         % (len(times), nows))
     previous_bytes = None
+    previous_map = None
     for number, tokens in times:
         if len(tokens) < 2 or tokens[1] != "now":
             problems.append("line %d: EDEN_SWAP_TIME must be followed by now (malformed)" % number)
@@ -405,11 +409,13 @@ def check(text, last_hit=None, index=None):
                             % (number, values["unit_map_on"]))
             broken = True
         elif ("unit_map_on" in values and values["unit_map_on"] == 0 and
-              (values.get("unit_map_reused", 0) != 0 or values.get("unit_map_written", 0) != 0)):
-            problems.append("line %d: unit_map_reused=%d and unit_map_written=%d with unit_map_on=0"
-                            " (the map cannot count with the switch off)"
+              (values.get("unit_map_reused", 0) != 0 or values.get("unit_map_written", 0) != 0 or
+               values.get("unit_map_stale", 0) != 0)):
+            problems.append("line %d: unit_map_reused=%d, unit_map_written=%d and unit_map_stale=%d"
+                            " with unit_map_on=0 (the map cannot count with the switch off)"
                             % (number, values.get("unit_map_reused", 0),
-                               values.get("unit_map_written", 0)))
+                               values.get("unit_map_written", 0),
+                               values.get("unit_map_stale", 0)))
             broken = True
         found = [key for key in NEW if key in values]
         if found and not token_broken and len(found) != len(NEW):
@@ -431,6 +437,16 @@ def check(text, last_hit=None, index=None):
                         problems.append("line %d: %s=%d is less than %d on the line before (not monotonic)"
                                         % (number, key, values[key], previous_bytes[key]))
             previous_bytes = {key: values[key] for key in BYTES}
+        # (The unit-map counts are session-monotonic, like the byte counters: a line that lowers
+        # one names a reset the line must not make.)
+        if "unit_map_on" in values:
+            current_map = {key: values[key] for key in UNIT_MAP}
+            if previous_map is not None:
+                for key in UNIT_MAP[:3]:
+                    if current_map[key] < previous_map[key]:
+                        problems.append("line %d: %s=%d is less than %d on the line before (not monotonic)"
+                                        % (number, key, current_map[key], previous_map[key]))
+            previous_map = current_map
         if values.get("memo_pack_late", 0) > values.get("memo_pack_defers", 0):
             problems.append("line %d: memo_pack_late=%d is more than memo_pack_defers=%d (malformed)"
                             % (number, values["memo_pack_late"], values["memo_pack_defers"]))

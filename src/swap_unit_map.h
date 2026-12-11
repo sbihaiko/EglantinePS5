@@ -9,7 +9,13 @@
 // place was recorded:
 //   known   the store slot + 1 of the unit's bytes, Zero for a unit of zeroes, None for a unit the
 //           store does not hold;
-//   dirty   a guest wrote the unit since the map recorded it.
+//   dirty   a guest wrote the unit since the map recorded it;
+//   epoch   the store's own number (the service's, not kept here) when the map last recorded a
+//           place. The store starts over and copies its hot slots to new numbers, so a place is
+//           only as good as the store that gave it: the service drops a map of another epoch.
+//
+// Zero is not 1: the store's first slot has record 1 (its slot number + 1), so a value the store
+// writes can never stand for the zero unit.
 // A unit that is not dirty and has a known place goes out again with no work: the pack takes the
 // place for its record, and no compression, hash, lookup or data write follows (issue #12, AC 2
 // and AC 3). A unit that is dirty, or that the store does not hold, is worked out as before.
@@ -35,11 +41,12 @@
 namespace Eden::SwapUnitMap {
 
 constexpr std::size_t Units = 32; // the 64 KiB units of a 2 MiB slot
-constexpr std::uint32_t None = 0; // the store does not hold the unit
-constexpr std::uint32_t Zero = 1; // the unit is zeroes: it needs no place
+constexpr std::uint32_t None = 0;           // the store does not hold the unit
+constexpr std::uint32_t Zero = 0xFFFFFFFFu; // the unit is zeroes: no store slot + 1 is this value
 
 struct Map {
     bool on = false;                 // EDEN_SWAP_UNIT_MAP: off, the map keeps nothing (the base path)
+    std::uint32_t epoch = 0;         // the store's epoch when the map last recorded a place
     std::uint32_t dirty = 0;         // a bit for each unit a guest wrote since it was recorded
     std::uint32_t known[Units] = {}; // per unit: the store slot + 1, Zero, or None
 
