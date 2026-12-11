@@ -25,12 +25,34 @@ enum class TessellationStage {
     Evaluation,
 };
 
+// EDEN_NX2_TESS_ATTRIBUTE_REFUSAL gates the refusal ported from Lichii nx2 f2bd3813b5,
+// b441f4a6bd and da098f6bc7. The SPIR-V indexed attribute helpers take no invocation or
+// vertex in tessellation stages, so physical attribute access and indexed stores cannot be
+// represented there. Read once, off by default.
+inline bool TessellationAttributeRefusalEnabled() {
+    static const bool enabled{std::getenv("EDEN_NX2_TESS_ATTRIBUTE_REFUSAL") != nullptr};
+    return enabled;
+}
+
+// Lichii nx2 f2bd3813b5 refuses physical ALD/AST in both tessellation stages, b441f4a6bd
+// refuses indexed AST in tessellation control, and da098f6bc7 keeps physical AST refused
+// there. A literal port would relax the check below, which refuses every .PHYS access and
+// every index register in every stage, so it would reopen a failing path elsewhere. This
+// predicate applies only the commits' refusals; the general check below stays unchanged.
+inline bool RefusesTessellationAttributeAccess(TessellationStage stage, u32 opcode, bool physical,
+                                               u32 indexing) {
+    if (stage == TessellationStage::None) return false;
+    if (physical) return true;
+    return opcode == 0x322 && stage == TessellationStage::Control && indexing != 255;
+}
+
 struct LoweringOptions {
     bool geometry{};
     bool tensor{};
     u64 native_code_address{};
     std::span<const u32> verified_traps{};
     TessellationStage tessellation_stage = TessellationStage::None;
+    bool tessellation_attribute_refusal{TessellationAttributeRefusalEnabled()};
 };
 
 struct LoweredProgram {
@@ -55,6 +77,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
     const bool geometry_stage = options.geometry, compact_matrix = options.tensor;
     const auto verified_traps = options.verified_traps;
     const auto tessellation_stage = options.tessellation_stage;
+    const bool tessellation_attribute_refusal = options.tessellation_attribute_refusal;
     const u64 native_code_address = options.native_code_address;
     LoweredProgram result;
     // UR28 and up (when used) live just below R216: UR28 at R(216 - high_uniforms).
@@ -3155,19 +3178,25 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0x322: { // AST
             const bool patch = insn.Bits(76, 1) != 0;
             const bool output = insn.Bits(79, 1) != 0;
+            const bool physical = insn.Bits(77, 1) != 0;
             const u32 address = insn.Bits(40, 10);
+            const u32 indexing = insn.Bits(24, 8);
             const u32 components = insn.Bits(74, 2) + 1;
             const bool tessellation_coordinates =
                 tessellation_stage == TessellationStage::Evaluation && opcode == 0x321 &&
                 !patch && address >= 0x2f0 && address + components * 4 <= 0x2f8;
-            if (insn.Bits(77, 1) || (patch && tessellation_stage == TessellationStage::None) ||
+            if (tessellation_attribute_refusal &&
+                RefusesTessellationAttributeAccess(tessellation_stage, opcode, physical, indexing)) {
+                return fail(index, "tessellation attribute access");
+            }
+            if (physical || (patch && tessellation_stage == TessellationStage::None) ||
                 (output && ((!patch && !tessellation_coordinates) || opcode != 0x321)) ||
                 (patch && opcode == 0x321 &&
                  output != (tessellation_stage == TessellationStage::Control)) ||
                 (patch && opcode == 0x322 && tessellation_stage != TessellationStage::Control)) {
                 return fail(index, "native indexed/patch attribute access");
             }
-            if (address % 4 || address + components * 4 > 0x400 || insn.Bits(24, 8) != 255) {
+            if (address % 4 || address + components * 4 > 0x400 || indexing != 255) {
                 return fail(index, "native attribute address or indexing");
             }
             // a[0x5c] has no Maxwell meaning (Ampere uses it for a per-primitive hint such as the

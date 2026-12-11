@@ -22,12 +22,21 @@
 
 namespace Dynarmic::Backend {
 
+// EDEN_JIT_PAGE_BUCKETS=1 turns the page buckets on; off by default.
+bool EdenJitPageBuckets();
+
 template<typename P>
 class BlockRangeInformation {
 public:
+    explicit BlockRangeInformation(bool page_buckets_on = EdenJitPageBuckets()) : page_buckets{page_buckets_on} {}
+
     void AddRange(boost::icl::discrete_interval<P> range, IR::LocationDescriptor location);
     void ClearCache();
     ::Common::unordered_set<IR::LocationDescriptor> InvalidateRanges(const boost::icl::interval_set<P>& ranges);
+
+    size_t BucketCount() const { return pages.size(); }
+    size_t LargeRangeCount() const { return large_ranges.size(); }
+    u64 BucketReads() const { return bucket_reads; }
 
 private:
     struct Entry {
@@ -36,7 +45,11 @@ private:
         IR::LocationDescriptor location;
     };
     static constexpr unsigned page_bits = 12;
+    static constexpr u64 MaxPagesPerRange = 64;
+    bool page_buckets;
     ::Common::unordered_map<P, std::vector<Entry>> pages;
+    std::vector<Entry> large_ranges;
+    u64 bucket_reads{};
 };
 
 }  // namespace Dynarmic::Backend
