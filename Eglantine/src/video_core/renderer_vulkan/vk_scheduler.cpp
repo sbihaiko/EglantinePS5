@@ -1627,6 +1627,8 @@ void Scheduler::EndRenderPass()
         }
         hoist_slot.reset();
         ++recording_epoch;
+        // Compute dispatches between render passes may push constants with other layouts.
+        state.rescaling_defined = false;
         fragment_barrier.Reset();
         render_pass_has_stores = false;
         ++render_pass_serial;
