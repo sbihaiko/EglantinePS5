@@ -655,6 +655,7 @@ private:
     /// recorder join: the base ran them after pipeline_cache.TickFrame().
     void TickFrameBackQueues();
     void TickFrameBackPreamble();
+    void TickFrameBufferCache();
     void TickFrameBackTail();
     void TickFrameBackFull();
     void TickFrameBackLight();

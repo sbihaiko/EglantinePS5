@@ -6403,12 +6403,16 @@ void RasterizerVulkan::TickFrameBackPreamble() {
     }
 }
 
+void RasterizerVulkan::TickFrameBufferCache() {
+    // The frame's buffer cache tick, under its own lock: the tail of the base whole-frame tick
+    // (40bdb1ee20:6395-6399). The switch-unset tick and the paced back tail both run it.
+    std::scoped_lock lock{buffer_cache.mutex};
+    buffer_cache.TickFrame();
+}
+
 void RasterizerVulkan::TickFrameBackTail() {
     pipeline_cache.TickFrame(true);
-    {
-        std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.TickFrame();
-    }
+    TickFrameBufferCache();
 }
 
 void RasterizerVulkan::TickFrameBackFull() {
@@ -6463,10 +6467,7 @@ void RasterizerVulkan::TickFrameBase() {
     TickFrameRenderBody();
     pipeline_cache.TickFrame();
     TickFrameBackQueues();
-    {
-        std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.TickFrame();
-    }
+    TickFrameBufferCache();
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
