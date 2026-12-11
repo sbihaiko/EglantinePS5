@@ -273,3 +273,22 @@ TEST_CASE("Maxwell BFI inserts the bits of the field that fit in the word",
         }
     }
 }
+
+TEST_CASE("Maxwell SHF.W of 64-bit values wraps the shift at 64", "[shader][maxwell][bitfield]") {
+    constexpr u32 low = 0x89abcdefU, high = 0x81234567U;
+    constexpr u64 value = u64{high} << 32 | low;
+    // SHF.R.W.{U64,S64} R0, R1, R2, R3 and SHF.L.W.U64 R0, R1, R2, R3 (R1 low, R3 high, R2 shift)
+    constexpr u64 operands = (u64{1} << 8) | (u64{2} << 20) | (u64{3} << 39) | (u64{1} << 50);
+    BitfieldProgram right_u64, right_s64, left_u64;
+    right_u64.visitor.SHF_r_reg(0x5cf8000000000000ULL | operands | (u64{2} << 37));
+    right_s64.visitor.SHF_r_reg(0x5cf8000000000000ULL | operands | (u64{3} << 37));
+    left_u64.visitor.SHF_l_reg(0x5bf8000000000000ULL | operands | (u64{2} << 37));
+    for (u32 shift = 0; shift < 128; ++shift) {
+        INFO("shift " << shift);
+        const u32 wrapped = shift & 63;
+        REQUIRE(right_u64.Run(low, shift, high) == static_cast<u32>(value >> wrapped));
+        REQUIRE(right_s64.Run(low, shift, high) ==
+                static_cast<u32>(static_cast<s64>(value) >> wrapped));
+        REQUIRE(left_u64.Run(low, shift, high) == static_cast<u32>((value << wrapped) >> 32));
+    }
+}
