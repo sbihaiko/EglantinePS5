@@ -195,6 +195,13 @@ public:
     void Encode(VkImageView source, u32 width, u32 height, u32 layers, bool bc3, VkBuffer buffer,
                 VkDeviceSize buffer_offset, VkDeviceSize buffer_size, VkDeviceSize out_offset);
 
+    /// Batched version of Encode across all mip levels of one layer batch, binding the compute
+    /// pipeline once and recording a single command-buffer closure.
+    void EncodeLevels(std::span<const vk::ImageView> level_views, u32 base_width, u32 base_height,
+                      u32 levels, u32 layers, bool bc3, VkBuffer buffer, VkDeviceSize buffer_offset,
+                      VkDeviceSize buffer_size, std::span<const u64> level_offsets,
+                      std::span<const u64> layer_bytes, u32 base_layer);
+
 private:
     Scheduler& scheduler;
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
@@ -230,6 +237,17 @@ void TranscodeAstcBatch(ASTCDecoderPass& decoder, BcEncoderPass& encoder,
                         u32 layer_count, bool last_batch, bool bc3, VkBuffer output,
                         VkDeviceSize output_offset, VkDeviceSize output_size,
                         std::span<const u64> level_offsets, bool decode_in_use = false);
+
+/// Transcodes every batch of `batch` layers of the ASTC array `info` in one call, encoding each
+/// batch's levels in one pass. `level_offsets` and `layer_bytes` describe the whole output.
+void TranscodeAstcBatches(ASTCDecoderPass& decoder, BcEncoderPass& encoder,
+                          const VideoCommon::ImageInfo& info, size_t guest_size_bytes,
+                          const StagingBufferRef& map,
+                          std::span<const VideoCommon::SwizzleParameters> swizzles, VkImage decode,
+                          std::span<const vk::ImageView> level_views, u32 batch, bool bc3,
+                          VkBuffer output, VkDeviceSize output_offset, VkDeviceSize output_size,
+                          std::span<const u64> level_offsets, std::span<const u64> layer_bytes,
+                          bool decode_in_use);
 
 class BlockLinearUnswizzle3DPass final : public ComputePass {
 public:
