@@ -172,6 +172,15 @@ public:
     /// rasterizer (Core::Memory's write paths) instead of landing unseen.
     [[nodiscard]] bool IsRangeCached(DAddr addr, size_t size) const;
 
+    /// Whether [addr, addr + size) holds only unbacked-zero pages: reads of it return zeros
+    /// without needing a backing allocation. False when any page has a kept write.
+    [[nodiscard]] bool IsRangeUnbackedZero(DAddr addr, size_t size) const;
+
+    /// Appends contiguous host-memory spans backing [addr, addr + size) without copying.
+    /// Unbacked-zero pages are skipped; returns false if any unbacked page holds a kept write.
+    [[nodiscard]] bool CollectReadableHostSpans(DAddr addr, size_t size,
+                                                std::vector<std::span<const u8>>& out) const;
+
     // New batch API to update multiple ranges with a single lock acquisition.
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
@@ -340,7 +349,7 @@ private:
     std::atomic<u32> deferred_cached_updates{};
 
     /// Taken before mapping_guard. The pages KeepWrites keeps, by device page; null reads zero.
-    std::mutex kept_mutex;
+    mutable std::mutex kept_mutex;
     std::atomic<size_t> kept_count{};
     using KeptPage = std::array<u8, size_t{1} << page_bits>;
     std::unordered_map<size_t, std::unique_ptr<KeptPage>> kept_pages;

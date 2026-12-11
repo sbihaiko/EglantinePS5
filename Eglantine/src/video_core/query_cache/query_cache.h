@@ -24,6 +24,7 @@
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/query_cache/bank_base.h"
 #include "video_core/query_cache/frame_trace.h"
 #include "video_core/query_cache/query_base.h"
@@ -82,11 +83,11 @@ public:
         if (VideoCommon::GpuSplit::PlayingUnlent()) [[unlikely]] {
             VideoCommon::GpuSplit::Get().NoteGuestSyncUnlent();
         }
-        std::vector<SyncValuesStruct> sync_values;
-        sync_values.reserve(pending_sync.size());
+        sync_values_scratch.clear();
+        sync_values_scratch.reserve(pending_sync.size());
         for (const PendingSync& pending : pending_sync) {
             if (pending.id == NoQuery) {
-                sync_values.push_back(pending.value);
+                sync_values_scratch.push_back(pending.value);
                 continue;
             }
             auto& query = slot_queries[pending.id];
@@ -95,14 +96,14 @@ public:
                 continue;
             }
             query.flags |= QueryFlagBits::IsHostSynced;
-            sync_values.emplace_back(SyncValuesStruct{
+            sync_values_scratch.emplace_back(SyncValuesStruct{
                 .address = query.guest_address,
                 .value = query.value,
                 .size = static_cast<u64>(True(query.flags & QueryFlagBits::HasTimestamp) ? 8 : 4)});
         }
         pending_sync.clear();
-        if (sync_values.size() > 0) {
-            runtime.template SyncValues<SyncValuesStruct>(sync_values);
+        if (!sync_values_scratch.empty()) {
+            runtime.template SyncValues<SyncValuesStruct>(sync_values_scratch);
         }
     }
 
@@ -114,7 +115,8 @@ private:
     };
 
     RuntimeType& runtime;
-    std::deque<PendingSync> pending_sync;
+    std::vector<PendingSync> pending_sync;
+    std::vector<SyncValuesStruct> sync_values_scratch;
 };
 
 template <typename Traits>
@@ -154,6 +156,10 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
                 streamer_mask |= 1ULL << streamers[i]->GetId();
             }
         }
+        if (const char* value = std::getenv("EDEN_NX2_SEM_WATCH")) {
+            sem_watch = GPUVAddr{std::strtoull(value, nullptr, 16)};
+        }
+        query_trace = std::getenv("EDEN_NX2_QUERY_TRACE") != nullptr;
     }
 
     template <typename Func>
@@ -200,6 +206,8 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     /// UnregisterPending's ids to free, by streamer, kept with their capacity.
     std::array<std::vector<size_t>, static_cast<size_t>(QueryType::MaxQueryTypes)>
         unregister_scratch;
+    GPUVAddr sem_watch{};
+    bool query_trace{};
 };
 
 template <typename Traits>
@@ -217,11 +225,18 @@ QueryCacheBase<Traits>::~QueryCacheBase() = default;
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterEnable(QueryType counter_type, bool is_enabled) {
-    VideoCommon::GpuSplit::RenderOwned("QueryCache::CounterEnable");
+    if (VideoCommon::GpuSplit::check_owner) {
+        VideoCommon::GpuSplit::RenderOwned("QueryCache::CounterEnable");
+    }
     size_t index = static_cast<size_t>(counter_type);
     StreamerInterface* streamer = impl->streamers[index];
-    if (!streamer) [[unlikely]] {
+    if (!streamer) {
         UNREACHABLE();
+        return;
+    }
+    // EDEN_NX2_PORT_PERF_CACHES (#57): skip the start or pause a streamer already carries. Off,
+    // every enable and disable reaches the streamer, as before.
+    if (VideoCore::PortSwitches::PerfCaches() && streamer->CounterMatches(is_enabled)) {
         return;
     }
     if (is_enabled) {
@@ -269,12 +284,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     const bool is_fence = True(flags & QueryPropertiesFlags::IsAFence);
     const bool mirrored = True(flags & QueryPropertiesFlags::Nx2Mirror);
     const auto requested_type = counter_type;
-    static const GPUVAddr watch = [] {
-        const char* value = std::getenv("EDEN_NX2_SEM_WATCH");
-        return value ? GPUVAddr{std::strtoull(value, nullptr, 16)} : GPUVAddr{};
-    }();
-    if (static const bool trace = std::getenv("EDEN_NX2_QUERY_TRACE") != nullptr;
-        trace || (watch != 0 && (addr & ~GPUVAddr{0xf}) == watch)) {
+    if (impl->query_trace || (impl->sem_watch != 0 && (addr & ~GPUVAddr{0xf}) == impl->sem_watch)) {
         LOG_INFO(HW_GPU, "nx2 report addr={:#x} type={} flags={:#x} payload={:#x} as={} device={:#x}", addr,
                  static_cast<u32>(counter_type), static_cast<u32>(flags), payload, gpu_memory->GetID(),
                  gpu_memory->GpuToCpuAddress(addr).value_or(0));
@@ -456,14 +466,12 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         auto it1 = cached_queries.try_emplace(cont_addr);
         page_filter.Mark(cpu_addr, 16);
         auto& sub_container = it1.first->second;
-        auto it_current = sub_container.find(base);
-        if (it_current == sub_container.end()) {
-            sub_container.insert_or_assign(base, query_location);
-            return;
+        auto [it_current, inserted] = sub_container.try_emplace(base, query_location);
+        if (!inserted) {
+            auto* old_query = impl->ObtainQuery(it_current->second);
+            old_query->flags |= QueryFlagBits::IsRewritten;
+            it_current->second = query_location;
         }
-        auto* old_query = impl->ObtainQuery(it_current->second);
-        old_query->flags |= QueryFlagBits::IsRewritten;
-        sub_container.insert_or_assign(base, query_location);
     }
 }
 
@@ -556,19 +564,31 @@ void QueryCacheBase<Traits>::UnregisterPending() {
 }
 
 template <typename Traits>
-void QueryCacheBase<Traits>::NotifyWFI() {
+bool QueryCacheBase<Traits>::NotifyWFI(bool skip_post_barrier) {
     VideoCommon::GpuSplit::RenderOwned("QueryCache::NotifyWFI");
+    // EDEN_NX2_PORT_PERF_CACHES (#57): the pending-sync short-circuit and the skipped post
+    // barrier are new. Off, every WFI runs both barriers, as before.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->PresyncWrites(); });
+        impl->runtime.Barriers(true);
+        impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->SyncWrites(); });
+        impl->runtime.Barriers(false);
+        return true;
+    }
     bool should_sync = false;
     impl->ForEachStreamer(
         [&should_sync](StreamerInterface* streamer) { should_sync |= streamer->HasPendingSync(); });
     if (!should_sync) {
-        return;
+        return false;
     }
 
     impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->PresyncWrites(); });
     impl->runtime.Barriers(true);
     impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->SyncWrites(); });
-    impl->runtime.Barriers(false);
+    if (!skip_post_barrier) {
+        impl->runtime.Barriers(false);
+    }
+    return true;
 }
 
 template <typename Traits>
