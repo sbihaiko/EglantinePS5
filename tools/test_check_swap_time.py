@@ -94,6 +94,36 @@ class CheckSwapTime(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("plan_hit_units", done.stderr + done.stdout)
 
+    def test_unit_map_fields_pass(self):
+        done = run("dirty.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_one_unit_map_field_missing_fails(self):
+        done = run("dirty-partial.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("unit_map_written", done.stderr + done.stdout)
+
+    def test_an_off_session_counts_nothing(self):
+        # The unit-map counts are session totals (like data_writes): the switch is read once, so a
+        # session with it off has 0 for both, and the fixture of an off session shows that.
+        done = run("dirty-off.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_unit_map_counts_with_the_switch_off_fail(self):
+        done = run("dirty-off-counts.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("unit_map_on=0", done.stderr + done.stdout)
+
+    def test_unit_map_counts_do_not_go_back(self):
+        # A session total never falls. A line below the line before is malformed.
+        done = run("unit-map-back.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("session totals", done.stderr + done.stdout)
+
+    def test_a_line_without_unit_map_fields_passes(self):
+        done = run("dirty-none.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_fresh_store_markers_pass(self):
         done = run("last-hit-fresh.log",
                    "--index", str(FIXTURES / "last-hit-index-empty.bin"),

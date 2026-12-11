@@ -80,6 +80,7 @@ Swap switches (SPEC 21 and the swap issues #8 to #11 and #23 to #33):
 - **`EDEN_SWAP_DATA_BATCH=1`** writes the data of several slots in one call.
 - **`EDEN_SWAP_HASH_RESOLVE=1`** resolves a unit by its hash before it reads the store. **`EDEN_SWAP_SECOND_HASH=1`** keeps a second hash in memory for the slots verified this session, so they skip the compare read.
 - **`EDEN_SWAP_VICTIM=1`** prefers a victim whose units already sit in the store. The pack lock now covers only the plan.
+- **`EDEN_SWAP_UNIT_MAP=1`** keeps, for a slot that goes in 64 KiB units, where the store holds each unit and whether a guest wrote it. The pack rewrites only the units a write reached; the others go out from their place with no zstd, no hash, no compare read, and no data write.
 - **`EDEN_SWAP_TIMERS=1`** now gives every slow frame six counters that name its cause, and the checker rejects a malformed or unreconciled stats line.
 
 Video switches (SPEC 29, the port of Lichii's follower work, [#44](https://github.com/sbihaiko/EglantinePS5/issues/44) and [#45](https://github.com/sbihaiko/EglantinePS5/issues/45)):

@@ -48,8 +48,10 @@ each unit is.
 **A touch brings one unit back** (`UnitBack`, from the fault handler): a unit of a slab is
 mapped at its address and filled from the packed piece or the store (a unit from the store is
 checked against its hash). A read of a unit of zeroes maps the shared zero block read-only; a
-write then takes a unit. When all 32 are back the slot is made whole again (`UnpackUnits`) and is
-an ordinary slot.
+write then takes a unit. With `EDEN_SWAP_UNIT_MAP=1` a unit that the store gives back for a read
+is mapped read-only too, so its first write faults and marks the unit for the next pack; see
+"The per-unit map" in `docs/GUEST-MEMORY-SWAP.md`. When all 32 are back the slot is made whole
+again (`UnpackUnits`) and is an ordinary slot.
 
 **Slabs.** A slab is a 2 MiB block of the pool cut in 32 units, visible to the service at an
 address of its own for as long as it lives. A unit that is awake is also mapped at the guest's
