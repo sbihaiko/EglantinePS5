@@ -166,11 +166,6 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, target,
                  Common::PageType::Memory);
-        // EDEN_NX2_READ_TRAP_RETENTION=1: drop traps the replaced VMA armed. The map below resets
-        // the host protection of the new pages, so the bookkeeping is all that stays.
-        if (VideoCore::PortSwitches::ReadTrapRetention()) {
-            ForgetReadTraps(GetInteger(base), size);
-        }
 
 #ifdef HAS_HYPERVISOR
         if (hv_vm) {
@@ -181,6 +176,14 @@ struct Memory::Impl {
         if (current_page_table->fastmem_arena) {
             LazyForget(GetInteger(base), size);
             host_buffer->Map(GetInteger(base), GetInteger(target) - DramMemoryMap::Base, size, perms, separate_heap);
+            // EDEN_NX2_READ_TRAP_RETENTION=1: a map over a range that is already mapped keeps
+            // that range's armed read traps, as a rasterizer recache does (c8aa9e0a82). The map
+            // above gave the pages their guest permission again, so restore the trap's denial on
+            // the pages still armed, or their reads would never fault and the trap would never
+            // disarm. A genuine VMA remap unmaps first, and the unmap forgets the traps.
+            if (VideoCore::PortSwitches::ReadTrapRetention()) {
+                ProtectArmedPages(GetInteger(base), size);
+            }
         }
     }
 

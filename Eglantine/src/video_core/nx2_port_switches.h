@@ -49,10 +49,16 @@
 //   the switch unset the cache and the DMA keep the base order.
 // #78: the trap, deadlock and payload race fixes (Lichii nx2 c8aa9e0a82, 3c46311fd0, 6fd277e6b3).
 // Each part keeps its own switch, off by default, so a regression names it and turns it off:
-// - EDEN_NX2_READ_TRAP_RETENTION=1: mapping or unmapping a guest region forgets that region's
-//   armed read traps, and the Memory seam reports them. Off, the traps stay, as before.
+// - EDEN_NX2_READ_TRAP_RETENTION=1: unmapping a guest region forgets that region's armed read
+//   traps, a rasterizer recache or a map over the region keeps them, and the Memory seam reports
+//   them. Off, a map and an unmap leave the traps alone and the seam reports false, as before.
 // - EDEN_NX2_RENDER_LOCK_PARK_VERIFY=1: a back join for GPURender reports when it holds a watched
 //   cache lock. Off, the join takes no extra lock check, as before.
+// - EDEN_NX2_RENDER_PAYLOAD_GUARD=1: a back-thread guest read waits for a posted payload write
+//   that covers the same page. Off, the back posts no payload write and reads wait for nothing.
+// - EDEN_NX2_RENDER_LOCK_ORDER=1: the payload guard never joins GPURender while the back holds a
+//   watched cache lock, which GPURender's FenceManager::SignalOrdering takes. Off, the guard
+//   joins whatever lock the back holds.
 // - EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1: an unlent clear leaves the viewport swizzle flag on
 //   the back's engine for the next draw. Off, the clear takes it, as before.
 namespace VideoCore::PortSwitches {
@@ -74,6 +80,8 @@ inline std::atomic<bool> g_native_layout{false};
 inline std::atomic<bool> g_read_trap_retention{false};
 inline std::atomic<bool> g_render_lock_park_verify{false};
 inline std::atomic<bool> g_unlent_clear_keep_swizzles{false};
+inline std::atomic<bool> g_render_payload_guard{false};
+inline std::atomic<bool> g_render_lock_order{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -104,6 +112,9 @@ inline void ReadSwitch() {
                                     std::memory_order_relaxed);
     g_unlent_clear_keep_swizzles.store(Parse("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES"),
                                        std::memory_order_relaxed);
+    g_render_payload_guard.store(Parse("EDEN_NX2_RENDER_PAYLOAD_GUARD"),
+                                 std::memory_order_relaxed);
+    g_render_lock_order.store(Parse("EDEN_NX2_RENDER_LOCK_ORDER"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -164,7 +175,8 @@ inline void ReadSwitch() {
     return g_native_layout.load(std::memory_order_relaxed);
 }
 
-/// EDEN_NX2_READ_TRAP_RETENTION=1: keep the read trap bookkeeping across a map and an unmap.
+/// EDEN_NX2_READ_TRAP_RETENTION=1: keep the read trap bookkeeping across a recache and a map,
+/// and drop it on an unmap.
 [[nodiscard]] inline bool ReadTrapRetention() noexcept {
     return g_read_trap_retention.load(std::memory_order_relaxed);
 }
@@ -178,6 +190,15 @@ inline void ReadSwitch() {
 [[nodiscard]] inline bool UnlentClearKeepSwizzles() noexcept {
     return g_unlent_clear_keep_swizzles.load(std::memory_order_relaxed);
 }
+
+/// EDEN_NX2_RENDER_PAYLOAD_GUARD=1: a back-thread guest read waits for a posted payload write.
+[[nodiscard]] inline bool PayloadGuard() noexcept {
+    return g_render_payload_guard.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_RENDER_LOCK_ORDER=1: the payload guard never joins under a watched cache lock.
+[[nodiscard]] inline bool RenderLockOrder() noexcept {
+    return g_render_lock_order.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

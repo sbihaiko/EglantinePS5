@@ -4275,15 +4275,30 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
         const u64 size = wide ? 16 : 4;
         auto& split = GpuSplit::Get();
         VideoCommon::Nx2FastDraw::NoteSync();
+        const bool read_dl = VideoCore::ReadDownloadsMayCover(*cpu_addr, size);
         const auto where = split.Guarding() ? GpuSplit::PayloadWrite::LentBehind
-                           : VideoCore::ReadDownloadsMayCover(*cpu_addr, size)
-                               ? GpuSplit::PayloadWrite::LentDownload
-                               : GpuSplit::PayloadWrite::OnBack;
-        split.NotePayloadOnBack(where);
-        if (where != GpuSplit::PayloadWrite::OnBack) {
+                           : read_dl ? GpuSplit::PayloadWrite::LentDownload
+                                     : GpuSplit::PayloadWrite::OnBack;
+        if (where == GpuSplit::PayloadWrite::LentBehind && !read_dl &&
+            split.Posts(GpuSplit::PostedOp::PayloadWrite) && maxwell3d != nullptr) {
+            // EDEN_NX2_RENDER_PAYLOAD_GUARD: a packet GPURender has not played writes the value,
+            // and a back-thread read of the page waits for it (Lichii 6fd277e6b3). The game sees
+            // the value when GPURender plays the packet, as with the lend it replaces; the front
+            // already waits for the posted guest write (MarkGuestWrite). A range a read download
+            // may still land in stays lent: FinishRead runs on GPURender behind the write.
+            split.NotePayloadOnBack(where);
+            split.NotePendingPayloadWrite(*cpu_addr, size);
+            PostRenderOp(GpuSplit::PostedOp::PayloadWrite,
+                         [this, gpu_addr, addr = *cpu_addr, payload, wide, mirrored] {
+                             query_cache.WriteImmediate(gpu_addr, addr, payload, wide, mirrored);
+                         });
+            split.MarkGuestWrite();
+        } else if (where != GpuSplit::PayloadWrite::OnBack) {
+            split.NotePayloadOnBack(where);
             split.LendRender(
                 [&] { query_cache.WriteImmediate(gpu_addr, *cpu_addr, payload, wide, mirrored); });
         } else {
+            split.NotePayloadOnBack(where);
             query_cache.WriteImmediate(gpu_addr, *cpu_addr, payload, wide, mirrored);
         }
         back_payload_sync.push_back({*cpu_addr, payload, wide ? u64{8} : u64{4}});
@@ -4556,6 +4571,9 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
                 }
             }
             if (clean && True(which & CacheType::QueryCache)) {
+                // EDEN_NX2_RENDER_PAYLOAD_GUARD: a posted payload write on the range plays before
+                // the back reads the report it may have changed (Lichii 6fd277e6b3).
+                split.GuardPendingPayload(addr, size);
                 clean = !query_cache.page_filter.Any(addr, size);
             }
         }
@@ -5549,6 +5567,11 @@ void RasterizerVulkan::ReleaseFences(bool force) {
 
 void RasterizerVulkan::FlushQueryResults(DAddr addr, u64 size) {
     using VideoCommon::GpuSplit;
+    // EDEN_NX2_RENDER_PAYLOAD_GUARD: a back-thread read of a report waits for a posted payload
+    // write that may land in it first (Lichii 6fd277e6b3). No-op on other threads and off.
+    if (addr != 0 && size != 0) {
+        GpuSplit::Get().GuardPendingPayload(addr, size);
+    }
     // EDEN_NX2_RENDER_POST_QUERY: SemiFlushRegion does nothing on pages no report was registered
     // on, and the back sees every mark: lent reports mark them with the back parked, posted ones
     // are marked by the back before they are posted. The filter is never cleared.

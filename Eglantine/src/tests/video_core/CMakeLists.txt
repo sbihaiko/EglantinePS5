@@ -12,6 +12,7 @@ add_executable(video_core_tests
     ampere_fsel_capture.cpp
     ampere_tessellation_refusals.cpp
     drain_stamp_valve.cpp
+    gpu_split_payload_guard.cpp
     gpu_split_render_locks.cpp
     h264_bit_writer.cpp
     heap_cap.cpp

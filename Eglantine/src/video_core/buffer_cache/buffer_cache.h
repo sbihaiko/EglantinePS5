@@ -4875,6 +4875,9 @@ void BufferCache<P>::ImmediateUploadMemory([[maybe_unused]] Buffer& buffer,
         for (const BufferCopy& copy : copies) {
             std::span<const u8> upload_span;
             const DAddr device_addr = buffer.CpuAddr() + copy.dst_offset;
+            // EDEN_NX2_RENDER_PAYLOAD_GUARD=1: a posted payload write covering the range plays
+            // before this upload reads it (Lichii 6fd277e6b3). Off, it is a plain read.
+            VideoCommon::GpuSplit::Get().GuardPendingPayload(device_addr, copy.size);
             if (IsRangeGranular(device_addr, copy.size)) {
                 auto* const ptr = device_memory.GetPointer<u8>(device_addr);
                 if (ptr != nullptr) {
