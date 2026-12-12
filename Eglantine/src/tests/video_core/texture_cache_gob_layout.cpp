@@ -1164,6 +1164,18 @@ TEST_CASE("Zelda NS2E retires native layout override after guest CPU writes",
         f.cache->WriteMemory(cpu_addr, guest_size);
         CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
     }
+
+    SECTION("Partial CPU write to a sparse-tiles target keeps native order until fully replaced") {
+        Access::Image(*f.cache, id).flags |= VideoCommon::ImageFlagBits::SparseTiles;
+        f.cache->WriteMemory(cpu_addr, 64);
+
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        CHECK(Access::Image(*f.cache, id).gpu_written);
+
+        f.cache->WriteMemory(cpu_addr, guest_size);
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        CHECK_FALSE(Access::Image(*f.cache, id).gpu_written);
+    }
 }
 
 TEST_CASE("Cached Xenoblade LUT layout is invalidated by a conflicting write",

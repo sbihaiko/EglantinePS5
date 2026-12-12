@@ -99,11 +99,17 @@ inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
 }
 
 /// Whether `image` still holds GPU-written native-order contents (not replaced by guest writes or
-/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order.
+/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order, and
+/// across partial tile/layer writes where untouched subregions still hold GPU-written native bytes.
 [[nodiscard]] inline bool HasNativeGpuWrittenLayout(const ImageBase& image) noexcept {
-    return image.info.native_tiling && image.gpu_written &&
-           False(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Remapped |
-                                ImageFlagBits::GuestReplacedContents));
+    if (!image.info.native_tiling || !image.gpu_written ||
+        True(image.flags & (ImageFlagBits::Remapped | ImageFlagBits::GuestReplacedContents))) {
+        return false;
+    }
+    if (False(image.flags & ImageFlagBits::CpuModified)) {
+        return true;
+    }
+    return !image.dirty_ranges.empty() || !image.dirty_layers.empty();
 }
 
 using Tegra::Texture::TICEntry;
@@ -3049,14 +3055,19 @@ void TextureCache<P>::MarkImageWritten(ImageId image_id, Image& image, DAddr cpu
                                        size_t size) {
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
     InvalidateXenobladeGobViews(image);
-    if (image.info.native_tiling && True(image.flags & ImageFlagBits::GpuModified) &&
+    const bool replaces_whole =
         HasGuestRange(image) && False(image.flags & ImageFlagBits::NonContiguous) &&
-        cpu_addr <= image.cpu_addr && image.cpu_addr_end - cpu_addr <= size) {
+        cpu_addr <= image.cpu_addr && image.cpu_addr_end - cpu_addr <= size;
+    if (image.info.native_tiling && True(image.flags & ImageFlagBits::GpuModified) &&
+        replaces_whole) {
         image.flags |= ImageFlagBits::GuestReplacedContents;
     }
-    image.gpu_written = false;
+    if (replaces_whole) {
+        image.gpu_written = false;
+    }
     if (True(image.flags & ImageFlagBits::UnwrittenSparse)) {
         // Written at last: a backed image replaces it where it is used next.
+        image.gpu_written = false;
         image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::Remapped;
         NoteSamplingChange();
         return;
@@ -3069,6 +3080,7 @@ void TextureCache<P>::MarkImageWritten(ImageId image_id, Image& image, DAddr cpu
         MarkLayersWritten(image, cpu_addr, size);
         return;
     }
+    image.gpu_written = false;
     if (True(image.flags & ImageFlagBits::CpuModified)) {
         return;
     }
@@ -4075,10 +4087,12 @@ bool TextureCache<P>::UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size) {
         ForEachImageInRegion(piece_addr, piece_size, [&](ImageId, ImageBase& image) {
             if (image.info.maxwell_gob_layout) {
                 maxwell = true;
+            } else if (HasNativeGpuWrittenLayout(image)) {
+                native = true;
+                native_written = true;
             } else if (False(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Remapped |
                                             ImageFlagBits::GuestReplacedContents))) {
                 native = true;
-                native_written |= image.info.native_tiling && image.gpu_written;
             }
             return native_written;
         });
