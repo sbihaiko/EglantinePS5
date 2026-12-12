@@ -54,12 +54,13 @@ inline bool g_plain_path = false;
 }
 
 /// Called by VideoCore::CreateGPU, once. Like the other EDEN_* switches, a value that starts with
-/// '0' turns it off.
+/// '0' turns it off. The plain-path value comes from PlainPathEnabledFrom, so the decision the
+/// host test covers is the decision the binary makes.
 inline void ReadSwitch() noexcept {
-    const char* const value = std::getenv("EDEN_PROFILE");
-    g_enabled = value != nullptr && value[0] != '0';
+    const char* const profile = std::getenv("EDEN_PROFILE");
     const char* const plain = std::getenv("EDEN_PROFILE_PLAIN_PATH");
-    g_plain_path = plain != nullptr ? plain[0] != '0' : true;
+    g_enabled = profile != nullptr && profile[0] != '0';
+    g_plain_path = PlainPathEnabledFrom(profile, plain);
 }
 
 [[nodiscard]] inline bool Enabled() noexcept {

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,51 @@ struct SwitchOn {
     }
     ~SwitchOn() {
         VideoCommon::EdenProfile::g_enabled = false;
+    }
+};
+
+/// The two switches as the test found them, put back when the test ends.
+struct SavedSwitches {
+    bool enabled{VideoCommon::EdenProfile::g_enabled};
+    bool plain{VideoCommon::EdenProfile::g_plain_path};
+    ~SavedSwitches() {
+        VideoCommon::EdenProfile::g_enabled = enabled;
+        VideoCommon::EdenProfile::g_plain_path = plain;
+    }
+};
+
+std::optional<std::string> ReadEnv(const char* name) {
+    const char* const value = std::getenv(name);
+    if (value == nullptr) {
+        return std::nullopt;
+    }
+    return std::string{value};
+}
+
+void RestoreEnv(const char* name, const std::optional<std::string>& value) {
+    if (value) {
+        setenv(name, value->c_str(), 1);
+    } else {
+        unsetenv(name);
+    }
+}
+
+void SetEnv(const char* name, const char* value) {
+    if (value != nullptr) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+}
+
+/// An environment value put back when the test ends.
+struct SavedEnv {
+    const char* name;
+    std::optional<std::string> value;
+    SavedEnv(const char* name_, std::optional<std::string> value_)
+        : name{name_}, value{value_} {}
+    ~SavedEnv() {
+        RestoreEnv(name, value);
     }
 };
 
@@ -111,6 +158,33 @@ TEST_CASE("EDEN_PROFILE alone turns the plain-path notes on", "[video_core][eden
     CHECK(PlainPathEnabledFrom("1", "1"));
     // The override turns the plain-path notes off without turning the profiler off.
     CHECK_FALSE(PlainPathEnabledFrom("1", "0"));
+}
+
+TEST_CASE("ReadSwitch takes the plain-path decision from PlainPathEnabledFrom",
+          "[video_core][eden_profile]") {
+    using VideoCommon::EdenProfile::Enabled;
+    using VideoCommon::EdenProfile::PlainPathEnabled;
+    using VideoCommon::EdenProfile::PlainPathEnabledFrom;
+    using VideoCommon::EdenProfile::ReadSwitch;
+
+    const SavedEnv saved_profile{"EDEN_PROFILE", ReadEnv("EDEN_PROFILE")};
+    const SavedEnv saved_plain{"EDEN_PROFILE_PLAIN_PATH", ReadEnv("EDEN_PROFILE_PLAIN_PATH")};
+    const SavedSwitches saved_switches;
+    const struct Case {
+        const char* profile;
+        const char* plain;
+    } cases[] = {
+        {nullptr, nullptr}, {"0", nullptr}, {"0", "1"}, {"1", nullptr},
+        {"1", ""},          {"1", "1"},     {"1", "0"},
+    };
+    for (const Case& c : cases) {
+        SetEnv("EDEN_PROFILE", c.profile);
+        SetEnv("EDEN_PROFILE_PLAIN_PATH", c.plain);
+        ReadSwitch();
+        // The binary's decision and the tested helper must be the same decision.
+        CHECK(Enabled() == (c.profile != nullptr && c.profile[0] != '0'));
+        CHECK(PlainPathEnabled() == PlainPathEnabledFrom(c.profile, c.plain));
+    }
 }
 
 TEST_CASE("With the switch off the profiler emits no line", "[video_core][eden_profile]") {

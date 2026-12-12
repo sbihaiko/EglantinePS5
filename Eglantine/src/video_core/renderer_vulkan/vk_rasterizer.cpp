@@ -1427,7 +1427,7 @@ void SyncProbe(Scheduler& scheduler, const char* kind, const void* pipeline) {
 /// `draw_func` to record the draw itself. A draw that cannot be prepared is skipped and logged.
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_indirect,
-                                   std::optional<u32> direct_instances) {
+                                   std::optional<u32> direct_instances, bool note_plain_flush) {
     auto& split = VideoCommon::GpuSplit::Get();
     std::optional<VideoCommon::Nx2RenderView::DrawCheck> view_check;
     if (VideoCommon::Nx2RenderView::Enabled()) {
@@ -1504,7 +1504,15 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
     auto phase = ::Eden::Performance::MarkStart();
     {
         Profile::Scope scope{Profile::Zone::FlushWork};
+        // #93: the caller holds a plain-path packet-play scope, so the flush closes that phase as
+        // flush-work and the body resumes as packet-play, the way DispatchCompute notes it.
+        if (note_plain_flush) {
+            VideoCommon::GpuSplit::NoteRenderSite(VideoCommon::Nx2RenderFollower::Site::FlushWork);
+        }
         FlushWork();
+        if (note_plain_flush) {
+            VideoCommon::GpuSplit::NoteRenderSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
+        }
         gpu_memory->FlushCaching();
     }
     ::Eden::Performance::Mark(::Eden::Performance::draw_flush, phase);
@@ -2770,7 +2778,7 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
             GPU::Logging::GPULogger::GetInstance().LogVulkanCall(
                 is_indexed ? "vkCmdDrawIndexed" : "vkCmdDraw", params, VK_SUCCESS);
         }
-    }, false, instance_count);
+    }, false, instance_count, profile_plain);
     SyncProbe(scheduler, "draw", probe_pipeline);
 }
 
@@ -2785,7 +2793,9 @@ void RasterizerVulkan::DrawIndirect() {
         ++trace_indirect;
     }
     buffer_cache.SetDrawIndirect(&params);
-    // #93: an indirect plain draw notes the same packet-play phase as a direct one.
+    // #93: an indirect plain draw notes the same packet-play phase as a direct one. PrepareDraw
+    // notes its scheduler flush as Site::FlushWork before the flush and resumes packet-play after
+    // it, as DispatchCompute does, so the flush cost is not charged to packet-play.
     const bool profile_plain = VideoCommon::EdenProfile::PlainPathEnabled();
     if (profile_plain) {
         VideoCommon::EdenProfile::EnterSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
@@ -2876,7 +2886,7 @@ void RasterizerVulkan::DrawIndirect() {
                 params.is_indexed ? "vkCmdDrawIndexedIndirect" : "vkCmdDrawIndirect",
                 log_params, VK_SUCCESS);
         }
-    }, true);
+    }, true, std::nullopt, profile_plain);
     buffer_cache.SetDrawIndirect(nullptr);
 }
 

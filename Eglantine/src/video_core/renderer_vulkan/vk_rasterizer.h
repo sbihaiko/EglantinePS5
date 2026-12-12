@@ -221,9 +221,12 @@ private:
 
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
 
+    /// note_plain_flush: the caller holds a plain-path packet-play scope, so the flush this call
+    /// performs is noted as flush-work and the body resumes as packet-play (#93).
     template <typename Func>
     void PrepareDraw(bool is_indexed, Func&&, bool is_indirect = false,
-                     std::optional<u32> direct_instances = std::nullopt);
+                     std::optional<u32> direct_instances = std::nullopt,
+                     bool note_plain_flush = false);
 
     void CaptureIndirectTrace();
     void CollectIndirectTrace();
