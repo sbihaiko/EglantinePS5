@@ -501,6 +501,8 @@ public:
     void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size);
 
     /// Whether any page in `[vaddr, vaddr + size)` currently has an armed rasterizer read trap.
+    /// EDEN_NX2_READ_TRAP_RETENTION=1 only: with the switch off this reports false, as it did
+    /// before the switch existed.
     [[nodiscard]] bool IsReadTrapArmed(Common::ProcessAddress vaddr, u64 size) const;
 
     /**

@@ -14,6 +14,7 @@
 #include "tests/core/system_test_context.h"
 #include "video_core/gpu_split.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_port_switches.h"
 
 TEST_CASE("A back join for GPURender under a watched cache lock is reported",
           "[video_core][gpu_split]") {
@@ -24,6 +25,9 @@ TEST_CASE("A back join for GPURender under a watched cache lock is reported",
     system.Initialize();
 
     const bool ampere = Tegra::g_nx2_ampere.exchange(true);
+    // EDEN_NX2_RENDER_LOCK_PARK_VERIFY is off by default: the test turns on the join check.
+    const bool prev_verify = VideoCore::PortSwitches::g_render_lock_park_verify.exchange(
+        true, std::memory_order_relaxed);
     const auto backend = Settings::values.renderer_backend.GetValue();
     Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
     split.ConfigureRenderFollower(true, true, true);
@@ -36,6 +40,8 @@ TEST_CASE("A back join for GPURender under a watched cache lock is reported",
         split.ConfigureRenderFollower(false, false, false);
         Settings::values.renderer_backend.SetValue(backend);
         Tegra::g_nx2_ampere.store(ampere);
+        VideoCore::PortSwitches::g_render_lock_park_verify.store(prev_verify,
+                                                                 std::memory_order_relaxed);
     };
     REQUIRE(split.Active());
 
