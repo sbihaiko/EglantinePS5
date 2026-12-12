@@ -4107,6 +4107,7 @@ void TextureCache<P>::MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size) {
     for (const auto& [piece_addr, piece_size] :
          gpu_memory->GetSubmappedDeviceRange(gpu_addr, (std::max<size_t>)(size, 1))) {
         native_order_pages.Mark(piece_addr, piece_size, [this](DAddr addr, u64 run_size) {
+            page_filter.Mark(addr, run_size);
             device_memory.UpdatePagesCachedCount(addr, run_size, 1);
         });
     }

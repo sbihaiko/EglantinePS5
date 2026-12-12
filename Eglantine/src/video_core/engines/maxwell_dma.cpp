@@ -412,6 +412,7 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
                        block_depth, regs.pitch_in, dst_native);
     }
     if (dst_native) {
+        memory_manager.FlushCaching();
         rasterizer->AccessAccelerateDMA().MarkNativeLayout(dst_addr, dst_size);
     }
 }
@@ -479,6 +480,7 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
                        dst.block_size.height, dst.block_size.depth, pitch, dst_native);
     }
     if (dst_native) {
+        memory_manager.FlushCaching();
         rasterizer->AccessAccelerateDMA().MarkNativeLayout(regs.offset_out, dst_size);
     }
 }
