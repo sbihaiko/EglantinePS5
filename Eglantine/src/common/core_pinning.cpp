@@ -9,7 +9,8 @@
 
 namespace Common {
 
-GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors) {
+GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors,
+                                      bool dedicate_render_core) {
     GpuThreadPinning plan;
     if (processors.empty()) {
         return plan;
@@ -97,7 +98,7 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
     const u32 front_core = cores[1];
     const u32 back_core = cores[2];
     const bool dedicate_render =
-        VideoCore::PortSwitches::RenderCore() && cores.size() >= MinCoresForDedicatedRenderThread;
+        dedicate_render_core && cores.size() >= MinCoresForDedicatedRenderThread;
     const u32 render_core = dedicate_render ? cores[3] : front_core;
     plan.render_core_dedicated = dedicate_render;
     plan.render_core = render_core;
@@ -117,6 +118,9 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
         } else {
             plan.guest.push_back(processor.id);
         }
+    }
+    if (!dedicate_render) {
+        plan.render = plan.guest;
     }
     return plan;
 }

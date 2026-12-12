@@ -192,7 +192,7 @@ bool GpuSplit::RenderThreadOn() {
     if (follower != nullptr) {
         return follower[0] != '0';
     }
-    return VideoCore::PortSwitches::RenderThreadDefault() ||
+    return !VideoCore::PortSwitches::RenderThreadOff() &&
            Settings::values.render_thread.GetValue();
 }
 
@@ -1570,9 +1570,11 @@ void GpuSplit::RenderLoop() {
     Common::SetCurrentThreadName("GPURender");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
-    if (Settings::values.pin_gpu_threads.GetValue()) {
+    const bool pin_gpu_threads = Settings::values.pin_gpu_threads.GetValue();
+    if (pin_gpu_threads) {
         Common::PinCurrentThread(Common::PinnedRole::GpuRender);
     }
+    Common::LogGpuRenderThread(pin_gpu_threads);
     system->RegisterHostThread();
     on_render_thread = true;
     // EDEN_NX2_PORT_PHASE12: the deferred flush lets GPURender run the scheduler owner's flush.

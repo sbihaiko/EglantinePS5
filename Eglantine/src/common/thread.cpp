@@ -644,11 +644,8 @@ void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
 
 const Common::GpuThreadPinning& LinuxPinningPlan() {
     static const Common::GpuThreadPinning plan = [] {
-        Common::GpuThreadPinning result = Common::PlanGpuThreadPinning(LinuxProcessors());
-        if (result.render_core_dedicated) {
-            LOG_INFO(Common, "GPURender: physical core {} of its own, {} logical processors",
-                     result.render_core, result.render.size());
-        }
+        Common::GpuThreadPinning result = Common::PlanGpuThreadPinning(
+            LinuxProcessors(), VideoCore::PortSwitches::RenderCore());
         if (result.back_core_reserved) {
             LOG_INFO(Common,
                      "GPU thread pinning: {} cores with SMT; while a GPU back thread runs, it "
@@ -928,6 +925,33 @@ void SetCurrentThreadToPerformanceCores() {
 #endif
 }
 
+void LogGpuRenderThread(bool pinned) {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_CPU_FRAME");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (!enabled) {
+        return;
+    }
+    std::string core = "unpinned";
+    if (pinned) {
+#ifdef _WIN32
+        const GpuThreadPinning plan =
+            PlanGpuThreadPinning(CpuSets().processors, VideoCore::PortSwitches::RenderCore());
+#elif defined(__linux__) && !defined(__ANDROID__)
+        const GpuThreadPinning& plan = LinuxPinningPlan();
+#else
+        const GpuThreadPinning plan{};
+#endif
+        if (plan.render_core_dedicated) {
+            core = std::to_string(plan.render_core);
+        } else if (!plan.render.empty()) {
+            core = "shared-guest";
+        }
+    }
+    LOG_INFO(Common, "EDEN_CPU_FRAME_THREAD name=GPURender core={}", core);
+}
+
 void PinCurrentThread(PinnedRole role) {
 #ifdef _WIN32
     struct PinnedCpuSets {
@@ -937,7 +961,8 @@ void PinCurrentThread(PinnedRole role) {
         std::vector<ULONG> guest;
     };
     static const PinnedCpuSets pinned = [] {
-        const GpuThreadPinning plan = PlanGpuThreadPinning(CpuSets().processors);
+        const GpuThreadPinning plan = PlanGpuThreadPinning(CpuSets().processors,
+                                                           VideoCore::PortSwitches::RenderCore());
         if (plan.back_core_reserved) {
             // Its gain comes from keeping every other thread off the back's core, which
             // ReserveGpuBackCore does only on Linux.
@@ -963,10 +988,6 @@ void PinCurrentThread(PinnedRole role) {
                      "GPU thread pinning: front and back on a physical core each, guest cores on "
                      "the other {} performance cores ({} logical processors)",
                      plan.performance_cores - 2, plan.guest.size());
-        }
-        if (plan.render_core_dedicated) {
-            LOG_INFO(Common, "GPURender: physical core {} of its own, {} logical processors",
-                     plan.render_core, plan.render.size());
         }
         return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
                              {plan.back.begin(), plan.back.end()},

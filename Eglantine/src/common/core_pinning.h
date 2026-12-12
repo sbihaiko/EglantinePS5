@@ -32,7 +32,8 @@ constexpr std::size_t MinCoresForGpuThreadPinning = 6;
 /// and every other thread of the process is kept off it (see ReserveGpuBackCore in thread.h).
 constexpr std::size_t CoresForGpuBackCorePinning = 4;
 
-/// Physical performance cores needed before GPURender gets a core of its own (RENDER_CORE switch).
+/// Physical cores of the plan's domain (the whole CPU, or one L3 domain when narrowed) needed
+/// before GPURender gets a core of its own.
 constexpr std::size_t MinCoresForDedicatedRenderThread = 8;
 
 /// Logical processor ids for each pinned role. All three are empty when the host has fewer than
@@ -44,7 +45,8 @@ struct GpuThreadPinning {
     std::size_t domain_cores{};
     std::vector<u32> front;
     std::vector<u32> back;
-    /// Empty unless render_core_dedicated: GPURender then runs on its own physical core.
+    /// GPURender's processors: its own physical core when render_core_dedicated, else the guest
+    /// set. Empty on the four-core plan, where GPURender is not pinned.
     std::vector<u32> render;
     std::vector<u32> guest;
     /// Set when a multi-CCD CPU was narrowed to one L3 cache domain to avoid cross-CCD traffic.
@@ -63,7 +65,10 @@ struct GpuThreadPinning {
 /// sibling shares it, and the guest cores get the remaining performance cores. Core 0 takes most
 /// interrupts, so the GPU threads get the next two. On a CPU of CoresForGpuBackCorePinning cores
 /// with SMT, only the back gets a core (the second one), and front and guest get the rest.
-[[nodiscard]] GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors);
+/// dedicate_render_core is the EDEN_NX2_PORT_RENDER_CORE value the caller read at start. On a CPU
+/// with enough cores it gives GPURender a physical core of its own.
+[[nodiscard]] GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors,
+                                                    bool dedicate_render_core = false);
 
 /// The CPUs of a Linux sysfs CPU list such as "0-3,8,10-11", in order. Empty for an empty or
 /// malformed list.

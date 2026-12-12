@@ -62,12 +62,12 @@
 // - EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1: an unlent clear leaves the viewport swizzle flag on
 //   the back's engine for the next draw. Off, the clear takes it, as before.
 // SPEC 29, #36: the render thread default and its dedicated core (zortos293/Lichii nx2
-// b04bdf269e). Both are off by default, so the render thread keeps its setting and GPURender
-// keeps the guest cores:
-// - EDEN_NX2_PORT_RENDER_THREAD=1: the render thread is on, whatever render_thread says.
+// b04bdf269e):
+// - EDEN_NX2_PORT_RENDER_THREAD=0: a kill switch. The render thread is off, whatever render_thread
+//   says. Unset or 1, the render_thread setting decides, and it defaults to on.
 //   EDEN_NX2_RENDER_FOLLOWER still overrides it either way.
 // - EDEN_NX2_PORT_RENDER_CORE=1: on a CPU with 8 or more performance cores, GPURender gets a
-//   physical core of its own, and the guest cores keep off it.
+//   physical core of its own, and the guest cores keep off it. Off by default.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -89,12 +89,17 @@ inline std::atomic<bool> g_render_lock_park_verify{false};
 inline std::atomic<bool> g_unlent_clear_keep_swizzles{false};
 inline std::atomic<bool> g_render_payload_guard{false};
 inline std::atomic<bool> g_render_lock_order{false};
-inline std::atomic<bool> g_render_thread{false};
+inline std::atomic<bool> g_render_thread_off{false};
 inline std::atomic<bool> g_render_core{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
     return value != nullptr && value[0] == '1';
+}
+
+[[nodiscard]] inline bool IsZero(const char* name) noexcept {
+    const char* const value = std::getenv(name);
+    return value != nullptr && value[0] == '0';
 }
 
 /// Called by VideoCore::CreateGPU. The frontend's LoadNx2Switches runs before it and puts every
@@ -124,7 +129,7 @@ inline void ReadSwitch() {
     g_render_payload_guard.store(Parse("EDEN_NX2_RENDER_PAYLOAD_GUARD"),
                                  std::memory_order_relaxed);
     g_render_lock_order.store(Parse("EDEN_NX2_RENDER_LOCK_ORDER"), std::memory_order_relaxed);
-    g_render_thread.store(Parse("EDEN_NX2_PORT_RENDER_THREAD"), std::memory_order_relaxed);
+    g_render_thread_off.store(IsZero("EDEN_NX2_PORT_RENDER_THREAD"), std::memory_order_relaxed);
     g_render_core.store(Parse("EDEN_NX2_PORT_RENDER_CORE"), std::memory_order_relaxed);
 }
 
@@ -212,9 +217,9 @@ inline void ReadSwitch() {
     return g_render_lock_order.load(std::memory_order_relaxed);
 }
 
-/// EDEN_NX2_PORT_RENDER_THREAD=1: the render thread is on whatever the render_thread setting says.
-[[nodiscard]] inline bool RenderThreadDefault() noexcept {
-    return g_render_thread.load(std::memory_order_relaxed);
+/// EDEN_NX2_PORT_RENDER_THREAD=0: the render thread is off whatever the render_thread setting says.
+[[nodiscard]] inline bool RenderThreadOff() noexcept {
+    return g_render_thread_off.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_RENDER_CORE=1: GPURender gets a physical core of its own on a large enough CPU.

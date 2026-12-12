@@ -152,6 +152,9 @@ enum class PinnedRole : u32 { GpuFront, GpuBack, GuestCore, GpuRender };
 /// performance cores, with EDEN_HYBRID_CORES=0 (Windows), and on other hosts.
 void PinCurrentThread(PinnedRole role);
 
+/// EDEN_CPU_FRAME=1: logs the GPURender thread and its core, or "unpinned" when pinned is false.
+void LogGpuRenderThread(bool pinned);
+
 /// Linux: takes `cpus` out of the affinity of every other thread of the process, each keeping the
 /// rest of its own mask (a thread whose mask has only those CPUs is left as it is), so that the
 /// calling thread can then be pinned to them alone. A thread starts with its creator's mask, so
