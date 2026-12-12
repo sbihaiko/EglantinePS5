@@ -442,7 +442,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
             VideoCore::PortSwitches::Phase14() ? Nx2RenderFollower::Phase14Bytes
                                                : Nx2RenderFollower::DefaultBytes);
         render_follower->BindRenderWake(&render_wake, &render_sleeping);
-        // Issue #61, rule (c): the back consumes a lent map's entry end before it parks.
+        // Issue #61, rule (c): the back consumes a map's entry end before it runs the rest of
+        // the entry, which may wait.
         render_follower->SetConsumeSink(&GpuSplit::ConsumeLentSink, this);
         render_thread = std::jthread([this] { RenderLoop(); });
         LOG_INFO(HW_GPU,
@@ -634,9 +635,9 @@ void GpuSplit::Publish() {
 void GpuSplit::Drain(DrainSite site) {
     FlushState();
     const bool on_engine = UsesEngine(site);
-    // Issue #61, rule (c): a map's consume lands before the back lends the rasterizer half to
-    // GPURender, so this wait reads the back's position even with EDEN_NX2_RENDER_PLAYED, and
-    // needs no idle back: the back parks in the lent call next, not in its idle hook.
+    // Issue #61, rule (c): a map's consume lands before the back lends or posts the rasterizer
+    // half to GPURender, so this wait reads the back's position even with EDEN_NX2_RENDER_PLAYED,
+    // and needs no idle back: the back waits inside the map entry next, not in its idle hook.
     const bool raw_consumed = ReadsConsumed(site);
     const auto position = [&](std::memory_order order) {
         return raw_consumed ? consumed.load(order) : FrontPosition(order);
@@ -1388,10 +1389,10 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             Nx2FastDraw::Break(Nx2FastDraw::Reason::Call);
         }
         const size_t payload = static_cast<size_t>((head >> 8) & 0xffffff);
-        // A map's lent consume names this entry's end (issue #61): its page tables, kind map and
-        // serial are written by the time the back lends or posts the rasterizer half. A posted
-        // half consumes nothing before this end: the back finishes the entry, and the batch's
-        // store publishes the position (rule (d)).
+        // A map's consume names this entry's end (issue #61): its page tables, kind map and
+        // serial are written by the time the back lends or posts the rasterizer half. A lent half
+        // consumes it in Lend; a posted half consumes it in PostMapRaster, before the back runs
+        // the rest of the entry, which may wait (rule (c)).
         back_entry_end = back_entry_start + 2 + payload;
         back_entry_map = (head & MapEntry) != 0;
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
@@ -1427,9 +1428,11 @@ void GpuSplit::ConsumeLent(u64 position) {
     if (!back_entry_map) {
         return;
     }
-    // Issue #61, rule (c): the back consumes the map before it enters the lent wait. The front's
-    // map drain reads this consume and returns while the back is parked; GPURender plays the
-    // rasterizer half afterwards. It raises nothing: "played" stays behind the lent packet.
+    // Issue #61, rule (c): inside a map entry the back consumes the entry's end, the position
+    // the front's map drain waits for, before it runs the rest of the entry, which may wait (the
+    // lent wait of a lent rasterizer half, the buffer half's cache locks after a posted one).
+    // GPURender plays the rasterizer half afterwards. It raises nothing: "played" stays behind
+    // the entry.
     SealFencedEntries(position);
     consumed.store(position, std::memory_order_seq_cst);
     NotifyFront();

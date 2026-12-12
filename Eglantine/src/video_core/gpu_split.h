@@ -613,6 +613,10 @@ public:
         if (render_follower->PostCall(back_entry_start, call, argument, bytes)) {
             CheckRenderLocks();
         }
+        // Issue #61, rule (c): the back consumes the map's entry end before it runs the rest of
+        // the entry, which may wait (the buffer half, on its cache locks). The front's map and
+        // list drains read this consume, not GPURender; the posted half plays afterwards.
+        ConsumeLent(back_entry_end);
         return true;
     }
     enum class UnlentKind : u8 { Draw, Clear, Dispatch };
@@ -1033,9 +1037,10 @@ public:
         NoteWrites(writes);
     }
     void DeferFunction(std::function<void()>&& func, Writes writes = Writes::Anywhere);
-    /// Defer a GPU memory map. The back consumes the entry before it enters the lent wait inside
-    /// it (issue #61, rule (c)): the front's map drain reads that consume, not GPURender. Inside
-    /// the entry the back posts its rasterizer half and goes on instead (rule (d), PostMapRaster),
+    /// Defer a GPU memory map. The back consumes the entry's end before it runs the rest of the
+    /// entry (issue #61, rule (c)): a lent half consumes it before its lend wait, a posted half
+    /// when it is posted. The front's map drain reads that consume, not GPURender. Inside the
+    /// entry the back posts its rasterizer half and goes on instead (rule (d), PostMapRaster),
     /// so the entry ends while GPURender holds a packet.
     void DeferMapFunction(std::function<void()>&& func, Writes writes = Writes::Anywhere);
     /// Runs `func` on the back and waits for it: for work on back-owned state, such as a buffer
@@ -1465,8 +1470,8 @@ private:
         return waits_e && SiteOnEngine(site);
     }
     /// Whether a wait at `site` reads the back's consumed position, not GPURender's: a map's
-    /// consume lands before the back lends the rasterizer half, so it holds the front's drain
-    /// without GPURender advancing (issue #61, rule (c)).
+    /// consume lands before the back lends or posts the rasterizer half, so it holds the front's
+    /// drain without GPURender advancing (issue #61, rule (c)).
     [[nodiscard]] static bool ReadsConsumed(DrainSite site) noexcept {
         return site == DrainSite::Map;
     }
@@ -1501,8 +1506,8 @@ private:
     }
     /// The back after storing "consumed", GPURender after each packet: raises "played".
     void RaisePlayed();
-    /// The follower's consume sink (issue #61): the back publishes a lent map's entry end before
-    /// it enters the lent wait inside it.
+    /// The follower's consume sink (issue #61): the back publishes a map's entry end before it
+    /// runs the rest of the entry, so the front's drains never wait for a parked back.
     static void ConsumeLentSink(void* user, u64 position);
     void ConsumeLent(u64 position);
 
