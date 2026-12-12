@@ -11,6 +11,7 @@
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/texture_cache/image_info.h"
@@ -32,6 +33,10 @@ constexpr u32 RescaleHeightThreshold = 288;
 constexpr u32 DownscaleHeightThreshold = 512;
 
 namespace {
+
+bool IsBC7(PixelFormat format) {
+    return format == PixelFormat::BC7_UNORM || format == PixelFormat::BC7_SRGB;
+}
 
 bool IsBlockCompressed(PixelFormat format) {
     switch (format) {
@@ -60,7 +65,9 @@ bool IsBlockCompressed(PixelFormat format) {
 } // namespace
 
 bool IsMaxwellGobUpload(const ImageInfo& info, const TICEntry& config) {
-    if (config.load_store_hint == 0 || !config.IsBlockLinear() || info.maxwell_gob_layout ||
+    // BC7 keeps its own layout rule: the base skipped it with the maxwell_gob_layout early-out,
+    // and a hinted cube array now carries that flag without taking this upload path.
+    if (config.load_store_hint == 0 || !config.IsBlockLinear() || IsBC7(info.format) ||
         info.num_samples != 1 || config.BaseLayer() != 0) {
         return false;
     }
@@ -86,9 +93,14 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
             .height = config.block_height,
             .depth = config.block_depth,
         };
-        maxwell_gob_layout = config.load_store_hint != 0 &&
-                             config.texture_type != TextureType::Texture3D &&
-                             (format == PixelFormat::BC7_UNORM || format == PixelFormat::BC7_SRGB);
+        // EDEN_NX2_PORT_CUBE_GOB=1: only a cube array takes the new order, because its type
+        // already carries 2D layer semantics and an array. Off, the BC7 rule alone applies as at
+        // the base. A 1D, 1D-array, 2D, 2D-array, cubemap or 3D image keeps the native order.
+        const bool cube_gob = config.texture_type == TextureType::TextureCubeArray &&
+                              VideoCore::PortSwitches::CubeGob();
+        maxwell_gob_layout =
+            config.load_store_hint != 0 &&
+            (cube_gob || (config.texture_type != TextureType::Texture3D && IsBC7(format)));
     }
     rescaleable = false;
     is_sparse = config.is_sparse != 0;

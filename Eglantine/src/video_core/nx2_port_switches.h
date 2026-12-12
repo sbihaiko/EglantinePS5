@@ -37,6 +37,10 @@
 //   aligned delta.
 // - EDEN_NX2_PORT_MEM_FAST=1: MemoryManager cache-line split, the 4 KiB small-page TLB and the
 //   inline SSE2 uniform copies.
+// SPEC 29 follow-up, #79: the hinted cube array Maxwell GOB order (zortos293/Lichii nx2
+// e0d3963449). Off by default, so only the BC7 rule of the base sets the layout.
+// - EDEN_NX2_PORT_CUBE_GOB=1: a block-linear cube array whose descriptor carries the load/store
+//   hint keeps the Maxwell GOB order.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -51,6 +55,7 @@ inline std::atomic<bool> g_perf_caches{false};
 inline std::atomic<bool> g_back_fast{false};
 inline std::atomic<bool> g_page_tlb{false};
 inline std::atomic<bool> g_mem_fast{false};
+inline std::atomic<bool> g_cube_gob{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -73,6 +78,7 @@ inline void ReadSwitch() {
     g_back_fast.store(Parse("EDEN_NX2_PORT_BACK_FAST"), std::memory_order_relaxed);
     g_page_tlb.store(Parse("EDEN_NX2_PORT_PAGE_TLB"), std::memory_order_relaxed);
     g_mem_fast.store(Parse("EDEN_NX2_PORT_MEM_FAST"), std::memory_order_relaxed);
+    g_cube_gob.store(Parse("EDEN_NX2_PORT_CUBE_GOB"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -121,6 +127,11 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool MemFast() noexcept {
     return g_mem_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CUBE_GOB=1: a hinted cube array keeps the Maxwell GOB order.
+[[nodiscard]] inline bool CubeGob() noexcept {
+    return g_cube_gob.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
