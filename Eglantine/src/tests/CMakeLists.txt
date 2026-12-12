@@ -253,7 +253,9 @@ add_executable(profile_migration_tests
 target_link_libraries(profile_migration_tests PRIVATE common Catch2::Catch2WithMain)
 add_test(NAME profile_migration_tests COMMAND profile_migration_tests)
 
-if (TARGET SDL3::SDL3)
+# The file belongs to the desktop frontend, which this tree does not carry; a host test build
+# finds an SDL3 target and would fail to configure on it (#62).
+if (TARGET SDL3::SDL3 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/yuzu_cmd/sdl_window_state.cpp")
     add_executable(sdl_window_state_tests yuzu_cmd/sdl_window_state.cpp)
     target_link_libraries(sdl_window_state_tests PRIVATE SDL3::SDL3 Catch2::Catch2WithMain)
     add_test(NAME sdl_window_state_tests COMMAND sdl_window_state_tests)
