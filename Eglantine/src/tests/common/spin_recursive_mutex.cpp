@@ -177,6 +177,21 @@ TEST_CASE("SpinRecursiveMutex wakes exactly one of two sleepers on unlock", "[sp
     REQUIRE_FALSE(mutex.HeldByCurrentThread());
 }
 
+TEST_CASE("SpinRecursiveMutex try_lock claims a free lock that still counts sleepers",
+          "[spin_mutex]") {
+    SpinRecursiveMutex mutex;
+    // Two waiters are asleep and the lock is free, so the state word holds the sleeper bits only.
+    // A fast path that asks for state == 0 refuses this free lock and fails where lock() succeeds.
+    mutex.SeedSleepersForTest(2u);
+    REQUIRE(mutex.try_lock());
+    REQUIRE(mutex.HeldByCurrentThread());
+    // The claim leaves both sleepers counted: their wake still belongs to this lock.
+    REQUIRE(mutex.SleeperCount() == 2u);
+    mutex.unlock();
+    REQUIRE_FALSE(mutex.HeldByCurrentThread());
+    REQUIRE(mutex.SleeperCount() == 2u);
+}
+
 TEST_CASE("SpinRecursiveMutex serialises re-entrant critical sections", "[spin_mutex]") {
     SpinRecursiveMutex mutex;
     std::atomic<int> inside{0};

@@ -79,6 +79,13 @@ public:
         return sleepers.load(std::memory_order_relaxed);
     }
 
+    /// Test hook: seeds the sleeper bits with the lock free, so a test can prove that a fast path
+    /// claims bit 0 without clearing the sleepers.
+    void SeedSleepersForTest(std::uint32_t count) {
+        sleepers.store(count, std::memory_order_relaxed);
+        state.store(count << 1, std::memory_order_relaxed);
+    }
+
     void unlock() {
         if (--depth != 0) {
             return;
