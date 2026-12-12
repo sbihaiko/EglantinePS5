@@ -431,6 +431,20 @@ jobs:
             exit 1
           fi
 
+      # The render flush a deferred submit waits for (issue #97, nx2_render_flush.cpp) exists only
+      # with the follower holding the scheduler; the case skips without the two switches. Run its
+      # tag again with both on, so the gate cannot pass while the case skips.
+      - name: Run the render flush case with its switches on
+        run: |
+          EDEN_NX2_RENDER_FOLLOWER=1 EDEN_NX2_RENDER_OWNS=1 \
+            "$RUNNER_TEMP/build-host/bin/video_core_tests" "[render_flush]" > render_flush.log 2>&1
+          cat render_flush.log
+          if ! grep -Eq 'All tests passed \([1-9][0-9]* assertions? in 1 test case\)' \
+              render_flush.log; then
+            echo "the [render_flush] case did not run its assertions: it skipped or ran none"
+            exit 1
+          fi
+
       - name: Report disk
         if: always()
         run: df -h "$GITHUB_WORKSPACE"

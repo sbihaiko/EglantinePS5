@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
-# map drain the front waits on, the split fence wait, the split's front wait, the submit ticks, the
+# map drain the front waits on, the render flush a deferred submit waits for, the split fence wait,
+# the split's front wait, the submit ticks, the
 # acquire drain valve, the per-phase profile line, the typeless storage view keying, the Maxwell
 # 32-bit increment and decrement translation, the compute mesh NaN corner drop, the Maxwell GOB
 # order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer read traps across
@@ -16,6 +17,11 @@
 # setting) and EDEN_NX2_RENDER_OWNS=1. The case skips without them, so the release gate runs the
 # "[map_consume]" tag a second time with both set (release.yml), and the gate fails if the case
 # fails there.
+#
+# nx2_render_flush.cpp exercises the flush request a deferred submit waits for (issue #97): with
+# EDEN_NX2_RENDER_OWNS the follower holds the scheduler, so GPURender must serve the request with
+# EDEN_NX2_PORT_PHASE12 unset too. The case skips without the same two switches, so the release
+# gate runs its "[render_flush]" tag with both set as well.
 
 add_executable(video_core_tests
     ampere_fsel_capture.cpp
@@ -34,6 +40,7 @@ add_executable(video_core_tests
     mesh_nan_drop.cpp
     native_layout_override.cpp
     nx2_map_consume.cpp
+    nx2_render_flush.cpp
     nx2_render_follower.cpp
     nx2_split_wait.cpp
     spirv_image_query_levels.cpp
