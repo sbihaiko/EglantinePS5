@@ -23,6 +23,11 @@
 // dispatch-play) closes when the packet ends. A call is one stretch in the phase; a packet body
 // that resumes after a wait is the same call, so packet-play_calls counts packets.
 //
+// A line prints only from a call on the render thread: Enter, Leave, or Report. The counters need
+// no lock because that one thread owns them, and no thread samples them. So a phase that stays
+// open past the window prints nothing while it runs, and its line comes out when the span closes,
+// carrying the whole span. The line still names the stall, at the moment the stall ends.
+//
 // Fields are fixed and never reorder, every phase appears in every line, and a total is the sum
 // of the window's calls. The switch is read once at start (VideoCore::CreateGPU), and with it off
 // a hook is one test of a flag.
@@ -33,7 +38,8 @@ using Site = Nx2RenderFollower::Site;
 /// The number of Site values, None included.
 inline constexpr size_t SiteCount = static_cast<size_t>(Site::DispatchPlay) + 1;
 
-/// The window a line reports. A line prints at the first phase change after it ends.
+/// The window a line reports. A line prints at the first Enter, Leave or Report after the window
+/// ends, so a phase that outlasts the window reports when its span closes, with the whole span.
 inline constexpr u64 ReportWindowNs = 1'000'000'000;
 
 /// EDEN_PROFILE's value, off by default. Read once by ReadSwitch; a test sets it directly.

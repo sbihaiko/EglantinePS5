@@ -99,6 +99,26 @@ TEST_CASE("A packet body that resumes after a wait is one call", "[video_core][e
     CHECK(g_lines[0].find(" longest_ms=3.000 longest_phase=flush-work") != std::string::npos);
 }
 
+TEST_CASE("A phase that outlasts the window reports the whole span when it closes",
+          "[video_core][eden_profile]") {
+    SwitchOn on;
+    g_now_ns = 0;
+    g_lines.clear();
+    Profiler<FakeClock> profiler{Collect, nullptr};
+    // The render thread opens the packet body and does not return from it for five seconds.
+    profiler.Enter(Site::PacketPlay);
+    g_now_ns = 5'000'000'000;
+    // Nothing samples the clock while the span stays open, so no line can print in it: the line
+    // comes from a call on the render thread, and the only call comes when the span closes.
+    CHECK(g_lines.empty());
+    profiler.Leave();
+    REQUIRE(g_lines.size() == 1);
+    CHECK(g_lines[0].find("EDEN_PROFILE now window_ms=5000.000 ") == 0);
+    CHECK(g_lines[0].find(" packet-play_ms=5000.000 ") != std::string::npos);
+    CHECK(g_lines[0].find(" packet-play_calls=1 ") != std::string::npos);
+    CHECK(g_lines[0].find(" longest_ms=5000.000 longest_phase=packet-play") != std::string::npos);
+}
+
 TEST_CASE("With the switch off the profiler emits no line", "[video_core][eden_profile]") {
     VideoCommon::EdenProfile::g_enabled = false;
     g_now_ns = 0;
