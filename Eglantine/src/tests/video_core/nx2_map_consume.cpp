@@ -56,7 +56,7 @@ public:
         state = shared;
         thread = std::thread{[shared, wait = std::move(wait)] {
             wait();
-            shared->finished.set_value();
+            shared->done.set_value();
         }};
     }
 
