@@ -56,6 +56,14 @@ program = r'''
 #include <string>
 #include <utility>
 #include <vector>
+namespace Eden::Autostart {
+enum class Action { Home, Boot };
+struct Decision {
+    Action action = Action::Home;
+    std::string path;
+    std::string error;
+};
+}
 struct Entry {
     std::filesystem::path name;
     const std::filesystem::path& path() const { return name; }
@@ -72,13 +80,15 @@ std::vector<Entry> ReadNativeDirectory(const std::string& folder, std::error_cod
 namespace BootTrace { template <typename... T> void Line(const char*, T...) {} }
 }
 std::uint64_t eden_game_title_id(const char*) { return metadata; }
-std::string SelectEglantinePS5Game(int, const std::string&) {
+std::string SelectEglantinePS5Game(int, const std::string&, const Eden::Autostart::Decision&) {
     ++launcher_calls;
     return launcher_choice;
 }
 struct Result { std::string selected, error; bool pending, probe; };
 Result Select(bool autoboot_pending) {
     int rooms = 0;
+    // main reads the switch once, outside this branch, and passes the one decision to every open.
+    const Eden::Autostart::Decision autostart{};
     bool compatibility_probe = false;
     std::string development_id = "040074A01BF12000", selected_game, launch_error;
 BRANCH

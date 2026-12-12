@@ -52,6 +52,7 @@ extern "C" void eden_swap_session(int allowed) __attribute__((weak));
 #include <fstream>
 #include <vector>
 #include <nlohmann/json.hpp>
+#include "autostart.h"
 #include "devices.h"
 #include "diagnostics.h"
 #include "hud.h"
@@ -673,6 +674,10 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s\n", line.c_str());
             }
         }
+        // EDEN_AUTOSTART_GAME is read once here, after the env.txt files above applied, and its one
+        // line goes to the log for every session, also one that never opens the home screen.
+        const Eden::Autostart::Decision autostart = Eden::Autostart::Read();
+        Eden::Autostart::ReportLine(autostart, Eden::Report);
         // EDEN_FRAMEGEN_REQUIRE_LOSSLESS refuses Lossless Scaling frame generation when the user's
         // Lossless.dll cannot run it (frame_gen_gate.h). Read once here, after env.txt, so the file
         // applies it too: set, non-empty and not "0" turns it on; unset or empty leaves it off.
@@ -803,11 +808,11 @@ int main(int argc, char** argv) {
             compatibility_probe = false;
 #endif
             Eden::BootTrace::Line("opening the launcher");
-            selected_game = SelectEglantinePS5Game(rooms, launch_error);
+            selected_game = SelectEglantinePS5Game(rooms, launch_error, autostart);
         }
 #else
         Eden::BootTrace::Line("opening the launcher");
-        selected_game = SelectEglantinePS5Game(rooms, launch_error);
+        selected_game = SelectEglantinePS5Game(rooms, launch_error, autostart);
 #endif
         Eden::BootTrace::Line("launcher closed: %s", selected_game.empty() ? "no game (quit)" : "a game was chosen");
         }
