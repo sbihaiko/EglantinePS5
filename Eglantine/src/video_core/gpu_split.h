@@ -205,7 +205,7 @@ public:
     /// app logs, never how long it waits (issue #90), so this value takes no argument: the trace
     /// on or off cannot reach it.
     [[nodiscard]] static constexpr std::chrono::milliseconds FrontWaitSlice() noexcept {
-        return std::chrono::milliseconds{1000};
+        return std::chrono::milliseconds{10};
     }
 
     /// Whether the calling thread is the back. GPURender counts as the back inside a call the
@@ -1834,9 +1834,9 @@ private:
     alignas(128) std::atomic<bool> front_waiting{};
     /// The front's sleep is a slice of this condition variable, never an open-ended wait: the
     /// waiter asks its predicate again after each slice, so a notification that never comes, or
-    /// one that races the registration, costs one slice and not the frame (issue #87). With
-    /// EDEN_NX2_FOLLOWER_TRACE=1 the slice is one second and the front names its wait; without
-    /// it the slice is 10 ms. Set in MaybeStart before the back thread starts.
+    /// one that races the registration, costs one slice and not the frame (issue #87). The slice
+    /// is FrontWaitSlice() whether the trace is on or off; EDEN_NX2_FOLLOWER_TRACE=1 only names
+    /// the wait once per second (issue #90). Set in MaybeStart before the back thread starts.
     bool front_trace{};
     std::mutex front_trace_mutex;
     std::condition_variable front_trace_cv;

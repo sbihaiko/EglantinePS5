@@ -1133,14 +1133,15 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
                 (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
     };
     if (front_trace) {
-        // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
-        // a console hang shows which thread it waits for (#61).
+        // EDEN_NX2_FOLLOWER_TRACE=1: name the front's wait once per second, so a console hang
+        // shows which thread it waits for (#61). The slice stays FrontWaitSlice(): a diagnostic
+        // switch changes what the app logs, never how long it waits (#90).
         using Clock = std::chrono::steady_clock;
         const Clock::time_point start = Clock::now();
         Clock::time_point next = start + std::chrono::seconds{1};
         const auto slice = [&] {
             std::unique_lock lock{front_trace_mutex};
-            const bool now_done = front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done);
+            const bool now_done = front_trace_cv.wait_for(lock, FrontWaitSlice(), done);
             lock.unlock();
             if (now_done) {
                 return;
@@ -1158,7 +1159,7 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
         // next slice asks the predicate again.
         const auto slice = [&] {
             std::unique_lock lock{front_trace_mutex};
-            front_trace_cv.wait_for(lock, std::chrono::milliseconds{10}, done);
+            front_trace_cv.wait_for(lock, FrontWaitSlice(), done);
         };
         VideoCommon::Nx2SplitWait::WaitFor(done, slice);
     }
