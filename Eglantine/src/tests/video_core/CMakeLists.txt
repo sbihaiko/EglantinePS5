@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
-# split fence wait, the split's front wait, the submit ticks, the acquire drain valve, the typeless
-# storage view keying, the Maxwell 32-bit increment and decrement translation, the compute mesh NaN
-# corner drop, the Maxwell GOB order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed
-# rasterizer read traps across uncache, recache and unmap, the render-lock park a split join
-# reports, and the dirty flags an unlent clear leaves on the back. The execution test needs Vulkan,
-# which this build leaves out, so it lives in the full tests target. That target stays off in the
-# release build.
+# split fence wait, the split's front wait, the submit ticks, the acquire drain valve, the per-phase
+# profile line, the typeless storage view keying, the Maxwell 32-bit increment and decrement
+# translation, the compute mesh NaN corner drop, the Maxwell GOB order of hinted cube arrays, the
+# H.264 Exp-Golomb codes, the armed rasterizer read traps across uncache, recache and unmap, the
+# render-lock park a split join reports, and the dirty flags an unlent clear leaves on the back.
+# The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
+# target. That target stays off in the release build.
 add_executable(video_core_tests
     ampere_fsel_capture.cpp
     ampere_tessellation_refusals.cpp
     drain_stamp_valve.cpp
     gpu_split_payload_guard.cpp
     gpu_split_render_locks.cpp
+    eden_profile.cpp
     h264_bit_writer.cpp
     heap_cap.cpp
     lower_fp16_to_fp32.cpp
