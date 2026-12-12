@@ -1427,11 +1427,9 @@ private:
     /// After the back published consumption or finished its idle hook.
     void NotifyFront() {
         if (front_waiting.load(std::memory_order_seq_cst)) {
-            front_wake.fetch_add(1, std::memory_order_seq_cst);
-            front_wake.notify_one();
-            if (front_trace) {
-                front_trace_cv.notify_all();
-            }
+            // The front's sleep is a bounded slice of this condition variable (issue #87): a
+            // notify that races the waiter's registration costs that slice, not the frame.
+            front_trace_cv.notify_all();
         }
     }
 
@@ -1767,10 +1765,11 @@ private:
     std::atomic<u32> wake{};
     /// The front sleeps in Backoff (#161: instead of yielding).
     alignas(128) std::atomic<bool> front_waiting{};
-    std::atomic<u32> front_wake{};
-    /// EDEN_NX2_FOLLOWER_TRACE=1: a parked front waits on this condition variable in one-second
-    /// slices so it can name its wait. Set in MaybeStart before the back thread starts; off, the
-    /// front waits on front_wake as before.
+    /// The front's sleep is a slice of this condition variable, never an open-ended wait: the
+    /// waiter asks its predicate again after each slice, so a notification that never comes, or
+    /// one that races the registration, costs one slice and not the frame (issue #87). With
+    /// EDEN_NX2_FOLLOWER_TRACE=1 the slice is one second and the front names its wait; without
+    /// it the slice is 10 ms. Set in MaybeStart before the back thread starts.
     bool front_trace{};
     std::mutex front_trace_mutex;
     std::condition_variable front_trace_cv;
