@@ -556,6 +556,9 @@ jobs:
       # must report the count of its cases, because a skip exits 0 in Catch2 and proves nothing
       # about the device (tests/video_core/vulkan_test_device.h skips when no device starts).
       - name: Build the tests and run vk_framebuffer_clear on lavapipe
+        env:
+          # RED proof for #62 AC2: the three #52 clear fixes off.
+          EDEN_NX2_CLEAR_FIXES: '0'
         run: |
           start=$SECONDS
           cmake --build "$RUNNER_TEMP/build-vulkan" --target tests -j "$JOBS"
