@@ -3,8 +3,8 @@
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
 # split fence wait, the submit ticks, the acquire drain valve, the typeless storage view keying, the
-# Maxwell 32-bit increment and decrement translation, the compute mesh NaN corner drop, and the
-# H.264 Exp-Golomb codes. The
+# Maxwell 32-bit increment and decrement translation, the compute mesh NaN corner drop, the H.264
+# Exp-Golomb codes, and the armed rasterizer read traps across uncache, recache and unmap. The
 # execution test needs Vulkan, which
 # this build leaves out, so it lives in the full tests target. That target stays off in the release
 # build.
@@ -18,6 +18,7 @@ add_executable(video_core_tests
     maxwell_atom_inc.cpp
     maxwell_bitfield.cpp
     maxwell_half_fmz.cpp
+    memory_read_traps.cpp
     mesh_nan_drop.cpp
     nx2_render_follower.cpp
     spirv_image_query_levels.cpp
