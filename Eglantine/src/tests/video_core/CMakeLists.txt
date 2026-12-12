@@ -18,6 +18,7 @@ add_executable(video_core_tests
     maxwell_bitfield.cpp
     maxwell_half_fmz.cpp
     mesh_nan_drop.cpp
+    native_layout_override.cpp
     nx2_render_follower.cpp
     spirv_image_query_levels.cpp
     spirv_shared_memory_interface.cpp

@@ -41,6 +41,12 @@
 // e0d3963449). Off by default, so only the BC7 rule of the base sets the layout.
 // - EDEN_NX2_PORT_CUBE_GOB=1: a block-linear cube array whose descriptor carries the load/store
 //   hint keeps the Maxwell GOB order.
+// #84: the native GPU layout override (zortos293/Lichii nx2 70b294b3e4 and the DMA half of
+// b0f1f6eb27):
+// - EDEN_NX2_PORT_NATIVE_LAYOUT=1: the TotK and BotW Switch 2 Editions read every hinted
+//   block-linear upload in the Maxwell GOB order, the cache tracks native-order pages and
+//   GPU-written images, and software block-linear DMA follows that order. Off by default: with
+//   the switch unset the cache and the DMA keep the base order.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -56,6 +62,7 @@ inline std::atomic<bool> g_back_fast{false};
 inline std::atomic<bool> g_page_tlb{false};
 inline std::atomic<bool> g_mem_fast{false};
 inline std::atomic<bool> g_cube_gob{false};
+inline std::atomic<bool> g_native_layout{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -79,6 +86,7 @@ inline void ReadSwitch() {
     g_page_tlb.store(Parse("EDEN_NX2_PORT_PAGE_TLB"), std::memory_order_relaxed);
     g_mem_fast.store(Parse("EDEN_NX2_PORT_MEM_FAST"), std::memory_order_relaxed);
     g_cube_gob.store(Parse("EDEN_NX2_PORT_CUBE_GOB"), std::memory_order_relaxed);
+    g_native_layout.store(Parse("EDEN_NX2_PORT_NATIVE_LAYOUT"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -132,6 +140,10 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_CUBE_GOB=1: a hinted cube array keeps the Maxwell GOB order.
 [[nodiscard]] inline bool CubeGob() noexcept {
     return g_cube_gob.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool NativeLayout() noexcept {
+    return g_native_layout.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

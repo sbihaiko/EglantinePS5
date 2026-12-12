@@ -604,6 +604,16 @@ public:
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(DAddr addr, size_t size);
 
+    /// EDEN_NX2_PORT_NATIVE_LAYOUT: return true when block-linear guest data in
+    /// [gpu_addr, gpu_addr + size) belongs to an image read in the Maxwell GOB order, and no image
+    /// the GPU wrote in the native order is there; a native GPU-written image anywhere in the range
+    /// keeps the native order.
+    [[nodiscard]] bool UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size);
+
+    /// EDEN_NX2_PORT_NATIVE_LAYOUT: mark [gpu_addr, gpu_addr + size) as holding native-order bytes
+    /// after a software DMA write.
+    void MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size);
+
     [[nodiscard]] bool IsRescaling() const noexcept;
 
     [[nodiscard]] bool IsRescaling(const ImageViewBase& image_view) const noexcept;
@@ -996,6 +1006,11 @@ private:
     /// Clears every device range [gpu_addr, gpu_addr + size) maps to in memory.
     void ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size);
     StalePages stale_pages;
+    /// EDEN_NX2_PORT_NATIVE_LAYOUT: Zelda NS2E (TotK/BotW) pages a deleted native image the GPU
+    /// wrote leaves in the native GOB order (written back) or stale. Kept tracked and cleared with
+    /// stale_pages, so a CPU write (the game's own texels, in the Maxwell order) ends it; while
+    /// marked, hinted views and DMA there keep the native order.
+    StalePages native_order_pages;
     u64 tc_stale_skips{};        ///< Uploads skipped (last 600 frames)
     u64 tc_stale_skip_bytes{};
     u64 tc_stale_gpu_written{};  ///< Stale but buffer-written pages: uploaded after all

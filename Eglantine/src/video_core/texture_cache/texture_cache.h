@@ -52,6 +52,7 @@
 #include "video_core/texture_cache/host_memory_limit.h"
 #include "video_core/texture_cache/host_mip_limits.h"
 #include "video_core/texture_cache/image_view_base.h"
+#include "video_core/texture_cache/native_layout.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "texture_partial.h"
@@ -68,11 +69,6 @@ namespace Vulkan { class TextureCacheRuntime; }
 namespace VideoCommon {
 
 inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
-
-[[nodiscard]] inline bool UsesXenobladeLutLayout(u64 program_id) {
-    return program_id == 0x0400E95004038001ULL || program_id == 0x0400FF500E34A001ULL ||
-           program_id == 0x0400453019AA8001ULL || program_id == 0x0100453019AA8000ULL;
-}
 
 /// EDEN_NATIVE_DRAW_DIAGNOSTICS is read once: getenv scans the whole environment block on Windows.
 [[nodiscard]] inline bool NativeDrawDiagnostics() {
@@ -1435,6 +1431,9 @@ void TextureCache<P>::ClearStale(DAddr addr, size_t size) {
     stale_pages.Clear(addr, size, [this](DAddr run_addr, u64 run_size) {
         device_memory.UpdatePagesCachedCount(run_addr, run_size, -1);
     });
+    native_order_pages.Clear(addr, size, [this](DAddr run_addr, u64 run_size) {
+        device_memory.UpdatePagesCachedCount(run_addr, run_size, -1);
+    });
 }
 
 template <class P>
@@ -1483,7 +1482,7 @@ bool TextureCache<P>::WriteBackImage(const ImageBase& image,
         return false;
     }
     SwizzleKeeping(*memory, image.gpu_addr, image.info, copies, data, keep);
-    if (stale_pages.Count() == 0) {
+    if (stale_pages.Count() == 0 && native_order_pages.Count() == 0) {
         return true;
     }
     if (False(image.flags & ImageFlagBits::Sparse)) {
@@ -1496,7 +1495,7 @@ bool TextureCache<P>::WriteBackImage(const ImageBase& image,
 
 template <class P>
 void TextureCache<P>::ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size) {
-    if (stale_pages.Count() == 0) {
+    if (stale_pages.Count() == 0 && native_order_pages.Count() == 0) {
         return;
     }
     // Each piece is contiguous in device memory (GetSubmappedRange splits where it is not).
@@ -4040,6 +4039,65 @@ bool TextureCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
 }
 
 template <class P>
+bool TextureCache<P>::UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size) {
+    // EDEN_NX2_PORT_NATIVE_LAYOUT unset: no DMA query, as before the port.
+    if (!VideoCore::PortSwitches::NativeLayout()) {
+        return false;
+    }
+    VideoCommon::GpuSplit::RenderOwned("TextureCache::UsesMaxwellGobLayoutAt");
+    const u64 program_id = Settings::GetCurrentProgramID();
+    if (!gpu_memory->UsesNativeTiling() || !UsesHintedMaxwellGob(program_id)) {
+        return false;
+    }
+    bool maxwell = false;
+    bool native = false;
+    bool native_written = false;
+    bool mapped = false;
+    // Each piece is contiguous in device memory; a GPU range can map to several.
+    for (const auto& [piece_addr, piece_size] :
+         gpu_memory->GetSubmappedDeviceRange(gpu_addr, (std::max<size_t>)(size, 1))) {
+        mapped = true;
+        native_written |= native_order_pages.Any(piece_addr, piece_size);
+        ForEachImageInRegion(piece_addr, piece_size, [&](ImageId, ImageBase& image) {
+            if (image.info.maxwell_gob_layout) {
+                maxwell = true;
+            } else {
+                native = true;
+                native_written |= image.gpu_written;
+            }
+            return native_written;
+        });
+        if (native_written) {
+            return false;
+        }
+    }
+    if (mapped && !maxwell && !native) {
+        // TotK and BotW NS2E's hinted textures all take the Maxwell order, so memory no image
+        // covers yet is written in the order its first hinted upload will read.
+        return IsZeldaSwitch2Title(program_id);
+    }
+    return maxwell;
+}
+
+template <class P>
+void TextureCache<P>::MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size) {
+    // EDEN_NX2_PORT_NATIVE_LAYOUT unset: native provenance is not tracked, as before the port.
+    if (!VideoCore::PortSwitches::NativeLayout()) {
+        return;
+    }
+    VideoCommon::GpuSplit::RenderOwned("TextureCache::MarkNativeOrderAt");
+    if (!gpu_memory->UsesNativeTiling() || !IsZeldaSwitch2Title(Settings::GetCurrentProgramID())) {
+        return;
+    }
+    for (const auto& [piece_addr, piece_size] :
+         gpu_memory->GetSubmappedDeviceRange(gpu_addr, (std::max<size_t>)(size, 1))) {
+        native_order_pages.Mark(piece_addr, piece_size, [this](DAddr addr, u64 run_size) {
+            device_memory.UpdatePagesCachedCount(addr, run_size, 1);
+        });
+    }
+}
+
+template <class P>
 std::pair<typename TextureCache<P>::Image*, BufferImageCopy> TextureCache<P>::DmaBufferImageCopy(
     const Tegra::DMA::ImageCopy& copy_info, const Tegra::DMA::BufferOperand& buffer_operand,
     const Tegra::DMA::ImageOperand& image_operand, ImageId image_id, bool modifies_image) {
@@ -5027,9 +5085,29 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config, bool& r
     const u64 layer_offset = u64{config.BaseLayer()} * info.layer_stride;
     const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
     ImageId image_id{};
-    const bool xenoblade_gob =
-        native && UsesXenobladeLutLayout(Settings::GetCurrentProgramID()) &&
-        IsMaxwellGobUpload(info, config);
+    const u64 program_id = Settings::GetCurrentProgramID();
+    const bool any_format = UsesZeldaAnyFormatGob(program_id);
+    bool xenoblade_gob = native && UsesPortHintedMaxwellGob(program_id) &&
+                         IsMaxwellGobUpload(info, config, any_format);
+    if (xenoblade_gob && any_format) {
+        // TotK and BotW NS2E sample their render targets (shadow cascades, lighting buffers)
+        // through hinted headers too, often in another format than they were drawn in. Memory a
+        // native image was GPU-written in holds that image's order, flushed or not: the regular
+        // lookup aliases it.
+        const size_t size = CalculateGuestSizeInBytes(info);
+        if (const std::optional<DAddr> cpu_addr = ImageCpuAddress(image_gpu_addr, size)) {
+            xenoblade_gob = !native_order_pages.Any(*cpu_addr, size);
+            ForEachImageInRegion(*cpu_addr, size, [&](ImageId, ImageBase& existing) {
+                if (existing.info.native_tiling && existing.gpu_written) {
+                    xenoblade_gob = false;
+                }
+                return !xenoblade_gob;
+            });
+            if (!xenoblade_gob) {
+                info.maxwell_gob_layout = false;
+            }
+        }
+    }
     if (xenoblade_gob) {
         if (const ImageId native_id = FindImage(info, image_gpu_addr, RelaxedOptions{}); native_id) {
             const ImageBase& image = slot_images[native_id];
@@ -6846,6 +6924,15 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         trace_delete_downloaded = false;
     }
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
+    if (VideoCore::PortSwitches::NativeLayout() && image.gpu_written &&
+        image.info.native_tiling &&
+        False(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::NonContiguous)) &&
+        IsZeldaSwitch2Title(Settings::GetCurrentProgramID())) {
+        native_order_pages.Mark(image.cpu_addr, image.guest_size_bytes,
+                                [this](DAddr addr, u64 size) {
+                                    device_memory.UpdatePagesCachedCount(addr, size, 1);
+                                });
+    }
     // Drop every decode still queued for it, whatever IsDecoding says: an image re-decoded while
     // a decode was in flight has two, and the first to finish clears the flag. A decode left
     // behind was uploaded into the next image to take this slot (another texture's data: garbage
@@ -7119,10 +7206,13 @@ void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
         ArmImageReadTraps(image);
     }
     image.flags |= ImageFlagBits::GpuModified;
+    if (VideoCore::PortSwitches::NativeLayout()) {
+        image.gpu_written = true;
+    }
     image.storage_written_levels = 0;
     SetModificationTick(slot_images, image, ++modification_tick);
     if (image.overlapping_images.empty() ||
-        !UsesXenobladeLutLayout(Settings::GetCurrentProgramID())) {
+        !UsesPortHintedMaxwellGob(Settings::GetCurrentProgramID())) {
         return;
     }
     for (ImageId other_id : image.overlapping_images) {
