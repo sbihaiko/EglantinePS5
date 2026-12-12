@@ -45,34 +45,44 @@ void HoldHalf(void* payload) {
 }
 
 /// A front wait on its own thread with a bound: a wait that never returns fails the case with an
-/// assertion instead of ending the runner. The case detaches a wait that has not returned when it
-/// ends; that only happens on a regression, and the case has failed by then.
+/// assertion instead of ending the runner. The wait's finished signal lives in a shared block
+/// that the thread's closure owns by value, so a wait still parked when the case ends can be
+/// detached without reading freed state: it touches that block and the split singleton, which
+/// live for the process.
 class BoundedWait {
 public:
-    explicit BoundedWait(std::function<void()> wait)
-        : thread{[this, wait = std::move(wait)] {
-              wait();
-              done.set_value();
-          }} {}
+    explicit BoundedWait(std::function<void()> wait) {
+        auto shared = std::make_shared<State>();
+        state = shared;
+        thread = std::thread{[shared, wait = std::move(wait)] {
+            wait();
+            shared->finished.set_value();
+        }};
+    }
 
     BoundedWait(const BoundedWait&) = delete;
     BoundedWait& operator=(const BoundedWait&) = delete;
 
     ~BoundedWait() {
-        if (finished.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
+        if (state->finished.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
             thread.join();
-        } else {
-            thread.detach();
+            return;
         }
+        // The wait is still parked after the case opened its gate, so the case has failed. Never
+        // join here: a stuck wait would hang the runner. The shared block outlives the thread.
+        thread.detach();
     }
 
     [[nodiscard]] bool ReturnedWithin(std::chrono::milliseconds bound) {
-        return finished.wait_for(bound) == std::future_status::ready;
+        return state->finished.wait_for(bound) == std::future_status::ready;
     }
 
 private:
-    std::promise<void> done;
-    std::future<void> finished{done.get_future()};
+    struct State {
+        std::promise<void> done;
+        std::future<void> finished{done.get_future()};
+    };
+    std::shared_ptr<State> state;
     std::thread thread;
 };
 
@@ -178,7 +188,9 @@ TEST_CASE("A map's posted half consumes the entry before the back parks",
     const bool half_in_play = gate->in_half.load(std::memory_order_seq_cst);
     open_gate();
     const bool drained_after = map_drain.ReturnedWithin(std::chrono::seconds{5});
-    CHECK(map_returned);
+    // The other checks describe the state the map drain must have produced. Stop at the first
+    // failure instead of reporting up to five failures that all follow from it.
+    REQUIRE(map_returned);
     CHECK(map_still_parked);
     CHECK(list_returned);
     CHECK(still_parked);
