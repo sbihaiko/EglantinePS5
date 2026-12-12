@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/gpu_split.h"
 #include "video_core/nx2_split_wait.h"
 
 using namespace std::chrono_literals;
@@ -69,4 +70,11 @@ TEST_CASE("NX2 split wait ends on the notification it gets", "[video_core]") {
     producer.join();
     REQUIRE(reached);
     CHECK(elapsed < 500ms);
+}
+
+TEST_CASE("The front wait slice ignores the trace switch", "[video_core][gpu_split]") {
+    // Issue #90: EDEN_NX2_FOLLOWER_TRACE=1 names a parked wait once per second. The slice the
+    // wait re-reads its predicate on takes no argument, so the switch cannot widen it; a future
+    // edit that ties the slice to the trace fails here.
+    STATIC_REQUIRE(VideoCommon::GpuSplit::FrontWaitSlice() == std::chrono::milliseconds{10});
 }

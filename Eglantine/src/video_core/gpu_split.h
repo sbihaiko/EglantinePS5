@@ -201,6 +201,13 @@ public:
         return front_macros;
     }
 
+    /// The slice the front wait re-reads its predicate on. A diagnostic switch changes what the
+    /// app logs, never how long it waits (issue #90), so this value takes no argument: the trace
+    /// on or off cannot reach it.
+    [[nodiscard]] static constexpr std::chrono::milliseconds FrontWaitSlice() noexcept {
+        return std::chrono::milliseconds{1000};
+    }
+
     /// Whether the calling thread is the back. GPURender counts as the back inside a call the
     /// back lent it, the back parked (Fritchii ead877857).
     [[nodiscard]] static bool OnBackThread() {
