@@ -995,7 +995,7 @@ private:
     u64 overlap_download_images{};
     u64 overlap_download_bytes{};
     u64 overlap_download_wait_us{};
-    void ClearStale(DAddr addr, size_t size);
+    void ClearStale(DAddr addr, size_t size, bool clear_native_order = true);
     /// The memory manager a downloaded image is written back through (see WriteBackMemory), or
     /// null when no live address space maps it.
     std::shared_ptr<Tegra::MemoryManager> WriteBackMemory(const ImageBase& image);
@@ -1004,7 +1004,8 @@ private:
     bool WriteBackImage(const ImageBase& image, std::span<const BufferImageCopy> copies,
                         std::span<const u8> data, const KeepRanges& keep = {});
     /// Clears every device range [gpu_addr, gpu_addr + size) maps to in memory.
-    void ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size);
+    void ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size,
+                       bool clear_native_order = true);
     StalePages stale_pages;
     /// EDEN_NX2_PORT_NATIVE_LAYOUT: Zelda NS2E (TotK/BotW) pages a deleted native image the GPU
     /// wrote leaves in the native GOB order (written back) or stale. Kept tracked and cleared with
