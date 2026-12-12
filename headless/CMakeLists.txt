@@ -1,6 +1,11 @@
 option(EDEN_MKW_DIAGNOSTICS "Enable Mario Kart development controls and capture instrumentation" OFF)
 option(EDEN_SCRIPTED_INPUT "Enable file-driven input for console qualification" OFF)
 option(EDEN_PS5_VULKAN "Build the native Vulkan renderer alongside OpenGL" OFF)
+# The host test build (CI's lavapipe job, #62): keep the desktop Vulkan renderer in video_core, so
+# the tests that record commands and run them on a device compile and link, and let it load the
+# desktop loader (video_core/vulkan_common/vulkan_library.cpp) instead of leaving the renderer
+# out. Off: a host build carries no Vulkan; the console build uses EDEN_PS5_VULKAN.
+option(EDEN_HOST_VULKAN "Build the desktop Vulkan renderer into the host test build" OFF)
 set(EDEN_VULKAN_DRIVER "CUSTOM" CACHE STRING "Native Vulkan driver: CUSTOM or RADV")
 set_property(CACHE EDEN_VULKAN_DRIVER PROPERTY STRINGS CUSTOM RADV)
 if(NOT EDEN_VULKAN_DRIVER MATCHES "^(CUSTOM|RADV)$")
@@ -85,7 +90,7 @@ endif()
 # Clang 18 does not accept the upstream GCC TLS-dialect flag. Use the same
 # compiler-rt emulated TLS configuration already qualified by G6 on PS5.
 # Linux must match its system libstdc++'s native TLS ABI.
-foreach(eden_target common core audio_core video_core hid_core network input_common frontend_common shader_recompiler gpu_logging dynarmic video_core_tests)
+foreach(eden_target common core audio_core video_core hid_core network input_common frontend_common shader_recompiler gpu_logging dynarmic video_core_tests tests)
     if(TARGET ${eden_target})
         get_target_property(options ${eden_target} COMPILE_OPTIONS)
         if(options)
@@ -201,14 +206,30 @@ else()
     target_link_libraries(audio_core PUBLIC eden-device-mock)
 endif()
 
+if(EDEN_HOST_VULKAN AND PS5_NATIVE)
+    message(FATAL_ERROR "EDEN_HOST_VULKAN builds the desktop renderer for the host tests; the console build uses EDEN_PS5_VULKAN")
+endif()
 get_target_property(video_sources video_core SOURCES)
-if(NOT EDEN_PS5_VULKAN)
+if(EDEN_PS5_VULKAN)
+    include("${EDEN_PORT_DIR}/vulkan.cmake")
+elseif(EDEN_HOST_VULKAN)
+    # The desktop renderer reads the port's HUD: renderer_vulkan.cpp counts every presented frame,
+    # and the window pass includes the HUD shaders that headless/vulkan.cmake generates for the
+    # console too. The host build presents no frame and draws no HUD, so headless/host_hud.cpp
+    # answers the two calls that graphics.cpp defines on the console, which cannot compile for the
+    # host.
+    execute_process(COMMAND python3 "${PORT_ROOT}/tools/build-hud-shaders.py" "${PORT_BUILD_DIR}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${PORT_ROOT}/tools/build-hud-shaders.py"
+        "${EDEN_PORT_DIR}/vulkan_hud.vert" "${EDEN_PORT_DIR}/vulkan_hud.frag")
+    target_include_directories(video_core PRIVATE "${PORT_BUILD_DIR}" "${EDEN_PORT_DIR}")
+    list(APPEND video_sources "${EDEN_PORT_DIR}/host_hud.cpp")
+else()
     target_compile_definitions(video_core PRIVATE EDEN_NO_VULKAN=1)
     # Without Vulkan (the host's test build): Eglantine/src/video_core/video_core.cpp leaves the
     # Vulkan renderer out there too.
     list(FILTER video_sources EXCLUDE REGEX "^(renderer_vulkan|vulkan_common)/")
-else()
-    include("${EDEN_PORT_DIR}/vulkan.cmake")
 endif()
 # The native macro engine (headless/macro_native*.h) hashes macro code with OpenSSL.
 target_link_libraries(video_core PUBLIC OpenSSL::Crypto)

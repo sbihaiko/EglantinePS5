@@ -65,7 +65,10 @@ void Config::Initialize(const std::optional<std::string> config_path) {
     Reload();
 }
 
-void Config::WriteToIni() const {
+// The header declares this call as returning whether the save worked, and the desktop frontend's
+// callers test that result, so the definition has to match it. The full tests target compiles this
+// file on a host build, which is where the test for #62 found the two signatures apart.
+bool Config::WriteToIni() const {
     std::string config_type;
     switch (type) {
     case ConfigType::GlobalConfig:
@@ -88,7 +91,7 @@ void Config::WriteToIni() const {
 
     if (fp == nullptr) {
         LOG_ERROR(Frontend, "Config file could not be saved!");
-        return;
+        return false;
     }
 
     CSimpleIniA::FileWriter writer(fp);
@@ -97,6 +100,7 @@ void Config::WriteToIni() const {
         LOG_ERROR(Frontend, "Config file could not be saved!");
     }
     fclose(fp);
+    return rc >= 0;
 }
 
 void Config::SetUpIni() {
