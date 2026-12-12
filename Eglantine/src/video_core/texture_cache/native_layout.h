@@ -5,6 +5,7 @@
 
 #include "common/common_types.h"
 #include "video_core/nx2_port_switches.h"
+#include "video_core/texture_cache/image_base.h"
 
 // #84: the title selectors of the native GPU layout override (zortos293/Lichii nx2 70b294b3e4).
 // They live apart from texture_cache.h so the switch gate is testable without a cache.
@@ -29,6 +30,12 @@ inline constexpr u64 BotwNs2eProgramId = 0x04007EF00011E001ULL;
 /// Titles whose hinted textures (header word 2 bit 24) hold texels in the Maxwell GOB order.
 [[nodiscard]] inline bool UsesHintedMaxwellGob(u64 program_id) {
     return UsesXenobladeLutLayout(program_id) || IsZeldaSwitch2Title(program_id);
+}
+
+/// Whether `image` still holds GPU-written native-order contents (not replaced by guest writes or
+/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order.
+[[nodiscard]] inline bool HasNativeGpuWrittenLayout(const ImageBase& image) noexcept {
+    return image.info.native_tiling && image.gpu_written;
 }
 
 /// EDEN_NX2_PORT_NATIVE_LAYOUT: the hinted GOB title set the cache uses. With the switch unset

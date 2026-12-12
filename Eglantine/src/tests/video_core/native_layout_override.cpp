@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/nx2_port_switches.h"
+#include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/native_layout.h"
 #include "video_core/texture_cache/stale_pages.h"
@@ -49,6 +50,22 @@ Tegra::Texture::TICEntry HintedBlockLinear(Tegra::Texture::TextureFormat format)
     // Header word 2 bit 24 is the load/store hint.
     tic.raw[1] |= u64{1} << 24;
     return tic;
+}
+
+/// A native-tiled image the GPU wrote, untracked by a cache.
+VideoCommon::ImageBase NativeGpuImage() {
+    VideoCommon::ImageInfo info{};
+    info.type = VideoCommon::ImageType::e2D;
+    info.format = VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM;
+    info.size = {64, 64, 1};
+    info.resources = {1, 1};
+    info.block = {0, 0, 0};
+    info.num_samples = 1;
+    info.native_tiling = true;
+    VideoCommon::ImageBase image{info, 0x100000, 0x10000};
+    image.flags = VideoCommon::ImageFlagBits::GpuModified;
+    image.gpu_written = true;
+    return image;
 }
 
 } // namespace
@@ -145,4 +162,37 @@ TEST_CASE("StalePages reports whether any page in a range is marked",
     CHECK(pages.Any(0, 4 * page));
     CHECK(pages.Any(3 * page - 1, 2));
     CHECK_FALSE(pages.Any(3 * page, 2 * page));
+}
+
+TEST_CASE("A native GPU-written image retires its layout override on guest writes",
+          "[video_core][native_layout]") {
+    using namespace VideoCommon;
+
+    CHECK(HasNativeGpuWrittenLayout(NativeGpuImage()));
+
+    SECTION("An image without native tiling never holds the override") {
+        auto image = NativeGpuImage();
+        image.info.native_tiling = false;
+        CHECK_FALSE(HasNativeGpuWrittenLayout(image));
+    }
+    SECTION("An image the GPU did not write holds nothing native") {
+        auto image = NativeGpuImage();
+        image.gpu_written = false;
+        CHECK_FALSE(HasNativeGpuWrittenLayout(image));
+    }
+    SECTION("A guest CPU write retires the override") {
+        auto image = NativeGpuImage();
+        image.flags |= ImageFlagBits::CpuModified;
+        CHECK_FALSE(HasNativeGpuWrittenLayout(image));
+    }
+    SECTION("A guest write that replaced the whole image retires the override") {
+        auto image = NativeGpuImage();
+        image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::GuestReplacedContents;
+        CHECK_FALSE(HasNativeGpuWrittenLayout(image));
+    }
+    SECTION("A remapped image retires the override") {
+        auto image = NativeGpuImage();
+        image.flags |= ImageFlagBits::Remapped;
+        CHECK_FALSE(HasNativeGpuWrittenLayout(image));
+    }
 }

@@ -5098,7 +5098,7 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config, bool& r
         if (const std::optional<DAddr> cpu_addr = ImageCpuAddress(image_gpu_addr, size)) {
             xenoblade_gob = !native_order_pages.Any(*cpu_addr, size);
             ForEachImageInRegion(*cpu_addr, size, [&](ImageId, ImageBase& existing) {
-                if (existing.info.native_tiling && existing.gpu_written) {
+                if (HasNativeGpuWrittenLayout(existing)) {
                     xenoblade_gob = false;
                 }
                 return !xenoblade_gob;
@@ -6924,8 +6924,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         trace_delete_downloaded = false;
     }
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
-    if (VideoCore::PortSwitches::NativeLayout() && image.gpu_written &&
-        image.info.native_tiling &&
+    if (VideoCore::PortSwitches::NativeLayout() && HasNativeGpuWrittenLayout(image) &&
         False(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::NonContiguous)) &&
         IsZeldaSwitch2Title(Settings::GetCurrentProgramID())) {
         native_order_pages.Mark(image.cpu_addr, image.guest_size_bytes,
