@@ -154,8 +154,8 @@ TEST_CASE("The traced front wait names itself once per second", "[video_core][gp
         CAPTURE(step.count());
         const auto out = run(step);
         REQUIRE(out.reached);
-        // The wait re-read its predicate on every slice, not only when it named itself.
-        CHECK(out.checks == out.slices + 1);
+        // The wait re-read its predicate after every slice: once before it and once after it.
+        CHECK(out.checks == 2 * out.slices);
         REQUIRE(out.traced_ms.size() == 2);
         CHECK(out.traced_ms[0] >= 1000);
         CHECK(out.traced_ms[0] <= 1000 + step.count());
@@ -230,7 +230,9 @@ TEST_CASE("The front wait trace keeps its fields and its one-second cadence",
     CHECK(ordered("engine=0 "));
     CHECK(ordered("idle=0 "));
     CHECK(ordered("quiet="));
-    CHECK(ordered("back_at=0 "));
+    // back_at starts at the sentinel ~u64{0} on a split the back never ran: its name, not its
+    // value, is what #61 fixes.
+    CHECK(ordered("back_at="));
     CHECK(ordered("pushed=0 "));
     CHECK(ordered("fplayed=0 "));
     CHECK(ordered("ms="));
