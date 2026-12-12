@@ -123,6 +123,33 @@ public:
         DispatchPlay,      ///< The unlent dispatch body outside a known wait.
     };
 
+    /// The id a trace line carries for a site: one fixed string per Site value. The profile line
+    /// (EDEN_PROFILE) names its phases with the same strings, so a phase means the same thing in
+    /// both lines.
+    static const char* SiteName(Site site) noexcept {
+        switch (site) {
+        case Site::None:
+            return "none";
+        case Site::PacketPlay:
+            return "packet-play";
+        case Site::FlushWork:
+            return "flush-work";
+        case Site::TextureCacheLock:
+            return "texture-cache-lock";
+        case Site::PipelineConfigure:
+            return "pipeline-configure";
+        case Site::DynamicState:
+            return "dynamic-state";
+        case Site::QueryCache:
+            return "query-cache";
+        case Site::SchedulerRecord:
+            return "scheduler-record";
+        case Site::DispatchPlay:
+            return "dispatch-play";
+        }
+        return "none";
+    }
+
     /// GPURender, while it plays a packet: publishes the point the packet sits at, keyed to the
     /// packet in play so the watcher drops a note that belongs to another packet. The note is a
     /// relaxed store, released by the key, and there is none with the trace off, so a run without
@@ -589,31 +616,6 @@ private:
         return static_cast<u64>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch())
                 .count());
-    }
-
-    /// The id the in-play line carries for a site. Fixed strings, one per Site value.
-    static const char* SiteName(Site site) noexcept {
-        switch (site) {
-        case Site::None:
-            return "none";
-        case Site::PacketPlay:
-            return "packet-play";
-        case Site::FlushWork:
-            return "flush-work";
-        case Site::TextureCacheLock:
-            return "texture-cache-lock";
-        case Site::PipelineConfigure:
-            return "pipeline-configure";
-        case Site::DynamicState:
-            return "dynamic-state";
-        case Site::QueryCache:
-            return "query-cache";
-        case Site::SchedulerRecord:
-            return "scheduler-record";
-        case Site::DispatchPlay:
-            return "dispatch-play";
-        }
-        return "none";
     }
 
     /// One line for a packet that stays in play: its number, its kind, the site the play path last

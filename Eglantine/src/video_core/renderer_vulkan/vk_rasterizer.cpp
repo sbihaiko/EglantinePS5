@@ -2390,6 +2390,8 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     Tegra::Engines::Maxwell3D& view = draw.engine->render_view_writes->View();
     VideoCommon::Nx2RenderView::Apply(view, draw.view);
     VideoCommon::GpuSplit::SetPlayingPosition(draw.position);
+    // #85: the packet body is a phase of its own, from its start to the first wait.
+    VideoCommon::EdenProfile::EnterSite(Site::PacketPlay);
     render_engine = &view;
     Tegra::Engines::Maxwell3D* const texture_engine = texture_cache.SwapMaxwell3D(&view);
     Tegra::Engines::Maxwell3D* const query_engine = query_cache.SwapMaxwell3D(&view);
@@ -2399,6 +2401,7 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
         query_cache.SwapMaxwell3D(query_engine);
         texture_cache.SwapMaxwell3D(texture_engine);
         render_engine = nullptr;
+        VideoCommon::EdenProfile::LeaveSite();
         VideoCommon::GpuSplit::SetPlayingPosition(~u64{0});
     };
     {
@@ -3258,6 +3261,8 @@ void RasterizerVulkan::PlayUnlentClear(UnlentClear& clear) {
     Tegra::Engines::Maxwell3D& view = clear.engine->render_view_writes->View();
     VideoCommon::Nx2RenderView::Apply(view, clear.view);
     VideoCommon::GpuSplit::SetPlayingPosition(clear.position);
+    // #85: the clear's packet body is one packet-play call, with no noted wait inside it.
+    VideoCommon::EdenProfile::EnterSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
     render_engine = &view;
     Tegra::Engines::Maxwell3D* const texture_engine = texture_cache.SwapMaxwell3D(&view);
     Tegra::Engines::Maxwell3D* const query_engine = query_cache.SwapMaxwell3D(&view);
@@ -3267,6 +3272,7 @@ void RasterizerVulkan::PlayUnlentClear(UnlentClear& clear) {
         query_cache.SwapMaxwell3D(query_engine);
         texture_cache.SwapMaxwell3D(texture_engine);
         render_engine = nullptr;
+        VideoCommon::EdenProfile::LeaveSite();
         VideoCommon::GpuSplit::SetPlayingPosition(~u64{0});
     };
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Clear};
@@ -3771,11 +3777,14 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     using Site = VideoCommon::Nx2RenderFollower::Site;
     auto& split = VideoCommon::GpuSplit::Get();
     VideoCommon::GpuSplit::SetPlayingPosition(dispatch.position);
+    // #85: the dispatch body is a phase of its own, from its start to the first wait.
+    VideoCommon::EdenProfile::EnterSite(Site::DispatchPlay);
     // Its submits invalidate the view's flags, not the back's engine's.
     auto* const flags =
         state_tracker.SwapFlags(&dispatch.engine->render_view_writes->View().dirty.flags);
     SCOPE_EXIT {
         state_tracker.SwapFlags(flags);
+        VideoCommon::EdenProfile::LeaveSite();
         VideoCommon::GpuSplit::SetPlayingPosition(~u64{0});
     };
     Profile::Scope profile_scope{Profile::Zone::Compute};
