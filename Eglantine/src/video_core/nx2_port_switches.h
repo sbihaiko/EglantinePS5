@@ -37,6 +37,14 @@
 //   aligned delta.
 // - EDEN_NX2_PORT_MEM_FAST=1: MemoryManager cache-line split, the 4 KiB small-page TLB and the
 //   inline SSE2 uniform copies.
+// #78: the trap, deadlock and payload race fixes (Lichii nx2 c8aa9e0a82, 3c46311fd0, 6fd277e6b3).
+// Each part keeps its own switch, off by default, so a regression names it and turns it off:
+// - EDEN_NX2_READ_TRAP_RETENTION=1: mapping or unmapping a guest region forgets that region's
+//   armed read traps, and the Memory seam reports them. Off, the traps stay, as before.
+// - EDEN_NX2_RENDER_LOCK_PARK_VERIFY=1: a back join for GPURender reports when it holds a watched
+//   cache lock. Off, the join takes no extra lock check, as before.
+// - EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1: an unlent clear leaves the viewport swizzle flag on
+//   the back's engine for the next draw. Off, the clear takes it, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -51,6 +59,9 @@ inline std::atomic<bool> g_perf_caches{false};
 inline std::atomic<bool> g_back_fast{false};
 inline std::atomic<bool> g_page_tlb{false};
 inline std::atomic<bool> g_mem_fast{false};
+inline std::atomic<bool> g_read_trap_retention{false};
+inline std::atomic<bool> g_render_lock_park_verify{false};
+inline std::atomic<bool> g_unlent_clear_keep_swizzles{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -73,6 +84,12 @@ inline void ReadSwitch() {
     g_back_fast.store(Parse("EDEN_NX2_PORT_BACK_FAST"), std::memory_order_relaxed);
     g_page_tlb.store(Parse("EDEN_NX2_PORT_PAGE_TLB"), std::memory_order_relaxed);
     g_mem_fast.store(Parse("EDEN_NX2_PORT_MEM_FAST"), std::memory_order_relaxed);
+    g_read_trap_retention.store(Parse("EDEN_NX2_READ_TRAP_RETENTION"),
+                                std::memory_order_relaxed);
+    g_render_lock_park_verify.store(Parse("EDEN_NX2_RENDER_LOCK_PARK_VERIFY"),
+                                    std::memory_order_relaxed);
+    g_unlent_clear_keep_swizzles.store(Parse("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES"),
+                                       std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -121,6 +138,21 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool MemFast() noexcept {
     return g_mem_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_READ_TRAP_RETENTION=1: keep the read trap bookkeeping across a map and an unmap.
+[[nodiscard]] inline bool ReadTrapRetention() noexcept {
+    return g_read_trap_retention.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_RENDER_LOCK_PARK_VERIFY=1: check the watched cache locks at a back join.
+[[nodiscard]] inline bool RenderLockParkVerify() noexcept {
+    return g_render_lock_park_verify.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1: an unlent clear keeps the viewport swizzle flag.
+[[nodiscard]] inline bool UnlentClearKeepSwizzles() noexcept {
+    return g_unlent_clear_keep_swizzles.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

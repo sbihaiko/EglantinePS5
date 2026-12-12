@@ -19,7 +19,9 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <span>
 #include <thread>
@@ -55,6 +57,7 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_download_area.h"
 
 namespace Core::Memory {
@@ -67,6 +70,15 @@ u32& UnmappedReadFlag() {
 static inline bool AddressSpaceContains(const Common::PageTable& table, const Common::ProcessAddress addr, const std::size_t size) {
     const Common::ProcessAddress max_addr = 1ULL << table.GetAddressSpaceBits();
     return addr + size >= addr && addr + size <= max_addr;
+}
+
+/// The last page of `[vaddr, vaddr + size)`, or nothing when the range is empty or its end
+/// overflows: a wrapped end must not match an armed trap in the wrong range.
+static inline std::optional<u64> LastTrapPage(u64 vaddr, std::size_t size) {
+    if (size == 0 || size - 1 > std::numeric_limits<u64>::max() - vaddr) {
+        return std::nullopt;
+    }
+    return (vaddr + size - 1) >> LICHII_PAGEBITS;
 }
 
 // Implementation class used to keep the specifics of the memory subsystem hidden
@@ -154,7 +166,11 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, target,
                  Common::PageType::Memory);
-        ForgetReadTraps(GetInteger(base), size);
+        // EDEN_NX2_READ_TRAP_RETENTION=1: drop traps the replaced VMA armed. The map below resets
+        // the host protection of the new pages, so the bookkeeping is all that stays.
+        if (VideoCore::PortSwitches::ReadTrapRetention()) {
+            ForgetReadTraps(GetInteger(base), size);
+        }
 
 #ifdef HAS_HYPERVISOR
         if (hv_vm) {
@@ -187,7 +203,11 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, 0,
                  Common::PageType::Unmapped);
-        ForgetReadTraps(GetInteger(base), size);
+        // EDEN_NX2_READ_TRAP_RETENTION=1: an unmapped VMA can arm no trap. The unmap below drops
+        // the host mapping, so no page protection needs a pass here.
+        if (VideoCore::PortSwitches::ReadTrapRetention()) {
+            ForgetReadTraps(GetInteger(base), size);
+        }
 
         if (current_page_table->fastmem_arena) {
             LazyForget(GetInteger(base), size);
@@ -914,16 +934,19 @@ struct Memory::Impl {
     }
 
     bool ReadTrapArmed(u64 vaddr, u64 size) const {
-        if (size == 0 || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        const auto last_page = LastTrapPage(vaddr, size);
+        if (!last_page || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return false;
         }
         std::scoped_lock lk{read_trap_mutex};
         const auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
-        return it != armed_read_traps.end() && *it <= ((vaddr + size - 1) >> LICHII_PAGEBITS);
+        return it != armed_read_traps.end() && *it <= *last_page;
     }
 
+    /// EDEN_NX2_READ_TRAP_RETENTION=1: the trap state at the Memory seam, for the regression
+    /// test. Off, the seam reports nothing and the forget paths stay as they were.
     [[nodiscard]] bool IsReadTrapArmed(u64 vaddr, u64 size) const {
-        if (size == 0) {
+        if (!VideoCore::PortSwitches::ReadTrapRetention()) {
             return false;
         }
         return ReadTrapArmed(vaddr, size);
@@ -931,11 +954,12 @@ struct Memory::Impl {
 
     /// Takes read permission away again from armed pages that were just cached again.
     void ProtectArmedPages(u64 vaddr, u64 size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        const auto last_page = LastTrapPage(vaddr, size);
+        if (!last_page || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        const u64 page_end = *last_page + 1;
         for (auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
              it != armed_read_traps.end() && *it < page_end; ++it) {
             host_buffer->Protect(*it << LICHII_PAGEBITS, LICHII_PAGESIZE, Common::MemoryPermission{});
@@ -944,11 +968,12 @@ struct Memory::Impl {
 
     /// A slow-path read of a cached page: its trap, if any, has done its job.
     void DisarmReadTraps(u64 vaddr, size_t size) {
-        if (size == 0 || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        const auto last_page = LastTrapPage(vaddr, size);
+        if (!last_page || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        const u64 page_end = *last_page + 1;
         auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
         while (it != armed_read_traps.end() && *it < page_end) {
             // Still cached (this read came through the rasterizer path): writes stay trapped.
@@ -962,11 +987,12 @@ struct Memory::Impl {
     /// Removes armed read traps from `[vaddr, vaddr + size)` without touching host page
     /// protection (used when pages are unmapped or remapped).
     void ForgetReadTraps(u64 vaddr, size_t size) {
-        if (size == 0 || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        const auto last_page = LastTrapPage(vaddr, size);
+        if (!last_page || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        const u64 page_end = *last_page + 1;
         auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
         while (it != armed_read_traps.end() && *it < page_end) {
             it = armed_read_traps.erase(it);

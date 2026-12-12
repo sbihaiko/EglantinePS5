@@ -1467,7 +1467,12 @@ void GpuSplit::CheckRenderLocks() {
 
 void GpuSplit::WaitRender(std::source_location site) {
     if (on_back_thread && RenderPending()) {
-        CheckRenderLocks();
+        // EDEN_NX2_RENDER_LOCK_PARK_VERIFY=1: a join under a watched cache lock takes the AB/BA
+        // deadlock path against GPURender's FenceManager::SignalOrdering. Off, the join takes no
+        // extra lock check.
+        if (VideoCore::PortSwitches::RenderLockParkVerify()) {
+            CheckRenderLocks();
+        }
         ++render_joins;
         const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
         const bool parked = render_follower->Wait();

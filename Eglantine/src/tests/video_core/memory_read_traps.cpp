@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/page_table.h"
@@ -12,6 +14,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace {
 
@@ -39,10 +42,15 @@ void SetupProcessMemory(Core::System& system, Kernel::KProcess& process, u64 vad
 TEST_CASE("Memory keeps armed read traps across uncache and recache and forgets them on unmap",
           "[core][memory][read_traps]") {
     ScopedSystemTestContext context;
+    // EDEN_NX2_READ_TRAP_RETENTION is off by default: the test turns on the path it checks.
+    const bool prev_retention = VideoCore::PortSwitches::g_read_trap_retention.exchange(
+        true, std::memory_order_relaxed);
     const bool prev_reactive = Settings::values.use_reactive_flushing.GetValue();
     const bool prev_force = Settings::values.force_reactive_flushing;
     const auto prev_backend = Settings::values.cpu_backend.GetValue();
     SCOPE_EXIT {
+        VideoCore::PortSwitches::g_read_trap_retention.store(prev_retention,
+                                                             std::memory_order_relaxed);
         Settings::values.use_reactive_flushing.SetValue(prev_reactive);
         Settings::values.force_reactive_flushing = prev_force;
         Settings::values.cpu_backend.SetValue(prev_backend);
