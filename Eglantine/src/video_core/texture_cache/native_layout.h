@@ -33,11 +33,17 @@ inline constexpr u64 BotwNs2eProgramId = 0x04007EF00011E001ULL;
 }
 
 /// Whether `image` still holds GPU-written native-order contents (not replaced by guest writes or
-/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order.
+/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order, and
+/// across partial tile/layer writes where untouched subregions still hold GPU-written native bytes.
 [[nodiscard]] inline bool HasNativeGpuWrittenLayout(const ImageBase& image) noexcept {
-    return image.info.native_tiling && image.gpu_written &&
-           False(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Remapped |
-                                ImageFlagBits::GuestReplacedContents));
+    if (!image.info.native_tiling || !image.gpu_written ||
+        True(image.flags & (ImageFlagBits::Remapped | ImageFlagBits::GuestReplacedContents))) {
+        return false;
+    }
+    if (False(image.flags & ImageFlagBits::CpuModified)) {
+        return true;
+    }
+    return !image.dirty_ranges.empty() || !image.dirty_layers.empty();
 }
 
 /// EDEN_NX2_PORT_NATIVE_LAYOUT: the hinted GOB title set the cache uses. With the switch unset
