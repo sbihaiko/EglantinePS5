@@ -412,6 +412,11 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
                        block_depth, regs.pitch_in, dst_native);
     }
     if (dst_native) {
+        // EDEN_NX2_PORT_NATIVE_LAYOUT: drain the queued non-contiguous write invalidations before
+        // MarkNativeLayout restores the native layout over them.
+        if (VideoCore::PortSwitches::NativeLayout()) {
+            memory_manager.FlushCaching();
+        }
         rasterizer->AccessAccelerateDMA().MarkNativeLayout(dst_addr, dst_size);
     }
 }
@@ -479,6 +484,11 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
                        dst.block_size.height, dst.block_size.depth, pitch, dst_native);
     }
     if (dst_native) {
+        // EDEN_NX2_PORT_NATIVE_LAYOUT: drain the queued non-contiguous write invalidations before
+        // MarkNativeLayout restores the native layout over them.
+        if (VideoCore::PortSwitches::NativeLayout()) {
+            memory_manager.FlushCaching();
+        }
         rasterizer->AccessAccelerateDMA().MarkNativeLayout(regs.offset_out, dst_size);
     }
 }

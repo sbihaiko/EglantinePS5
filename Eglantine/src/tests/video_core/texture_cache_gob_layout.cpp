@@ -1178,6 +1178,24 @@ TEST_CASE("Zelda NS2E retires native layout override after guest CPU writes",
     }
 }
 
+TEST_CASE("Marking a native-order run also marks the page filter",
+          "[video_core][texture_cache][gob_layout]") {
+    Fixture f;
+    VideoCore::PortSwitches::g_native_layout.store(true, std::memory_order_relaxed);
+    SCOPE_EXIT { VideoCore::PortSwitches::g_native_layout.store(false, std::memory_order_relaxed); };
+    const u64 program_id = Settings::GetCurrentProgramID();
+    SCOPE_EXIT { Settings::SetCurrentProgramID(program_id); };
+    Settings::SetCurrentProgramID(VideoCommon::TotkNs2eProgramId);
+
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr size_t size = 0x4000;
+    const DAddr cpu_addr = *f.memory->GpuToCpuAddress(gpu_addr);
+    REQUIRE_FALSE(f.cache->page_filter.Any(cpu_addr, size));
+
+    f.cache->MarkNativeOrderAt(gpu_addr, size);
+    CHECK(f.cache->page_filter.Any(cpu_addr, size));
+}
+
 TEST_CASE("Cached Xenoblade LUT layout is invalidated by a conflicting write",
           "[video_core][texture_cache][gob_layout]") {
     using namespace VideoCommon;
