@@ -44,6 +44,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_split_wait.h"
 #include "video_core/textures/workers.h"
 
 namespace VideoCommon {
@@ -1118,40 +1119,45 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
         std::this_thread::yield();
         return;
     }
-    // The back checks front_waiting after publishing progress or going quiet. Recheck after
-    // registering and taking the wake snapshot so progress before or during registration counts.
+    // The back checks front_waiting after publishing progress or going quiet. The waiter
+    // registers first and then asks its predicate, so progress before or during registration
+    // counts.
     front_waiting.store(true, std::memory_order_seq_cst);
-    const u32 seen = front_wake.load(std::memory_order_seq_cst);
     // The same predicate as the caller's: a map's wait reads the back's consume (issue #61).
     const auto done = [&] {
         return !back_running.load(std::memory_order_seq_cst) ||
                (Reached(site, target, on_engine, std::memory_order_seq_cst) &&
                 (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
     };
-    if (!done()) {
-        if (!front_trace) {
-            front_wake.wait(seen, std::memory_order_seq_cst);
-        } else {
-            // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
-            // a console hang shows which thread it waits for (#61). A missed notify costs one
-            // slice, never a hang.
-            using Clock = std::chrono::steady_clock;
-            const Clock::time_point start = Clock::now();
-            Clock::time_point next = start + std::chrono::seconds{1};
-            for (;;) {
-                {
-                    std::unique_lock lock{front_trace_mutex};
-                    if (front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done)) {
-                        break;
-                    }
-                }
-                const Clock::time_point now = Clock::now();
-                if (now >= next) {
-                    next = now + std::chrono::seconds{1};
-                    TraceFrontWait(target, wait_for_idle, on_engine, site, start);
-                }
+    if (front_trace) {
+        // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
+        // a console hang shows which thread it waits for (#61).
+        using Clock = std::chrono::steady_clock;
+        const Clock::time_point start = Clock::now();
+        Clock::time_point next = start + std::chrono::seconds{1};
+        const auto slice = [&] {
+            std::unique_lock lock{front_trace_mutex};
+            const bool now_done = front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done);
+            lock.unlock();
+            if (now_done) {
+                return;
             }
-        }
+            const Clock::time_point now = Clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds{1};
+                TraceFrontWait(target, wait_for_idle, on_engine, site, start);
+            }
+        };
+        VideoCommon::Nx2SplitWait::WaitFor(done, slice);
+    } else {
+        // Issue #87: the front's sleep has a deadline. A notification that never comes, or one
+        // that raced the registration above, costs one slice of the frame and not the frame: the
+        // next slice asks the predicate again.
+        const auto slice = [&] {
+            std::unique_lock lock{front_trace_mutex};
+            front_trace_cv.wait_for(lock, std::chrono::milliseconds{10}, done);
+        };
+        VideoCommon::Nx2SplitWait::WaitFor(done, slice);
     }
     front_waiting.store(false, std::memory_order_relaxed);
 }
@@ -2071,8 +2077,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         RaisePlayed();
     }
     back_running.store(false, std::memory_order_seq_cst);
-    front_wake.fetch_add(1, std::memory_order_seq_cst);
-    front_wake.notify_all();
+    // A front parked in its slice sees the stop on its next ask, within the slice.
+    front_trace_cv.notify_all();
 }
 
 void GpuSplit::ReportAcquire() {
