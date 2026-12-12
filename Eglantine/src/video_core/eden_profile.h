@@ -25,7 +25,9 @@
 //
 // Fields are fixed and never reorder, every phase appears in every line, and a total is the sum
 // of the window's calls. The switch is read once at start (VideoCore::CreateGPU), and with it off
-// a hook is one test of a flag.
+// a hook is one test of a flag. The plain (non-follower) draw and dispatch paths note their sites
+// only when EDEN_PROFILE is on and EDEN_PROFILE_PLAIN_PATH is not 0; the latter is on by default,
+// so EDEN_PROFILE=1 alone answers in the configuration the owner runs (render follower off).
 namespace VideoCommon::EdenProfile {
 
 using Site = Nx2RenderFollower::Site;
@@ -39,15 +41,35 @@ inline constexpr u64 ReportWindowNs = 1'000'000'000;
 /// EDEN_PROFILE's value, off by default. Read once by ReadSwitch; a test sets it directly.
 inline bool g_enabled = false;
 
+/// Whether the plain path notes its sites, off until ReadSwitch resolves it. EDEN_PROFILE=1 alone
+/// turns it on with the render follower off, and EDEN_PROFILE_PLAIN_PATH=0 turns it off without
+/// turning the profiler off. Read once by ReadSwitch.
+inline bool g_plain_path = false;
+
+/// The one decision ReadSwitch makes for the plain path, so a host test covers it without the
+/// environment.
+[[nodiscard]] inline bool PlainPathEnabledFrom(const char* profile, const char* plain) noexcept {
+    const bool enabled = profile != nullptr && profile[0] != '0';
+    return enabled && (plain == nullptr || plain[0] != '0');
+}
+
 /// Called by VideoCore::CreateGPU, once. Like the other EDEN_* switches, a value that starts with
 /// '0' turns it off.
 inline void ReadSwitch() noexcept {
     const char* const value = std::getenv("EDEN_PROFILE");
     g_enabled = value != nullptr && value[0] != '0';
+    const char* const plain = std::getenv("EDEN_PROFILE_PLAIN_PATH");
+    g_plain_path = plain != nullptr ? plain[0] != '0' : true;
 }
 
 [[nodiscard]] inline bool Enabled() noexcept {
     return g_enabled;
+}
+
+/// Whether the plain (non-follower) path notes its sites. One test of a flag, so the notes cost
+/// nothing when EDEN_PROFILE is off.
+[[nodiscard]] inline bool PlainPathEnabled() noexcept {
+    return g_enabled && g_plain_path;
 }
 
 /// The production clock: steady nanoseconds, one base for every line.

@@ -99,6 +99,20 @@ TEST_CASE("A packet body that resumes after a wait is one call", "[video_core][e
     CHECK(g_lines[0].find(" longest_ms=3.000 longest_phase=flush-work") != std::string::npos);
 }
 
+TEST_CASE("EDEN_PROFILE alone turns the plain-path notes on", "[video_core][eden_profile]") {
+    using VideoCommon::EdenProfile::PlainPathEnabledFrom;
+    // The switch off: the plain path notes nothing, whatever its own override says.
+    CHECK_FALSE(PlainPathEnabledFrom(nullptr, nullptr));
+    CHECK_FALSE(PlainPathEnabledFrom("0", nullptr));
+    CHECK_FALSE(PlainPathEnabledFrom("0", "1"));
+    // The switch on, with no override: the plain path notes, so the owner's EDEN_PROFILE=1 works.
+    CHECK(PlainPathEnabledFrom("1", nullptr));
+    CHECK(PlainPathEnabledFrom("1", ""));
+    CHECK(PlainPathEnabledFrom("1", "1"));
+    // The override turns the plain-path notes off without turning the profiler off.
+    CHECK_FALSE(PlainPathEnabledFrom("1", "0"));
+}
+
 TEST_CASE("With the switch off the profiler emits no line", "[video_core][eden_profile]") {
     VideoCommon::EdenProfile::g_enabled = false;
     g_now_ns = 0;

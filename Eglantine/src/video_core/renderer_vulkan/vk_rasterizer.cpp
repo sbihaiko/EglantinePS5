@@ -2712,6 +2712,18 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
         gpu.TickWork();
         return;
     }
+    // #93: the plain draw body is the packet-play phase, so EDEN_PROFILE answers with the render
+    // follower off. A draw the follower handles unlent returns before this body, so its site is
+    // counted once.
+    const bool profile_plain = VideoCommon::EdenProfile::PlainPathEnabled();
+    if (profile_plain) {
+        VideoCommon::EdenProfile::EnterSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
+    }
+    SCOPE_EXIT {
+        if (profile_plain) {
+            VideoCommon::EdenProfile::LeaveSite();
+        }
+    };
     PrepareDraw(is_indexed, [this, is_indexed, instance_count](GraphicsPipeline& pipeline) {
         const auto& draw_state = maxwell3d->draw_manager.draw_state;
         const u32 num_instances{instance_count};
@@ -2773,6 +2785,16 @@ void RasterizerVulkan::DrawIndirect() {
         ++trace_indirect;
     }
     buffer_cache.SetDrawIndirect(&params);
+    // #93: an indirect plain draw notes the same packet-play phase as a direct one.
+    const bool profile_plain = VideoCommon::EdenProfile::PlainPathEnabled();
+    if (profile_plain) {
+        VideoCommon::EdenProfile::EnterSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
+    }
+    SCOPE_EXIT {
+        if (profile_plain) {
+            VideoCommon::EdenProfile::LeaveSite();
+        }
+    };
     PrepareDraw(params.is_indexed, [this, &params](GraphicsPipeline&) {
         if (VideoCommon::RenderTrace::SampleFrame(render_trace_frame) && render_trace_draws <= 2048) {
             LOG_DEBUG(Render_Vulkan,
@@ -3896,7 +3918,28 @@ void RasterizerVulkan::DispatchCompute() {
         return;
     }
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Compute};
+    // #93: the plain dispatch body is a phase of its own, like the unlent one, so EDEN_PROFILE
+    // answers with the render follower off. The body opens DispatchPlay once, the scheduler flush
+    // closes it as FlushWork, and the body resumes as the same call; one Leave closes the body.
+    // The notes sit after the lend decision: a dispatch GPURender plays unlent never enters this
+    // body, so PlayUnlentDispatch stays its only note and it is counted once.
+    using Site = VideoCommon::Nx2RenderFollower::Site;
+    const bool profile_plain = VideoCommon::EdenProfile::PlainPathEnabled();
+    if (profile_plain) {
+        VideoCommon::EdenProfile::EnterSite(Site::DispatchPlay);
+    }
+    SCOPE_EXIT {
+        if (profile_plain) {
+            VideoCommon::EdenProfile::LeaveSite();
+        }
+    };
+    if (profile_plain) {
+        VideoCommon::GpuSplit::NoteRenderSite(Site::FlushWork);
+    }
     FlushWork(true);
+    if (profile_plain) {
+        VideoCommon::GpuSplit::NoteRenderSite(Site::DispatchPlay);
+    }
     gpu_memory->FlushCaching();
     if (frame_dump.Capturing()) {
         frame_dump.EndPass();
