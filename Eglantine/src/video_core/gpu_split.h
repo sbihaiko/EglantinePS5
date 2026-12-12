@@ -208,6 +208,14 @@ public:
         return std::chrono::milliseconds{10};
     }
 
+    /// A host test binds a sink and reads the front's trace lines without the environment, as the
+    /// render follower's sink does: the sink alone turns the trace on for the front's waits.
+    using TraceSink = void (*)(void* user, const char* line);
+    void SetTraceSink(TraceSink sink, void* user) noexcept {
+        trace_sink = sink;
+        trace_user = user;
+    }
+
     /// Whether the calling thread is the back. GPURender counts as the back inside a call the
     /// back lent it, the back parked (Fritchii ead877857).
     [[nodiscard]] static bool OnBackThread() {
@@ -1323,6 +1331,8 @@ public:
 
 private:
     friend struct GpuSplitTestAccess;
+    /// The front wait's tests drive SleepForBack without a GPU or a back thread (issue #90).
+    friend struct GpuSplitFrontWaitTestAccess;
 
     enum class Kind : u64 {
         Wrap,   ///< The rest of the ring is unused: continue at its start
@@ -1836,8 +1846,12 @@ private:
     /// waiter asks its predicate again after each slice, so a notification that never comes, or
     /// one that races the registration, costs one slice and not the frame (issue #87). The slice
     /// is FrontWaitSlice() whether the trace is on or off; EDEN_NX2_FOLLOWER_TRACE=1 only names
-    /// the wait once per second (issue #90). Set in MaybeStart before the back thread starts.
+    /// the wait once per second (issue #90). Set in MaybeStart before the back thread starts; a
+    /// test's sink alone turns the trace on (SetTraceSink).
     bool front_trace{};
+    /// Where the trace lines go: stderr unless a test binds a sink.
+    TraceSink trace_sink{};
+    void* trace_user{};
     std::mutex front_trace_mutex;
     std::condition_variable front_trace_cv;
     /// The back's position when it last ran out of work, stored before it waits: while

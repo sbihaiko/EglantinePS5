@@ -1132,27 +1132,18 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
                (Reached(site, target, on_engine, std::memory_order_seq_cst) &&
                 (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
     };
-    if (front_trace) {
-        // EDEN_NX2_FOLLOWER_TRACE=1: name the front's wait once per second, so a console hang
-        // shows which thread it waits for (#61). The slice stays FrontWaitSlice(): a diagnostic
-        // switch changes what the app logs, never how long it waits (#90).
+    if (front_trace || trace_sink != nullptr) {
+        // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
+        // a console hang shows which thread it waits for (#61).
         using Clock = std::chrono::steady_clock;
         const Clock::time_point start = Clock::now();
-        Clock::time_point next = start + std::chrono::seconds{1};
         const auto slice = [&] {
             std::unique_lock lock{front_trace_mutex};
-            const bool now_done = front_trace_cv.wait_for(lock, FrontWaitSlice(), done);
-            lock.unlock();
-            if (now_done) {
-                return;
-            }
-            const Clock::time_point now = Clock::now();
-            if (now >= next) {
-                next = now + std::chrono::seconds{1};
-                TraceFrontWait(target, wait_for_idle, on_engine, site, start);
-            }
+            front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done);
         };
-        VideoCommon::Nx2SplitWait::WaitFor(done, slice);
+        VideoCommon::Nx2SplitWait::WaitForTraced(
+            done, slice, [] { return std::chrono::steady_clock::now(); }, std::chrono::seconds{1},
+            [&] { TraceFrontWait(target, wait_for_idle, on_engine, site, start); });
     } else {
         // Issue #87: the front's sleep has a deadline. A notification that never comes, or one
         // that raced the registration above, costs one slice of the frame and not the frame: the
@@ -1186,7 +1177,12 @@ void GpuSplit::TraceFrontWait(u64 target, bool wait_for_idle, bool on_engine, Dr
         static_cast<unsigned long long>(back_idle_at.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(follower_pushed),
         static_cast<unsigned long long>(follower_played), static_cast<long long>(ms.count()));
-    std::fprintf(stderr, "%s\n", line);
+    const TraceSink sink = trace_sink;
+    if (sink != nullptr) {
+        sink(trace_user, line);
+    } else {
+        std::fprintf(stderr, "%s\n", line);
+    }
 }
 
 void GpuSplit::FlushStateSlow() {

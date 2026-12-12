@@ -23,4 +23,27 @@ template <typename Done, typename Slice>
     return true;
 }
 
+/// Runs `slice` until `done` holds, as WaitFor does, and calls `trace` when `now()` passes each
+/// `period`. The period is measured on `now`, never on the slices: how long one slice blocks
+/// never changes how often the wait names itself, and how often it names itself never changes
+/// the slice (issue #90). `now` and `trace` are the caller's, so a host test pins the cadence on
+/// a clock it steps itself.
+template <typename Done, typename Slice, typename Now, typename Trace>
+[[nodiscard]] bool WaitForTraced(const Done& done, const Slice& slice, const Now& now,
+                                 std::chrono::nanoseconds period, const Trace& trace) {
+    auto next = now() + period;
+    while (!done()) {
+        slice();
+        if (done()) {
+            break;
+        }
+        const auto at = now();
+        if (at >= next) {
+            next = at + period;
+            trace();
+        }
+    }
+    return true;
+}
+
 } // namespace VideoCommon::Nx2SplitWait
