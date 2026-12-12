@@ -418,11 +418,18 @@ jobs:
 
       # The posted map half of issue #61 exists only with the two switches GpuSplit::MaybeStart
       # reads once at start (nx2_map_consume.cpp); the case skips without them. Run its tag again
-      # with both on, so the gate cannot pass while the case skips.
+      # with both on, so the gate cannot pass while the case skips. A skip exits 0 in Catch2, so
+      # the step also requires the case's assertions to have run: a skip prints none.
       - name: Run the posted-map drain case with its switches on
         run: |
           EDEN_NX2_RENDER_FOLLOWER=1 EDEN_NX2_RENDER_OWNS=1 \
-            "$RUNNER_TEMP/build-host/bin/video_core_tests" "[map_consume]"
+            "$RUNNER_TEMP/build-host/bin/video_core_tests" "[map_consume]" > map_consume.log 2>&1
+          cat map_consume.log
+          if ! grep -Eq 'All tests passed \([1-9][0-9]* assertions? in 1 test case\)' \
+              map_consume.log; then
+            echo "the [map_consume] case did not run its assertions: it skipped or ran none"
+            exit 1
+          fi
 
       - name: Report disk
         if: always()
