@@ -500,6 +500,9 @@ public:
      */
     void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size);
 
+    /// Whether any page in `[vaddr, vaddr + size)` currently has an armed rasterizer read trap.
+    [[nodiscard]] bool IsReadTrapArmed(Common::ProcessAddress vaddr, u64 size) const;
+
     /**
      * Marks each page within the specified address range as debug or non-debug.
      * Debug addresses are not accessible from fastmem pointers.

@@ -154,6 +154,7 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, target,
                  Common::PageType::Memory);
+        ForgetReadTraps(GetInteger(base), size);
 
 #ifdef HAS_HYPERVISOR
         if (hv_vm) {
@@ -186,6 +187,7 @@ struct Memory::Impl {
 #endif
         MapPages(page_table, base / LICHII_PAGESIZE, size / LICHII_PAGESIZE, 0,
                  Common::PageType::Unmapped);
+        ForgetReadTraps(GetInteger(base), size);
 
         if (current_page_table->fastmem_arena) {
             LazyForget(GetInteger(base), size);
@@ -911,13 +913,20 @@ struct Memory::Impl {
         protect_run();
     }
 
-    bool ReadTrapArmed(u64 vaddr, u64 size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+    bool ReadTrapArmed(u64 vaddr, u64 size) const {
+        if (size == 0 || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return false;
         }
         std::scoped_lock lk{read_trap_mutex};
         const auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
         return it != armed_read_traps.end() && *it <= ((vaddr + size - 1) >> LICHII_PAGEBITS);
+    }
+
+    [[nodiscard]] bool IsReadTrapArmed(u64 vaddr, u64 size) const {
+        if (size == 0) {
+            return false;
+        }
+        return ReadTrapArmed(vaddr, size);
     }
 
     /// Takes read permission away again from armed pages that were just cached again.
@@ -935,7 +944,7 @@ struct Memory::Impl {
 
     /// A slow-path read of a cached page: its trap, if any, has done its job.
     void DisarmReadTraps(u64 vaddr, size_t size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        if (size == 0 || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
@@ -945,6 +954,21 @@ struct Memory::Impl {
             // Still cached (this read came through the rasterizer path): writes stay trapped.
             host_buffer->Protect(*it << LICHII_PAGEBITS, LICHII_PAGESIZE,
                                  Common::MemoryPermission::Read);
+            it = armed_read_traps.erase(it);
+            armed_read_trap_count.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+
+    /// Removes armed read traps from `[vaddr, vaddr + size)` without touching host page
+    /// protection (used when pages are unmapped or remapped).
+    void ForgetReadTraps(u64 vaddr, size_t size) {
+        if (size == 0 || armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+            return;
+        }
+        std::scoped_lock lk{read_trap_mutex};
+        const u64 page_end = ((vaddr + size - 1) >> LICHII_PAGEBITS) + 1;
+        auto it = armed_read_traps.lower_bound(vaddr >> LICHII_PAGEBITS);
+        while (it != armed_read_traps.end() && *it < page_end) {
             it = armed_read_traps.erase(it);
             armed_read_trap_count.fetch_sub(1, std::memory_order_relaxed);
         }
@@ -1506,7 +1530,7 @@ struct Memory::Impl {
     std::atomic<u64> read_trap_generation{};
     std::set<u64> armed_read_traps;
     std::atomic<size_t> armed_read_trap_count{};
-    std::mutex read_trap_mutex;
+    mutable std::mutex read_trap_mutex;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES> rasterizer_write_areas{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
@@ -1720,6 +1744,10 @@ void Memory::RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, 
 
 void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size) {
     impl->RasterizerArmReadTraps(GetInteger(vaddr), size);
+}
+
+bool Memory::IsReadTrapArmed(Common::ProcessAddress vaddr, u64 size) const {
+    return impl->IsReadTrapArmed(GetInteger(vaddr), size);
 }
 
 void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug) {
