@@ -59,14 +59,19 @@ public:
             ++depth;
             return true;
         }
-        std::uint32_t expected = 0;
-        if (!state.compare_exchange_strong(expected, 1, std::memory_order_acquire,
-                                           std::memory_order_relaxed)) {
-            return false;
+        // Bit 0 is the lock and a sleeper is the next bit: a free lock still counts its sleepers,
+        // so the claim reads bit 0 alone and leaves every sleeper bit in place (Acquire does the
+        // same). Asking for state == 0 refuses a free lock whose sleepers have not left yet.
+        std::uint32_t cur = state.load(std::memory_order_relaxed);
+        while ((cur & 1u) == 0) {
+            if (state.compare_exchange_weak(cur, cur | 1u, std::memory_order_acquire,
+                                            std::memory_order_relaxed)) {
+                owner.store(self, std::memory_order_relaxed);
+                depth = 1;
+                return true;
+            }
         }
-        owner.store(self, std::memory_order_relaxed);
-        depth = 1;
-        return true;
+        return false;
     }
 
     [[nodiscard]] bool HeldByCurrentThread() const {
