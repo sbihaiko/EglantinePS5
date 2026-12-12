@@ -22,17 +22,15 @@
 // - EDEN_NX2_PORT_PHASE14=1: the deeper follower ring and the 16-page clean-invalidation
 //   generation cache.
 // SPEC 29 follow-up, #46: the seven perf commits Lichii landed after Phase 14. Each keeps its own
-// switch, off by default. This commit (SPEC 29, #54) consumes only EDEN_NX2_PORT_FRAMEPACING; the
-// other six are declared here because f72f96acc3 declares them, and their consuming commits
-// follow in chain B.
+// switch, off by default. This commit (SPEC 29, #54) consumes only EDEN_NX2_PORT_FRAMEPACING. The
+// back-loop switch (#58) is not here: #94 removed it, because no code read it. The other five are
+// declared here because f72f96acc3 declares them, and their consuming commits follow in chain B.
 // - EDEN_NX2_PORT_FRAMEPACING=1: Mario Kart World runs a frame ahead, GPURender composites unlent,
 //   the back-side frame tick splits into a light and a full half, and the front sleeps 150 us.
 // - EDEN_NX2_PORT_PERF_COMMON=1: the common, core and Dynarmic half of the #3166 port.
 // - EDEN_NX2_PORT_PERF_GPU=1: the video_core half of the #3166 port (GpuSplit sync, DmaPusher,
 //   Turing macro JIT, AddInstances).
 // - EDEN_NX2_PORT_PERF_CACHES=1: the buffer, texture, query and sampler fast paths of #3166.
-// - EDEN_NX2_PORT_BACK_FAST=1: GPUBack inlines its hot kinds, and the clean-invalidation cache
-//   becomes a 128-entry table with an epoch.
 // - EDEN_NX2_PORT_PAGE_TLB=1: the 128-entry big-page TLB, the cached fast-draw mask and the
 //   aligned delta.
 // - EDEN_NX2_PORT_MEM_FAST=1: MemoryManager cache-line split, the 4 KiB small-page TLB and the
@@ -79,7 +77,6 @@ inline std::atomic<bool> g_phase14{false};
 inline std::atomic<bool> g_frame_pacing{false};
 inline std::atomic<bool> g_perf_gpu{false};
 inline std::atomic<bool> g_perf_caches{false};
-inline std::atomic<bool> g_back_fast{false};
 inline std::atomic<bool> g_page_tlb{false};
 inline std::atomic<bool> g_mem_fast{false};
 inline std::atomic<bool> g_cube_gob{false};
@@ -115,7 +112,6 @@ inline void ReadSwitch() {
     g_frame_pacing.store(Parse("EDEN_NX2_PORT_FRAMEPACING"), std::memory_order_relaxed);
     g_perf_gpu.store(Parse("EDEN_NX2_PORT_PERF_GPU"), std::memory_order_relaxed);
     g_perf_caches.store(Parse("EDEN_NX2_PORT_PERF_CACHES"), std::memory_order_relaxed);
-    g_back_fast.store(Parse("EDEN_NX2_PORT_BACK_FAST"), std::memory_order_relaxed);
     g_page_tlb.store(Parse("EDEN_NX2_PORT_PAGE_TLB"), std::memory_order_relaxed);
     g_mem_fast.store(Parse("EDEN_NX2_PORT_MEM_FAST"), std::memory_order_relaxed);
     g_cube_gob.store(Parse("EDEN_NX2_PORT_CUBE_GOB"), std::memory_order_relaxed);
@@ -167,10 +163,6 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool PerfCaches() noexcept {
     return g_perf_caches.load(std::memory_order_relaxed);
-}
-
-[[nodiscard]] inline bool BackFast() noexcept {
-    return g_back_fast.load(std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool PageTlb() noexcept {
