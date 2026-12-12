@@ -65,9 +65,9 @@ bool IsBlockCompressed(PixelFormat format) {
 } // namespace
 
 bool IsMaxwellGobUpload(const ImageInfo& info, const TICEntry& config) {
-    // BC7 keeps its own layout rule: the base skipped it with the maxwell_gob_layout early-out,
-    // and a hinted cube array now carries that flag without taking this upload path.
-    if (config.load_store_hint == 0 || !config.IsBlockLinear() || IsBC7(info.format) ||
+    // A hinted cube array carries maxwell_gob_layout under EDEN_NX2_PORT_CUBE_GOB, so it keeps
+    // the base rule here and does not take this upload path.
+    if (config.load_store_hint == 0 || !config.IsBlockLinear() || info.maxwell_gob_layout ||
         info.num_samples != 1 || config.BaseLayer() != 0) {
         return false;
     }
