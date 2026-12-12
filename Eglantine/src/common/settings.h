@@ -773,7 +773,7 @@ struct Values {
 
     // The GPU render thread (video_core/gpu_split.cpp, the render follower): records Vulkan
     // commands off the GPU back thread. Experimental, so off by default; EDEN_NX2_RENDER_FOLLOWER
-    // overrides it either way.
+    // overrides it either way, and EDEN_NX2_PORT_RENDER_THREAD=1 turns it on whatever it says.
     SwitchableSetting<bool> render_thread{linkage, false, "render_thread",
                                           Category::RendererAdvanced};
 

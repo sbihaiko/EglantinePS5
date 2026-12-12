@@ -32,6 +32,9 @@ constexpr std::size_t MinCoresForGpuThreadPinning = 6;
 /// and every other thread of the process is kept off it (see ReserveGpuBackCore in thread.h).
 constexpr std::size_t CoresForGpuBackCorePinning = 4;
 
+/// Physical performance cores needed before GPURender gets a core of its own (RENDER_CORE switch).
+constexpr std::size_t MinCoresForDedicatedRenderThread = 8;
+
 /// Logical processor ids for each pinned role. All three are empty when the host has fewer than
 /// MinCoresForGpuThreadPinning performance cores and does not get the four-core plan.
 struct GpuThreadPinning {
@@ -41,9 +44,15 @@ struct GpuThreadPinning {
     std::size_t domain_cores{};
     std::vector<u32> front;
     std::vector<u32> back;
+    /// Empty unless render_core_dedicated: GPURender then runs on its own physical core.
+    std::vector<u32> render;
     std::vector<u32> guest;
     /// Set when a multi-CCD CPU was narrowed to one L3 cache domain to avoid cross-CCD traffic.
     bool single_cache_domain{};
+    /// Set when GPURender got its own physical performance core (see render).
+    bool render_core_dedicated{};
+    /// The physical core of render; meaningful only when render_core_dedicated is set.
+    u32 render_core{};
     /// Set by the four-core plan: only the back is pinned, and while it runs every other thread
     /// of the process is kept off its core (ReserveGpuBackCore). front and guest list those other
     /// processors; on Linux they are not pinned on this plan, and Windows skips it.

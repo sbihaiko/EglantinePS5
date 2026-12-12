@@ -3,12 +3,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <iterator>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "common/core_pinning.h"
 #include "common/thread.h"
 #include "common/thread_reservation.h"
+#include "video_core/nx2_port_switches.h"
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <cerrno>
 #include <chrono>
@@ -114,6 +116,57 @@ TEST_CASE("Core pinning: 8 cores, 16 threads", "[common][core_pinning]") {
     CHECK(plan.back == Ids(4, 2));
     CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 10)));
     CheckCoresAreDedicated(processors, plan);
+}
+
+namespace {
+
+// Sets EDEN_NX2_PORT_RENDER_CORE the way the process reads it at start, then reads it.
+void SetRenderCoreSwitch(const char* value) {
+    if (value != nullptr) {
+        setenv("EDEN_NX2_PORT_RENDER_CORE", value, 1);
+    } else {
+        unsetenv("EDEN_NX2_PORT_RENDER_CORE");
+    }
+    VideoCore::PortSwitches::ReadSwitch();
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Core pinning: GPURender gets its own core with the render core switch",
+          "[common][core_pinning]") {
+    SetRenderCoreSwitch("1");
+    const auto processors = Uniform(8, 2);
+    const auto plan = Common::PlanGpuThreadPinning(processors);
+    CHECK(plan.render_core_dedicated);
+    CHECK(plan.front == Ids(2, 2));
+    CHECK(plan.back == Ids(4, 2));
+    CHECK(plan.render == Ids(6, 2));
+    CHECK(plan.guest == Concat(Ids(0, 2), Ids(8, 8)));
+    CheckCoresAreDedicated(processors, plan);
+    CHECK(CoreOf(processors, plan.render.front()) != CoreOf(processors, plan.front.front()));
+    CHECK(CoreOf(processors, plan.render.front()) != CoreOf(processors, plan.back.front()));
+    SetRenderCoreSwitch(nullptr);
+}
+
+TEST_CASE("Core pinning: fewer than 8 cores give GPURender no core of its own",
+          "[common][core_pinning]") {
+    SetRenderCoreSwitch("1");
+    const auto plan = Common::PlanGpuThreadPinning(Uniform(7, 2));
+    CHECK(!plan.render_core_dedicated);
+    CHECK(plan.render.empty());
+    CHECK(plan.front == Ids(2, 2));
+    CHECK(plan.back == Ids(4, 2));
+    CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 8)));
+    SetRenderCoreSwitch(nullptr);
+}
+
+TEST_CASE("Core pinning: the render core switch off keeps GPURender unpinned",
+          "[common][core_pinning]") {
+    SetRenderCoreSwitch(nullptr);
+    const auto plan = Common::PlanGpuThreadPinning(Uniform(8, 2));
+    CHECK(!plan.render_core_dedicated);
+    CHECK(plan.render.empty());
+    CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 10)));
 }
 
 TEST_CASE("Core pinning: 6 cores, 12 threads", "[common][core_pinning]") {

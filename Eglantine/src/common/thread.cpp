@@ -645,6 +645,10 @@ void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
 const Common::GpuThreadPinning& LinuxPinningPlan() {
     static const Common::GpuThreadPinning plan = [] {
         Common::GpuThreadPinning result = Common::PlanGpuThreadPinning(LinuxProcessors());
+        if (result.render_core_dedicated) {
+            LOG_INFO(Common, "GPURender: physical core {} of its own, {} logical processors",
+                     result.render_core, result.render.size());
+        }
         if (result.back_core_reserved) {
             LOG_INFO(Common,
                      "GPU thread pinning: {} cores with SMT; while a GPU back thread runs, it "
@@ -929,6 +933,7 @@ void PinCurrentThread(PinnedRole role) {
     struct PinnedCpuSets {
         std::vector<ULONG> front;
         std::vector<ULONG> back;
+        std::vector<ULONG> render;
         std::vector<ULONG> guest;
     };
     static const PinnedCpuSets pinned = [] {
@@ -959,13 +964,19 @@ void PinCurrentThread(PinnedRole role) {
                      "the other {} performance cores ({} logical processors)",
                      plan.performance_cores - 2, plan.guest.size());
         }
+        if (plan.render_core_dedicated) {
+            LOG_INFO(Common, "GPURender: physical core {} of its own, {} logical processors",
+                     plan.render_core, plan.render.size());
+        }
         return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
                              {plan.back.begin(), plan.back.end()},
+                             {plan.render.begin(), plan.render.end()},
                              {plan.guest.begin(), plan.guest.end()}};
     }();
-    const std::vector<ULONG>& ids = role == PinnedRole::GpuFront  ? pinned.front
-                                    : role == PinnedRole::GpuBack ? pinned.back
-                                                                  : pinned.guest;
+    const std::vector<ULONG>& ids = role == PinnedRole::GpuFront    ? pinned.front
+                                    : role == PinnedRole::GpuBack   ? pinned.back
+                                    : role == PinnedRole::GpuRender ? pinned.render
+                                                                    : pinned.guest;
     if (!ids.empty()) {
         SelectCurrentThreadCpuSets(ids);
     }
@@ -976,9 +987,10 @@ void PinCurrentThread(PinnedRole role) {
         // thread off its core: a title without a back keeps every CPU.
         return;
     }
-    const std::vector<u32>& cpus = role == PinnedRole::GpuFront  ? plan.front
-                                   : role == PinnedRole::GpuBack ? plan.back
-                                                                 : plan.guest;
+    const std::vector<u32>& cpus = role == PinnedRole::GpuFront    ? plan.front
+                                   : role == PinnedRole::GpuBack   ? plan.back
+                                   : role == PinnedRole::GpuRender ? plan.render
+                                                                   : plan.guest;
     if (!cpus.empty()) {
         SetCurrentThreadAffinity(cpus);
     }
