@@ -12,6 +12,7 @@ With EDEN_CPU_FRAME=1 the emulator prints one line on stderr about every 5 s
 This check reads a stderr.log pulled from the console and fails when:
 
   - the log has no `EDEN_CPU_FRAME` line (missing),
+  - the log has no `EDEN_CPU_FRAME_THREAD` line that names GPURender and its core (missing),
   - a line is malformed (a field missing, repeated, unknown, or not a number),
   - `busiest` names a thread that has no reading on its line, or a thread that is not the one
     with the largest CPU time, or a share that is more than 2 points from `<cpu>` / `frame_ms`
@@ -32,6 +33,8 @@ import re
 import sys
 
 TAG = "EDEN_CPU_FRAME"
+RENDER_TAG = "EDEN_CPU_FRAME_THREAD"
+RENDER_CORE = re.compile(r"^([0-9]+|unpinned|shared-guest)$")
 CORES = tuple("core%d" % index for index in range(6))
 OTHERS = ("gpu", "gpuback", "vkworker")
 THREADS = CORES + OTHERS
@@ -120,6 +123,26 @@ def check(text):
     return problems, lines
 
 
+def render_thread(text):
+    """Return (problems, cores): the core named on each EDEN_CPU_FRAME_THREAD GPURender line."""
+    problems, cores = [], []
+    for number, line in enumerate(text.splitlines(), 1):
+        tokens = line.split()
+        if not tokens or tokens[0] != RENDER_TAG:
+            continue
+        fields = dict(token.partition("=")[::2] for token in tokens[1:])
+        if sorted(fields) != ["core", "name"] or fields["name"] != "GPURender" \
+                or not RENDER_CORE.match(fields["core"]):
+            problems.append("line %d: %s is not name=GPURender core=<N|unpinned|shared-guest> "
+                            "(malformed)" % (number, RENDER_TAG))
+            continue
+        cores.append(fields["core"])
+    if not cores:
+        problems.append("no %s line for GPURender (missing): is EDEN_CPU_FRAME=1 in env.txt?"
+                        % RENDER_TAG)
+    return problems, cores
+
+
 def summary(lines):
     """Return the report's text lines for the well-formed lines with frames."""
     lines = [values for values in lines if values["frames"] > 0]
@@ -162,6 +185,10 @@ def main():
         print("cannot read %s: %s" % (args.log, error), file=sys.stderr)
         return 2
     problems, lines = check(text)
+    render_problems, cores = render_thread(text)
+    problems.extend(render_problems)
+    if cores:
+        print("gpurender: core=%s" % cores[-1])
     for line in summary(lines) if lines else ():
         print(line)
     if problems:

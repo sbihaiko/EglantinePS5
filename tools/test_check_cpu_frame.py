@@ -27,6 +27,17 @@ class CheckCpuFrame(unittest.TestCase):
         self.assertIn("core0: cpu_ms=24.10 jit_ms=27.63 jit/cpu=115% runs=221", done.stdout)
         self.assertIn("core4: -", done.stdout)
         self.assertIn("gpuback: cpu_ms=29.24", done.stdout)
+        self.assertIn("gpurender: core=5", done.stdout)
+
+    def test_no_render_thread_line_fails(self):
+        done = run("no-render-thread.log")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("EDEN_CPU_FRAME_THREAD", done.stderr)
+
+    def test_unpinned_render_thread_passes(self):
+        done = run("render-unpinned.log")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("gpurender: core=unpinned", done.stdout)
 
     def test_no_line_fails(self):
         done = run("missing.log")
