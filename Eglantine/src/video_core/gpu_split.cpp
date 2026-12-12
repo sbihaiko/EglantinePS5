@@ -1467,6 +1467,7 @@ void GpuSplit::CheckRenderLocks() {
 
 void GpuSplit::WaitRender(std::source_location site) {
     if (on_back_thread && RenderPending()) {
+        CheckRenderLocks();
         ++render_joins;
         const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
         const bool parked = render_follower->Wait();

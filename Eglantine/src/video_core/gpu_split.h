@@ -873,6 +873,10 @@ public:
     void WatchRenderLocks(std::array<const Common::SpinRecursiveMutex*, 2> locks) {
         render_locks = locks;
     }
+    /// Must be 0: joins and lends the back made while holding a watched cache lock.
+    [[nodiscard]] u64 RenderLockParks() const {
+        return render_lock_parks;
+    }
     void WaitRender(std::source_location site = std::source_location::current());
 
     /// What the sender of an entry tells about the guest memory the back writes running it, for
