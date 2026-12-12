@@ -602,21 +602,21 @@ public:
         }
     }
     /// The back, inside a map entry (issue #61, rule (d)): posts the entry's rasterizer half as a
-    /// packet that owns `bytes` of `argument`, and goes on, so the map's end and the entries after
-    /// it are consumed while GPURender holds a packet. False outside a map entry, where the caller
-    /// lends the half and waits for it.
+    /// packet that owns `bytes` of `argument`, and goes on, so the entries after the map's end run
+    /// while GPURender holds a packet. The post consumes the entry's end first (rule (c)). False
+    /// outside a map entry, where the caller lends the half and waits for it.
     bool PostMapRaster(void (*call)(void*), const void* argument, size_t bytes) {
         if (!InMapRaster()) {
             return false;
         }
         ++posted[static_cast<size_t>(PostedOp::Invalidation)];
+        // Issue #61, rule (c): the back publishes the map's entry end as consumed before the post
+        // hands the rasterizer half to GPURender, so the consume lands before the half can play,
+        // as it does on the lent path. The front's map drain reads this consume, not GPURender.
+        ConsumeLent(back_entry_end);
         if (render_follower->PostCall(back_entry_start, call, argument, bytes)) {
             CheckRenderLocks();
         }
-        // Issue #61, rule (c): the back consumes the map's entry end before it runs the rest of
-        // the entry, which may wait (the buffer half, on its cache locks). The front's map and
-        // list drains read this consume, not GPURender; the posted half plays afterwards.
-        ConsumeLent(back_entry_end);
         return true;
     }
     enum class UnlentKind : u8 { Draw, Clear, Dispatch };
@@ -1001,7 +1001,8 @@ public:
     /// Defer flag: the call doesn't end fast draw reuse (nx2_fast_draw.h).
     static constexpr u64 FastDrawNeutral = 1 << 7;
     /// Defer flag: the call is a GPU memory map (RunCommand::before_later_reads). The back
-    /// consumes the entry when it enters the lent wait inside it, before it parks (issue #61).
+    /// publishes the entry's end as consumed once, before it runs the rest of the entry (issue
+    /// #61, rule (c)), so the front never waits for a parked back.
     static constexpr u64 MapEntry = u64{1} << 32;
 
     /// Runs `func` on the back after everything sent before it. Must be trivially copyable.
@@ -1506,9 +1507,12 @@ private:
     }
     /// The back after storing "consumed", GPURender after each packet: raises "played".
     void RaisePlayed();
-    /// The follower's consume sink (issue #61): the back publishes a map's entry end before it
-    /// runs the rest of the entry, so the front's drains never wait for a parked back.
+    /// The follower's consume sink (issue #61): the back publishes a map's entry end once per
+    /// entry, from the path that dispatches the rasterizer half (the lent wait in Lend, or the
+    /// post in PostMapRaster), so the front's drains never wait for a parked back.
     static void ConsumeLentSink(void* user, u64 position);
+    /// The map entry's end as consumed, once per entry (back_entry_consumed): the lent sink call
+    /// and the posted call name the same entry, so the second of them is a no-op.
     void ConsumeLent(u64 position);
 
     void BackLoop(std::stop_token stop_token);
@@ -1579,8 +1583,9 @@ private:
     // Back side, in its own block.
     alignas(128) Tegra::Engines::EngineInterface* back_engine{};
     u64 back_entry_start{}; ///< Where the entry the back runs starts (TrackFencedWrite)
-    u64 back_entry_end{};   ///< Where it ends, for a lent map's consume (issue #61)
+    u64 back_entry_end{};   ///< Where it ends, for a map's consume (issue #61)
     bool back_entry_map{};  ///< The entry is a map (MapEntry): its consume moves the front
+    bool back_entry_consumed{}; ///< The map's consume already ran for this entry (ConsumeLent)
 
     /// An entry's position as fenced writes name it, with this start of the split in the high
     /// bits: a hold of an earlier start released late lands nothing of this one (positions stay

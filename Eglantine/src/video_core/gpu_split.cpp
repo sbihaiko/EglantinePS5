@@ -636,8 +636,9 @@ void GpuSplit::Drain(DrainSite site) {
     FlushState();
     const bool on_engine = UsesEngine(site);
     // Issue #61, rule (c): a map's consume lands before the back lends or posts the rasterizer
-    // half to GPURender, so this wait reads the back's position even with EDEN_NX2_RENDER_PLAYED,
-    // and needs no idle back: the back waits inside the map entry next, not in its idle hook.
+    // half to GPURender. A map drain reads that consume directly; an on-engine list drain reaches
+    // it through ReachedOnEngine unless a newer posted guest-write op stands before its target.
+    // Neither needs an idle back: the back waits inside the map entry next, not in its idle hook.
     const bool raw_consumed = ReadsConsumed(site);
     const auto position = [&](std::memory_order order) {
         return raw_consumed ? consumed.load(order) : FrontPosition(order);
@@ -1391,12 +1392,14 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
         const size_t payload = static_cast<size_t>((head >> 8) & 0xffffff);
         // A map's consume names this entry's end (issue #61): its page tables, kind map and
         // serial are written by the time the back lends or posts the rasterizer half. A lent half
-        // consumes it in Lend; a posted half consumes it in PostMapRaster, before the back runs
-        // the rest of the entry, which may wait (rule (c)).
+        // consumes it in Lend; a posted half consumes it in PostMapRaster before the post, so the
+        // front never waits for a parked back (rule (c)). Either path consumes it once.
         back_entry_end = back_entry_start + 2 + payload;
         back_entry_map = (head & MapEntry) != 0;
+        back_entry_consumed = false;
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
         back_entry_map = false;
+        back_entry_consumed = false;
         return 2 + payload;
     }
     }
@@ -1425,14 +1428,17 @@ void GpuSplit::ConsumeLentSink(void* user, u64 position) {
 }
 
 void GpuSplit::ConsumeLent(u64 position) {
-    if (!back_entry_map) {
+    // Issue #61, rule (c): inside a map entry the back publishes the entry's end, the position
+    // the front's map drain waits for, before it runs the rest of the entry, which may wait (the
+    // lent wait of a lent rasterizer half, the post of a posted one). Once per entry: a lent half
+    // reaches this through the follower's sink, a posted half through PostMapRaster, and an entry
+    // that does both consumes on the first call. It raises nothing: GPURender's "played" stays
+    // behind the entry's packets; an on-engine list wait reads this "consumed" through
+    // ReachedOnEngine while no newer posted guest-write op stands before it.
+    if (!back_entry_map || back_entry_consumed) {
         return;
     }
-    // Issue #61, rule (c): inside a map entry the back consumes the entry's end, the position
-    // the front's map drain waits for, before it runs the rest of the entry, which may wait (the
-    // lent wait of a lent rasterizer half, the buffer half's cache locks after a posted one).
-    // GPURender plays the rasterizer half afterwards. It raises nothing: "played" stays behind
-    // the entry.
+    back_entry_consumed = true;
     SealFencedEntries(position);
     consumed.store(position, std::memory_order_seq_cst);
     NotifyFront();
