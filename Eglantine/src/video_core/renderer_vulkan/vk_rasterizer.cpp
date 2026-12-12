@@ -2391,7 +2391,7 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     VideoCommon::Nx2RenderView::Apply(view, draw.view);
     VideoCommon::GpuSplit::SetPlayingPosition(draw.position);
     // #85: the packet body is a phase of its own, from its start to the first wait.
-    VideoCommon::EdenProfile::EnterSite(Site::PacketPlay);
+    VideoCommon::EdenProfile::EnterSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
     render_engine = &view;
     Tegra::Engines::Maxwell3D* const texture_engine = texture_cache.SwapMaxwell3D(&view);
     Tegra::Engines::Maxwell3D* const query_engine = query_cache.SwapMaxwell3D(&view);
