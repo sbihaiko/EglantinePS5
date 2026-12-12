@@ -16,10 +16,16 @@ code=r'''
 #include <semaphore>
 #include <string_view>
 #include <thread>
+#include <utility>
 #define LOG_CRITICAL(...) ((void)0)
+// ScopeExit (common/scope_exit.h) for the sync request waiter count.
+namespace detail {struct GuardOnExit{};template <typename F> struct Guard{F f;~Guard(){f();}};template <typename F> Guard<F> operator+(GuardOnExit,F f){return Guard<F>{std::move(f)};}}
+#define SCOPE_EXIT auto scope_exit_guard_ = detail::GuardOnExit() + [&]()
 using u64=unsigned long long;
 // TickWork ends a fast draw chain (video_core/nx2_fast_draw.h); nothing to chain here.
 namespace VideoCommon::Nx2FastDraw {enum class Reason{TickWork};inline void Break(Reason){}}
+// EDEN_NX2_PORT_PERF_GPU is off here: the base wait and notify path is the one under test.
+namespace VideoCore::PortSwitches {inline bool PerfGpu(){return false;}}
 // The split and the trace sit above this fixture: no front/back pair, no map log to close.
 namespace VideoCommon {
 struct GpuSplit {static GpuSplit& Get(){static GpuSplit split;return split;}static bool OnBackThread(){return false;}bool Active()const{return false;}void WaitRender(){}};
@@ -34,6 +40,7 @@ struct GPU {
  std::atomic_bool shutting_down{};
  std::atomic<u64> current_sync_fence{};u64 last_sync_fence{};
  std::atomic<u64> requested_sync_fence{};std::atomic_bool sync_request_failed{};
+ std::atomic<unsigned> sync_request_waiters{};
  struct System {void Exit(){}} system;
  Worker gpu_thread;
 '''+methods+r'''
