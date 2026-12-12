@@ -24,6 +24,7 @@
 #include "common/common_types.h"
 #include "common/container/unordered_map.h"
 #include "common/spin_recursive_mutex.h"
+#include "video_core/eden_profile.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_render_follower.h"
@@ -739,8 +740,10 @@ public:
         playing_position = position;
     }
     /// GPURender, while it plays a packet: names the point the packet sits at, for the in-play
-    /// trace line (#61). A no-op with no follower or with the trace off.
+    /// trace line (#61) and for the phase profile (#85). A no-op with no follower or with the
+    /// trace off; the profile switch is its own test.
     static void NoteRenderSite(Nx2RenderFollower::Site site) {
+        EdenProfile::EnterSite(site);
         if (instance.render_follower) {
             instance.render_follower->NoteRenderSite(site);
         }
