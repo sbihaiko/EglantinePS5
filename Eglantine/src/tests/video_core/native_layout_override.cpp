@@ -195,4 +195,16 @@ TEST_CASE("A native GPU-written image retires its layout override on guest write
         image.flags |= ImageFlagBits::Remapped;
         CHECK_FALSE(HasNativeGpuWrittenLayout(image));
     }
+    SECTION("A partial sparse-tile write keeps the override in untouched tiles") {
+        auto image = NativeGpuImage();
+        image.flags |= ImageFlagBits::CpuModified;
+        image.dirty_ranges.emplace_back(0, 64);
+        CHECK(HasNativeGpuWrittenLayout(image));
+    }
+    SECTION("A partial layered write keeps the override in untouched layers") {
+        auto image = NativeGpuImage();
+        image.flags |= ImageFlagBits::CpuModified;
+        image.dirty_layers.assign(1, 0b1);
+        CHECK(HasNativeGpuWrittenLayout(image));
+    }
 }
