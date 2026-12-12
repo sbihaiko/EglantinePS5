@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <source_location>
+#include <span>
 #include <vector>
 #include <boost/container/small_vector.hpp>
 
@@ -60,6 +61,15 @@ public:
         const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
         return shim != 0 && address < shim + NumShimSyncpoints * sizeof(u32) &&
                address + size > shim;
+    }
+
+    [[nodiscard]] std::optional<u32> SyncpointShimId(GPUVAddr address) const {
+        const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+        if (shim == 0 || address < shim || address - shim >= NumShimSyncpoints * sizeof(u32) ||
+            ((address - shim) & (sizeof(u32) - 1)) != 0) {
+            return std::nullopt;
+        }
+        return static_cast<u32>((address - shim) / sizeof(u32));
     }
 
     /// Switch 2 lays out block-linear surfaces with the console's GOB swizzle.

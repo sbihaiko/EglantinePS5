@@ -5,6 +5,7 @@
 
 #include "common/common_types.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/nx2_port_switches.h"
 
 #define OFF(field_name) MAXWELL3D_REG_INDEX(field_name)
 #define NUM(field_name) (sizeof(::Tegra::Engines::Maxwell3D::Regs::field_name) / (sizeof(u32)))
@@ -61,8 +62,30 @@ void SetupDirtyRenderTargets(Maxwell3D::DirtyState::Tables& tables) {
 }
 
 void SetupDirtyShaders(Maxwell3D::DirtyState::Tables& tables) {
-    FillBlock(tables[0], OFF(pipelines), NUM(pipelines[0]) * Maxwell3D::Regs::MaxShaderProgram,
-              Shaders);
+    if (!VideoCore::PortSwitches::PerfGpu()) {
+        FillBlock(tables[0], OFF(pipelines), NUM(pipelines[0]) * Maxwell3D::Regs::MaxShaderProgram,
+                  Shaders);
+        FillBlock(tables[1], Maxwell3D::Regs::MeshControl, 4, Shaders);
+        return;
+    }
+    static constexpr std::size_t pipeline_words = NUM(pipelines[0]);
+    static constexpr std::size_t reserved_a_word =
+        offsetof(Maxwell3D::Regs::Pipeline, reservedA) / sizeof(u32);
+    static constexpr std::size_t register_count_word =
+        offsetof(Maxwell3D::Regs::Pipeline, register_count) / sizeof(u32);
+    static constexpr std::size_t binding_group_word =
+        offsetof(Maxwell3D::Regs::Pipeline, binding_group) / sizeof(u32);
+    static constexpr std::size_t reserved_word =
+        offsetof(Maxwell3D::Regs::Pipeline, reserved) / sizeof(u32);
+    for (std::size_t i = 0; i < Maxwell3D::Regs::MaxShaderProgram; ++i) {
+        const std::size_t base = OFF(pipelines) + i * pipeline_words;
+        FillBlock(tables[0], base, pipeline_words, Shaders);
+        tables[0][base + reserved_a_word] = NullEntry;
+        tables[0][base + register_count_word] = NullEntry;
+        tables[0][base + binding_group_word] = NullEntry;
+        tables[0][base + reserved_word + 2] = NullEntry;
+        tables[0][base + reserved_word + 3] = NullEntry;
+    }
     // Task and mesh programs are translated with the mesh registers.
     FillBlock(tables[1], Maxwell3D::Regs::MeshControl, 4, Shaders);
 }
