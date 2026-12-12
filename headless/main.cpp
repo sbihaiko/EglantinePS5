@@ -676,8 +676,7 @@ int main(int argc, char** argv) {
         }
         // EDEN_AUTOSTART_GAME is read once here, after the env.txt files above applied, and its one
         // line goes to the log for every session, also one that never opens the home screen.
-        const Eden::Autostart::Decision autostart = Eden::Autostart::Read();
-        Eden::Autostart::ReportLine(autostart, Eden::Report);
+        const Eden::Autostart::Decision autostart = Eden::Autostart::Start(Eden::Report);
         // EDEN_FRAMEGEN_REQUIRE_LOSSLESS refuses Lossless Scaling frame generation when the user's
         // Lossless.dll cannot run it (frame_gen_gate.h). Read once here, after env.txt, so the file
         // applies it too: set, non-empty and not "0" turns it on; unset or empty leaves it off.

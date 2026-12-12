@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 namespace Eden::Autostart
 {
@@ -100,6 +101,22 @@ inline std::string Opened(const Decision& decision, bool first)
     return decision.path;
 }
 
+// The session's opens in order: the app's first open is the launcher opening, and every later one
+// is the launcher returning from a game. Next answers true once, then false, so the caller keeps no
+// static of its own.
+class FirstOpen
+{
+public:
+    // True for the app's opening only. Call once per open, in order.
+    bool Next()
+    {
+        return std::exchange(opening_, false);
+    }
+
+private:
+    bool opening_ = true;
+};
+
 // Reports the session's one line through report (Eden::Report in the app), and returns how many
 // lines it reported: one for a boot or an unreadable value, none for the home screen.
 template <typename ReportFn>
@@ -109,6 +126,19 @@ inline int ReportLine(const Decision& decision, ReportFn&& report)
     if (line.empty()) return 0;
     report("autostart", line.c_str());
     return 1;
+}
+
+// The session's start: one reading of the switch and its one line, in that order. main.cpp calls
+// this after the env.txt files apply, so a value they set is in the environment the lookup reads,
+// and it passes the returned decision to every open.
+// report: the log, Eden::Report in the app. lookup and readable: as Read's.
+template <typename ReportFn>
+inline Decision Start(ReportFn&& report, Lookup lookup = Getenv,
+                      bool (*readable)(const std::string&) = Readable)
+{
+    const Decision decision = Read(lookup, readable);
+    ReportLine(decision, report);
+    return decision;
 }
 
 } // namespace Eden::Autostart

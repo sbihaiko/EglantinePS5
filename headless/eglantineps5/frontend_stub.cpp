@@ -2,6 +2,8 @@
 // Builds without the PS5 OpenGL SDK have no launcher: it draws with OpenGL.
 #include "frontend.h"
 
+#include "../autostart.h"
+#include "../multiplayer.h"
 #include "diagnostics.h"
 
 std::string SelectEglantinePS5Game(Eden::Multiplayer::RoomClient&, const std::string&,

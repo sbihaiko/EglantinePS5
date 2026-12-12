@@ -5,11 +5,17 @@
 #include "autostart.h"
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+
+// The no-permission-bits check needs POSIX's chmod and geteuid; a process that is not root can
+// show the open failing, and root opens any file, so only such a process runs that block.
+#if defined(__unix__) || defined(__APPLE__)
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace {
 
@@ -129,6 +135,8 @@ int main()
     }
     // AC3 with the real Readable(): a file with no permission bits is not readable, because the
     // app could not open it, and the one error line names its path.
+#if defined(__unix__) || defined(__APPLE__)
+    if (geteuid() != 0)
     {
         const std::string path =
             (std::filesystem::temp_directory_path() /
@@ -148,6 +156,54 @@ int main()
         std::error_code remove_error;
         std::filesystem::remove(path, remove_error);
     }
+#endif
+    // AC1: only the app's first open applies the switch. FirstOpen answers true once, then false,
+    // so the launcher's return from a game shows the home screen.
+    {
+        FirstOpen session;
+        assert(session.Next());  // the app opening
+        assert(!session.Next()); // back from a game
+        assert(!session.Next());
+        FirstOpen later_session;
+        assert(later_session.Next()); // a new session opens again
+    }
+    // main.cpp's start (Start): after env.txt applies, the switch is looked up once and its one
+    // line is reported once. The decision it returns is the one every open uses.
+    {
+        g_value = "/data/homebrew/PPSA98515/roms/Sky Shepherds.nsp";
+        g_lookups = 0;
+        g_reports = 0;
+        const Decision decision = Start(CountingReport, CountingLookup, AlwaysReadable);
+        assert(g_lookups == 1 && g_reports == 1);
+        assert(decision.action == Action::Boot);
+        assert(g_line == "EDEN_AUTOSTART action=boot path=" + std::string(g_value));
+        assert(Opened(decision, true) == g_value);
+        assert(g_lookups == 1 && g_reports == 1); // neither open nor the flag reads it again
+    }
+#if defined(__unix__) || defined(__APPLE__)
+    // The env.txt order main.cpp keeps: a value the files set is in the environment before Start,
+    // so Start's lookup sees it.
+    {
+        // The game is a real readable file, so Start's default Readable turns the switch on.
+        const std::string path =
+            (std::filesystem::temp_directory_path() /
+             ("eden-autostart-env-" + std::to_string(getpid()))).string();
+        {
+            std::ofstream file(path, std::ios::binary);
+            file << "game";
+        }
+        assert(setenv(kSwitch, path.c_str(), 1) == 0);
+        g_reports = 0;
+        const Decision decision = Start(CountingReport);
+        assert(decision.action == Action::Boot);
+        assert(decision.path == path);
+        assert(g_reports == 1);
+        assert(unsetenv(kSwitch) == 0);
+        assert(Start(CountingReport).action == Action::Home);
+        std::error_code remove_error;
+        std::filesystem::remove(path, remove_error);
+    }
+#endif
     std::puts("EDEN_AUTOSTART_GAME: unset, empty, readable and unreadable PASS");
     return 0;
 }
