@@ -498,6 +498,21 @@ static void ReplaceUsesWith(IR::Inst& inst, bool is_32_bit, u64 value) {
     }
 }
 
+// EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY=1 (env.txt; default: not set, off): an LSE atomic that
+// this tree builds from an exclusive read and an exclusive store does not retire when the store
+// fails with a halt pending (Lichii nx2 c0152980c9). The x64 emitters leave Run at the atomic's
+// PC with no register changed, and the get/set pass below keeps every store written before the
+// atomic in the JIT state for that exit. Read once, at the first compiled block, after the app
+// applies env.txt. Tests set eden_lse_atomic_halt_retry_env directly.
+extern "C" int eden_lse_atomic_halt_retry_env = -1;
+extern "C" bool eden_lse_atomic_halt_retry() {
+    if (eden_lse_atomic_halt_retry_env < 0) {
+        const char* option = std::getenv("EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY");
+        eden_lse_atomic_halt_retry_env = option != nullptr && option[0] == '1' ? 1 : 0;
+    }
+    return eden_lse_atomic_halt_retry_env != 0;
+}
+
 static void A64GetSetElimination(IR::Block& block) {
     using Iterator = IR::Block::iterator;
 
@@ -521,6 +536,7 @@ static void A64GetSetElimination(IR::Block& block) {
     std::array<RegisterInfo, 32> vec_info;
     RegisterInfo sp_info;
     RegisterInfo nzcv_info;
+    const bool halt_retry = eden_lse_atomic_halt_retry();
 
     const auto do_set = [&block](RegisterInfo& info, IR::Value value, Iterator set_inst, TrackingType tracking_type) {
         if (info.set_instruction_present) {
@@ -627,10 +643,14 @@ static void A64GetSetElimination(IR::Block& block) {
             break;
         }
         default: {
-            if (ReadsFromCPSR(opcode) || WritesToCPSR(opcode)) {
+            // An LSE atomic that does not retire leaves the block at its own PC, so every store
+            // written before it must reach the JIT state. This tree builds an atomic from an
+            // exclusive read and an exclusive store, so either one is the barrier.
+            const bool atomic = halt_retry && (IR::IsExclusiveMemoryRead(opcode) || IR::IsExclusiveMemoryWrite(opcode));
+            if (atomic || ReadsFromCPSR(opcode) || WritesToCPSR(opcode)) {
                 nzcv_info = {};
             }
-            if (ReadsFromCoreRegister(opcode) || WritesToCoreRegister(opcode)) {
+            if (atomic || ReadsFromCoreRegister(opcode) || WritesToCoreRegister(opcode)) {
                 reg_info = {};
                 vec_info = {};
                 sp_info = {};

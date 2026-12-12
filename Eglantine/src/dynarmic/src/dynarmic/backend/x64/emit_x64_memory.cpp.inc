@@ -2,6 +2,8 @@
 // in the A64 unit (EDEN_FASTMEM_A64_UNIT): the A32 unit keeps upstream's code.
 #ifdef EDEN_FASTMEM_A64_UNIT
 extern "C" bool eden_jit_invalidate_running(unsigned long long pc, unsigned long long location) __attribute__((weak));  // jit_impl.inc
+// EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY (ir/opt_passes.cpp): the switch for the LSE atomic halt fix.
+extern "C" bool eden_lse_atomic_halt_retry();
 inline std::atomic<unsigned long long> eden_fastmem_demotions{0};
 inline std::atomic<unsigned long long> eden_fastmem_repeats{0};  // faults at sites already demoted
 extern "C" unsigned long long eden_fastmem_repeat_count() { return eden_fastmem_repeats.load(std::memory_order_relaxed); }
@@ -758,6 +760,26 @@ void AxxEmitX64::EmitExclusiveReadMemory(AxxEmitContext& ctx, IR::Inst* inst) {
     EmitCheckMemoryAbort(ctx, inst);
 }
 
+#if defined(EDEN_FASTMEM_A64_UNIT)
+// EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY: an LSE atomic whose exclusive store failed while a halt
+// is pending must not retire (Lichii nx2 c0152980c9). Leave Run at this instruction with no
+// register changed, so it runs again after the halt. `status` is zero on success.
+inline void EmitExclusiveStoreHaltRetry(BlockOfCode& code, IR::Inst* inst, const Xbyak::Reg32 status) {
+    if (!eden_lse_atomic_halt_retry()) {
+        return;
+    }
+    Xbyak::Label retired;
+    code.test(status, status);
+    code.jz(retired, code.T_NEAR);
+    code.cmp(dword[code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], 0);
+    code.jz(retired, code.T_NEAR);
+    code.mov(code.ABI_RETURN, A64::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(0).GetU64()}}.PC());
+    code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], code.ABI_RETURN);
+    code.ForceReturnFromRunCode();
+    code.L(retired);
+}
+#endif
+
 template<std::size_t bitsize, auto callback>
 void AxxEmitX64::EmitExclusiveWriteMemory(AxxEmitContext& ctx, IR::Inst* inst) {
     ASSERT(conf.global_monitor != nullptr);
@@ -808,6 +830,9 @@ void AxxEmitX64::EmitExclusiveWriteMemory(AxxEmitContext& ctx, IR::Inst* inst) {
     }
     code.L(end);
 
+#if defined(EDEN_FASTMEM_A64_UNIT)
+    EmitExclusiveStoreHaltRetry(code, inst, code.ABI_RETURN.cvt32());
+#endif
     EmitCheckMemoryAbort(ctx, inst);
 }
 
@@ -1010,6 +1035,9 @@ void AxxEmitX64::EmitExclusiveWriteMemoryInline(AxxEmitContext& ctx, IR::Inst* i
 
     code.L(*end);
     EmitExclusiveUnlock(code, conf, tmp, eax);
+#if defined(EDEN_FASTMEM_A64_UNIT)
+    EmitExclusiveStoreHaltRetry(code, inst, status);
+#endif
     ctx.reg_alloc.DefineValue(code, inst, status);
     EmitCheckMemoryAbort(ctx, inst);
 }

@@ -16,7 +16,28 @@
 using namespace Dynarmic;
 using namespace oaknut::util;
 
+// The LSE atomic halt fix (Lichii nx2 c0152980c9) ships off by default behind its own switch.
+extern "C" int eden_lse_atomic_halt_retry_env;
+extern "C" bool eden_lse_atomic_halt_retry();
+
 namespace {
+
+// Enables EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY for one test and puts it back, so the rest of the
+// suite still runs with the default.
+class LseAtomicHaltRetryOn {
+public:
+    LseAtomicHaltRetryOn() : saved(eden_lse_atomic_halt_retry_env) {
+        eden_lse_atomic_halt_retry_env = 1;
+    }
+    ~LseAtomicHaltRetryOn() {
+        eden_lse_atomic_halt_retry_env = saved;
+    }
+    LseAtomicHaltRetryOn(const LseAtomicHaltRetryOn&) = delete;
+    LseAtomicHaltRetryOn& operator=(const LseAtomicHaltRetryOn&) = delete;
+
+private:
+    int saved;
+};
 
 class HaltOnSvcEnv final : public A64TestEnv {
 public:
@@ -61,6 +82,9 @@ TEST_CASE("A64: SM4E table address", "[a64][emit_regressions]") {
 
 TEST_CASE("A64: LSE atomics retry an exclusive store that fails with a halt pending",
           "[a64][emit_regressions]") {
+    // The ported fix is off by default; this test needs EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY.
+    const LseAtomicHaltRetryOn retry_on;
+    REQUIRE(eden_lse_atomic_halt_retry());
     // Another core stores 9 over the 7 the atomic read, failing its exclusive store, and halts
     // the Jit (UserDefined2). The atomic is built from an exclusive read and an exclusive store,
     // so it must not retire with the stale 7: Run returns at the atomic with no register
@@ -169,6 +193,9 @@ TEST_CASE("A64: LSE atomics retry an exclusive store that fails with a halt pend
 
 TEST_CASE("A64: a memory abort at an LSE atomic keeps the register written before it",
           "[a64][emit_regressions]") {
+    // The ported fix is off by default; this test needs EDEN_DYNARMIC_LSE_ATOMIC_HALT_RETRY.
+    const LseAtomicHaltRetryOn retry_on;
+    REQUIRE(eden_lse_atomic_halt_retry());
     // The block leaves at the atomic's own PC with no register changed. X2's write before the
     // atomic must reach the JIT state for that exit, so GetSetElimination cannot fold it into
     // the atomic's own write of X2.
