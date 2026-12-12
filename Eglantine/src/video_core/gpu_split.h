@@ -310,6 +310,7 @@ public:
         WaitForIdle,    ///< EDEN_NX2_RENDER_POST_WFI: a wait for idle with no query sync owed
         FenceReport,    ///< EDEN_NX2_RENDER_POST_FENCE_REPORT: a fence-flagged payload report
         ListWords,      ///< EDEN_NX2_RENDER_LIST_WORDS_E: a list word snapshot or owed word copy
+        PayloadWrite,   ///< EDEN_NX2_RENDER_PAYLOAD_GUARD: a payload write that lands on GPURender
         Count,
     };
     /// Why a fence the back could post was lent (EDEN_NX2_RENDER_POST_FENCE).
@@ -667,6 +668,50 @@ public:
             GuardPools(gpu_addr, size);
         }
     }
+    /// EDEN_NX2_RENDER_PAYLOAD_GUARD=1: records that a posted packet writes guest memory in
+    /// [device_addr, +size) on GPURender (Lichii 6fd277e6b3).
+    void NotePendingPayloadWrite(DAddr device_addr, u64 size) noexcept {
+        if (!render_follower || !pending_payload_pkt || size == 0) {
+            return;
+        }
+        const u64 seq = render_follower->Pushed() + 1;
+        const u64 first = device_addr >> 12;
+        const u64 last = (device_addr + size - 1) >> 12;
+        u64* const pkt = pending_payload_pkt.get();
+        for (u64 p = first; p <= last; ++p) {
+            pkt[p & PendingPayloadMask] = seq;
+        }
+        max_pending_payload_pkt.store(seq, std::memory_order_release);
+    }
+    /// Whether GPURender may hold a posted payload write the back has not seen play yet.
+    [[nodiscard]] bool HasPendingPayload() const noexcept {
+        return VideoCore::PortSwitches::PayloadGuard() && on_back_thread && pending_payload_pkt &&
+               render_follower &&
+               max_pending_payload_pkt.load(std::memory_order_acquire) > cached_played_pkt;
+    }
+    /// Ensures any posted payload write touching [device_addr, +size) has played on GPURender
+    /// before the back reads guest RAM there. EDEN_NX2_RENDER_LOCK_ORDER=1 keeps it out of a join
+    /// while the back holds a watched cache lock, which GPURender's FenceManager::SignalOrdering
+    /// takes: the AB/BA deadlock Lichii 3c46311fd0 removes.
+    void GuardPendingPayload(DAddr device_addr, u64 size) {
+        if (!HasPendingPayload() || size == 0) [[likely]] {
+            return;
+        }
+        if (VideoCore::PortSwitches::RenderLockOrder() && HoldsRenderLock()) [[unlikely]] {
+            return;
+        }
+        GuardPendingPayloadSlow(device_addr, size);
+    }
+    void GuardPendingPayloadSlow(DAddr device_addr, u64 size);
+    /// Whether the current thread holds any cache lock that GPURender packets may take.
+    [[nodiscard]] bool HoldsRenderLock() const noexcept {
+        for (const auto* const lock : render_locks) {
+            if (lock != nullptr && lock->HeldByCurrentThread()) {
+                return true;
+            }
+        }
+        return false;
+    }
     /// The back's direct guest writes, by path, as CheckRenderRead names them.
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
     void StampWrite(DAddr device_addr, u64 size, Writer writer) {
@@ -873,9 +918,10 @@ public:
     void WatchRenderLocks(std::array<const Common::SpinRecursiveMutex*, 2> locks) {
         render_locks = locks;
     }
-    /// Must be 0: joins and lends the back made while holding a watched cache lock.
+    /// Must be 0: joins and lends the back made while holding a watched cache lock. The counter is
+    /// written on the back and on GPURender, so this is an ordered snapshot, not a plain read.
     [[nodiscard]] u64 RenderLockParks() const {
-        return render_lock_parks;
+        return render_lock_parks.load(std::memory_order_acquire);
     }
     void WaitRender(std::source_location site = std::source_location::current());
 
@@ -1720,7 +1766,14 @@ private:
     u64 render_parks{};
     std::array<const Common::SpinRecursiveMutex*, 2> render_locks{};
     /// Must be 0: lends and waits for ring room the back made holding a watched lock.
-    u64 render_lock_parks{};
+    std::atomic<u64> render_lock_parks{};
+    /// EDEN_NX2_RENDER_PAYLOAD_GUARD=1: the posted payload write each page waits for (page
+    /// number masked to the slot), the newest one, and the last position the back saw play.
+    static constexpr size_t PendingPayloadSlots = 4096;
+    static constexpr u64 PendingPayloadMask = PendingPayloadSlots - 1;
+    std::unique_ptr<u64[]> pending_payload_pkt;
+    std::atomic<u64> max_pending_payload_pkt{};
+    u64 cached_played_pkt{};
     bool two_positions{};
     void CheckRenderLocks();
     void LendRenderCall(const std::source_location& site, void (*call)(void*), void* argument);
