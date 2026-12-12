@@ -44,6 +44,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_split_wait.h"
 #include "video_core/textures/workers.h"
 
 namespace VideoCommon {
@@ -1128,30 +1129,29 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle, bool on_engine, Drai
                (Reached(site, target, on_engine, std::memory_order_seq_cst) &&
                 (!wait_for_idle || back_quiet.load(std::memory_order_seq_cst)));
     };
-    if (!done()) {
-        if (!front_trace) {
-            front_wake.wait(seen, std::memory_order_seq_cst);
-        } else {
-            // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
-            // a console hang shows which thread it waits for (#61). A missed notify costs one
-            // slice, never a hang.
-            using Clock = std::chrono::steady_clock;
-            const Clock::time_point start = Clock::now();
-            Clock::time_point next = start + std::chrono::seconds{1};
-            for (;;) {
-                {
-                    std::unique_lock lock{front_trace_mutex};
-                    if (front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done)) {
-                        break;
-                    }
-                }
-                const Clock::time_point now = Clock::now();
-                if (now >= next) {
-                    next = now + std::chrono::seconds{1};
-                    TraceFrontWait(target, wait_for_idle, on_engine, site, start);
-                }
+    if (front_trace) {
+        // EDEN_NX2_FOLLOWER_TRACE=1: one-second slices name the front's wait every second, so
+        // a console hang shows which thread it waits for (#61).
+        using Clock = std::chrono::steady_clock;
+        const Clock::time_point start = Clock::now();
+        Clock::time_point next = start + std::chrono::seconds{1};
+        const auto slice = [&] {
+            std::unique_lock lock{front_trace_mutex};
+            const bool now_done = front_trace_cv.wait_for(lock, std::chrono::seconds{1}, done);
+            lock.unlock();
+            if (now_done) {
+                return;
             }
-        }
+            const Clock::time_point now = Clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds{1};
+                TraceFrontWait(target, wait_for_idle, on_engine, site, start);
+            }
+        };
+        VideoCommon::Nx2SplitWait::WaitFor(done, slice);
+    } else {
+        VideoCommon::Nx2SplitWait::WaitFor(
+            done, [&] { front_wake.wait(seen, std::memory_order_seq_cst); });
     }
     front_waiting.store(false, std::memory_order_relaxed);
 }
