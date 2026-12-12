@@ -3,6 +3,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <optional>
+#include <string>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -25,9 +28,14 @@ TEST_CASE("A back join for GPURender under a watched cache lock is reported",
     system.Initialize();
 
     const bool ampere = Tegra::g_nx2_ampere.exchange(true);
-    // EDEN_NX2_RENDER_LOCK_PARK_VERIFY is off by default: the test turns on the join check.
-    const bool prev_verify = VideoCore::PortSwitches::g_render_lock_park_verify.exchange(
-        true, std::memory_order_relaxed);
+    // EDEN_NX2_RENDER_LOCK_PARK_VERIFY is off by default: arm it the way a user does, through the
+    // environment and the central switch read, and assert the parsed value.
+    const char* const prev_env = std::getenv("EDEN_NX2_RENDER_LOCK_PARK_VERIFY");
+    const std::optional<std::string> prev_env_value =
+        prev_env != nullptr ? std::optional<std::string>{prev_env} : std::nullopt;
+    setenv("EDEN_NX2_RENDER_LOCK_PARK_VERIFY", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::RenderLockParkVerify());
     const auto backend = Settings::values.renderer_backend.GetValue();
     Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
     split.ConfigureRenderFollower(true, true, true);
@@ -40,8 +48,12 @@ TEST_CASE("A back join for GPURender under a watched cache lock is reported",
         split.ConfigureRenderFollower(false, false, false);
         Settings::values.renderer_backend.SetValue(backend);
         Tegra::g_nx2_ampere.store(ampere);
-        VideoCore::PortSwitches::g_render_lock_park_verify.store(prev_verify,
-                                                                 std::memory_order_relaxed);
+        if (prev_env_value) {
+            setenv("EDEN_NX2_RENDER_LOCK_PARK_VERIFY", prev_env_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_RENDER_LOCK_PARK_VERIFY");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
     };
     REQUIRE(split.Active());
 

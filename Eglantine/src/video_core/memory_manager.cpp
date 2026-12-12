@@ -370,6 +370,14 @@ T MemoryManager::Read(GPUVAddr addr) const {
         }
     }
 
+    // EDEN_NX2_RENDER_PAYLOAD_GUARD=1: a posted payload write covering this word must play before
+    // the back reads it (Lichii 6fd277e6b3). HasPendingPayload() is false with the switch off.
+    if (auto& split = VideoCommon::GpuSplit::Get(); split.HasPendingPayload()) [[unlikely]] {
+        if (const auto address = GpuToCpuAddress(addr)) {
+            split.GuardPendingPayload(*address, sizeof(T));
+        }
+    }
+
     if (auto page_pointer{GetPointer(addr)}; page_pointer) {
         // NOTE: Avoid adding any extra logic to this fast-path block
         T value;
@@ -545,6 +553,7 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
     };
     auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
+        VideoCommon::GpuSplit::Get().GuardPendingPayload(dev_addr_base, copy_amount);
         if (!unsafe) {
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
@@ -559,6 +568,7 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
     };
     auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
+        VideoCommon::GpuSplit::Get().GuardPendingPayload(dev_addr_base, copy_amount);
         if (!unsafe) {
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
@@ -592,6 +602,11 @@ void MemoryManager::ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, co
     // in title 1). Anything else, unmapped or sparse pages included, takes the full path.
     constexpr std::size_t SmallPage = 0x1000;
     if (size <= SmallPage && (gpu_src_addr & (SmallPage - 1)) + size <= SmallPage) {
+        if (auto& split = VideoCommon::GpuSplit::Get(); split.HasPendingPayload()) [[unlikely]] {
+            if (const auto device = GpuToCpuAddress(gpu_src_addr)) {
+                split.GuardPendingPayload(*device, size);
+            }
+        }
         if (const u8* const pointer = GetPointer(gpu_src_addr)) {
             std::memcpy(dest_buffer, pointer, size);
             return;

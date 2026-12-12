@@ -282,7 +282,10 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                           "EDEN_NX2_RENDER_POST_CONDITIONAL", "EDEN_NX2_RENDER_POST_QUERY",
                           "EDEN_NX2_RENDER_POST_QUERY",       "EDEN_NX2_RENDER_POST_SIGNAL_FENCE",
                           "EDEN_NX2_RENDER_POST_WFI",         "EDEN_NX2_RENDER_POST_FENCE_REPORT",
-                          "EDEN_NX2_RENDER_LIST_WORDS_E"};
+                          "EDEN_NX2_RENDER_LIST_WORDS_E",     "EDEN_NX2_RENDER_PAYLOAD_GUARD"};
+        pending_payload_pkt = std::make_unique<u64[]>(PendingPayloadSlots);
+        max_pending_payload_pkt.store(0, std::memory_order_relaxed);
+        cached_played_pkt = 0;
         for (size_t op = 0; op < posts.size(); ++op) {
             const bool post_wanted = RenderSwitch(post_switches[op]);
             posts[op] = post_wanted && render_unlend;
@@ -1456,7 +1459,8 @@ void GpuSplit::NoteOwner(bool on_render, const char* where, const std::source_lo
 void GpuSplit::CheckRenderLocks() {
     for (const auto* const lock : render_locks) {
         if (lock != nullptr && lock->HeldByCurrentThread()) {
-            if (render_lock_parks++ == 0) {
+            // The back and GPURender both reach this check, so the counter is atomic.
+            if (render_lock_parks.fetch_add(1, std::memory_order_acq_rel) == 0) {
                 LOG_ERROR(HW_GPU, "GPU render follower: the back waited for GPURender holding a "
                                   "cache lock its packets may take");
             }
@@ -1479,6 +1483,31 @@ void GpuSplit::WaitRender(std::source_location site) {
         render_parks += parked ? 1 : 0;
         join_sites.Note(site, parked);
     }
+}
+
+void GpuSplit::GuardPendingPayloadSlow(DAddr device_addr, u64 size) {
+    const u64 first = device_addr >> 12;
+    const u64 last = (device_addr + size - 1) >> 12;
+    // A range longer than the slot table: one join covers it, rather than a scan of every page.
+    if (last - first >= PendingPayloadSlots) {
+        WaitRender();
+        cached_played_pkt = render_follower->Played();
+        return;
+    }
+    const u64* const pkt = pending_payload_pkt.get();
+    u64 max_req = 0;
+    for (u64 p = first; p <= last; ++p) {
+        max_req = (std::max)(max_req, pkt[p & PendingPayloadMask]);
+    }
+    if (max_req <= cached_played_pkt) [[likely]] {
+        return;
+    }
+    cached_played_pkt = render_follower->Played();
+    if (max_req <= cached_played_pkt) [[likely]] {
+        return;
+    }
+    WaitRender();
+    cached_played_pkt = render_follower->Played();
 }
 
 void GpuSplit::SiteCounts::Note(const std::source_location& site, bool parked) {
@@ -1586,7 +1615,7 @@ void GpuSplit::RenderLoop() {
              "out of order, {} parks holding a cache lock, {} played short at stop{}{}",
              packets, follower.Lent(), render_overlap_entries, render_joins, joined, render_parks,
              follower.MaxDepth(), follower.RoomWaits(), follower.Wraps(), follower.OutOfOrder(),
-             render_lock_parks, played_short ? 1 : 0,
+             render_lock_parks.load(std::memory_order_relaxed), played_short ? 1 : 0,
              render_owns ? fmt::format(", {} owner on E, {} owner on R",
                                        owner_on_e.load(std::memory_order_relaxed),
                                        owner_on_r.load(std::memory_order_relaxed))
