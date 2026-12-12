@@ -6,6 +6,7 @@
 
 #include "assets_dir.h"
 #include "audio_out_init.h"
+#include "autostart.h"
 #include "boot_trace.h"
 #include "diagnostics.h"
 #include "eden_services.h"
@@ -407,5 +408,17 @@ std::string RunApp(const std::string& launch_error, bool first_start, Eden::Mult
 std::string SelectEglantinePS5Game(Eden::Multiplayer::RoomClient& rooms, const std::string& launch_error) {
     // The first time is the app opening; afterwards the launcher returns from a game.
     static bool first_start = true;
-    return RunApp(launch_error, std::exchange(first_start, false), rooms);
+    const bool opening = std::exchange(first_start, false);
+    // EDEN_AUTOSTART_GAME (autostart.h): a readable game path starts that game instead of the home
+    // screen, and the value is read once (env.txt applies before this point). Only the first open
+    // applies it, so a session that comes back to the menu after a game shows the home screen
+    // rather than starting the same game again.
+    static const Eden::Autostart::Decision autostart{
+        Eden::Autostart::Decide(std::getenv(Eden::Autostart::kSwitch))};
+    if (opening) {
+        const std::string line = Eden::Autostart::Line(autostart);
+        if (!line.empty()) Eden::Report("autostart", line.c_str());
+        if (autostart.action == Eden::Autostart::Action::Boot) return autostart.path;
+    }
+    return RunApp(launch_error, opening, rooms);
 }

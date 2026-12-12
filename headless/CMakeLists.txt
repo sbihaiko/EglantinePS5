@@ -349,6 +349,9 @@ else()
     # env.txt discovery and its report (env_file.h), written with assert().
     add_executable(eden-env-file-check "${EDEN_PORT_DIR}/env_file_check.cpp")
     target_compile_options(eden-env-file-check PRIVATE -UNDEBUG)
+    # EDEN_AUTOSTART_GAME's parse and boot decision (autostart.h), written with assert().
+    add_executable(eden-autostart-check "${EDEN_PORT_DIR}/autostart_check.cpp")
+    target_compile_options(eden-autostart-check PRIVATE -UNDEBUG)
     # Frame generation refused while Lossless.dll is missing (frame_gen_gate.h), with assert().
     add_executable(eden-frame-gen-gate-check "${EDEN_PORT_DIR}/frame_gen_gate_check.cpp")
     target_compile_options(eden-frame-gen-gate-check PRIVATE -UNDEBUG)

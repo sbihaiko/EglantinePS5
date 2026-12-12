@@ -109,14 +109,17 @@ jobs:
           make toolchain
 
       # The release build is PS5-native, where headless/CMakeLists.txt does not define the
-      # host-only eden-*-check binaries. These two checks are header-only and guard the env.txt
-      # switch parsing and the frame-generation gate, so compile and run them here as well.
-      - name: Run the env.txt and frame generation gate checks
+      # host-only eden-*-check binaries. These checks are header-only and guard the env.txt
+      # switch parsing, the frame-generation gate and EDEN_AUTOSTART_GAME's boot decision, so
+      # compile and run them here as well.
+      - name: Run the env.txt, frame generation gate and autostart checks
         run: |
           clang++-18 -std=c++20 -I headless headless/env_file_check.cpp -o /tmp/eden-env-file-check
           /tmp/eden-env-file-check
           clang++-18 -std=c++20 -I headless headless/frame_gen_gate_check.cpp -o /tmp/eden-frame-gen-gate-check
           /tmp/eden-frame-gen-gate-check
+          clang++-18 -std=c++20 -I headless headless/autostart_check.cpp -o /tmp/eden-autostart-check
+          /tmp/eden-autostart-check
 
       # A pull request's artifact is named by its number and its own commit (github.sha is a
       # temporary merge commit there); the version in param.json stays the release's.
