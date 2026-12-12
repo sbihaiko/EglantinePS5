@@ -22,8 +22,14 @@ void SetupProcessMemory(Core::System& system, Kernel::KProcess& process, u64 vad
     auto& memory = process.GetMemory();
     memory.SetCurrentPageTable(process);
     // ReadTrapsEnabled() needs a fastmem arena. SetCurrentPageTable() gives a test process none,
-    // so name the device memory's view directly.
-    table.fastmem_arena = system.DeviceMemory().buffer.VirtualBasePointer();
+    // so name the device memory's view directly. A host that cannot reserve that view still runs
+    // the trap bookkeeping: its protection calls return at once, and this test reads the
+    // bookkeeping, not the host's page protection.
+    auto& buffer = system.DeviceMemory().buffer;
+    table.fastmem_arena = buffer.VirtualBasePointer();
+    if (table.fastmem_arena == nullptr) {
+        table.fastmem_arena = buffer.BackingBasePointer();
+    }
     memory.MapMemoryRegion(table, vaddr, size, Core::DramMemoryMap::Base + dram_offset,
                            Common::MemoryPermission::ReadWrite, false);
 }
@@ -57,6 +63,9 @@ TEST_CASE("Memory keeps armed read traps across uncache and recache and forgets 
     auto& memory = process.GetMemory();
     auto& table = process.GetPageTable().GetImpl();
 
+    INFO("arena " << static_cast<const void*>(table.fastmem_arena) << ", reactive flushing "
+                  << Settings::ReactiveFlushing() << ", page type "
+                  << static_cast<int>(table.entries.GetUnchecked(base >> 12).Type()));
     memory.RasterizerMarkRegionCached(base, page_size * 2, true);
     memory.RasterizerArmReadTraps(base + page_size, page_size);
     REQUIRE_FALSE(memory.IsReadTrapArmed(base, page_size));
