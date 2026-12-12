@@ -98,6 +98,14 @@ inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
     return bytes;
 }
 
+/// Whether `image` still holds GPU-written native-order contents (not replaced by guest writes or
+/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order.
+[[nodiscard]] inline bool HasNativeGpuWrittenLayout(const ImageBase& image) noexcept {
+    return image.info.native_tiling && image.gpu_written &&
+           False(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Remapped |
+                                ImageFlagBits::GuestReplacedContents));
+}
+
 using Tegra::Texture::TICEntry;
 using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::GetFormatType;
@@ -1427,13 +1435,15 @@ void TextureCache<P>::MarkStale(const ImageBase& image) {
 }
 
 template <class P>
-void TextureCache<P>::ClearStale(DAddr addr, size_t size) {
+void TextureCache<P>::ClearStale(DAddr addr, size_t size, bool clear_native_order) {
     stale_pages.Clear(addr, size, [this](DAddr run_addr, u64 run_size) {
         device_memory.UpdatePagesCachedCount(run_addr, run_size, -1);
     });
-    native_order_pages.Clear(addr, size, [this](DAddr run_addr, u64 run_size) {
-        device_memory.UpdatePagesCachedCount(run_addr, run_size, -1);
-    });
+    if (clear_native_order) {
+        native_order_pages.Clear(addr, size, [this](DAddr run_addr, u64 run_size) {
+            device_memory.UpdatePagesCachedCount(run_addr, run_size, -1);
+        });
+    }
 }
 
 template <class P>
@@ -1482,26 +1492,28 @@ bool TextureCache<P>::WriteBackImage(const ImageBase& image,
         return false;
     }
     SwizzleKeeping(*memory, image.gpu_addr, image.info, copies, data, keep);
-    if (stale_pages.Count() == 0 && native_order_pages.Count() == 0) {
+    const bool clear_native_order = !image.info.native_tiling;
+    if (stale_pages.Count() == 0 && (!clear_native_order || native_order_pages.Count() == 0)) {
         return true;
     }
     if (False(image.flags & ImageFlagBits::Sparse)) {
-        ClearStale(image.cpu_addr, image.guest_size_bytes);
+        ClearStale(image.cpu_addr, image.guest_size_bytes, clear_native_order);
     } else {
-        ClearStaleGpu(*memory, image.gpu_addr, image.guest_size_bytes);
+        ClearStaleGpu(*memory, image.gpu_addr, image.guest_size_bytes, clear_native_order);
     }
     return true;
 }
 
 template <class P>
-void TextureCache<P>::ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size) {
-    if (stale_pages.Count() == 0 && native_order_pages.Count() == 0) {
+void TextureCache<P>::ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size,
+                                    bool clear_native_order) {
+    if (stale_pages.Count() == 0 && (!clear_native_order || native_order_pages.Count() == 0)) {
         return;
     }
     // Each piece is contiguous in device memory (GetSubmappedRange splits where it is not).
     for (const auto& [piece_addr, piece_size] : memory.GetSubmappedRange(gpu_addr, size)) {
         if (const auto device_addr = memory.GpuToCpuAddress(piece_addr)) {
-            ClearStale(*device_addr, piece_size);
+            ClearStale(*device_addr, piece_size, clear_native_order);
         }
     }
 }
@@ -3042,6 +3054,7 @@ void TextureCache<P>::MarkImageWritten(ImageId image_id, Image& image, DAddr cpu
         cpu_addr <= image.cpu_addr && image.cpu_addr_end - cpu_addr <= size) {
         image.flags |= ImageFlagBits::GuestReplacedContents;
     }
+    image.gpu_written = false;
     if (True(image.flags & ImageFlagBits::UnwrittenSparse)) {
         // Written at last: a backed image replaces it where it is used next.
         image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::Remapped;
@@ -3316,6 +3329,7 @@ void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t siz
     }
     for (const ImageId id : deleted_images) {
         Image& image = slot_images[id];
+        image.gpu_written = false;
         if (False(image.flags & ImageFlagBits::CpuModified)) {
             image.flags |= ImageFlagBits::CpuModified;
             NoteSamplingChange();
@@ -4061,9 +4075,10 @@ bool TextureCache<P>::UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size) {
         ForEachImageInRegion(piece_addr, piece_size, [&](ImageId, ImageBase& image) {
             if (image.info.maxwell_gob_layout) {
                 maxwell = true;
-            } else {
+            } else if (False(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Remapped |
+                                            ImageFlagBits::GuestReplacedContents))) {
                 native = true;
-                native_written |= image.gpu_written;
+                native_written |= image.info.native_tiling && image.gpu_written;
             }
             return native_written;
         });
@@ -5098,7 +5113,7 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config, bool& r
         if (const std::optional<DAddr> cpu_addr = ImageCpuAddress(image_gpu_addr, size)) {
             xenoblade_gob = !native_order_pages.Any(*cpu_addr, size);
             ForEachImageInRegion(*cpu_addr, size, [&](ImageId, ImageBase& existing) {
-                if (existing.info.native_tiling && existing.gpu_written) {
+                if (HasNativeGpuWrittenLayout(existing)) {
                     xenoblade_gob = false;
                 }
                 return !xenoblade_gob;
@@ -6924,8 +6939,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         trace_delete_downloaded = false;
     }
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
-    if (VideoCore::PortSwitches::NativeLayout() && image.gpu_written &&
-        image.info.native_tiling &&
+    if (VideoCore::PortSwitches::NativeLayout() && HasNativeGpuWrittenLayout(image) &&
         False(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::NonContiguous)) &&
         IsZeldaSwitch2Title(Settings::GetCurrentProgramID())) {
         native_order_pages.Mark(image.cpu_addr, image.guest_size_bytes,
