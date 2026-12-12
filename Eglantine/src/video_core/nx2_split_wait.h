@@ -17,11 +17,10 @@ namespace VideoCommon::Nx2SplitWait {
 /// read the state the notifier writes before it wakes the waiter.
 template <typename Done, typename Slice>
 [[nodiscard]] bool WaitFor(const Done& done, const Slice& slice) {
-    if (done()) {
-        return true;
+    while (!done()) {
+        slice();
     }
-    slice();
-    return done();
+    return true;
 }
 
 } // namespace VideoCommon::Nx2SplitWait
