@@ -449,6 +449,12 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         // Issue #61, rule (c): the back consumes a map's entry end before it runs the rest of
         // the entry, which may wait.
         render_follower->SetConsumeSink(&GpuSplit::ConsumeMapEntryEndSink, this);
+        // GPURender serves Scheduler's deferred flush requests when it holds the scheduler: the
+        // port's EDEN_NX2_PORT_PHASE12, or the follower owning it (EDEN_NX2_RENDER_OWNS). The
+        // flag is up before both threads start, so a back that waits in WaitSubmitted already
+        // asks GPURender and not its own idle hook (issue #97).
+        render_flush_served = VideoCore::PortSwitches::Phase12() || render_owns;
+        render_flush_active.store(render_flush_served, std::memory_order_release);
         render_thread = std::jthread([this] { RenderLoop(); });
         LOG_INFO(HW_GPU,
                  "GPU render follower: enabled, polls {} us before parking, {}, front waits "
@@ -515,6 +521,8 @@ void GpuSplit::Stop() {
         render_follower->Stop();
         render_thread.join();
         render_follower.reset();
+        render_flush_served = false;
+        render_flush_active.store(false, std::memory_order_seq_cst);
         last_quiet_seq = ~u64{0};
         last_stamp_page = ~u64{0};
         two_positions = false;
@@ -1591,9 +1599,9 @@ void GpuSplit::RenderLoop() {
     Common::LogGpuRenderThread(pin_gpu_threads);
     system->RegisterHostThread();
     on_render_thread = true;
-    // EDEN_NX2_PORT_PHASE12: the deferred flush lets GPURender run the scheduler owner's flush.
-    const bool phase12 = VideoCore::PortSwitches::Phase12();
-    render_flush_active.store(phase12, std::memory_order_release);
+    // The deferred flush's server: EDEN_NX2_PORT_PHASE12, or the follower owning the scheduler.
+    const bool serve_flush = render_flush_served;
+    render_flush_active.store(serve_flush, std::memory_order_release);
     const auto run_flush = [](void* self_ptr) {
         auto* const self = static_cast<GpuSplit*>(self_ptr);
         self->render_flush_requested.store(false, std::memory_order_seq_cst);
@@ -1606,14 +1614,14 @@ void GpuSplit::RenderLoop() {
     u64 packets{};
     Nx2Profile::Report("GPU render thread");
     for (;;) {
-        if (phase12 && render_flush_requested.load(std::memory_order_relaxed) &&
+        if (serve_flush && render_flush_requested.load(std::memory_order_relaxed) &&
             render_flush_hook != nullptr) [[unlikely]] {
             run_flush(this);
         }
         const auto kind = [&] {
             const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
-            return render_follower->PlayNext(phase12 ? &render_flush_requested : nullptr, run_flush,
-                                             this);
+            return render_follower->PlayNext(serve_flush ? &render_flush_requested : nullptr,
+                                             run_flush, this);
         }();
         if (kind == Nx2RenderFollower::Kind::Wake) {
             run_flush(this);

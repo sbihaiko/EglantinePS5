@@ -857,8 +857,11 @@ public:
     }
     /// Any thread: has the scheduler owner call its flush hook soon, or at once if it sleeps.
     void RequestIdleHook() {
-        if (VideoCore::PortSwitches::Phase12() &&
-            render_flush_active.load(std::memory_order_acquire)) {
+        // GPURender serves the request whenever it holds the scheduler: EDEN_NX2_PORT_PHASE12, or
+        // the follower owning it (EDEN_NX2_RENDER_OWNS, set in MaybeStart before the threads
+        // start). Without it a request for a deferred submit reached only the back's idle hook,
+        // and a back parked in WaitSubmitted could not run that hook (issue #97).
+        if (render_flush_active.load(std::memory_order_acquire)) {
             render_flush_requested.store(true, std::memory_order_seq_cst);
             if (render_sleeping.load(std::memory_order_seq_cst)) {
                 render_wake.fetch_add(1, std::memory_order_seq_cst);
@@ -1664,6 +1667,9 @@ private:
     bool render_owns{};
     /// EDEN_NX2_RENDER_UNLEND=1 (needs the owner switch), set before the back and GPURender start.
     bool render_unlend{};
+    /// Whether GPURender serves Scheduler's deferred flush requests (EDEN_NX2_PORT_PHASE12, or the
+    /// follower owning the scheduler), set before GPURender starts.
+    bool render_flush_served{};
     bool fast_draw_restore{};
     std::array<bool, static_cast<size_t>(PostedOp::Count)> posts{};
     std::array<u64, static_cast<size_t>(PostedOp::Count)> posted{};

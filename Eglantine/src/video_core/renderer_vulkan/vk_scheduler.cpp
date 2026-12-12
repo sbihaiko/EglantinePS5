@@ -529,8 +529,8 @@ bool Scheduler::WaitSubmitted(u64 tick) {
     const auto start = std::chrono::steady_clock::now();
     auto next_log = start + std::chrono::seconds{2};
     for (u32 spins = 0; !IsSubmitted(tick); ++spins) {
-        if (!split.BackRunning() &&
-            !(VideoCore::PortSwitches::Phase12() && split.RenderFlushActive())) {
+        // The owner's flush server has stopped: nothing else submits the deferred flush.
+        if (!split.BackRunning() && !split.RenderFlushActive()) {
             return IsSubmitted(tick);
         }
         if (const auto now = std::chrono::steady_clock::now(); now >= next_log) {

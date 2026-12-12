@@ -783,7 +783,12 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             owner->FlushDeferred("idle hook");
         },
         this);
-    if (VideoCore::PortSwitches::Phase12()) {
+    // GPURender serves Scheduler's deferred flush requests under EDEN_NX2_PORT_PHASE12, or when
+    // the follower owns the scheduler (EDEN_NX2_RENDER_OWNS): a back that waits for the deferred
+    // submit asks GPURender for it (GpuSplit::RequestIdleHook, issue #97).
+    if (VideoCore::PortSwitches::Phase12() ||
+        (scheduler.RenderRecordersEnabled() &&
+         VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_RENDER_OWNS"))) {
         VideoCommon::GpuSplit::Get().SetRenderFlushHook(
             [](void* argument) { static_cast<Scheduler*>(argument)->FlushDeferred(); },
             &scheduler);
