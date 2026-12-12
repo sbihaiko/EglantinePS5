@@ -444,7 +444,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         render_follower->BindRenderWake(&render_wake, &render_sleeping);
         // Issue #61, rule (c): the back consumes a map's entry end before it runs the rest of
         // the entry, which may wait.
-        render_follower->SetConsumeSink(&GpuSplit::ConsumeLentSink, this);
+        render_follower->SetConsumeSink(&GpuSplit::ConsumeMapEntryEndSink, this);
         render_thread = std::jthread([this] { RenderLoop(); });
         LOG_INFO(HW_GPU,
                  "GPU render follower: enabled, polls {} us before parking, {}, front waits "
@@ -1423,11 +1423,15 @@ void GpuSplit::LendRenderCall(const std::source_location& site, void (*call)(voi
     }
 }
 
-void GpuSplit::ConsumeLentSink(void* user, u64 position) {
-    static_cast<GpuSplit*>(user)->ConsumeLent(position);
+void GpuSplit::ConsumeMapEntryEndSink(void* user, u64 /*position*/) {
+    auto* const self = static_cast<GpuSplit*>(user);
+    // Lend calls the sink for every lent call; only a map entry owns a consume.
+    if (self->back_entry_map) {
+        self->ConsumeMapEntryEnd();
+    }
 }
 
-void GpuSplit::ConsumeLent(u64 position) {
+void GpuSplit::ConsumeMapEntryEnd() {
     // Issue #61, rule (c): inside a map entry the back publishes the entry's end, the position
     // the front's map drain waits for, before it runs the rest of the entry, which may wait (the
     // lent wait of a lent rasterizer half, the post of a posted one). Once per entry: a lent half
@@ -1435,12 +1439,13 @@ void GpuSplit::ConsumeLent(u64 position) {
     // that does both consumes on the first call. It raises nothing: GPURender's "played" stays
     // behind the entry's packets; an on-engine list wait reads this "consumed" through
     // ReachedOnEngine while no newer posted guest-write op stands before it.
-    if (!back_entry_map || back_entry_consumed) {
+    ASSERT(back_entry_map);
+    if (back_entry_consumed) {
         return;
     }
     back_entry_consumed = true;
-    SealFencedEntries(position);
-    consumed.store(position, std::memory_order_seq_cst);
+    SealFencedEntries(back_entry_end);
+    consumed.store(back_entry_end, std::memory_order_seq_cst);
     NotifyFront();
 }
 

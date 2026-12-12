@@ -609,12 +609,18 @@ public:
         if (!InMapRaster()) {
             return false;
         }
+        ASSERT(back_entry_map);
         ++posted[static_cast<size_t>(PostedOp::Invalidation)];
         // Issue #61, rule (c): the back publishes the map's entry end as consumed before the post
         // hands the rasterizer half to GPURender, so the consume lands before the half can play,
         // as it does on the lent path. The front's map drain reads this consume, not GPURender.
-        ConsumeLent(back_entry_end);
-        if (render_follower->PostCall(back_entry_start, call, argument, bytes)) {
+        ConsumeMapEntryEnd();
+        // PostCall always lands its packet: Reserve blocks for room and Commit follows it, so a
+        // false return means "did not wait", not "did not post"
+        // (nx2_render_follower.h:214-226, 392-419). The consume above therefore never names an
+        // entry whose half was not dispatched.
+        const bool waited = render_follower->PostCall(back_entry_start, call, argument, bytes);
+        if (waited) {
             CheckRenderLocks();
         }
         return true;
@@ -1507,13 +1513,14 @@ private:
     }
     /// The back after storing "consumed", GPURender after each packet: raises "played".
     void RaisePlayed();
-    /// The follower's consume sink (issue #61): the back publishes a map's entry end once per
-    /// entry, from the path that dispatches the rasterizer half (the lent wait in Lend, or the
-    /// post in PostMapRaster), so the front's drains never wait for a parked back.
-    static void ConsumeLentSink(void* user, u64 position);
-    /// The map entry's end as consumed, once per entry (back_entry_consumed): the lent sink call
-    /// and the posted call name the same entry, so the second of them is a no-op.
-    void ConsumeLent(u64 position);
+    /// The follower's consume sink (issue #61): forwards a lent call to the map consume, which
+    /// acts only on the entry that owns it (back_entry_map). A lent call outside a map entry is a
+    /// no-op here.
+    static void ConsumeMapEntryEndSink(void* user, u64 position);
+    /// The map entry's end as consumed, once per entry (back_entry_consumed): it takes the
+    /// position from back_entry_map/back_entry_end, not from its caller, so the lent sink call and
+    /// the posted call of the same entry consume the same position, and the second is a no-op.
+    void ConsumeMapEntryEnd();
 
     void BackLoop(std::stop_token stop_token);
     void RenderLoop();
@@ -1585,7 +1592,8 @@ private:
     u64 back_entry_start{}; ///< Where the entry the back runs starts (TrackFencedWrite)
     u64 back_entry_end{};   ///< Where it ends, for a map's consume (issue #61)
     bool back_entry_map{};  ///< The entry is a map (MapEntry): its consume moves the front
-    bool back_entry_consumed{}; ///< The map's consume already ran for this entry (ConsumeLent)
+    bool back_entry_consumed{}; ///< The map's consume already ran for this entry
+                                ///< (ConsumeMapEntryEnd)
 
     /// An entry's position as fenced writes name it, with this start of the split in the high
     /// bits: a hold of an earlier start released late lands nothing of this one (positions stay
