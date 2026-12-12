@@ -72,7 +72,7 @@ TEST_CASE("A map's posted half consumes the entry before the back parks",
     split.ConfigureRenderFollower(true, false, true);
     split.MaybeStart(system);
 
-    const auto gate = std::make_unique<Gate>();
+    auto gate = std::make_unique<Gate>();
     const auto open_gate = [g = gate.get()] {
         {
             std::scoped_lock lock{g->mutex};
