@@ -209,6 +209,16 @@ gate run of 15 minutes 36 seconds that the release build set; before the job, gr
 seconds, and that run failed. Each job has its own runner, so the job adds no memory to the
 release build's.
 
+A third job, `vulkan-device-tests`, runs the Vulkan device tests: `vk_framebuffer_clear` (the
+clear fixes, #52) and `maxwell_atom_inc_execution` (#50). Those tests record commands and run
+them on a real device, so they need the Vulkan renderer that the host build leaves out, and they
+sit in the full `tests` target. The job configures that target with `EDEN_HOST_VULKAN` (the host
+build's own switch, off by default) and runs the tests on Mesa's lavapipe, a CPU Vulkan device
+from `mesa-vulkan-drivers`, with `VK_ICD_FILENAMES` naming its ICD. It runs on a gate slot and on
+a manual run, not on a pull request and not on a tag, and has its own runner, timeout and disk.
+The gate's time budget grows by the time this job takes: the owner decided on 2026-12-12 that
+the job runs inside the gate, with no separate cap.
+
 Between runs it caches the downloads (`EGLANTINEPS5_DEPS_CACHE`, keyed on `tools/deps.json`),
 ccache, and the built RADV driver with the SDK it is linked with (keyed on its pins and build
 scripts), so a later run compiles mostly what changed and takes about ten minutes. A run without
