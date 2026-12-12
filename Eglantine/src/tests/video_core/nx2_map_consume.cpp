@@ -4,9 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -45,21 +44,59 @@ void HoldHalf(void* payload) {
     gate->cv.wait(lock, [gate] { return gate->open; });
 }
 
+/// A front wait on its own thread with a bound: a wait that never returns fails the case with an
+/// assertion instead of ending the runner. The case detaches a wait that has not returned when it
+/// ends; that only happens on a regression, and the case has failed by then.
+class BoundedWait {
+public:
+    explicit BoundedWait(std::function<void()> wait)
+        : thread{[this, wait = std::move(wait)] {
+              wait();
+              done.set_value();
+          }} {}
+
+    BoundedWait(const BoundedWait&) = delete;
+    BoundedWait& operator=(const BoundedWait&) = delete;
+
+    ~BoundedWait() {
+        if (finished.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
+            thread.join();
+        } else {
+            thread.detach();
+        }
+    }
+
+    [[nodiscard]] bool ReturnedWithin(std::chrono::milliseconds bound) {
+        return finished.wait_for(bound) == std::future_status::ready;
+    }
+
+private:
+    std::promise<void> done;
+    std::future<void> finished{done.get_future()};
+    std::thread thread;
+};
+
 } // namespace
 
 // Issue #61: the front's fetch waits for the back's consumed position to reach the last sync's
 // target, a map entry's end. The back maps, posts the entry's rasterizer half to GPURender, and
 // keeps the buffer half; while that half waits, the back stays inside the entry and the batch
 // never stores the entry's end. The front then waits for a map the back already made. Rule (c):
-// the back publishes the map's entry end as consumed when it posts the half, before it runs the
-// rest of the entry, so the front's drain returns while the back is parked.
+// the back publishes the map's entry end as consumed when it posts the half, before the post, so
+// the front's drains return while the back is parked.
 TEST_CASE("A map's posted half consumes the entry before the back parks",
           "[video_core][gpu_split][map_consume]") {
     auto& split = VideoCommon::GpuSplit::Get();
     REQUIRE_FALSE(split.Active());
-    if (const char* const owns = std::getenv("EDEN_NX2_RENDER_OWNS");
-        owns != nullptr && owns[0] == '0') {
-        SKIP("the map's posted rasterizer half needs EDEN_NX2_RENDER_OWNS=1");
+    // The posted map half exists only where the switches GpuSplit::MaybeStart reads once at start
+    // allow it: EDEN_NX2_RENDER_FOLLOWER (or the render_thread setting) starts GPURender, and
+    // EDEN_NX2_RENDER_OWNS gives it the caches (InMapRaster). The release gate sets both for this
+    // case (see the CMakeLists comment); a host that turns either off skips it.
+    if (!VideoCommon::GpuSplit::RenderThreadOn()) {
+        SKIP("the posted map half needs EDEN_NX2_RENDER_FOLLOWER=1 (or the render_thread setting)");
+    }
+    if (!VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_RENDER_OWNS")) {
+        SKIP("the posted map half needs EDEN_NX2_RENDER_OWNS=1");
     }
     ScopedSystemTestContext context;
     Core::System system;
@@ -68,7 +105,9 @@ TEST_CASE("A map's posted half consumes the entry before the back parks",
     const auto backend = Settings::values.renderer_backend.GetValue();
     Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
     // A render thread with a follower and no Vulkan device: GPURender plays the posted call, and
-    // the caches stay the back's (no arena), as the host build has them.
+    // the caches stay the back's (no arena), as the host build has them. The host build creates
+    // no rasterizer to report the follower's request and support, so the case reports them once
+    // the switches above allowed it, as vk_rasterizer does.
     split.ConfigureRenderFollower(true, false, true);
     split.MaybeStart(system);
 
@@ -93,7 +132,7 @@ TEST_CASE("A map's posted half consumes the entry before the back parks",
     REQUIRE(split.Active());
 
     // A map entry: the back maps, posts the rasterizer half, and then keeps the buffer half,
-    // which here waits. The back does not reach the entry's end while the front's drain runs.
+    // which here waits. The back does not reach the entry's end while the front's drains run.
     split.Defer(
         [g = gate.get()] {
             auto& gpu_split = VideoCommon::GpuSplit::Get();
@@ -111,40 +150,38 @@ TEST_CASE("A map's posted half consumes the entry before the back parks",
     split.NoteWriter();
     split.NoteSync();
 
-    // GPURender must hold the half and the back must sit inside the entry before the drain
-    // starts: the entry is the one the front's target names.
+    // GPURender must hold the half and the back must sit inside the entry before the drains
+    // start: the entry is the one the front's target names.
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{5};
     while ((!gate->back_parked.load() || !gate->in_half.load()) &&
            std::chrono::steady_clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
-    if (!gate->back_parked.load() || !gate->in_half.load()) {
-        open_gate();
-        std::fputs("The back did not park inside the map entry in 5 s\n", stderr);
-        std::abort();
-    }
+    REQUIRE(gate->back_parked.load());
+    REQUIRE(gate->in_half.load());
     REQUIRE(gate->posted.load());
 
-    // The front's list fetch, on its own thread as the GPU thread has it. A drain that never
-    // returns is the console's stall, so the test bounds it and ends the run instead of waiting
-    // for the CI's timeout.
-    std::promise<void> drained;
-    auto drain_done = drained.get_future();
-    std::jthread front{[&] {
-        split.WaitForSyncedWriters();
-        drained.set_value();
-    }};
-    const bool returned_while_parked =
-        drain_done.wait_for(std::chrono::milliseconds{1000}) == std::future_status::ready;
+    // The map site: the production front drains here after a map entry (gpu_thread.cpp). A drain
+    // that never returns is the console's stall, so the case bounds it and reports a failed
+    // CHECK instead of hanging the runner.
+    BoundedWait map_drain{[&split] { split.Drain(VideoCommon::DrainSite::Map); }};
+    const bool map_returned = map_drain.ReturnedWithin(std::chrono::milliseconds{1000});
+    const bool map_still_parked = !gate->back_done.load(std::memory_order_seq_cst);
+    // The list site: the trace of a5e4cabc holds the front on this same entry end. A front has
+    // one waiting thread, so this wait starts only once the map wait returned.
+    bool list_returned = false;
+    if (map_returned) {
+        BoundedWait list_drain{[&split] { split.WaitForSyncedWriters(); }};
+        list_returned = list_drain.ReturnedWithin(std::chrono::milliseconds{1000});
+    }
     const bool still_parked = !gate->back_done.load(std::memory_order_seq_cst);
     const bool half_in_play = gate->in_half.load(std::memory_order_seq_cst);
     open_gate();
-    if (drain_done.wait_for(std::chrono::seconds{5}) != std::future_status::ready) {
-        std::fputs("The list drain did not return after the map entry ended\n", stderr);
-        std::abort();
-    }
-    front.join();
-    CHECK(returned_while_parked);
+    const bool drained_after = map_drain.ReturnedWithin(std::chrono::seconds{5});
+    CHECK(map_returned);
+    CHECK(map_still_parked);
+    CHECK(list_returned);
     CHECK(still_parked);
     CHECK(half_in_play);
+    CHECK(drained_after);
 }

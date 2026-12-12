@@ -10,6 +10,13 @@
 # unlent clear leaves on the back.
 # The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
 # target. That target stays off in the release build.
+#
+# nx2_map_consume.cpp exercises the posted map half, which exists only with the two switches
+# GpuSplit::MaybeStart reads once at start: EDEN_NX2_RENDER_FOLLOWER=1 (or the render_thread
+# setting) and EDEN_NX2_RENDER_OWNS=1. The case skips without them, so the release gate runs the
+# "[map_consume]" tag a second time with both set (release.yml), and the gate fails if the case
+# fails there.
+
 add_executable(video_core_tests
     ampere_fsel_capture.cpp
     ampere_tessellation_refusals.cpp

@@ -416,6 +416,14 @@ jobs:
           cmake --build "$RUNNER_TEMP/build-host" --target video_core_tests -j "$JOBS"
           "$RUNNER_TEMP/build-host/bin/video_core_tests"
 
+      # The posted map half of issue #61 exists only with the two switches GpuSplit::MaybeStart
+      # reads once at start (nx2_map_consume.cpp); the case skips without them. Run its tag again
+      # with both on, so the gate cannot pass while the case skips.
+      - name: Run the posted-map drain case with its switches on
+        run: |
+          EDEN_NX2_RENDER_FOLLOWER=1 EDEN_NX2_RENDER_OWNS=1 \
+            "$RUNNER_TEMP/build-host/bin/video_core_tests" "[map_consume]"
+
       - name: Report disk
         if: always()
         run: df -h "$GITHUB_WORKSPACE"
