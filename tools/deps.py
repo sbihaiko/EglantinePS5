@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -155,6 +156,59 @@ def git(*args, cwd=None):
     subprocess.run(['git', *args], cwd=cwd, check=True)
 
 
+# The boilerplate's setup builds a pinned static zlib from the version, hash and URL it
+# records. The pin is read from that script, never copied here, so a moved pin moves both.
+SETUP_SCRIPT = 'tools/setup-native-dependencies.sh'
+ZLIB_MIRROR = 'https://github.com/madler/zlib/releases/download/v{0}/zlib-{0}.tar.gz'
+
+
+def pinned_zlib(script):
+    """The (version, sha256, url) the dependency's setup script pins, or None."""
+    if not script.is_file():
+        return None
+    text = script.read_text(encoding='utf-8', errors='replace')
+    found = {}
+    for name in ('zlib_version', 'zlib_hash', 'zlib_url'):
+        match = re.search(rf'^{name}="([^"]*)"', text, re.MULTILINE)
+        if not match:
+            return None
+        found[name] = match.group(1)
+    return found['zlib_version'], found['zlib_hash'], found['zlib_url']
+
+
+def seed_pinned_zlib(path, opener=urllib.request.urlopen):
+    """Write the zlib archive the setup script pins, from the first source that serves it.
+
+    The archive goes where the script looks for it. Every download is verified against the
+    script's own hash before it is kept, so a wrong or partial response is never installed.
+    Answers True when the archive is in place, False when no source served the pinned bytes.
+    """
+    pin = pinned_zlib(pathlib.Path(path) / SETUP_SCRIPT)
+    if not pin:
+        return False
+    version, digest, recorded = pin
+    archive = pathlib.Path(path) / '.deps' / 'native' / 'zlib' / f'zlib-{version}.tar.gz'
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    sources = [ZLIB_MIRROR.format(version)]
+    if recorded and recorded not in sources:
+        sources.append(recorded)
+    for url in sources:
+        try:
+            with opener(url, timeout=180) as response:
+                data = response.read()
+        except Exception as error:                      # a source that does not answer is passed over
+            print(f'deps: {url}: {error}', file=sys.stderr)
+            continue
+        got = hashlib.sha256(data).hexdigest()
+        if got != digest:
+            print(f'deps: {url} served {got}, the setup pins {digest}', file=sys.stderr)
+            continue
+        archive.write_bytes(data)
+        print(f'deps: {url} served the pinned zlib {version} archive', flush=True)
+        return True
+    return False
+
+
 def fetch_git(item):
     path = location(item)
     if not path.exists():
@@ -171,7 +225,17 @@ def fetch_git(item):
         staging.rename(path)
     if 'setup' in item and not (path / item['setup_creates']).exists():
         print(f'deps: setting up {item["name"]}: {" ".join(item["setup"])}', flush=True)
-        subprocess.run(item['setup'], cwd=path, check=True)
+        try:
+            subprocess.run(item['setup'], cwd=path, check=True)
+        except subprocess.CalledProcessError:
+            # The setup builds a pinned zlib and refuses an archive whose hash differs. A
+            # runner that cannot reach the recorded URL saves an error page under the
+            # archive's name, so the whole fetch dies in the checksum step (#92). Seed the
+            # bytes the script itself pins from a source the runner reaches, then once more.
+            if not seed_pinned_zlib(path):
+                raise
+            print('deps: seeded the pinned zlib archive, running the setup again', flush=True)
+            subprocess.run(item['setup'], cwd=path, check=True)
 
 
 def fetch(item):
