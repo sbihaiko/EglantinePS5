@@ -967,7 +967,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                             continue;
                         }
                     }
-                } else if (!split_active && VideoCore::PortSwitches::PerfGpu()) {
+                } else if (!split.Active()) {
                     auto subchannel = subchannels[dma_state.subchannel];
                     if (subchannel != nullptr) {
                         const size_t available =
@@ -1186,8 +1186,12 @@ void DmaPusher::CallMethod(u32 argument) {
             return;
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
-        if (engine_type == Engines::EngineTypes::Maxwell3D && split.Active() &&
-            split.FrontMacros()) {
+        const bool front_maxwell3d = engine_type == Engines::EngineTypes::Maxwell3D &&
+                                     split.Active() && split.FrontMacros();
+        // EDEN_NX2_PORT_PERF_GPU: the 3D front macro runs before the shadow engine write. Off,
+        // the shadow write runs first and the front call follows it in the split block, as before
+        // the port.
+        if (VideoCore::PortSwitches::PerfGpu() && front_maxwell3d) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {
                 maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
@@ -1205,12 +1209,21 @@ void DmaPusher::CallMethod(u32 argument) {
         };
         if (split.Active()) {
             const GPUVAddr segment = dma_state.dma_get + dma_state.dma_word_offset;
-            if (split.FrontMacros() && engine_type == Engines::EngineTypes::KeplerCompute) {
-                auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
-                if (compute->FrontRunsMacros()) {
-                    compute->FrontCallMethod(system, split, dma_state.method, argument,
-                                             dma_state.is_last_call, &segment);
-                    return;
+            if (split.FrontMacros()) {
+                if (engine_type == Engines::EngineTypes::Maxwell3D) {
+                    auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+                    if (maxwell3d->GetNativeMacroEngine().native_turing) {
+                        maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
+                                                   dma_state.is_last_call);
+                        return;
+                    }
+                } else if (engine_type == Engines::EngineTypes::KeplerCompute) {
+                    auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
+                    if (compute->FrontRunsMacros()) {
+                        compute->FrontCallMethod(system, split, dma_state.method, argument,
+                                                 dma_state.is_last_call, &segment);
+                        return;
+                    }
                 }
             }
             split.Method(subchannel, dma_state.method, argument, dma_state.is_last_call,
@@ -1249,8 +1262,11 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             return;
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
-        if (engine_type == Engines::EngineTypes::Maxwell3D && split.Active() &&
-            split.FrontMacros()) {
+        const bool front_maxwell3d = engine_type == Engines::EngineTypes::Maxwell3D &&
+                                     split.Active() && split.FrontMacros();
+        // EDEN_NX2_PORT_PERF_GPU: the 3D front macro runs before the split's writer note. Off,
+        // the base order below runs, as before the port.
+        if (VideoCore::PortSwitches::PerfGpu() && front_maxwell3d) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {
                 maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
@@ -1267,12 +1283,21 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
         };
         if (split.Active()) {
             const GPUVAddr segment = dma_state.dma_get + dma_state.dma_word_offset;
-            if (split.FrontMacros() && engine_type == Engines::EngineTypes::KeplerCompute) {
-                auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
-                if (compute->FrontRunsMacros()) {
-                    compute->FrontCallMultiMethod(system, split, dma_state.method, base_start,
-                                                  num_methods, dma_state.method_count, &segment);
-                    return;
+            if (split.FrontMacros()) {
+                if (engine_type == Engines::EngineTypes::Maxwell3D) {
+                    auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+                    if (maxwell3d->GetNativeMacroEngine().native_turing) {
+                        maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
+                                                        num_methods, dma_state.method_count);
+                        return;
+                    }
+                } else if (engine_type == Engines::EngineTypes::KeplerCompute) {
+                    auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
+                    if (compute->FrontRunsMacros()) {
+                        compute->FrontCallMultiMethod(system, split, dma_state.method, base_start,
+                                                      num_methods, dma_state.method_count, &segment);
+                        return;
+                    }
                 }
             }
             split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,

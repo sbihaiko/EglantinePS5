@@ -359,7 +359,10 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
 
 namespace {
 
-std::array<u8, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
+// EDEN_NX2_PORT_PERF_GPU: `perf_gpu` adds the unread MME DMA words, the constant colour and the
+// pipeline words the base IsFastDrawParameter does not carry. The switch is read when the table is
+// picked, not here: static initialisation runs before Core::GPU reads it.
+std::array<u8, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable(bool perf_gpu) {
     using Regs = Maxwell3D::Regs;
     using Bit = VideoCommon::Nx2FastDraw::DynamicStateBit;
     std::array<u8, Regs::NUM_REGS> table{};
@@ -388,30 +391,32 @@ std::array<u8, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
              MAXWELL3D_REG_INDEX(index_buffer.limit_addr_high),
              MAXWELL3D_REG_INDEX(index_buffer.limit_addr_low),
              MAXWELL3D_REG_INDEX(index_buffer.format),
-             // MME DMA read address/RAM/triggers (FrontDmaRead / macro.cpp only; flushes break on their own).
-             size_t{0x154},
-             size_t{0x155},
-             size_t{0x156},
-             size_t{0x157},
-             size_t{0x158},
          }) {
         table[m] |= Bit::Always;
     }
-    // Unread registers that never affect pipeline keys or draw state.
-    mark(MAXWELL3D_REG_INDEX(const_color_rendering),
-         sizeof(Regs::const_color_rendering) / sizeof(u32), Bit::Always);
-    constexpr u32 pipeline_words = sizeof(Regs::Pipeline) / sizeof(u32);
-    constexpr u32 reserved_a_word = offsetof(Regs::Pipeline, reservedA) / sizeof(u32);
-    constexpr u32 register_count_word = offsetof(Regs::Pipeline, register_count) / sizeof(u32);
-    constexpr u32 binding_group_word = offsetof(Regs::Pipeline, binding_group) / sizeof(u32);
-    constexpr u32 reserved_word = offsetof(Regs::Pipeline, reserved) / sizeof(u32);
-    for (u32 i = 0; i < Regs::MaxShaderProgram; ++i) {
-        const u32 base = MAXWELL3D_REG_INDEX(pipelines) + i * pipeline_words;
-        table[base + reserved_a_word] |= Bit::Always;
-        table[base + register_count_word] |= Bit::Always;
-        table[base + binding_group_word] |= Bit::Always;
-        table[base + reserved_word + 2] |= Bit::Always;
-        table[base + reserved_word + 3] |= Bit::Always;
+    if (perf_gpu) {
+        // MME DMA read address/RAM/triggers (FrontDmaRead / macro.cpp only; flushes break on their
+        // own).
+        for (const size_t m : {size_t{0x154}, size_t{0x155}, size_t{0x156}, size_t{0x157},
+                               size_t{0x158}}) {
+            table[m] |= Bit::Always;
+        }
+        // Unread registers that never affect pipeline keys or draw state.
+        mark(MAXWELL3D_REG_INDEX(const_color_rendering),
+             sizeof(Regs::const_color_rendering) / sizeof(u32), Bit::Always);
+        constexpr u32 pipeline_words = sizeof(Regs::Pipeline) / sizeof(u32);
+        constexpr u32 reserved_a_word = offsetof(Regs::Pipeline, reservedA) / sizeof(u32);
+        constexpr u32 register_count_word = offsetof(Regs::Pipeline, register_count) / sizeof(u32);
+        constexpr u32 binding_group_word = offsetof(Regs::Pipeline, binding_group) / sizeof(u32);
+        constexpr u32 reserved_word = offsetof(Regs::Pipeline, reserved) / sizeof(u32);
+        for (u32 i = 0; i < Regs::MaxShaderProgram; ++i) {
+            const u32 base = MAXWELL3D_REG_INDEX(pipelines) + i * pipeline_words;
+            table[base + reserved_a_word] |= Bit::Always;
+            table[base + register_count_word] |= Bit::Always;
+            table[base + binding_group_word] |= Bit::Always;
+            table[base + reserved_word + 2] |= Bit::Always;
+            table[base + reserved_word + 3] |= Bit::Always;
+        }
     }
 
     // Vertex buffers (address/size/limit always; stride/enable/divisor when dynamic).
@@ -429,70 +434,75 @@ std::array<u8, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
          Regs::NumVertexArrays * (sizeof(Regs::VertexStreamLimit) / sizeof(u32)), Bit::Always);
     mark(MAXWELL3D_REG_INDEX(vertex_attrib_format), Regs::NumVertexAttributes, Bit::VertexInput);
 
-    // Core Vulkan dynamic states (never in FixedPipelineState; updated in UpdateDynamicStates).
-    mark(MAXWELL3D_REG_INDEX(viewports), sizeof(Regs::viewports) / sizeof(u32), Bit::Core);
-    constexpr u32 vp_xform = MAXWELL3D_REG_INDEX(viewport_transform);
-    constexpr u32 vp_xform_words = sizeof(Regs::ViewportTransform) / sizeof(u32);
-    for (u32 i = 0; i < Regs::NumViewports; ++i) {
-        // Words 0..5 are scale/translate; word 6 (swizzle) is in FixedPipelineState.
-        mark(vp_xform + i * vp_xform_words, 6, Bit::Core);
-    }
-    mark(MAXWELL3D_REG_INDEX(scissor_test), sizeof(Regs::scissor_test) / sizeof(u32), Bit::Core);
-    mark(MAXWELL3D_REG_INDEX(blend_color), sizeof(Regs::blend_color) / sizeof(u32), Bit::Core);
-    for (const size_t m : {
-             MAXWELL3D_REG_INDEX(viewport_scale_offset_enabled),
-             MAXWELL3D_REG_INDEX(depth_bias),
-             MAXWELL3D_REG_INDEX(depth_bias_clamp),
-             MAXWELL3D_REG_INDEX(slope_scale_depth_bias),
-             MAXWELL3D_REG_INDEX(stencil_front_ref),
-             MAXWELL3D_REG_INDEX(stencil_front_mask),
-             MAXWELL3D_REG_INDEX(stencil_front_func_mask),
-             MAXWELL3D_REG_INDEX(stencil_back_ref),
-             MAXWELL3D_REG_INDEX(stencil_back_mask),
-             MAXWELL3D_REG_INDEX(stencil_back_func_mask),
-             MAXWELL3D_REG_INDEX(line_width_smooth),
-             MAXWELL3D_REG_INDEX(line_width_aliased),
-         }) {
-        table[m] |= Bit::Core;
-    }
+    if (perf_gpu) {
+        // Core Vulkan dynamic states (never in FixedPipelineState; updated in UpdateDynamicStates).
+        mark(MAXWELL3D_REG_INDEX(viewports), sizeof(Regs::viewports) / sizeof(u32), Bit::Core);
+        constexpr u32 vp_xform = MAXWELL3D_REG_INDEX(viewport_transform);
+        constexpr u32 vp_xform_words = sizeof(Regs::ViewportTransform) / sizeof(u32);
+        for (u32 i = 0; i < Regs::NumViewports; ++i) {
+            // Words 0..5 are scale/translate; word 6 (swizzle) is in FixedPipelineState.
+            mark(vp_xform + i * vp_xform_words, 6, Bit::Core);
+        }
+        mark(MAXWELL3D_REG_INDEX(scissor_test), sizeof(Regs::scissor_test) / sizeof(u32),
+             Bit::Core);
+        mark(MAXWELL3D_REG_INDEX(blend_color), sizeof(Regs::blend_color) / sizeof(u32), Bit::Core);
+        for (const size_t m : {
+                 MAXWELL3D_REG_INDEX(viewport_scale_offset_enabled),
+                 MAXWELL3D_REG_INDEX(depth_bias),
+                 MAXWELL3D_REG_INDEX(depth_bias_clamp),
+                 MAXWELL3D_REG_INDEX(slope_scale_depth_bias),
+                 MAXWELL3D_REG_INDEX(stencil_front_ref),
+                 MAXWELL3D_REG_INDEX(stencil_front_mask),
+                 MAXWELL3D_REG_INDEX(stencil_front_func_mask),
+                 MAXWELL3D_REG_INDEX(stencil_back_ref),
+                 MAXWELL3D_REG_INDEX(stencil_back_mask),
+                 MAXWELL3D_REG_INDEX(stencil_back_func_mask),
+                 MAXWELL3D_REG_INDEX(line_width_smooth),
+                 MAXWELL3D_REG_INDEX(line_width_aliased),
+             }) {
+            table[m] |= Bit::Core;
+        }
 
-    // VK_EXT_extended_dynamic_state (DynamicState::Refresh skipped when supported).
-    mark(MAXWELL3D_REG_INDEX(stencil_front_op), sizeof(Regs::stencil_front_op) / sizeof(u32),
-         Bit::Ext1);
-    mark(MAXWELL3D_REG_INDEX(stencil_back_op), sizeof(Regs::stencil_back_op) / sizeof(u32),
-         Bit::Ext1);
-    for (const size_t m : {
-             MAXWELL3D_REG_INDEX(gl_cull_face),
-             MAXWELL3D_REG_INDEX(gl_cull_test_enabled),
-             MAXWELL3D_REG_INDEX(gl_front_face),
-             MAXWELL3D_REG_INDEX(depth_test_enable),
-             MAXWELL3D_REG_INDEX(depth_write_enabled),
-             MAXWELL3D_REG_INDEX(depth_test_func),
-             MAXWELL3D_REG_INDEX(depth_bounds_enable),
-             MAXWELL3D_REG_INDEX(stencil_enable),
-             MAXWELL3D_REG_INDEX(stencil_two_side_enable),
-         }) {
-        table[m] |= Bit::Ext1;
-    }
+        // VK_EXT_extended_dynamic_state (DynamicState::Refresh skipped when supported).
+        mark(MAXWELL3D_REG_INDEX(stencil_front_op), sizeof(Regs::stencil_front_op) / sizeof(u32),
+             Bit::Ext1);
+        mark(MAXWELL3D_REG_INDEX(stencil_back_op), sizeof(Regs::stencil_back_op) / sizeof(u32),
+             Bit::Ext1);
+        for (const size_t m : {
+                 MAXWELL3D_REG_INDEX(gl_cull_face),
+                 MAXWELL3D_REG_INDEX(gl_cull_test_enabled),
+                 MAXWELL3D_REG_INDEX(gl_front_face),
+                 MAXWELL3D_REG_INDEX(depth_test_enable),
+                 MAXWELL3D_REG_INDEX(depth_write_enabled),
+                 MAXWELL3D_REG_INDEX(depth_test_func),
+                 MAXWELL3D_REG_INDEX(depth_bounds_enable),
+                 MAXWELL3D_REG_INDEX(stencil_enable),
+                 MAXWELL3D_REG_INDEX(stencil_two_side_enable),
+             }) {
+            table[m] |= Bit::Ext1;
+        }
 
-    // VK_EXT_extended_dynamic_state2 (Refresh2 skipped when supported).
-    for (const size_t m : {
-             MAXWELL3D_REG_INDEX(rasterize_enable),
-             MAXWELL3D_REG_INDEX(primitive_restart.enabled),
-             MAXWELL3D_REG_INDEX(polygon_offset_point_enable),
-             MAXWELL3D_REG_INDEX(polygon_offset_line_enable),
-             MAXWELL3D_REG_INDEX(polygon_offset_fill_enable),
-         }) {
-        table[m] |= Bit::Ext2;
-    }
+        // VK_EXT_extended_dynamic_state2 (Refresh2 skipped when supported).
+        for (const size_t m : {
+                 MAXWELL3D_REG_INDEX(rasterize_enable),
+                 MAXWELL3D_REG_INDEX(primitive_restart.enabled),
+                 MAXWELL3D_REG_INDEX(polygon_offset_point_enable),
+                 MAXWELL3D_REG_INDEX(polygon_offset_line_enable),
+                 MAXWELL3D_REG_INDEX(polygon_offset_fill_enable),
+             }) {
+            table[m] |= Bit::Ext2;
+        }
 
-    // VK_EXT_extended_dynamic_state3 blending (dual-source blend checked in TakeReusableDraw).
-    mark(MAXWELL3D_REG_INDEX(color_mask), sizeof(Regs::color_mask) / sizeof(u32), Bit::Ext3Blend);
-    mark(MAXWELL3D_REG_INDEX(blend), sizeof(Regs::blend) / sizeof(u32), Bit::Ext3Blend);
-    mark(MAXWELL3D_REG_INDEX(blend_per_target),
-         Regs::NumRenderTargets * (sizeof(Regs::BlendPerTarget) / sizeof(u32)), Bit::Ext3Blend);
-    table[MAXWELL3D_REG_INDEX(color_mask_common)] |= Bit::Ext3Blend;
-    table[MAXWELL3D_REG_INDEX(blend_per_target_enabled)] |= Bit::Ext3Blend;
+        // VK_EXT_extended_dynamic_state3 blending (dual-source blend checked in TakeReusableDraw).
+        mark(MAXWELL3D_REG_INDEX(color_mask), sizeof(Regs::color_mask) / sizeof(u32),
+             Bit::Ext3Blend);
+        mark(MAXWELL3D_REG_INDEX(blend), sizeof(Regs::blend) / sizeof(u32), Bit::Ext3Blend);
+        mark(MAXWELL3D_REG_INDEX(blend_per_target),
+             Regs::NumRenderTargets * (sizeof(Regs::BlendPerTarget) / sizeof(u32)),
+             Bit::Ext3Blend);
+        table[MAXWELL3D_REG_INDEX(color_mask_common)] |= Bit::Ext3Blend;
+        table[MAXWELL3D_REG_INDEX(blend_per_target_enabled)] |= Bit::Ext3Blend;
+    }
 
     return table;
 }
@@ -500,7 +510,9 @@ std::array<u8, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
 } // Anonymous namespace
 
 const std::array<u8, Maxwell3D::Regs::NUM_REGS> Maxwell3D::kFastDrawParamTable =
-    MakeFastDrawParamTable();
+    MakeFastDrawParamTable(false);
+const std::array<u8, Maxwell3D::Regs::NUM_REGS> Maxwell3D::kFastDrawParamTablePerfGpu =
+    MakeFastDrawParamTable(true);
 
 bool Maxwell3D::IsFastDrawQueryMethod(u32 method) {
     constexpr u32 report_begin = MAXWELL3D_REG_INDEX(report_semaphore.address_high);
@@ -872,32 +884,40 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
         }
         return;
     }
-    // As CallMethodFast for each word: the first may issue a deferred draw, before any upload.
-    if (draw_manager.HasDeferredDraw()) {
-        draw_manager.DrawDeferred(*this, true);
-    }
-    const auto control = shadow_state.shadow_ram_control;
-    const bool tracked =
-        control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter;
-    if (tracked) {
-        for (u32 i = 0; i < count; ++i) {
-            const u32 m = methods[i];
-            regs.reg_array[m] = src_values[i];
-            shadow_state.reg_array[m] = arguments[i];
-            dirty.flags[dirty.tables[0][m]] = true;
-            dirty.flags[dirty.tables[1][m]] = true;
+    // EDEN_NX2_PORT_PERF_GPU: the batched upload (manual register and dirty stores, the deferred
+    // draw issued first). Off, each word runs ProcessDirtyRegisters, as before the port.
+    if (VideoCore::PortSwitches::PerfGpu()) {
+        // As CallMethodFast for each word: the first may issue a deferred draw, before any upload.
+        if (draw_manager.HasDeferredDraw()) {
+            draw_manager.DrawDeferred(*this, true);
+        }
+        const auto control = shadow_state.shadow_ram_control;
+        const bool tracked = control == Regs::ShadowRamControl::Track ||
+                             control == Regs::ShadowRamControl::TrackWithFilter;
+        if (tracked) {
+            for (u32 i = 0; i < count; ++i) {
+                const u32 m = methods[i];
+                regs.reg_array[m] = src_values[i];
+                shadow_state.reg_array[m] = arguments[i];
+                dirty.flags[dirty.tables[0][m]] = true;
+                dirty.flags[dirty.tables[1][m]] = true;
+            }
+        } else {
+            for (u32 i = 0; i < count; ++i) {
+                const u32 m = methods[i];
+                regs.reg_array[m] = src_values[i];
+                dirty.flags[dirty.tables[0][m]] = true;
+                dirty.flags[dirty.tables[1][m]] = true;
+            }
+        }
+        if (render_view_writes) {
+            for (u32 i = 0; i < count; ++i) {
+                VideoCommon::Nx2RenderView::NoteWrite(*render_view_writes, methods[i]);
+            }
         }
     } else {
         for (u32 i = 0; i < count; ++i) {
-            const u32 m = methods[i];
-            regs.reg_array[m] = src_values[i];
-            dirty.flags[dirty.tables[0][m]] = true;
-            dirty.flags[dirty.tables[1][m]] = true;
-        }
-    }
-    if (render_view_writes) {
-        for (u32 i = 0; i < count; ++i) {
-            VideoCommon::Nx2RenderView::NoteWrite(*render_view_writes, methods[i]);
+            ProcessDirtyRegisters<true>(methods[i], ProcessShadowRam(methods[i], arguments[i]));
         }
     }
     if (!WriteBoundConstantBuffer(offset, src_values, static_cast<u32>(bytes))) {
@@ -1510,9 +1530,15 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
     const u64 bind_token =
         phase12 ? (memory_manager.MapSerial() << 1) | (render_view_writes != nullptr ? 1ULL : 0ULL)
                 : 0;
-    if (phase12 && buffer.enabled == is_enabled &&
-        (!is_enabled || (buffer.address == gpu_addr && buffer.size == size)) &&
-        stage_state.const_buffer_bind_tokens[slot] == bind_token) [[likely]] {
+    // EDEN_NX2_PORT_PERF_GPU: a disabled slot skips the address and size comparison. Off, the
+    // base comparison runs, as before the port.
+    const bool same_range =
+        buffer.enabled == is_enabled &&
+        (VideoCore::PortSwitches::PerfGpu()
+             ? (!is_enabled || (buffer.address == gpu_addr && buffer.size == size))
+             : (buffer.address == gpu_addr && buffer.size == size));
+    if (phase12 && same_range && stage_state.const_buffer_bind_tokens[slot] == bind_token)
+        [[likely]] {
         return;
     }
     if (VideoCommon::Nx2FastDraw::Enabled() &&

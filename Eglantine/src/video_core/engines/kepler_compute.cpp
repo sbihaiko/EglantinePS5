@@ -1416,13 +1416,22 @@ std::atomic<u32> g_nx2_trace_draws_after_upscale{};
 // the surface handles it stores to (SUST.P), from its code up to the first unconditional EXIT.
 const std::pair<std::vector<u32>, std::vector<u32>>& KeplerCompute::NativeImageHandles(
     GPUVAddr program) {
-    if (last_native_handles && program == last_native_handles_program) {
-        return *last_native_handles;
-    }
-    if (const auto it = native_image_handles_cache.find(program);
-        it != native_image_handles_cache.end()) {
-        last_native_handles_program = program;
-        last_native_handles = &it->second;
+    // EDEN_NX2_PORT_PERF_GPU: the per-engine cache and the last program's pointer. Off, the
+    // process-lifetime static cache, as before the port.
+    const bool perf_gpu = VideoCore::PortSwitches::PerfGpu();
+    static std::unordered_map<GPUVAddr, std::pair<std::vector<u32>, std::vector<u32>>>
+        process_cache;
+    if (perf_gpu) {
+        if (last_native_handles && program == last_native_handles_program) {
+            return *last_native_handles;
+        }
+        if (const auto it = native_image_handles_cache.find(program);
+            it != native_image_handles_cache.end()) {
+            last_native_handles_program = program;
+            last_native_handles = &it->second;
+            return it->second;
+        }
+    } else if (const auto it = process_cache.find(program); it != process_cache.end()) {
         return it->second;
     }
     std::pair<std::vector<u32>, std::vector<u32>> handles;
@@ -1452,6 +1461,9 @@ const std::pair<std::vector<u32>, std::vector<u32>>& KeplerCompute::NativeImageH
                 break;
             }
         }
+    }
+    if (!perf_gpu) {
+        return process_cache.emplace(program, std::move(handles)).first->second;
     }
     const auto& stored =
         native_image_handles_cache.emplace(program, std::move(handles)).first->second;

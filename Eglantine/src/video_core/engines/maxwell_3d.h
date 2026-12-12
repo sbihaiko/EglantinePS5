@@ -28,6 +28,7 @@
 #include "video_core/macro.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/textures/texture.h"
 #include "video_core/engines/maxwell_3d.h"
 
@@ -3320,10 +3321,18 @@ public:
     /// constant buffer bind or the buffers a delta draw binds again, or that ProcessMethodCall
     /// handles, so writing them doesn't end draw reuse.
     static const std::array<u8, Regs::NUM_REGS> kFastDrawParamTable;
+    /// EDEN_NX2_PORT_PERF_GPU's table: the base set plus the unread MME DMA, constant colour and
+    /// pipeline words.
+    static const std::array<u8, Regs::NUM_REGS> kFastDrawParamTablePerfGpu;
 
     static bool IsFastDrawParameter(u32 method) noexcept {
-        return method < Regs::NUM_REGS &&
-               (kFastDrawParamTable[method] & VideoCommon::Nx2FastDraw::DynamicStateMask()) != 0;
+        if (method >= Regs::NUM_REGS) {
+            return false;
+        }
+        // EDEN_NX2_PORT_PERF_GPU: the wider table. Off, the base method set.
+        const auto& table = VideoCore::PortSwitches::PerfGpu() ? kFastDrawParamTablePerfGpu
+                                                               : kFastDrawParamTable;
+        return (table[method] & VideoCommon::Nx2FastDraw::DynamicStateMask()) != 0;
     }
     /// Methods fast draw records as light changes (constant buffer data and binds).
     static bool IsFastDrawDeltaMethod(u32 method);

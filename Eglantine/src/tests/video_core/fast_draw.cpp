@@ -17,6 +17,7 @@
 #include "video_core/macro.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
 
 namespace {
@@ -883,7 +884,13 @@ TEST_CASE("Fast draw keeps unread, front-only DMA and enabled dynamic state regi
     using Bit = FastDraw::DynamicStateBit;
     DeltaFixture f;
     const u8 previous = FastDraw::g_dynamic_state_mask.exchange(0);
-    SCOPE_EXIT { FastDraw::g_dynamic_state_mask.store(previous); };
+    // EDEN_NX2_PORT_PERF_GPU first off: the base method set.
+    const bool previous_perf_gpu =
+        VideoCore::PortSwitches::g_perf_gpu.exchange(false, std::memory_order_relaxed);
+    SCOPE_EXIT {
+        FastDraw::g_dynamic_state_mask.store(previous);
+        VideoCore::PortSwitches::g_perf_gpu.store(previous_perf_gpu, std::memory_order_relaxed);
+    };
     const auto light = [&](u32 method) {
         FastDraw::g_delta = {};
         const u64 serial = FastDraw::Serial();
@@ -891,7 +898,6 @@ TEST_CASE("Fast draw keeps unread, front-only DMA and enabled dynamic state regi
         return FastDraw::Serial() == serial;
     };
 
-    // Always light: MME DMA read registers, unread const_color_rendering, pipeline register_count.
     constexpr u32 pipe_words = sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32);
     constexpr u32 reg_count_word =
         offsetof(Maxwell3D::Regs::Pipeline, register_count) / sizeof(u32);
@@ -899,6 +905,17 @@ TEST_CASE("Fast draw keeps unread, front-only DMA and enabled dynamic state regi
         offsetof(Maxwell3D::Regs::Pipeline, reserved) / sizeof(u32) + 1;
     constexpr u32 reserved2_word =
         offsetof(Maxwell3D::Regs::Pipeline, reserved) / sizeof(u32) + 2;
+    // EDEN_NX2_PORT_PERF_GPU unset: the base set keeps the port's extra words breaking.
+    CHECK_FALSE(light(0x154));
+    CHECK_FALSE(light(MAXWELL3D_REG_INDEX(const_color_rendering)));
+    CHECK_FALSE(light(MAXWELL3D_REG_INDEX(pipelines) + 5 * pipe_words + reg_count_word));
+    // The base set still keeps its own parameters light.
+    CHECK(light(MAXWELL3D_REG_INDEX(const_buffer.offset)));
+    CHECK(light(MAXWELL3D_REG_INDEX(index_buffer.format)));
+
+    // EDEN_NX2_PORT_PERF_GPU: the wider table. Always light there: MME DMA read registers,
+    // unread const_color_rendering, pipeline register_count.
+    VideoCore::PortSwitches::g_perf_gpu.store(true, std::memory_order_relaxed);
     CHECK(light(0x154));
     CHECK(light(0x155));
     CHECK(light(0x156));

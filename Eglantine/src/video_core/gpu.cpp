@@ -185,6 +185,9 @@ struct GPU::Impl {
     /// Gathers the CPU writes collected into GPU-written pages and applies them to the caches.
     /// Returns the first of them, if there were some.
     std::optional<std::pair<DAddr, u64>> ApplyCollectedWrites() {
+        // EDEN_NX2_PORT_PERF_GPU: the write count and the per-manager gather. Off, the base
+        // GatherGPUDirtyMemory call and no applying count.
+        const bool perf_gpu = VideoCore::PortSwitches::PerfGpu();
         boost::container::small_vector<std::pair<DAddr, u64>, 128> writes;
         std::span<const std::pair<DAddr, u64>> writes_span;
         {
@@ -193,14 +196,22 @@ struct GPU::Impl {
             // otherwise write the GPU's older bytes over them. Publish applying_writes_count
             // before Gather empties the managers so ForEachPendingCpuWrite cannot miss the handoff.
             std::scoped_lock lock{applying_writes_mutex};
-            applying_writes_count.fetch_add(1, std::memory_order_acq_rel);
+            if (perf_gpu) {
+                applying_writes_count.fetch_add(1, std::memory_order_acq_rel);
+            }
             std::function<void(PAddr, size_t)> callback_writes(
                 [&writes](PAddr address, size_t size) { writes.emplace_back(address, size); });
-            for (auto& manager : system.GetGPUDirtyMemoryManager()) {
-                manager.Gather(callback_writes);
+            if (perf_gpu) {
+                for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+                    manager.Gather(callback_writes);
+                }
+            } else {
+                system.GatherGPUDirtyMemory(callback_writes);
             }
             if (writes.empty()) {
-                applying_writes_count.fetch_sub(1, std::memory_order_release);
+                if (perf_gpu) {
+                    applying_writes_count.fetch_sub(1, std::memory_order_release);
+                }
                 return std::nullopt;
             }
             writes_span = writes;
@@ -213,7 +224,9 @@ struct GPU::Impl {
             std::erase_if(applying_writes, [data = writes_span.data()](const auto& entry) {
                 return entry.data() == data;
             });
-            applying_writes_count.fetch_sub(1, std::memory_order_release);
+            if (perf_gpu) {
+                applying_writes_count.fetch_sub(1, std::memory_order_release);
+            }
         };
         renderer->ReadRasterizer()->OnCacheInvalidations(writes_span);
         return writes.front();
@@ -221,20 +234,24 @@ struct GPU::Impl {
 
     void ForEachPendingCpuWrite(const std::function<void(DAddr, size_t)>& callback) {
         auto managers = system.GetGPUDirtyMemoryManager();
-        bool any_pending = false;
-        for (const auto& manager : managers) {
-            if (manager.MayHavePending()) {
-                any_pending = true;
-                break;
+        // EDEN_NX2_PORT_PERF_GPU: the pending check and the applying count. Off, the base loop
+        // under the lock always runs.
+        if (VideoCore::PortSwitches::PerfGpu()) {
+            bool any_pending = false;
+            for (const auto& manager : managers) {
+                if (manager.MayHavePending()) {
+                    any_pending = true;
+                    break;
+                }
             }
-        }
-        // A Gather in flight on another thread has its writes out of `current`; the applying count
-        // below covers it, since ApplyCollectedWrites raises it before it gathers.
-        if (!any_pending) {
-            any_pending = applying_writes_count.load(std::memory_order_acquire) != 0;
-        }
-        if (!any_pending) {
-            return;
+            // A Gather in flight on another thread has its writes out of `current`; the applying
+            // count below covers it, since ApplyCollectedWrites raises it before it gathers.
+            if (!any_pending) {
+                any_pending = applying_writes_count.load(std::memory_order_acquire) != 0;
+            }
+            if (!any_pending) {
+                return;
+            }
         }
         std::scoped_lock lock{applying_writes_mutex};
         for (auto& manager : managers) {
@@ -276,7 +293,12 @@ struct GPU::Impl {
             return false;
         }
         std::unique_lock lck{sync_request_mutex};
-        if (CurrentSyncRequestFence() < fence && !sync_requests_dropped) {
+        if (!VideoCore::PortSwitches::PerfGpu()) {
+            // EDEN_NX2_PORT_PERF_GPU unset: wait as before the port, with no waiter count.
+            sync_request_cv.wait(lck, [this, fence] {
+                return CurrentSyncRequestFence() >= fence || sync_requests_dropped;
+            });
+        } else if (CurrentSyncRequestFence() < fence && !sync_requests_dropped) {
             ++sync_request_waiters;
             SCOPE_EXIT {
                 --sync_request_waiters;
@@ -359,7 +381,9 @@ struct GPU::Impl {
             }
             current_sync_fence.fetch_add(1, std::memory_order_release);
             lck.lock();
-            if (sync_request_waiters != 0) {
+            // EDEN_NX2_PORT_PERF_GPU: notify only when a counted waiter sleeps. Off, notify every
+            // time, as before the port.
+            if (!VideoCore::PortSwitches::PerfGpu() || sync_request_waiters != 0) {
                 sync_request_cv.notify_all();
             }
         }
