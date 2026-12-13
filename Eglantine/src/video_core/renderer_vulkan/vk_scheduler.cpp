@@ -270,7 +270,7 @@ void ReportSubmitCounts() {
 }
 }
 
-void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf) {
+void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
     auto command = first;
     while (command != nullptr) {
         auto next = command->GetNext();
@@ -585,11 +585,9 @@ void Scheduler::WaitWorker() {
     // Ensure the queue is drained.
     {
         std::unique_lock ql{queue_mutex};
-        if (!work_queue.empty()) {
-            ++empty_waiters;
-            empty_cv.wait(ql, [this] { return work_queue.empty(); });
-            --empty_waiters;
-        }
+        ++drain_waiters;
+        drain_cv.wait(ql, [this] { return work_queue.empty(); });
+        --drain_waiters;
     }
 
     // Now wait for execution to finish.
@@ -693,7 +691,8 @@ void Scheduler::DispatchWork() {
             wake = worker_waiting;
         }
         if (wake) {
-            work_cv.notify_one();
+            if (eden_vulkan_handoff_enabled()) event_cv.notify_one();
+            else event_cv.notify_all();
         }
         AcquireNewChunk();
     }
@@ -970,9 +969,6 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
         VideoCommon::StutterTrace::Thread::Worker};
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
-    if (Settings::values.pin_gpu_threads.GetValue()) {
-        Common::PinCurrentThread(Common::PinnedRole::GuestCore);
-    }
 
     const auto TryPopQueue{[this](auto& work) -> bool {
         if (work_queue.empty()) {
@@ -981,9 +977,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
         work = std::move(work_queue.front());
         work_queue.pop();
-        if (empty_waiters != 0 && work_queue.empty()) {
-            empty_cv.notify_all();
-        }
+        if (!eden_vulkan_handoff_enabled() || (work_queue.empty() && drain_waiters)) drain_cv.notify_all();
         return true;
     }};
 
@@ -997,7 +991,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             // Wait for work.
             {
                 const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::WorkerIdle};
-                work_cv.wait(lk, stop_token, [&] {
+                event_cv.wait(lk, stop_token, [&] {
                     worker_waiting = !TryPopQueue(work);
                     return !worker_waiting;
                 });
@@ -1017,7 +1011,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             // Perform the work, tracking whether the chunk was a submission
             // before executing.
             const bool has_submit = work->HasSubmit();
-            work->ExecuteAll(current_cmdbuf);
+            work->ExecuteAll(current_cmdbuf, current_upload_cmdbuf);
 
             // If the chunk was a submission, reallocate the command buffer.
             if (has_submit) {
