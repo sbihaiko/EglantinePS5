@@ -64,7 +64,7 @@ bash tools/build-common-dialog-stub.sh
 # Its archive is not in the RADV cache, only the extracted result, so a cold build downloads
 # again. Seed the bytes its script pins before the step that runs it; a seed that cannot get
 # them changes nothing, and the setup still tries its own download.
-python3 -B - "$root" "$(dirname "$root")/mihawk-vulkan-review" <<'PY'
+if ! python3 -B - "$root" "$(dirname "$root")/mihawk-vulkan-review" <<'PY'
 import hashlib, importlib.util, pathlib, sys
 root, vulkan = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 spec = importlib.util.spec_from_file_location('deps', root / 'tools' / 'deps.py')
@@ -83,6 +83,9 @@ if pin:
     if not done and not kept:
         deps.seed_pinned_zlib(vulkan)
 PY
+then
+    echo 'zlib seed skipped' >&2
+fi
 # The driver's display code carries this repository's adaptation (tools/patch-radv-wsi.py): a
 # driver built with another version of it is built again (only the changed file compiles).
 # So is a driver built from another Mesa revision than tools/deps.json pins.
