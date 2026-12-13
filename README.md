@@ -49,7 +49,7 @@ Settings of these sessions: the four switches above, `EDEN_SWAP_MIB=12288`, `EDE
 
 These nine switches bound the memory a session keeps and the work a frame pays for. They came from a review of the code; none of them is measured enough to be on by default.
 
-- **`EDEN_PIPELINE_KEEP=<n>`** sets how many built graphics pipelines a session keeps. Past `n`, the least recently used ones are evicted, and their SPIR-V stays for a cheap rebuild. A boot load builds about 3,600 of them, so a value near 3,000 evicts from the start. `EDEN_PIPELINE_PREBUILD=<n>` caps the pipelines a boot load admits to its background prebuild; `0` admits none and builds each at its first draw. `EDEN_PIPELINE_FAIL_MEMO=1` stops the retry loop of a pipeline whose build fails while the pool has 256 MiB free in one block.
+- **`EDEN_PIPELINE_KEEP=<n>`** sets how many built graphics pipelines a session keeps. Past `n`, the least recently used ones are evicted, and their SPIR-V stays for a cheap rebuild. A boot load builds about 3,600 of them, so a value near 3,000 evicts from the start. `EDEN_PIPELINE_PREBUILD=<n>` caps the pipelines a boot load admits to its background prebuild; `0` admits none and builds each at its first draw. `EDEN_PIPELINE_FAIL_MEMO=1` stops the retry loop of a pipeline whose build fails while the pool has 256 MiB free in one block ([#16](https://github.com/sbihaiko/EglantinePS5/issues/16)).
 - **`EDEN_STAGING_KEEP_FRAMES=<n>`** gives the staging-buffer cap an age rule: buffers the last `n` frames used stay.
 - **`EDEN_NX2_IDLE_FLUSH_US=<us>`** sets how long an idle GPU may wait before the deferred work is flushed. `EDEN_NX2_DMA_DEFER=1` leaves a DMA's command-list copies to the deferred flush.
 - **`EDEN_PS5_PLACE`** now also places the `HostTiming` and `VSyncThread` threads by name. `EDEN_RADV_KICK_CPU=<cpu>` has the app place the driver's kick thread on one CPU.
@@ -64,14 +64,13 @@ Results of the sessions of 9 December 2026, with Ocarina of Time on a PS5 Pro:
 
 ### Changes landed on 10 and 11 December 2026
 
-These changes are on the branch `b29-core-update`. Two of them are on by default: the acquire drain change and the start-up fix. Every other change sits behind a switch in `env.txt` and is off unless the file sets it.
+These changes are on the branch `b29-core-update`. Three of them are on by default: the acquire drain change, the drain-stamp change and the start-up fix. Every other change sits behind a switch in `env.txt` and is off unless the file sets it.
 
 On by default:
 
 - **The app no longer aborts at start when `dev-settings.txt` exists** ([#47](https://github.com/sbihaiko/EglantinePS5/issues/47)). The first allocation of the process started the heap from inside the descriptor table's insert, and the heap's read of `/app0/dev-settings.txt` locked that table a second time. The app ended 0.2 s after launch, before it wrote a log. The heap now reads the file with the system's own calls, and the table skips a call that re-enters it.
 - **Equal and mask acquires no longer drain the GPU threads** ([#35](https://github.com/sbihaiko/EglantinePS5/issues/35), a port of Lichii #3197). Ocarina of Time made 7,000 such acquires a second, 87% of its drains. `EDEN_NX2_ACQUIRE_ANY=0` brings the old behaviour back.
-- **A device allocation that needs a long run of memory no longer fails while the pool holds 2 MiB pieces** ([#18](https://github.com/sbihaiko/EglantinePS5/issues/18)).
-- **Ocarina of Time's two pipelines with a vertex stage and no vertex shader** are handled ([#16](https://github.com/sbihaiko/EglantinePS5/issues/16)).
+- **A waiting acquire's 1 ms drain valve now counts from the end of the drain and its fences** (SPEC 29, [#75](https://github.com/sbihaiko/EglantinePS5/issues/75), [#49](https://github.com/sbihaiko/EglantinePS5/issues/49)). `EDEN_NX2_DRAIN_STAMP_AFTER=0` keeps the old stamp, counted from the poll that drained.
 
 Swap switches (SPEC 21 and the swap issues #8 to #11 and #23 to #33):
 
@@ -82,6 +81,7 @@ Swap switches (SPEC 21 and the swap issues #8 to #11 and #23 to #33):
 - **`EDEN_SWAP_VICTIM=1`** prefers a victim whose units already sit in the store. The pack lock now covers only the plan.
 - **`EDEN_SWAP_UNIT_MAP=1`** keeps, for a slot that goes in 64 KiB units, where the store holds each unit and whether a guest wrote it. The pack rewrites only the units a write reached; the others go out from their place with no zstd, no hash, no compare read, and no data write.
 - **`EDEN_SWAP_TIMERS=1`** now gives every slow frame six counters that name its cause, and the checker rejects a malformed or unreconciled stats line.
+- **`EDEN_CRAM_RECOVER_PIECES=1`** takes a failed device allocation's whole ask in 2 MiB pieces, so no one run must cover it ([#18](https://github.com/sbihaiko/EglantinePS5/issues/18)). Off, a recovery takes only what the pool lacks, as before.
 
 Video switches (SPEC 29, the port of Lichii's follower work, [#44](https://github.com/sbihaiko/EglantinePS5/issues/44) and [#45](https://github.com/sbihaiko/EglantinePS5/issues/45)):
 
@@ -95,7 +95,7 @@ The changes of the earlier releases are in [docs/CHANGELOG.md](docs/CHANGELOG.md
 
 The complete EglantinePS5 source is in this repository: the PS5 frontend and launcher in `headless/`, and the build and packaging tools in `tools/`. To build it yourself, run `make` on Linux (Ubuntu 26.04; WSL works). It fetches every dependency at its pinned revision and writes the release files to `dist/`; `make help` lists the other targets. See [docs/BUILDING.md](docs/BUILDING.md).
 
-The emulator core lives in `Eglantine/`, a submodule at a pinned revision. The fork's own changes to it are in `tools/eglantine-patches/` and `tools/patch-*.py`.
+The emulator core lives in `Eglantine/`. It is part of this repository, and its changes are ordinary commits; see [Eglantine/UPSTREAM.md](Eglantine/UPSTREAM.md). The `tools/patch-*.py` scripts patch the RADV driver, not the core.
 
 Local-wireless multiplayer through Eden rooms is experimental. See the [setup guide and current limitations](docs/MULTIPLAYER.md) and the [validation status](docs/MULTIPLAYER_IMPLEMENTATION.md). Tailscale forwarding is not yet qualified.
 
@@ -123,7 +123,7 @@ Local-wireless multiplayer through Eden rooms is experimental. See the [setup gu
 ## Features
 
 - **Vulkan renderer (recommended)** - the default backend, running on Mihawk's PS5 Mesa (RADV) driver. OpenGL is also available; switch in **Settings > Video**.
-- **Resolution and upscaling** - render at 0.5x to 4x of the game's resolution and choose Bilinear, AMD FSR, Bicubic or Nearest.
+- **Resolution and upscaling** - render at 0.5x to 4x of the game's resolution and choose Bilinear, AMD FSR, Bicubic, Nearest or AMD FSR 3.
 - **Output resolution** - 1080p, 1440p or 2160p for the menu and the games.
 - **120 Hz output** - a game can run on a 120 Hz output, which patches for more than 60 FPS need.
 - **Frame generation** - one made-up picture between two of the game's, so 30 FPS looks like 60. See [Frame generation](#frame-generation).
@@ -187,7 +187,7 @@ Only these subfolders matter; the folder itself can have any name and location.
 
 Extracted games can also be copied as `roms/<game>/exefs/main` with `romfs/` beside `exefs/`, or as `roms/<game>/base/exefs/main` with updates in `roms/<game>/updates/<decimal version>/`. A complete extracted dump kept entirely in `roms/<game>/updates/<decimal version>/` is supported too: when the base executable is absent, the Library finds the newest version containing `exefs/main`. None of these layouts needs keys or firmware. Use binary mode for FTP transfers.
 
-An extracted dump can also be one `.nup` file in `roms/` ([NUP](https://github.com/a55uka/nup), made with its `nup pack`). It needs no keys. A file larger than 8 MiB inside it is unpacked once into `/data/eglantineps5/user/cache/nup/` and read from there afterwards. DLC packed into a `.nup` is not loaded yet.
+An extracted dump can also be one `.nup` file in `roms/` ([NUP](https://github.com/a55uka/nup), made with its `nup pack`). It needs no keys. A file that is 4 MiB or more once unpacked is decoded once into `/data/eglantineps5/user/cache/nup/` and read from there afterwards. DLC packed into a `.nup` loads with the game.
 
 The folder browser shows how many keys, firmware files and games each folder holds, so you can check a folder before selecting it. Moving your files later only needs a new selection in Settings.
 
@@ -206,11 +206,12 @@ EglantinePS5 keeps its own data in `/data/eglantineps5`, separately from the gam
 │   └── save-sync/                      #   what the save sync keeps
 ├── backup/save-sync/                   # save data the save sync replaced, the last three per game
 ├── backup/save-import/                 # save data an import replaced
-├── cache/                              # shader cache, RADV cache, and the swap store
+├── cache/                              # RADV cache and the swap store
 ├── covers/                             # cached game covers
 ├── logs/                               # current and previous session logs, crash reports
 ├── previous-version/PPSA98515-backup/  # the version the last self-update replaced
 └── user/                               # every profile's saves, and emulator user data
+    ├── cache/                          # shader caches, and the NUP unpack cache
     └── lossless/Lossless.dll           # optional: your copy, for frame generation
 ```
 
@@ -229,7 +230,7 @@ Once each time it opens, EglantinePS5 asks [prosperostore.net](https://prosperos
 - **Update now** downloads the release ZIP, checks it against the SHA-256 in the catalog's signed list, and unpacks it beside the app. Then the update helper (`self-updater.elf`, sent to the payload loader on port 9021) replaces the app's files. Open EglantinePS5 again to use the new version.
 - **What's new** shows the release notes. **Skip** keeps the version you have; the dialog shows again at the next start.
 
-Without a network, nothing is shown. When EglantinePS5 cannot install the release itself, the menu says **Update available** at the top right for ten seconds instead, and a folder install still works: copy the `PPSA98515` folder from the new release ZIP over `/data/homebrew/PPSA98515`, replacing the files it has, then start EglantinePS5. Delete `self-updater.elf` from the app folder after an install; the payload loader does not run it again.
+Without a network, nothing is shown. When EglantinePS5 cannot install the release itself, or the menu has just come back from a game, it says **Update available** at the top right for ten seconds instead, and a folder install still works: copy the `PPSA98515` folder from the new release ZIP over `/data/homebrew/PPSA98515`, replacing the files it has, then start EglantinePS5. Keep `self-updater.elf` in the app folder; an update from the menu sends it to the payload loader.
 
 ### Going back to the previous version
 
@@ -329,7 +330,7 @@ With an older RomM than 5.0.0 nothing is synced, and every sync says so with the
 | Faster DMA | `unsafe_dma` | off | Less exact memory transfers to the GPU. A few games show wrong graphics. |
 | Reactive flushing | `reactive_flushing` | on | Keeps what a game reads back from the GPU exact. Off is faster; some effects break. |
 | Skip CPU invalidation | `skip_invalidation` | off | Skips some checks when a game changes memory the GPU uses. Textures can be stale. |
-| Swap file | `swap_file` | on | A game short of memory may write some of it to the console's storage: up to 8 GiB a day, and flash storage wears with every write. Off, nothing of a game is written there, and a game that runs out of memory ends instead (Mario Kart World after about 10 minutes on a PS5 Pro). See [Memory and the swap store](#memory-and-the-swap-store). |
+| Swap file | `swap_file` | on | A game short of memory may write some of it to the console's storage: at most 1 GiB at once and 8 GiB an hour, and flash storage wears with every write. Off, nothing of a game is written there, and a game that runs out of memory ends instead (Mario Kart World after about 10 minutes on a PS5 Pro). See [Memory and the swap store](#memory-and-the-swap-store). |
 
 The **Swap file** row and its per-game switch belong to the #3166 port (ticket #55). They appear only with `EDEN_NX2_PORT_PERF_COMMON=1` in `env.txt`; the switch is off by default. With the switch off, the base rule applies: `"swap_file": false` under `"performance"` in the settings file switches the store off for every game.
 
@@ -430,7 +431,7 @@ Without the file, Lossless Scaling's settings are greyed out and say **Unavailab
 |---|---|
 | Frame generation | On (default) or off |
 | Frame gen type | MihawkGen (default), AMD FSR 3 or Lossless Scaling |
-| Frame gen target | The rate to reach: **60 Hz**, more on a 120 Hz output, or **Auto** |
+| Frame gen target | The rate to reach: **Auto**, or 60, 90, 120, 144 or 240 Hz |
 | Frame gen multiplier | With the target on Auto: 2x, 3x or 4x the game's own pictures |
 
 A game that already fills the output gains nothing from it. When it does not run, the log says why, in the lines that start with `framegen:`.
@@ -452,10 +453,10 @@ The menu opens with the profile that the PS5 user in front chose last.
 
 | Kind | What a game can have of its own |
 |---|---|
-| Video | Renderer, resolution, upscaling filter, refresh rate, FPS overlay, frame generation with its target and multiplier |
+| Video | Renderer, resolution, upscaling filter, refresh rate, FPS overlay, frame generation with its type, target and multiplier |
 | Performance | Each of the seven switches |
 | Audio | Game volume, mute |
-| Controls | Vibration, and a button mapping of its own |
+| Controls | Vibration, a button mapping of its own, and a controller type |
 | System | RNG seed: with a seed the game is loaded at the same place in memory at every start, which some mods need |
 | Language | The language the game is given |
 
@@ -486,7 +487,7 @@ The touchpad is pressed as a button. On its own, a tap of the touchpad presses t
 | Shortcut | Action |
 |---|---|
 | Touchpad + R1 | Toggle the performance HUD |
-| Touchpad + L1 | End the running game and return to the library |
+| Touchpad + L1 | End the running game and return to the menu |
 
 ## Known issues
 
@@ -518,7 +519,7 @@ Problems and ideas go to [GitHub issues](https://github.com/sbihaiko/EglantinePS
 - the game and its version (and any update or mod in use);
 - the EglantinePS5 version, the PS5 model and system software version, and what the console runs (kstuff-lite or etaHEN, ShadowMountPlus version);
 - the renderer, resolution and Performance switches;
-- the debug logs, attached as a ZIP: turn on **Settings > Diagnostics > Detailed logging**, make the problem happen again, then zip `/data/eglantineps5/logs`;
+- the debug logs, attached as a ZIP: turn on **Settings > Diagnostics > Detailed logging**, make the problem happen again, then zip `/data/eglantineps5/logs` and `/data/eglantineps5/user/log`;
 - for a problem at a certain spot in a game, your save data from just before it: Triangle on the game, **Save data**, **Export a copy**, then zip the `save-export/` folder.
 
 **No piracy.** EglantinePS5 is for games you own and dumped yourself. Do not ask for, post or link to game files, keys or firmware, here or in any of the project's channels. Such posts are removed.
