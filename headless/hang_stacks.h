@@ -148,19 +148,36 @@ inline void Report(double seconds) {
 // offsets from the code's start). tools/symbolize-samples.py names them.
 // EDEN_PS5_SAMPLE_ARM=<file> samples on demand instead: it polls the file every 500 ms and runs
 // one window each time its first integer changes (a new sequence number). Each window goes to
-// samples-<sequence>.bin. EDEN_PS5_SAMPLE_OUT=<name> picks the file name.
-inline std::string SampleFileName(const char* sequence) {
-    const char* configured = std::getenv("EDEN_PS5_SAMPLE_OUT");
+// <stem>-<sequence>.bin. A missing file, or a first integer of 0, means no window.
+// EDEN_PS5_SAMPLE_OUT=<name> picks the output file name; a name without an extension gets .bin.
+// Every output path goes through Eden::LogFile, so it lands in the log dir. These switch values
+// are read once, when the sampler thread starts.
+inline std::string SampleFileName(const char* configured, const char* sequence) {
     std::string name{configured != nullptr && *configured != '\0' ? configured : "samples.bin"};
-    if (sequence == nullptr) return name;
+    // A dot is an extension only after the last separator: /data/logs/v1.2/run has none.
+    const std::size_t slash = name.find_last_of('/');
     const std::size_t dot = name.rfind('.');
-    if (dot == std::string::npos) return name + "-" + sequence;
-    return name.substr(0, dot) + "-" + sequence + name.substr(dot);
+    const bool has_extension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    const std::size_t stem = has_extension ? dot : name.size();
+    const std::string extension = has_extension ? name.substr(dot) : ".bin";
+    const std::string base = name.substr(0, stem);
+    if (sequence == nullptr) return base + extension;
+    return base + "-" + sequence + extension;
 }
 
+// The arm file's first integer; 0 means no window (the file is absent or holds 0).
 inline unsigned long long ArmSequence(const char* path) {
     std::FILE* file = std::fopen(path, "r");
-    if (file == nullptr) return 0;
+    if (file == nullptr) {
+        static bool warned = false;
+        if (!warned) {
+            std::fprintf(stderr, "EDEN_PS5_SAMPLE: cannot open arm file %s; no window until it exists\n",
+                         path);
+            std::fflush(stderr);
+        }
+        warned = true;
+        return 0;
+    }
     unsigned long long sequence = 0;
     if (std::fscanf(file, "%llu", &sequence) != 1) sequence = 0;
     std::fclose(file);
@@ -169,6 +186,13 @@ inline unsigned long long ArmSequence(const char* path) {
 
 inline void SampleWindow(const char* names, double seconds, const std::string& file_name) {
     const unsigned count = slot_count.load(std::memory_order_acquire);
+    // A window starts clean for every named slot: the count and the buffer an earlier window
+    // left behind must not reach this window's file.
+    for (unsigned i = 0; i < count; ++i) {
+        slots[i].samples.store(new std::uintptr_t[std::size_t{SampleCap} * SampleWords],
+                               std::memory_order_release);
+        slots[i].sample_count.store(0, std::memory_order_release);
+    }
     unsigned picked[96], picks = 0;
     for (unsigned i = 0; i < count && picks < 96; ++i) {
         for (const char* at = names; *at != 0;) {
@@ -180,11 +204,6 @@ inline void SampleWindow(const char* names, double seconds, const std::string& f
             }
             at += length + (end != nullptr ? 1 : 0);
         }
-    }
-    for (unsigned p = 0; p < picks; ++p) {
-        slots[picked[p]].sample_count.store(0, std::memory_order_release);
-        slots[picked[p]].samples.store(new std::uintptr_t[std::size_t{SampleCap} * SampleWords],
-                                       std::memory_order_release);
     }
     const auto stop = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < stop) {
@@ -214,19 +233,22 @@ inline void SampleWindow(const char* names, double seconds, const std::string& f
                      Eden::LogFile(file_name).c_str());
     }
     if (file != nullptr) std::fclose(file);
+    // Drop the buffers: OnSignal takes the sampler path whenever one is set, so a later
+    // SIGUSR1 from the hang-stack report would never collect its thread's rip and rsp.
+    for (unsigned i = 0; i < count; ++i) slots[i].samples.store(nullptr, std::memory_order_release);
     std::fflush(stderr);
 }
 
 inline void Sample(const char* names) {
-    const auto env = [](const char* name, double fallback) {
-        const char* value = std::getenv(name);
-        return value != nullptr ? std::atof(value) : fallback;
-    };
     const char* arm = std::getenv("EDEN_PS5_SAMPLE_ARM");
+    const char* output = std::getenv("EDEN_PS5_SAMPLE_OUT");
+    const char* start_value = std::getenv("EDEN_PS5_SAMPLE_START");
+    const char* seconds_value = std::getenv("EDEN_PS5_SAMPLE_SECONDS");
+    const double start = start_value != nullptr ? std::atof(start_value) : 80;
+    const double seconds = seconds_value != nullptr ? std::atof(seconds_value) : 30;
     if (arm == nullptr || *arm == '\0') {
-        std::this_thread::sleep_for(
-            std::chrono::duration<double>(env("EDEN_PS5_SAMPLE_START", 80)));
-        SampleWindow(names, env("EDEN_PS5_SAMPLE_SECONDS", 30), SampleFileName(nullptr));
+        std::this_thread::sleep_for(std::chrono::duration<double>(start));
+        SampleWindow(names, seconds, SampleFileName(output, nullptr));
         return;
     }
     unsigned long long previous = ArmSequence(arm);
@@ -236,7 +258,7 @@ inline void Sample(const char* names) {
         if (sequence == 0 || sequence == previous) continue;
         previous = sequence;
         const std::string at = std::to_string(sequence);
-        SampleWindow(names, env("EDEN_PS5_SAMPLE_SECONDS", 30), SampleFileName(at.c_str()));
+        SampleWindow(names, seconds, SampleFileName(output, at.c_str()));
     }
 }
 

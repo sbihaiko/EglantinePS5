@@ -22,12 +22,30 @@ ap.add_argument('--callers-of', default='', help='a name part: tally the nearest
 ap.add_argument('--from', dest='start', type=float, default=None)
 ap.add_argument('--to', dest='end', type=float, default=None)
 a = ap.parse_args()
+def read_samples(path):
+    """The THREAD records of a samples.bin, refusing a bad header or a short record."""
+    data = Path(path).read_bytes(); pos = 0; threads = []
+    while pos < len(data):
+        end = data.find(b'\n', pos)
+        if end < 0:
+            raise SystemExit(f'{path}: truncated: no newline after the header at byte {pos}')
+        fields = data[pos:end].split()
+        try:
+            n, words = int(fields[2]), int(fields[3])
+        except (IndexError, ValueError):
+            raise SystemExit(f'{path}: bad header at byte {pos}: {data[pos:end]!r}')
+        if fields[0] != b'THREAD' or len(fields) != 4 or n < 0 or words < 1:
+            raise SystemExit(f'{path}: bad header at byte {pos}: {data[pos:end]!r}')
+        size_of = n * words * 8
+        if end + 1 + size_of > len(data):
+            raise SystemExit(f'{path}: truncated: header at byte {pos} promises {size_of} bytes, '
+                             f'{len(data) - end - 1} left')
+        raw = struct.unpack_from(f'<{n * words}Q', data, end + 1); pos = end + 1 + size_of
+        threads.append((fields[1].decode(), [raw[i * words:(i + 1) * words] for i in range(n)]))
+    return threads
+
 elf = Path(a.elf).read_bytes(); start, at, size = sc.sections(elf)['.text']
-data = Path(a.samples).read_bytes(); pos = 0; threads = []
-while pos < len(data):
-    end = data.index(b'\n', pos); _, name, n, words = data[pos:end].split(); n = int(n); words = int(words)
-    raw = struct.unpack_from(f'<{n * words}Q', data, end + 1); pos = end + 1 + n * words * 8
-    threads.append((name.decode(), [raw[i * words:(i + 1) * words] for i in range(n)]))
+threads = read_samples(a.samples)
 first = min((s[0][0] for _, s in threads if s), default=0)
 wanted = set()
 for _, samples in threads:

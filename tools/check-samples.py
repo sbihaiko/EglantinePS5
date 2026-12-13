@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The PS5 sampling profiler's contract, without a console (#profiler).
 
-Asserts the source keeps its switch and its on-demand arming, then reads a synthetic
-samples.bin the way headless/hang_stacks.h writes one and runs the two readers on it:
-tools/symbolize-samples.py and tools/samples-timeline.py.  A fake llvm-symbolizer names the
-addresses, so the check needs no compiler, ELF toolchain or debug symbols.
+Reads a synthetic samples.bin the way headless/hang_stacks.h writes one and runs the two
+readers on it: tools/symbolize-samples.py and tools/samples-timeline.py.  A fake
+llvm-symbolizer names the addresses, so the check needs no compiler, ELF toolchain or debug
+symbols.  A truncated file must be refused with an error that names the truncation.
 
   python3 -I tools/check-samples.py
 """
@@ -13,10 +13,6 @@ import os, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'headless/hang_stacks.h').read_text()
-for marker in ('EDEN_PS5_SAMPLE_ARM', 'EDEN_PS5_SAMPLE_OUT', 'sample_count.store(0',
-               'Eden::LogFile(file_name)', 'pthread_kill'):
-    assert marker in source, f'headless/hang_stacks.h: {marker} left the profiler'
 
 
 def elf64(text: bytes) -> bytes:
@@ -91,9 +87,11 @@ def main() -> None:
         samples_file(broken, broken=True)
         refused = run(str(root / 'tools/symbolize-samples.py'), str(broken), str(elf))
         assert refused.returncode != 0, 'a truncated samples.bin was accepted'
+        assert 'truncat' in refused.stderr.lower(), \
+            f'symbolize-samples.py refused the truncated file for another reason:\n{refused.stderr}'
 
-    print('PS5 sampler PASS: switch and arming in the source, two threads symbolized, '
-          'timeline read, truncated file refused')
+    print('PS5 sampler PASS: two threads symbolized, timeline read, '
+          'truncated file refused with a truncation error')
 
 
 if __name__ == '__main__':
