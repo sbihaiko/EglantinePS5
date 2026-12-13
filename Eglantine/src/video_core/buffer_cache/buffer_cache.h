@@ -864,7 +864,10 @@ void BufferCache<P>::RecordReadDownload(std::span<const std::pair<DAddr, u64>> r
                 }
             }
         }
-        if (copies.empty() && (!check || early || (check_copies.empty() && early_landed.empty()))) {
+        // No copy and no check: nothing to push, and the base's own guard below (check_only)
+        // returns here too. A check always reaches that guard, so the push decision and the
+        // check's counters stay the base's; a check with zero copies is still pushed.
+        if (copies.empty() && !check) {
             return;
         }
         ReadDownload download;

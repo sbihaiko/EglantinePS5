@@ -7,8 +7,9 @@
 # acquire drain valve, the per-phase profile line, the typeless storage view keying, the Maxwell
 # 32-bit increment and decrement translation, the compute mesh NaN corner drop, the Maxwell GOB
 # order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer read traps across
-# uncache, recache and unmap, the render-lock park a split join reports, and the dirty flags an
-# unlent clear leaves on the back.
+# uncache, recache and unmap, the render-lock park a split join reports, the dirty flags an
+# unlent clear leaves on the back, and the tracker count a batched upload owes for every page it
+# untracks.
 # The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
 # target. That target stays off in the release build.
 #
@@ -37,6 +38,7 @@ add_executable(video_core_tests
     maxwell_bitfield.cpp
     maxwell_half_fmz.cpp
     memory_read_traps.cpp
+    memory_tracker_batch.cpp
     mesh_nan_drop.cpp
     native_layout_override.cpp
     nx2_map_consume.cpp

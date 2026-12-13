@@ -801,7 +801,13 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     VideoCommon::GpuSplit::Get().WatchRenderLocks({&buffer_cache.mutex, &texture_cache.mutex});
     oot_performance_scale =
         Settings::AppliedOcarinaRenderScale() == Settings::NvidiaDlssQuality::Performance;
+    // Every variable the draw and clear debug hooks read: RunDrawDebugHooks below, TraceWindowTarget
+    // (EDEN_NX2_WINDOW_TRACE and its three options), and the after-upscale trace, which Draw checks
+    // beside this flag. A hook whose variable is missing here never runs with the switch on.
     any_draw_debug_active = std::getenv("EDEN_NX2_WINDOW_TRACE") != nullptr ||
+                            std::getenv("EDEN_NX2_WINDOW_TRACE_SKIP") != nullptr ||
+                            std::getenv("EDEN_NX2_TRACE_PS") != nullptr ||
+                            std::getenv("EDEN_NX2_TEXTURE_DUMP") != nullptr ||
                             std::getenv("EDEN_NX2_CB24_TRACE") != nullptr ||
                             std::getenv("EDEN_NX2_TRACE_VS") != nullptr ||
                             std::getenv("EDEN_NX2_SKIP_VS") != nullptr ||

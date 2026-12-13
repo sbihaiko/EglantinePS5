@@ -16,6 +16,7 @@
 
 #include "common/alignment.h"
 #include "common/common_types.h"
+#include "common/scope_exit.h"
 #include "video_core/buffer_cache/word_manager.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/page_filter.h"
@@ -188,17 +189,19 @@ public:
         typename Manager::CollectedRanges batch_ranges;
         typename Manager::CollectedRanges* const batch =
             VideoCore::PortSwitches::PerfCaches() ? &batch_ranges : nullptr;
+        // A collected range is a page word_manager.h untracked, and untracking owes the tracker
+        // its cached count. Apply on every exit path, so a walk that returns early cannot leave
+        // that count short. An empty batch costs nothing.
+        SCOPE_EXIT {
+            ApplyBatchTrackRanges(batch_ranges);
+        };
         IteratePages<true>(query_cpu_range, query_size,
                            [&upload, batch](Manager* manager, u64 offset, size_t size) {
                                manager->ForEachModifiedRange(Type::CPU, true,
                                                              manager->cpu_addr + offset, size,
                                                              upload, batch);
                            });
-        if (!batch_ranges.empty()) {
-            ApplyBatchTrackRanges(batch_ranges);
-            return true;
-        }
-        return false;
+        return !batch_ranges.empty();
     }
 
     /// Call 'func' for each range marked as Preflushable
@@ -238,6 +241,10 @@ public:
         typename Manager::CollectedRanges batch_ranges;
         typename Manager::CollectedRanges* const batch =
             VideoCore::PortSwitches::PerfCaches() ? &batch_ranges : nullptr;
+        // The same unconditional apply as ForEachUploadRange above.
+        SCOPE_EXIT {
+            ApplyBatchTrackRanges(batch_ranges);
+        };
         IteratePages<true>(query_cpu_range, query_size,
                            [&upload, batch](Manager* manager, u64 offset, size_t size) {
                                const u64 dirty = manager->DirtyWords(
@@ -253,14 +260,15 @@ public:
                                    Type::CPU, true, manager->cpu_addr + begin,
                                    static_cast<s64>(end - begin), upload, batch);
                            });
-        if (!batch_ranges.empty()) {
-            ApplyBatchTrackRanges(batch_ranges);
-            return true;
-        }
-        return false;
+        return !batch_ranges.empty();
     }
 
     void ApplyBatchTrackRanges(typename Manager::CollectedRanges& ranges) const {
+        if (ranges.empty()) {
+            // No page was untracked: the tracker's count has nothing to record. The switch-off
+            // walk leaves the batch empty and reaches here.
+            return;
+        }
         ASSERT_MSG(t_deferred_page_caching == nullptr,
                    "ApplyBatchTrackRanges called while DeferredPageCaching scope is active");
         if (ranges.size() > 1) {
