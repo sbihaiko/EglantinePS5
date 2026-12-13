@@ -8,15 +8,24 @@
   <strong>An unofficial Eden emulator port for PlayStation 5 homebrew</strong>
 </p>
 
-EglantinePS5 runs Switch and Switch 2 games on a PlayStation 5 with homebrew enabled. This is the **sbihaiko fork**: a port of [Eglantine](https://github.com/Djihads80/Eglantine), a Switch 2 capable fork of [Eden](https://github.com/eden-emulator/mirror). The build is **v1.000.004**, a pre-release. The emulator core belongs to the Eglantine and Eden projects.
+EglantinePS5 runs Switch and Switch 2 games on a PlayStation 5 with homebrew enabled. Build **v1.000.004**, a pre-release. It is not affiliated with Sony, Eden or Eglantine.
 
-## This fork
+## What it runs on
 
-The fork adds the memory and swap work, the driver guard for broken pipelines, and the Ocarina of Time fixes. `main` holds the build measured best on a retail PS5. The November 2026 line is the tag `archive/main-2026-11-11`.
+| Part | From |
+|---|---|
+| Emulator core | [Eglantine](https://github.com/Djihads80/Eglantine), a Switch 2 capable fork of [Eden](https://github.com/eden-emulator/mirror) |
+| Vulkan driver | [PS5 Mesa](https://github.com/mihawk-99/PS5_Mesa) and [PS5 Vulkan](https://github.com/mihawk-99/PS5_Vulkan) by Mihawk |
+| PS5 app foundation | [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate) |
+| OpenGL backend | [ps5-opengl](https://github.com/darkxex/ps5-opengl) |
+| Swap store design | [PS5_Lichii](https://codeberg.org/mihawk/PS5_Lichii) |
+| Performance port | Lichii's Ocarina of Time series |
 
-- **The swap store grows to 16 GiB.** `EDEN_SWAP_MIB` now works up to 16384.
-- **A broken pipeline fails its build, not the app.** A vertex stage with no shader fails with `VK_ERROR_OUT_OF_DEVICE_MEMORY` and a log line.
-- **A pipeline is built again after the driver runs out of memory.**
+This repository adds the memory and swap work, the driver guard for broken pipelines, and the Ocarina of Time fixes:
+
+- swap store up to 16 GiB;
+- a vertex stage with no shader fails its pipeline build with a log line;
+- a failed pipeline is built again after the driver runs out of memory.
 
 ## Measured results
 
@@ -133,7 +142,7 @@ Open a [GitHub issue](https://github.com/sbihaiko/EglantinePS5/issues) with the 
 
 ## Thanks
 
-Built on the [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate) and [ps5-opengl](https://github.com/darkxex/ps5-opengl). Vulkan runs on [PS5 Mesa](https://github.com/mihawk-99/PS5_Mesa) and [PS5 Vulkan](https://github.com/mihawk-99/PS5_Vulkan) by Mihawk. Filesystem elevation follows [PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon).
+Filesystem elevation follows [PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon) by ArkSama. Fork contributions:
 
 Fork contributions:
 
