@@ -73,6 +73,9 @@ struct Runtime {
     u64 GetDeviceLocalMemory() const {
         return 0;
     }
+    u64 GetBufferAllocationTail() const {
+        return 0;
+    }
     u64 GetMaxStorageBufferRange() const {
         return 1ULL << 30;
     }
@@ -353,7 +356,8 @@ struct BufferCacheTestAccess {
         cache.memory_tracker.ForEachUploadRange(address, size, [](auto, auto) {});
         return id;
     }
-    static Buffer& Get(Cache& cache, BufferId id) {
+    template <class C>
+    static Buffer& Get(C& cache, BufferId id) {
         return cache.slot_buffers[id];
     }
     /// Add without the upload: guest memory not yet read into the buffer.
@@ -391,6 +395,9 @@ struct BufferCacheTestAccess {
         ++entry.writes;
     }
     template <class C>
+    static void UseGpuMemory(Cache& cache, Tegra::MemoryManager& memory) {
+        cache.gpu_memory = &memory;
+    }
     static void Download(C& cache, std::span<const std::pair<DAddr, u64>> ranges) {
         cache.DownloadRangesMemory(ranges);
     }
