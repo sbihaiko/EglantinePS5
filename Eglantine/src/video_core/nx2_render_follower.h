@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include "common/assert.h"
 #include "common/common_types.h"
 #include "common/scope_exit.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace VideoCommon {
 
@@ -62,13 +64,19 @@ public:
     }
 
     /// With "ahead" E may post while earlier packets are unplayed; without it a post first waits
-    /// for the packet before it, as the single slot did.
+    /// for the packet before it, as the single slot did. "masked_" takes the ported ring
+    /// (f572458330): a power-of-two slot table, indexed with masks. It defaults to
+    /// EDEN_NX2_PORT_PERF_GPU, read when the follower is built.
     explicit Nx2RenderFollower(std::chrono::nanoseconds spin_ = DefaultSpin, bool ahead_ = false,
-                               size_t bytes = DefaultBytes)
-        : capacity{bytes}, slots{bytes / sizeof(Header) + 1}, spin{spin_}, ahead{ahead_},
+                               size_t bytes = DefaultBytes,
+                               bool masked_ = VideoCore::PortSwitches::PerfGpu())
+        : capacity{bytes}, capacity_mask{bytes - 1},
+          slots{masked_ ? std::bit_ceil(bytes / sizeof(Header) + 1) : bytes / sizeof(Header) + 1},
+          slot_mask{slots - 1}, masked{masked_}, spin{spin_}, ahead{ahead_},
           ring{std::make_unique<Block[]>(bytes / Align)},
           positions{std::make_unique<u64[]>(slots)}, trace_on{TraceFromEnv()} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
+        ASSERT(!masked || std::has_single_bit(bytes));
         if (trace_on.load(std::memory_order_relaxed)) {
             StartTraceWatch();
         }
@@ -281,7 +289,7 @@ public:
                 }
                 continue;
             }
-            std::byte* const at = Base() + read_at % capacity;
+            std::byte* const at = Base() + RingOffset(read_at);
             Header header;
             std::memcpy(&header, at, sizeof(header));
             if (header.kind == Kind::Pad) {
@@ -344,7 +352,7 @@ public:
     [[nodiscard]] u64 Floor() const {
         const u64 done = played.load(std::memory_order_acquire);
         const u64 count = sent_packets.load(std::memory_order_acquire);
-        return done < count ? positions[(done + 1) % slots] : ~u64{0};
+        return done < count ? positions[SlotOf(done + 1)] : ~u64{0};
     }
 
     // Counters: E's are read on E or once it stopped, R's on R or once it stopped.
@@ -419,11 +427,21 @@ private:
         return ring[0].bytes;
     }
 
+    // On the ported ring both counts are powers of two, so the mask gives the modulo's result
+    // without the division. The behaviour change is the rounded slot count.
+    size_t RingOffset(u64 index) const noexcept {
+        return static_cast<size_t>(masked ? index & capacity_mask : index % capacity);
+    }
+
+    size_t SlotOf(u64 number) const noexcept {
+        return static_cast<size_t>(masked ? number & slot_mask : number % slots);
+    }
+
     /// E: room for a packet of "bytes" at the write position, after a pad when the tail is short.
     bool Reserve(u32 bytes, std::byte*& at) {
         ASSERT(bytes <= capacity);
         bool waited = false;
-        const u64 offset = write % capacity;
+        const u64 offset = RingOffset(write);
         if (offset + bytes > capacity) {
             const u64 pad = capacity - offset;
             waited |= RoomWait(
@@ -445,7 +463,7 @@ private:
         waited |= RoomWait(
             [&] { return write + bytes - freed.load(std::memory_order_acquire) <= capacity; },
             "room", write + bytes);
-        at = Base() + write % capacity;
+        at = Base() + RingOffset(write);
         return waited;
     }
 
@@ -453,7 +471,7 @@ private:
         const u64 number = ++pushed;
         const Header header{bytes, kind, number, position, play};
         std::memcpy(at, &header, sizeof(header));
-        positions[number % slots] = position;
+        positions[SlotOf(number)] = position;
         write += bytes;
         const u64 depth = number - played.load(std::memory_order_relaxed);
         max_depth = depth > max_depth ? depth : max_depth;
@@ -760,11 +778,15 @@ private:
     }
 
     const size_t capacity;
+    const size_t capacity_mask;
     const size_t slots;
+    const size_t slot_mask;
+    /// The ported ring: masks for the ring offset and the slot, read only when this is set.
+    const bool masked;
     const std::chrono::nanoseconds spin;
     const bool ahead;
     std::unique_ptr<Block[]> ring;
-    /// The ring position of packet n at n % slots: fewer than "slots" packets fit in the ring.
+    /// The ring position of packet n at SlotOf(n): fewer than "slots" packets fit in the ring.
     std::unique_ptr<u64[]> positions;
 
     // E's side.

@@ -496,6 +496,39 @@ TEST_CASE("Render follower floor is the oldest unplayed packet's position",
     CHECK(played_floor == ~u64{0});
 }
 
+TEST_CASE("Render follower floor holds the packet in play after the ported slot table laps",
+          "[nx2_render_follower]") {
+    // 4096 bytes: 256 ported slots. 300 played packets lap the table, so a stale slot would
+    // hold an earlier packet's position.
+    Nx2RenderFollower follower{Nx2RenderFollower::DefaultSpin, true, 4096, true};
+    REQUIRE(follower.Slots() == 256);
+    std::jthread render{[&] { PlayUntilStop(follower); }};
+    for (u64 sequence = 0; sequence < 300; ++sequence) {
+        follower.Post(sequence, [] {});
+    }
+    follower.Wait();
+    std::latch executing{1};
+    std::latch release{1};
+    follower.Post(1000, [&] {
+        executing.count_down();
+        release.wait();
+    });
+    for (u64 sequence = 0; sequence < 40; ++sequence) {
+        follower.Post(2000 + sequence, [] {});
+    }
+    executing.wait();
+    const u64 held_floor = follower.Floor();
+    release.count_down();
+    follower.Wait();
+    const u64 drained_floor = follower.Floor();
+    follower.Stop();
+    render.join();
+
+    CHECK(held_floor == 1000);
+    CHECK(drained_floor == ~u64{0});
+    CHECK(follower.OutOfOrder() == 0);
+}
+
 TEST_CASE("Render follower traces the back's parked wait for a played packet",
           "[nx2_render_follower]") {
     // A console hang left the GPU threads silent and named no wait (#61): a parked side logs the

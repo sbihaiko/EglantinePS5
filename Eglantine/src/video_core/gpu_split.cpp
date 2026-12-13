@@ -442,6 +442,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         last_quiet_seq = ~u64{0};
         last_stamp_page = ~u64{0};
         // EDEN_NX2_PORT_PHASE14: the deeper pipeline gets a larger ring for a longer lead.
+        // EDEN_NX2_PORT_PERF_GPU: the follower's default argument picks the ported ring (#96).
         render_follower.emplace(
             spin_time, ahead,
             VideoCore::PortSwitches::Phase14() ? Nx2RenderFollower::Phase14Bytes
