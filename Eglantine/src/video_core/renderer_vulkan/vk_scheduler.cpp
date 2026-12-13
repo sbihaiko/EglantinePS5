@@ -1045,6 +1045,11 @@ void Scheduler::AllocateWorkerCommandBuffer() {
     });
     upload_cmdbuf_active = false;
     upload_cmdbuf_has_writes = false;
+    // EDEN_NX2_PORT_PERF_CACHES (#46): the lazy upload command buffer is new. Off, it begins
+    // here with the main buffer, GpuTimeBegin included, and every submission submits it.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        EnsureUploadCommandBuffer(false);
+    }
     if (trace_query_pool && !trace_gpu_failed && (trace_gpu_pending || trace_gpu_sampling)) {
         TraceGpuSubmission();
     }
@@ -1564,7 +1569,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             this](vk::CommandBuffer cmdbuf) {
         VkCommandBuffer upload_handle = VK_NULL_HANDLE;
         if (upload_cmdbuf_active) {
-            if (upload_cmdbuf_has_writes) {
+            // EDEN_NX2_PORT_PERF_CACHES (#46): only the switch skips the barrier on a buffer
+            // with no writes. Off, the base barrier runs on every submission.
+            if (upload_cmdbuf_has_writes || !VideoCore::PortSwitches::PerfCaches()) {
                 static constexpr VkMemoryBarrier WRITE_BARRIER{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,

@@ -241,6 +241,13 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
 }
 
 void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
+    // EDEN_NX2_PORT_PERF_CACHES (#46): the double-buffered usage tracker and its linked list are
+    // new. Off, the base single tracker and tick stamp hold.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        tracker.Track(offset, size);
+        last_usage_tick = arena->Now();
+        return;
+    }
     const u64 now = arena->Now();
     if (last_usage_tick != 0 && last_usage_tick != now) {
         if (arena->IsFree(last_usage_tick)) {
@@ -711,7 +718,7 @@ u64 BufferCacheRuntime::GetMaxStorageBufferRange() const {
     return device.GetMaxStorageBufferRange();
 }
 
-void BufferCacheRuntime::TickFrame([[maybe_unused]] Common::SlotVector<Buffer>& slot_buffers) noexcept {
+void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
     const u64 tick = scheduler.CurrentTick();
     const u64 completed_tick = master_semaphore.KnownGpuTick();
     multi_range_buffers.TickFrame(scheduler, tick, completed_tick);
@@ -727,6 +734,16 @@ void BufferCacheRuntime::TickFrame([[maybe_unused]] Common::SlotVector<Buffer>& 
     retired_texel_views.Tick();
     if (upload_pool) {
         upload_pool->TickFrame();
+    }
+    // EDEN_NX2_PORT_PERF_CACHES (#46): the usage-linked-list walk is new. Off, the base slot
+    // walk resets the buffers whose last usage is finished.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
+            if (arena.IsFree(it->LastUsageTick())) {
+                it->ResetUsageTracking();
+            }
+        }
+        return;
     }
     for (Buffer* current = usage_tracked_head; current != nullptr;) {
         Buffer* const next = current->usage_next;
@@ -871,6 +888,25 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
                                           std::span<const VideoCommon::BufferCopy> copies) {
     if (Settings::values.disable_buffer_reorder) {
         return false;
+    }
+    // EDEN_NX2_PORT_PERF_CACHES (#46): the current/previous usage split is new. Off, the base
+    // single-tracker decision holds.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        bool reorder = std::ranges::all_of(copies, [&](const VideoCommon::BufferCopy& copy) {
+            return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
+        });
+        if (!reorder) {
+            // Only work whose submission has finished used the buffer: nothing in flight reads
+            // the regions, so the upload may still go to the upload command buffer and leave the
+            // render pass open. A use in the open command buffer carries its current tick, which
+            // is never finished.
+            const auto tick = arena.TickOf(buffer.LastUsageTick());
+            reorder = tick && IsFreeNow(*tick);
+        }
+        for (const VideoCommon::BufferCopy& copy : copies) {
+            buffer.MarkUsage(copy.dst_offset, copy.size);
+        }
+        return reorder;
     }
     // Reordering to the upload command buffer only avoids ending an active render pass.
     // Outside a render pass, keeping uploads in the in-order batch avoids splitting batches,

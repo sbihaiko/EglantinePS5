@@ -5812,18 +5812,23 @@ void RasterizerVulkan::WaitForIdle() {
     }
 
     const bool molten_defer = device.IsMoltenVK() && scheduler.IsRenderPassActive();
-    const bool synced_queries = query_cache.NotifyWFI(!molten_defer);
+    // EDEN_NX2_PORT_PERF_CACHES (#46): only the switch's pending-sync result widens the barrier
+    // to the host. Off, the base ALL_COMMANDS barrier holds whatever NotifyWFI reports.
+    const bool perf_caches = VideoCore::PortSwitches::PerfCaches();
+    bool synced_queries = false;
+    if (perf_caches) {
+        synced_queries = query_cache.NotifyWFI(!molten_defer);
+    } else {
+        query_cache.NotifyWFI();
+    }
 
     if (molten_defer) {
         scheduler.DeferFragmentBarrier();
         fence_manager.SignalOrdering();
         return;
     }
-    const VkPipelineStageFlags dst_stage =
-        synced_queries ? (VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT)
-                       : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([flags, dst_stage](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([flags, perf_caches, synced_queries](vk::CommandBuffer cmdbuf) {
         // Later work waits for the earlier work and sees its writes.
         static constexpr VkMemoryBarrier WFI_BARRIER{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -5831,7 +5836,13 @@ void RasterizerVulkan::WaitForIdle() {
             .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
             .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
         };
-        cmdbuf.PipelineBarrier(flags, dst_stage, 0, WFI_BARRIER);
+        if (perf_caches && synced_queries) {
+            cmdbuf.PipelineBarrier(flags,
+                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                                   0, WFI_BARRIER);
+        } else {
+            cmdbuf.PipelineBarrier(flags, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WFI_BARRIER);
+        }
     });
     fence_manager.SignalOrdering();
 }
