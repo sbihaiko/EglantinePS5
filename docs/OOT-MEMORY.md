@@ -742,6 +742,33 @@ Evidence (build 48279184, Ocarina of Time). The boot load built 828 compute and 
 3. `EDEN_PIPELINE_KEEP=4000`. Play 10 minutes or more across areas. Read the `EDEN_PIPELINE_EVICT` lines: `rebuilt_from_kept` and `translated_again` count the rebuilds. Then try `3000`.
 4. The three together.
 
+## Post-process washout after the map (#117, 2026-12-13)
+
+After the map, the scene stays washed out. Under memory pressure the collector drops the game's
+960x540 RGBA16F and 640x360 D32F post-process targets with `gc-aggressive downloaded=false`
+(GpuModified plus BadOverlap). The game then makes a new set of targets at another address. Their
+first use takes the stale-page skip in `RefreshContents`, with no upload and no clear. They read
+recycled host memory, Inf and NaN included, and an accumulation never recovers from those.
+
+The fix gives such an image zeros through `DefineRecycledContents`, as the cache already does for a
+pooled image. The stale-page skip stays, because it is OoT's frame rate (#818), and write-backs
+stay off, because they regress Castle Town (#2038). The clear replaces a layout transition. It adds
+no download, no staging buffer, and no CPU copy.
+
+`EDEN_NX2_TC_STALE_ZERO`:
+
+| Value | Effect |
+|---|---|
+| unset | On for OoT (0400486024DEC000) only |
+| `0` | Off for every title: the image gets only its layout, as before |
+| any other value | On for every title |
+
+Console check: set `EDEN_NX2_TC_TRACE=1`. After the map, every `TCTRACE stale-skip` line of a
+960x540 `fmt=16` or 640x360 `fmt=105` target must say `fill=zero`. With
+`EDEN_NX2_TC_STALE_ZERO=0` the same lines say `fill=left`, and the washout must return. A line with
+`pooled=1` came from the transient image pool, which gave zeros before this fix. The fps is not
+measured yet. Run the Castle Town route against build #105; the drop must stay under 5%.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB

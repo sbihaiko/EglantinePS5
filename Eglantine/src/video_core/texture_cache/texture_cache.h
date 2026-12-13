@@ -2114,7 +2114,7 @@ void TextureCache<P>::TickFrame() {
         if (tc_recycled_left != 0 ||
             std::ranges::any_of(tc_recycled_defined, [](u64 count) { return count != 0; })) {
             LOG_INFO(HW_GPU,
-                     "Texture cache last 600 frames: pooled images given zeros: {} stale-page "
+                     "Texture cache last 600 frames: images given zeros: {} stale-page "
                      "skips, {} memory backoffs, {} layered uploads without memory, {} uploads "
                      "without memory; {} left as they were",
                      tc_recycled_defined[0], tc_recycled_defined[1], tc_recycled_defined[2],
@@ -4398,8 +4398,8 @@ void TextureCache<P>::NoteHostOutOfMemory(std::string_view operation, const Imag
 }
 
 template <class P>
-void TextureCache<P>::LeaveWithoutContents(Image& image, bool recycled, RecycledCase what,
-                                           bool may_allocate) {
+RecycledFill TextureCache<P>::LeaveWithoutContents(Image& image, bool recycled, RecycledCase what,
+                                                   bool may_allocate) {
     if constexpr (requires { runtime.DefineRecycledContents(image, may_allocate); }) {
         if (recycled) {
             RecycledFill fill{};
@@ -4422,10 +4422,11 @@ void TextureCache<P>::LeaveWithoutContents(Image& image, bool recycled, Recycled
                 ++tc_recycled_left;
                 break;
             }
-            return;
+            return fill;
         }
     }
     runtime.TransitionImageLayout(image);
+    return RecycledFill::Left;
 }
 
 template <class P>
@@ -4481,17 +4482,25 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
                 }
             }
             if (!upload) {
-                if (TextureCacheTrace()) {
-                    LOG_WARNING(HW_GPU,
-                                "TCTRACE stale-skip gpu={:#x} fmt={} {}x{}x{} guest={}KiB frame={}",
-                                image.gpu_addr, static_cast<u32>(image.info.format),
-                                image.info.size.width, image.info.size.height,
-                                image.info.size.depth, image.guest_size_bytes / 1024, frame_tick);
-                }
                 ++tc_stale_skips;
                 tc_stale_skip_bytes += image.guest_size_bytes;
-                // Nothing is uploaded, and it is sampled as it is.
-                LeaveWithoutContents(image, recycled, RecycledCase::StaleSkip, true);
+                // Nothing is uploaded. Where StaleSkipZero is on, an image of its own is given
+                // zeros as a pooled one is (#117); otherwise it is sampled as it is.
+                const RecycledFill fill =
+                    LeaveWithoutContents(image, recycled || WritebackSwitches::StaleSkipZero(),
+                                         RecycledCase::StaleSkip, true);
+                if (TextureCacheTrace()) {
+                    LOG_WARNING(HW_GPU,
+                                "TCTRACE stale-skip gpu={:#x} fmt={} {}x{}x{} guest={}KiB "
+                                "fill={} pooled={} frame={}",
+                                image.gpu_addr, static_cast<u32>(image.info.format),
+                                image.info.size.width, image.info.size.height,
+                                image.info.size.depth, image.guest_size_bytes / 1024,
+                                fill == RecycledFill::Zeroed        ? "zero"
+                                : fill == RecycledFill::HadContents ? "had"
+                                                                    : "left",
+                                recycled ? 1 : 0, frame_tick);
+                }
                 return;
             }
         } else {
