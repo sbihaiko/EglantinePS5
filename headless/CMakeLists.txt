@@ -234,6 +234,12 @@ endif()
 # The native macro engine (headless/macro_native*.h) hashes macro code with OpenSSL.
 target_link_libraries(video_core PUBLIC OpenSSL::Crypto)
 set_property(TARGET video_core PROPERTY SOURCES "${video_sources}")
+# texture_cache_gob_layout.cpp instantiates the texture cache, and texture_cache.h includes the
+# port's headers by bare name (texture_partial.h, performance.h, image_pages.h, astc_policy.h).
+# The host test build compiles no renderer, so no video_core source gives the test that path.
+if(TARGET video_core_tests)
+    target_include_directories(video_core_tests PRIVATE "${EDEN_PORT_DIR}")
+endif()
 
 if(PS5_NATIVE)
     target_compile_definitions(libzstd_static PRIVATE ZSTD_TRACE=0)
