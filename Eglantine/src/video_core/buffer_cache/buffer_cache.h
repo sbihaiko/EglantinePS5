@@ -3489,7 +3489,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
              !native_indirect_uniforms_this_frame.contains(device_addr)) &&
             (!may_be_gpu_modified || !memory_tracker.IsRegionGpuModified(device_addr, size)) &&
             native_indirect_uniforms_this_frame.insert(device_addr).second) {
-            Buffer& buffer = slot_buffers[binding.buffer_id];
             // The bank size is only an upper limit: stop at the end of the mapped memory.
             u64 mapped_size = 0;
             while (mapped_size < size &&
@@ -3565,7 +3564,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         return;
     }
     // Classic cached path
-    Buffer& buffer = slot_buffers[binding.buffer_id];
+    buffer = &slot_buffers[binding.buffer_id];
     if (verify_kept && uniform_keep.mismatches++ < 16) {
         LOG_ERROR(HW_GPU,
                   "Uniform keep verify: stage {} slot {} at {:#x}+{:#x} is no longer streamed",
