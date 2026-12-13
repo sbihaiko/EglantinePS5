@@ -3250,9 +3250,8 @@ public:
                              std::span<const u64> writes, u32 last_break);
     /// GpuSplit's back (Kind::CbData): the constant buffer data slots of one coalesced upload.
     /// `slot_mask`: one bit per slot present; `slot_last`: each slot's word index in `words`.
-    /// No caller in this tree: the front records no CbData ring entry, so the back-loop case that
-    /// would call this stays out of the port. The body returns at once with
-    /// EDEN_NX2_PORT_BACKLOOP unset.
+    /// GpuSplit::ExecuteCbDataEntry calls this, from Execute and the inlined back loop alike.
+    /// This tree's front records no CbData ring entry yet, so no entry reaches it.
     void WriteConstBufferBlock(Core::System& system, u16 slot_mask,
                                const std::array<u8, 16>& slot_last, const u32* words, u32 count);
 

@@ -826,8 +826,11 @@ private:
     /// EDEN_NX2_PORT_BACKLOOP (#58): a 128-entry direct-mapped table of the pages verified clean.
     /// Each entry carries the four generations it was verified under, as the phase 9 lists do, so a
     /// page whose generation moved since insertion is never reported clean. A collision drops the
-    /// old entry; the next lookup misses and runs the base walk. With the switch off the table
-    /// stays empty and the lists keep their behaviour.
+    /// old entry; the next lookup misses and runs the base walk. The table is emptied when any of
+    /// the generations moves, exactly where the phase 14 list is emptied, so the table and the
+    /// lists never disagree. With the switch off the table stays empty and the lists keep their
+    /// behaviour. The switch is read once at construction (back_loop below): a rasterizer uses
+    /// either the table or the lists for its whole lifetime and never mixes the two.
     struct CleanInvalEntry {
         DAddr page{~DAddr{0}};
         u64 pipe_gen{};
@@ -838,6 +841,11 @@ private:
     };
     static constexpr size_t CleanInvalTableSize = 128;
     std::array<CleanInvalEntry, CleanInvalTableSize> clean_inval_table{};
+    /// The generations the table was last retired under (the phase 14 list's policy).
+    CleanInvalGens clean_inval_table_gens{};
+    /// EDEN_NX2_PORT_BACKLOOP (#58) as read once at construction. BackTakesInvalidation uses it,
+    /// so a flip of the environment switch mid-process cannot mix the table with the lists.
+    bool back_loop{};
     /// With EDEN_NX2_RENDER_VERIFY_EVERY: the vertex input recorded last and its tick.
     VideoCommon::VertexInputKey recorded_input_key;
     u64 recorded_input_tick{};

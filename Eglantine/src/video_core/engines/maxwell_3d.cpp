@@ -1023,11 +1023,9 @@ void Maxwell3D::WriteStateRegisters(Core::System& system, std::span<const u64, 4
 void Maxwell3D::WriteConstBufferBlock(Core::System& system, u16 slot_mask,
                                       const std::array<u8, 16>& slot_last, const u32* words,
                                       u32 count) {
-    // EDEN_NX2_PORT_BACKLOOP (#58): the back-loop CbData entry. Unset, no caller reaches this
-    // and the base path runs; the body writes guest memory, so it runs only with the switch on.
-    if (!VideoCore::PortSwitches::BackLoop()) {
-        return;
-    }
+    // EDEN_NX2_PORT_BACKLOOP (#58): the back-loop CbData entry. This tree's front records no
+    // CbData ring entry, so nothing reaches this yet; the inlined back loop holds the only new
+    // caller, and the body matches upstream 2f3fa2a868.
     ConsumeSink(system);
     if (draw_manager.HasDeferredDraw()) [[unlikely]] {
         draw_manager.DrawDeferred(*this, true);

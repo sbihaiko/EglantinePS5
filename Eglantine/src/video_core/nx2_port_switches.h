@@ -24,8 +24,8 @@
 // SPEC 29 follow-up, #46: the seven perf commits Lichii landed after Phase 14. Each keeps its own
 // switch, off by default. This commit (SPEC 29, #54) consumes only EDEN_NX2_PORT_FRAMEPACING. #94
 // removed the back-loop switch because no code read it; #58 restores it, and GpuSplit's back loop
-// and the rasterizer read it. The other five are declared here because f72f96acc3 declares them,
-// and their consuming commits follow in chain B.
+// and the rasterizer read it once at start. The other five are declared here because f72f96acc3
+// declares them, and their consuming commits follow in chain B.
 // - EDEN_NX2_PORT_FRAMEPACING=1: Mario Kart World runs a frame ahead, GPURender composites unlent,
 //   the back-side frame tick splits into a light and a full half, and the front sleeps 150 us.
 // - EDEN_NX2_PORT_PERF_COMMON=1: the common, core and Dynarmic half of the #3166 port.
@@ -170,8 +170,11 @@ inline void ReadSwitch() {
     return g_perf_caches.load(std::memory_order_relaxed);
 }
 
-/// EDEN_NX2_PORT_BACKLOOP=1: GpuSplit's back loop inlines the wrap, engine and state kinds, and
-/// the rasterizer keeps its clean pages in a 128-entry table.
+/// EDEN_NX2_PORT_BACKLOOP=1: GpuSplit's back loop inlines the wrap, engine, state and CbData
+/// kinds, and the rasterizer keeps its clean pages in a 128-entry table. GpuSplit reads the switch
+/// once when the back starts and the rasterizer reads it once at construction, like the other
+/// port switches: a back and a rasterizer keep the value they read for their whole lifetime, so
+/// flipping the switch mid-process changes neither.
 [[nodiscard]] inline bool BackLoop() noexcept {
     return g_backloop.load(std::memory_order_relaxed);
 }

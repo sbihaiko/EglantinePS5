@@ -753,6 +753,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       accelerate_dma(buffer_cache, texture_cache, scheduler),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler),
       frame_dump(device, memory_allocator, scheduler) {
+    // EDEN_NX2_PORT_BACKLOOP (#58): read once at construction, like the other port switches. The
+    // clean-page table and the phase lists are then never mixed in one rasterizer's lifetime.
+    back_loop = VideoCore::PortSwitches::BackLoop();
     scheduler.SetQueryCache(query_cache);
     buffer_cache.SetPendingCpuWrites(
         [this](const std::function<void(DAddr, size_t)>& callback) {
@@ -5246,9 +5249,9 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
     const bool phase9 = VideoCore::PortSwitches::Phase9();
     const bool phase10 = VideoCore::PortSwitches::Phase10();
     const bool phase14 = VideoCore::PortSwitches::Phase14();
-    // EDEN_NX2_PORT_BACKLOOP (#58): the 128-entry clean-page table replaces the list scan. Read
-    // once here, with the other port switches.
-    const bool back_loop = VideoCore::PortSwitches::BackLoop();
+    // EDEN_NX2_PORT_BACKLOOP (#58): the 128-entry clean-page table replaces the list scan. The
+    // switch was read once at construction; a mid-process flip cannot reach this method.
+    const bool back_loop = this->back_loop;
     bool check_query{};
     bool single_page{};
     bool ampere{};
@@ -5264,6 +5267,15 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             tex_gen = texture_cache.page_filter.Generation();
             qry_gen = check_query ? query_cache.page_filter.Generation() : u64{0};
             gpu_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0};
+            // The phase 14 list's policy: the cache is emptied when any of the four generations
+            // moves. Clearing the table here keeps it and the lists in step; the per-entry
+            // generation compare below then never reports a retired page clean.
+            const CleanInvalGens cur_gens{pipe_gen, tex_gen, query_cache.page_filter.Generation(),
+                                          ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0}};
+            if (clean_inval_table_gens != cur_gens) [[unlikely]] {
+                clean_inval_table_gens = cur_gens;
+                clean_inval_table.fill(CleanInvalEntry{});
+            }
         } else if (phase14) {
             const CleanInvalGens cur_gens{
                 pipeline_cache.page_filter.Generation(), texture_cache.page_filter.Generation(),

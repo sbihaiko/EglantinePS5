@@ -1392,6 +1392,8 @@ private:
         Call,   ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
         State,        ///< Bits 8-23 last method that breaks, 32-63 count; flag HasBreak; words 1-4
                       ///< dirty flags; then (method | value << 32) per write (StateWrite)
+        CbData,       ///< Bits 16-31 slot mask, 32-63 word count; words 1-2 last word idx per slot;
+                      ///< then count u32 constant buffer words (CbDataWrite)
         AddInstances, ///< Bits 32-63 count: coalesced draw.begin(Subsequent) increments
     };
     static constexpr u64 IsLast = 1 << 4;
@@ -1590,6 +1592,15 @@ private:
     }
     /// Runs the entry at `entry` (of the `words` published before the ring's end), returns its size.
     size_t Execute(const u64* entry, size_t words);
+    /// Runs the fast kinds an entry can hold (wrap, engine, state and CbData) and returns its
+    /// size, or nothing for the other kinds. Execute and the inlined back loop both call it, so
+    /// the decode has one copy: a fix here reaches both paths.
+    std::optional<size_t> ExecuteFastKind(const u64* entry);
+    /// The state entry at `entry`: writes its registers and returns its size (ExecuteFastKind).
+    size_t ExecuteStateEntry(const u64* entry);
+    /// The CbData entry at `entry`: writes its constant buffer words and returns its size
+    /// (ExecuteFastKind).
+    size_t ExecuteCbDataEntry(const u64* entry);
     /// EDEN_NX2_PORT_BACKLOOP (#58): one coalesced constant buffer word run, kept out of line.
     static size_t ExecuteConstBufferWordsRun(Core::System& system,
                                              Tegra::Engines::Maxwell3D* maxwell3d,

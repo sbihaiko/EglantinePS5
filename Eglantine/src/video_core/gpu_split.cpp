@@ -1465,17 +1465,59 @@ size_t GpuSplit::ExecuteConstBufferWordsRun(Core::System& system,
     } else {
         maxwell3d->CallConstBufferWords(system, methods.data(), arguments.data(), count);
     }
-    return count;
+    // The scan stops at `words` and at the 64-entry arrays, so the run never consumes more words
+    // than it was given. Clamp anyway, as the inlined block this replaces consumed `count`.
+    return std::min<size_t>(count, words);
 }
 
-size_t GpuSplit::Execute(const u64* entry, size_t words) {
+size_t GpuSplit::ExecuteStateEntry(const u64* entry) {
     const u64 head = entry[0];
-    switch (static_cast<Kind>(head & 0xf)) {
+    const u32 count = static_cast<u32>(head >> 32);
+    const u32 last_break = (head & HasBreak) != 0 ? static_cast<u32>((head >> 8) & 0xffff)
+                                                  : Tegra::Engines::Maxwell3D::NoBreak;
+    static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
+        ->WriteStateRegisters(
+            *system, std::span<const u64, StateFlagWords>{entry + 1, StateFlagWords},
+            std::span<const u64>{entry + 1 + StateFlagWords, count}, last_break);
+    return 1 + StateFlagWords + count;
+}
+
+size_t GpuSplit::ExecuteCbDataEntry(const u64* entry) {
+    const u64 head = entry[0];
+    const u16 slot_mask = static_cast<u16>((head >> 16) & 0xffff);
+    const u32 count = static_cast<u32>(head >> 32);
+    std::array<u8, 16> slot_last;
+    std::memcpy(slot_last.data(), entry + 1, sizeof(slot_last));
+    static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
+        ->WriteConstBufferBlock(*system, slot_mask, slot_last,
+                                reinterpret_cast<const u32*>(entry + 3), count);
+    return 3 + (count + 1) / 2;
+}
+
+std::optional<size_t> GpuSplit::ExecuteFastKind(const u64* entry) {
+    switch (static_cast<Kind>(entry[0] & 0xf)) {
     case Kind::Wrap:
         return 0;
     case Kind::Engine:
         back_engine = reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
         return 2;
+    case Kind::State:
+        return ExecuteStateEntry(entry);
+    case Kind::CbData:
+        return ExecuteCbDataEntry(entry);
+    default:
+        return std::nullopt;
+    }
+}
+
+size_t GpuSplit::Execute(const u64* entry, size_t words) {
+    // The fast kinds decode in one place: the inlined back loop calls this too (findings 1 and 4
+    // of the #58 review), so Execute and the loop cannot drift apart.
+    if (const std::optional<size_t> fast = ExecuteFastKind(entry)) {
+        return *fast;
+    }
+    const u64 head = entry[0];
+    switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Method: {
         using Tegra::Engines::Maxwell3D;
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
@@ -1594,15 +1636,6 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
         engine->CallMultiMethod(*system, method, reinterpret_cast<const u32*>(entry + data),
                                 amount, static_cast<u32>(entry[1]));
         return data + (amount + 1) / 2;
-    }
-    case Kind::State: {
-        const u32 count = static_cast<u32>(head >> 32);
-        const u32 last_break = (head & HasBreak) != 0 ? static_cast<u32>((head >> 8) & 0xffff)
-                                                      : Tegra::Engines::Maxwell3D::NoBreak;
-        static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
-            ->WriteStateRegisters(*system, std::span<const u64, StateFlagWords>{entry + 1, StateFlagWords},
-                                  std::span<const u64>{entry + 1 + StateFlagWords, count}, last_break);
-        return 1 + StateFlagWords + count;
     }
     case Kind::AddInstances: {
         using Tegra::Engines::Maxwell3D;
@@ -2330,32 +2363,12 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             size_t size;
             if (back_loop) {
                 const u64* const entry = &ring[index];
-                const u64 head = entry[0];
-                switch (static_cast<Kind>(head & 0xf)) {
-                case Kind::Wrap:
-                    size = 0;
-                    break;
-                case Kind::Engine:
-                    back_engine = reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
-                    size = 2;
-                    break;
-                case Kind::State: {
-                    const u32 count = static_cast<u32>(head >> 32);
-                    const u32 last_break = (head & HasBreak) != 0
-                                               ? static_cast<u32>((head >> 8) & 0xffff)
-                                               : Tegra::Engines::Maxwell3D::NoBreak;
-                    static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
-                        ->WriteStateRegisters(
-                            *system,
-                            std::span<const u64, StateFlagWords>{entry + 1, StateFlagWords},
-                            std::span<const u64>{entry + 1 + StateFlagWords, count}, last_break);
-                    size = 1 + StateFlagWords + count;
-                    break;
-                }
-                default:
+                // The fast kinds run here; ExecuteFastKind is the one decode Execute calls too.
+                if (const std::optional<size_t> fast = ExecuteFastKind(entry)) {
+                    size = *fast;
+                } else {
                     size = Execute(entry,
                                    std::min<u64>(available - read_position, RingWords - index));
-                    break;
                 }
             } else {
                 size = Execute(&ring[index],
