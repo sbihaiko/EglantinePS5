@@ -3248,6 +3248,12 @@ public:
     /// EDEN_NX2_REG_BLOCK_VERIFY=1 also runs them one by one and compares.
     void WriteStateRegisters(Core::System& system, std::span<const u64, 4> flags,
                              std::span<const u64> writes, u32 last_break);
+    /// GpuSplit's back: the constant buffer data slots of one coalesced upload.
+    /// `slot_mask`: one bit per slot present; `slot_last`: each slot's word index in `words`.
+    /// No caller yet: GpuSplit's CbData ring entry is not in this tree, because the #3166 video
+    /// half that records it stayed out.
+    void WriteConstBufferBlock(Core::System& system, u16 slot_mask,
+                               const std::array<u8, 16>& slot_last, const u32* words, u32 count);
 
     /// GPU thread split with macros on its front half (gpu_split.h, EDEN_NX2_SPLIT=2), called by
     /// the front instead of CallMethod: runs macros and macro uploads against a copy of the

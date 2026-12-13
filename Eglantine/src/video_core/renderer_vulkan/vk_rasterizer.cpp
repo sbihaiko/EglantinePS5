@@ -5169,10 +5169,39 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
                       ((ranges[0].first >> Core::DEVICE_PAGEBITS) ==
                        ((ranges[0].first + ranges[0].second - 1) >> Core::DEVICE_PAGEBITS));
     }
+    // EDEN_NX2_PORT_BACKLOOP (#58): the clean pages live in a 128-entry table tagged with an
+    // epoch; a moved generation starts a new epoch instead of clearing the lists. Off, the lists
+    // above stay in use and the table stays empty.
+    const bool back_loop = VideoCore::PortSwitches::BackLoop();
+    if (back_loop) {
+        ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
+        check_query = True(rest & CacheType::QueryCache);
+        const CleanInvalGens cur_gens{
+            pipeline_cache.page_filter.Generation(), texture_cache.page_filter.Generation(),
+            query_cache.page_filter.Generation(),
+            ampere ? Tegra::Nx2GpuWrittenGeneration() : u64{0}};
+        if (clean_inval_gens != cur_gens) [[unlikely]] {
+            clean_inval_gens = cur_gens;
+            if (++clean_inval_epoch == 0) [[unlikely]] {
+                clean_inval_table.fill({});
+                clean_inval_epoch = 1;
+            }
+        }
+        single_page = ampere && ranges.size() == 1 && valid(ranges[0]) &&
+                      ((ranges[0].first >> Core::DEVICE_PAGEBITS) ==
+                       ((ranges[0].first + ranges[0].second - 1) >> Core::DEVICE_PAGEBITS));
+    }
+    const auto clean_inval_slot = [](DAddr page_idx) noexcept -> size_t {
+        return static_cast<size_t>((page_idx ^ (page_idx >> 7)) & (CleanInvalTableSize - 1));
+    };
     const auto page_cached_clean = [&](const auto& range) {
         const DAddr page_idx = range.first >> Core::DEVICE_PAGEBITS;
         if (page_idx != ((range.first + range.second - 1) >> Core::DEVICE_PAGEBITS)) {
             return false;
+        }
+        if (back_loop) {
+            const CleanInvalEntry& entry = clean_inval_table[clean_inval_slot(page_idx)];
+            return entry.epoch == clean_inval_epoch && entry.page == page_idx;
         }
         if (phase14) {
             for (u32 i = 0; i < clean_inval_count; ++i) {
@@ -5191,8 +5220,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         }
         return false;
     };
-    if ((phase9 || phase10) && ampere && !split.Guarding()) {
-        if (phase10) {
+    if ((phase9 || phase10 || back_loop) && ampere && !split.Guarding()) {
+        if (phase10 || back_loop) {
             bool any_valid = false;
             bool all_cached_clean = true;
             for (const auto& range : ranges) {
@@ -5250,8 +5279,8 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             return lend(Site::Recheck);
         }
     }
-    const bool insert_clean =
-        (phase9 || phase10) && !first && ampere && (phase10 || single_page);
+    const bool insert_clean = (phase9 || phase10 || back_loop) && !first && ampere &&
+                              (phase10 || back_loop || single_page);
     if (insert_clean) {
         for (const auto& range : ranges) {
             if (!valid(range)) {
@@ -5264,6 +5293,13 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             const DAddr begin = Common::AlignDown(range.first, Core::DEVICE_PAGESIZE);
             const DAddr end = Common::AlignUp(range.first + range.second, Core::DEVICE_PAGESIZE);
             if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                continue;
+            }
+            if (back_loop) {
+                clean_inval_table[clean_inval_slot(page_idx)] = CleanInvalEntry{
+                    .page = page_idx,
+                    .epoch = clean_inval_epoch,
+                };
                 continue;
             }
             if (phase14) {
