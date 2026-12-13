@@ -17,6 +17,7 @@
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
 
+#include "video_core/gpu_split.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 #include "video_core/renderer_vulkan/pipeline_build_trace.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
@@ -1700,6 +1701,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         u64 last_handle_page{~u64{0}};
         const u8* last_handle_page_ptr{};
         const auto read_u32{[&](GPUVAddr addr) -> u32 {
+            // EDEN_NX2_RENDER_PAYLOAD_GUARD=1: a posted payload write may cover this word. The
+            // page-pointer cache below cannot see it, so read through the guard that waits for
+            // the payload, as the base Read<u32> does. HasPendingPayload() is false when off.
+            if (VideoCommon::GpuSplit::Get().HasPendingPayload()) [[unlikely]] {
+                return gpu_memory->Read<u32>(addr);
+            }
             const u32 off = static_cast<u32>(addr & 0xFFFu);
             if (off <= 0xFFCu) {
                 const u64 page = addr >> 12;
