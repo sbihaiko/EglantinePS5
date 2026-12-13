@@ -29,7 +29,7 @@ This repository adds the memory and swap work, the driver guard for broken pipel
 
 ## Measured results
 
-Upstream PS5 Pro sessions, Ocarina of Time, 8–9 December 2026:
+Sessions of 8–9 December 2026 on a PS5, Ocarina of Time, 1x, 1080p:
 
 | Change | Result |
 |---|---|
