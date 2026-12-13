@@ -42,6 +42,10 @@ public:
     std::vector<u64> draws;
     std::function<void(bool, u32)> on_draw;
     std::function<void(VideoCommon::QueryType)> on_reset;
+    /// Each counter reset with the number of draws before it, and the conditional-render queries.
+    std::vector<std::pair<VideoCommon::QueryType, size_t>> resets;
+    bool accelerate_conditional{};
+    u32 conditions{};
 
     void Draw(bool indexed, u32 instances) override {
         draws.push_back(FastDraw::Serial());
@@ -53,9 +57,14 @@ public:
     void Clear(u32) override {}
     void DispatchCompute() override {}
     void ResetCounter(VideoCommon::QueryType type) override {
+        resets.emplace_back(type, draws.size());
         if (on_reset) {
             on_reset(type);
         }
+    }
+    bool AccelerateConditionalRendering() override {
+        ++conditions;
+        return accelerate_conditional;
     }
     void Query(GPUVAddr, VideoCommon::QueryType, VideoCommon::QueryPropertiesFlags, u32,
                u32) override {}
@@ -697,6 +706,8 @@ TEST_CASE("Fast draw keeps vertex attribute formats light only with dynamic vert
     f.DrawArrays(3, 3);
     CHECK(f.Reusable());
     FastDraw::g_dynamic_vertex_input.store(previous);
+}
+
 TEST_CASE("Query reset writes keep their dispatch, dirty flags and shadow replay",
           "[fast_draw][query_reset]") {
     constexpr u32 reset = MAXWELL3D_REG_INDEX(clear_report_value);

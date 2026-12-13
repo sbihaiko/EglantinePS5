@@ -113,6 +113,11 @@ struct AliasedMemory {
                                              std::uint64_t) const {
         return 0;
     }
+    /// The front's one-word releases note nothing here: this memory holds no release state.
+    [[nodiscard]] std::uint64_t OtherWritesTarget(const VideoCommon::GpuSplit&, Address) const {
+        return 0;
+    }
+    void NoteSemaphoreRelease(VideoCommon::GpuSplit&, Address) const {}
     void NoteWrite(VideoCommon::GpuSplit&, Address, std::uint64_t) const {}
     void NoteWriteAt(VideoCommon::GpuSplit&, Address, std::uint64_t, std::uint64_t) const {}
     [[nodiscard]] std::uint64_t OtherWritesTarget(const VideoCommon::GpuSplit&, Address) const {

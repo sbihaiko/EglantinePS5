@@ -142,7 +142,8 @@ TEST_CASE("SPIR-V workgroup built-ins reject non-workgroup stages",
             Shader::RuntimeInfo runtime{};
             Shader::Backend::Bindings bindings{};
             const auto emit = [&] {
-                Shader::Backend::SPIRV::EmitContext context(profile, runtime, program, bindings);
+                Shader::Backend::SPIRV::EmitContext context(profile, runtime, program, bindings,
+                                                            false);
             };
             if (flags != 0 && stage != Stage::Compute && stage != Stage::Task &&
                 stage != Stage::Mesh) {
