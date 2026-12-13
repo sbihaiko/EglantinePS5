@@ -1,6 +1,7 @@
 #if !defined(__PROSPERO__) // not PS5
 #else // PS5
 #include "headless/performance.h"
+#include "headless/thread_priority.h"
 #endif // PS5
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -811,7 +812,21 @@ CpuReservation& Reservation() {
 namespace Common {
 
 void SetCurrentThreadPriority(ThreadPriority new_priority) {
-#ifdef _WIN32
+#if defined(__PROSPERO__) // PS5
+    // (#116) Logs the thread's priority (headless/thread_priority.h). EDEN_PS5_PRIO_LADDER or
+    // EDEN_PS5_PRIO set the console's priority; without them the generic call below runs as it
+    // did, SCHED_OTHER with a POSIX-ordered number.
+    const auto legacy = [](unsigned level) -> int {
+        const s32 max_prio = sched_get_priority_max(SCHED_OTHER);
+        const s32 min_prio = sched_get_priority_min(SCHED_OTHER);
+        if (max_prio <= min_prio) return 0;
+        sched_param params{};
+        params.sched_priority =
+            min_prio + static_cast<s32>(static_cast<u32>(max_prio - min_prio) * (std::min)(level, 4U)) / 4;
+        return pthread_setschedparam(pthread_self(), SCHED_OTHER, &params);
+    };
+    ::Eden::ThreadPriority::ApplyLevel(CurrentThreadName(), static_cast<unsigned>(new_priority), legacy);
+#elif defined(_WIN32)
     int windows_priority = [&]() {
         switch (new_priority) {
         case ThreadPriority::Low: return THREAD_PRIORITY_BELOW_NORMAL;

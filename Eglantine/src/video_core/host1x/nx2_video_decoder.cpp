@@ -51,6 +51,18 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
     return std::nullopt;
 }
 
+// EDEN_NX2_VDEC_FRAME_DELAY (#116): libdav1d's max_frame_delay, 0 to 256 (0 lets dav1d pick: 3
+// frames in flight for 6 threads). Unset, or not a number: nothing is set.
+std::optional<int> FrameDelayFrom(const char* value) {
+    if (value == nullptr || ((value[0] < '0' || value[0] > '9') && value[0] != '-')) {
+        return std::nullopt;
+    }
+    if (value[0] == '-' && (value[1] < '0' || value[1] > '9')) {
+        return std::nullopt;
+    }
+    return static_cast<int>(std::clamp(std::strtol(value, nullptr, 10), 0L, 256L));
+}
+
 } // namespace
 
 bool IsH264Stream(std::span<const u8> data) {
@@ -165,6 +177,13 @@ Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime) : impl{std::make_unique<
         context->thread_count = threads;
         LOG_INFO(HW_GPU, "nx2 video: libdav1d gets {} threads; FFmpeg counts {} CPUs", threads,
                  av_cpu_count());
+        // With more frames in flight a call blocks less often, and the first picture comes later.
+        if (const auto delay = FrameDelayFrom(std::getenv("EDEN_NX2_VDEC_FRAME_DELAY"))) {
+            const int result = av_opt_set_int(context->priv_data, "max_frame_delay", *delay, 0);
+            LOG_INFO(HW_GPU, "nx2 video: libdav1d max_frame_delay {} (result {})", *delay, result);
+        } else {
+            LOG_INFO(HW_GPU, "nx2 video: libdav1d max_frame_delay default (dav1d picks)");
+        }
     }
     impl->open = impl->context->OpenContext(*impl->decoder);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

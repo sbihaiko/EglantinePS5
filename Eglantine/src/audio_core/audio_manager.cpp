@@ -13,6 +13,11 @@ namespace AudioCore {
 AudioManager::AudioManager() {
     thread = std::jthread([this](std::stop_token stop_token) {
         Common::SetCurrentThreadName("AudioManager");
+#if !defined(__PROSPERO__) // not PS5
+#else // PS5
+        // (#116) As the audio renderer's threads; only logged without EDEN_PS5_PRIO_LADDER.
+        Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
+#endif // PS5
         std::unique_lock l{events.GetAudioEventLock()};
         events.ClearEvents();
         while (!stop_token.stop_requested()) {

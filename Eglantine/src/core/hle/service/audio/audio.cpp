@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/thread.h"
 #include "core/core.h"
 #include "core/hle/service/audio/audio.h"
 #include "core/hle/service/audio/nx2_audio_device_manager.h"
@@ -185,6 +186,12 @@ public:
 };
 
 void LoopProcess(Core::System& system) {
+#if !defined(__PROSPERO__) // not PS5
+#else // PS5
+    // (#116) The audio service thread ("audio") as the audio renderer's threads; only logged
+    // without EDEN_PS5_PRIO_LADDER.
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
+#endif // PS5
     auto server_manager = std::make_unique<ServerManager>(system);
     auto sysmix = std::make_shared<Nx2SysmixStreams>(system);
 

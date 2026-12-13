@@ -74,6 +74,10 @@
 #include "video_core/nx2_port_switches.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nx2_video_decoder.h"
+#if !defined(__PROSPERO__) // not PS5
+#else // PS5
+#include "headless/thread_priority.h"
+#endif // PS5
 #include "video_core/nx2.h"
 #include "video_core/textures/decoders.h"
 #include "core/hle/service/hle_ipc.h"
@@ -3553,7 +3557,15 @@ private:
     };
 
     static constexpr u32 NoSyncpoint = ~0U;
-    static constexpr size_t MaxDecodedAhead = 2; // decoded frames held while no image is free
+    // Decoded frames held while no image is free: 2, or EDEN_NX2_VDEC_AHEAD (1 to 8, #116). About
+    // 3 MB each at 1080p. With libdav1d's own 3 frames in flight, 2 is about 83 ms of lookahead at
+    // 60 fps, which one 97 ms decode peak empties.
+    static size_t DecodedAheadFrom(const char* value) {
+        if (value == nullptr || value[0] < '0' || value[0] > '9') {
+            return value != nullptr && value[0] == '-' ? 1 : 2;
+        }
+        return static_cast<size_t>(std::clamp(std::strtol(value, nullptr, 10), 1L, 8L));
+    }
     static constexpr u32 HostSyncpoints = 192;   // Tegra::Host1x::SyncpointManager
     static constexpr u32 MaxDroppedInARow = 30; // see DropOvertakenFrames
     // A client holding more output images than this queues frames and shows each at its own
@@ -3979,6 +3991,16 @@ private:
     // images, in order.
     void DecodeLoop() {
         Common::SetCurrentThreadName("nx2:vdec");
+#if !defined(__PROSPERO__) // not PS5
+#else // PS5
+        // (#116) Below Normal and above the shader compilers (Low), with EDEN_PS5_PRIO_LADDER or
+        // EDEN_PS5_PRIO; otherwise only logged. libdav1d's workers start later on this thread and
+        // inherit it, if the console passes the priority on.
+        ::Eden::ThreadPriority::Apply("nx2:vdec", "Decoder", ::Eden::ThreadPriority::kDecoderStep);
+#endif // PS5
+        // Read per session: env.txt arrives after the launcher starts.
+        const size_t decoded_ahead = DecodedAheadFrom(std::getenv("EDEN_NX2_VDEC_AHEAD"));
+        LOG_INFO(Service, "nx2:vdec decodes up to {} frames ahead", decoded_ahead);
         std::unique_ptr<Tegra::Host1x::Nx2VideoDecoder> decoder;
         std::vector<Tegra::Host1x::Nx2Picture> pictures;
         std::vector<u8> bytes;
@@ -3986,7 +4008,7 @@ private:
         while (true) {
             m_cv.wait(lk, [&] {
                 return m_quit || m_flush || (!m_decoded.empty() && !m_free.empty()) ||
-                       (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead);
+                       (!m_inputs.Empty() && m_decoded.size() < decoded_ahead);
             });
             if (m_quit) {
                 return;

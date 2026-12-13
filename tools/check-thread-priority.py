@@ -67,13 +67,21 @@ static int fake_set(pthread_t, int policy, const sched_param* param) {
 #define pthread_setschedparam fake_set
 #define sched_get_priority_min(p) 256
 #define sched_get_priority_max(p) 767
-#include "HEADER"
+#include "@HEADER@"
 using namespace Eden::ThreadPriority;
 struct Owner {
-AHEAD
+@AHEAD@
 };
-DELAY
+@DELAY@
 template <typename F> static void OnThread(F f) { std::thread(f).join(); }
+static unsigned legacy_calls = 0;
+// The generic branch's SCHED_OTHER call, as Common::SetCurrentThreadPriority made it before.
+static int Legacy(unsigned level) {
+    ++legacy_calls;
+    fake_policy = 2;
+    fake_priority = static_cast<int>(level);
+    return 0;
+}
 static void Reset() { fake_policy = 1; fake_priority = 700; get_error = 0; refuse = 0; sets = 0; }
 int main() {
     // The parser: EDEN_PS5_PLACE separators, signed decimal steps, other names and junk skipped.
@@ -98,17 +106,22 @@ int main() {
     assert(kLevelSteps[0] == 40 && kLevelSteps[1] == 0 && kLevelSteps[2] == -20 &&
            kLevelSteps[3] == -30 && kLevelSteps[4] == -40);
     assert(kDecoderStep > kLevelSteps[1] && kDecoderStep < kLevelSteps[0]);
-    // Phase 0: no switch, the thread keeps its priority and the line reports it.
+    // Phase 0: no switch, the old call runs as before and the line reports what it did.
     Reset();
     unsetenv("EDEN_PS5_PRIO_LADDER");
     unsetenv("EDEN_PS5_PRIO");
-    OnThread([] { assert(ApplyLevel("p0", 2) == 0); assert(ApplyLevel("p0", 2) == 0); });
+    OnThread([] { assert(ApplyLevel("p0", 2, Legacy) == 0); assert(ApplyLevel("p0", 2, Legacy) == 0); });
+    assert(sets == 0 && legacy_calls == 2 && fake_priority == 2);
+    Reset();
+    OnThread([] { assert(ApplyLevel("p0b", 2) == 0); });
     assert(sets == 0 && fake_priority == 700);
+    assert(process_base.load() == 700);
     // Ladder: first priority + step, from the first priority on each later call, not stacked.
     Reset();
     setenv("EDEN_PS5_PRIO_LADDER", "1", 1);
     OnThread([] {
-        assert(ApplyLevel("audio", 2) == 0);
+        assert(ApplyLevel("audio", 2, Legacy) == 0);
+        assert(legacy_calls == 2);
         assert(fake_priority == 680);
         assert(ApplyLevel("audio", 2) == 0);
         assert(fake_priority == 680 && sets == 1);
@@ -119,6 +132,11 @@ int main() {
     });
     Reset();
     OnThread([] { assert(Apply("nx2:vdec", "Decoder", kDecoderStep) == 0); assert(fake_priority == 720); });
+    // From the process's first priority, not the one inherited: a Low thread started by a
+    // Critical one does not end at Normal.
+    Reset();
+    fake_priority = 660;
+    OnThread([] { assert(ApplyLevel("VkShaderCpu", 0) == 0); assert(fake_priority == 740); });
     // Mirrored ladder for a console that orders priorities the POSIX way.
     Reset();
     setenv("EDEN_PS5_PRIO_LADDER", "-1", 1);
@@ -155,7 +173,7 @@ int main() {
     assert(FrameDelayFrom("-4") == 0);
     return 0;
 }
-'''.replace('HEADER', str(header)).replace('AHEAD', ahead).replace('DELAY', delay)
+'''.replace('@HEADER@', str(header)).replace('@AHEAD@', ahead).replace('@DELAY@', delay)
 
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'priority'
@@ -166,11 +184,13 @@ with tempfile.TemporaryDirectory() as tmp:
     lines = [l for l in run.stderr.splitlines() if l.startswith('EDEN_THREAD_PRIO ')]
     # One line per thread and change: phase 0 prints its two equal calls once.
     expected = [
-        'name=p0 level=High policy=1 was=700 now=700 delta=off range=256..767 error=0',
+        'name=p0 level=High policy=2 was=700 now=2 delta=off range=256..767 error=0',
+        'name=p0b level=High policy=1 was=700 now=700 delta=off range=256..767 error=0',
         'name=audio level=High policy=1 was=700 now=680 delta=-20 range=256..767 error=0',
         'name=audio level=Low policy=1 was=680 now=740 delta=+40 range=256..767 error=0',
         'name=audio level=Normal policy=1 was=740 now=700 delta=+0 range=256..767 error=0',
         'name=nx2:vdec level=Decoder policy=1 was=700 now=720 delta=+20 range=256..767 error=0',
+        'name=VkShaderCpu level=Low policy=1 was=660 now=740 delta=+40 range=256..767 error=0',
         'name=CPUCore_0 level=Critical policy=1 was=700 now=740 delta=+40 range=256..767 error=0',
         'name=AudioManager level=Normal policy=1 was=700 now=667 delta=-33 range=256..767 error=0',
         'name=TimeWorker level=Low policy=1 was=667 now=667 delta=off range=256..767 error=0',
@@ -182,7 +202,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # The callers: each only on the console, between the fork's PS5 markers.
 thread_cpp = (src / 'common/thread.cpp').read_text()
 branch = body_of(thread_cpp, 'void SetCurrentThreadPriority(ThreadPriority new_priority)')
-assert re.search(r'#if defined\(__PROSPERO__\).*ApplyLevel\(CurrentThreadName\(\), static_cast<unsigned>\(new_priority\)\)',
+assert re.search(r'#if defined\(__PROSPERO__\).*ApplyLevel\(CurrentThreadName\(\), static_cast<unsigned>\(new_priority\), legacy\)',
                  branch, re.S), 'SetCurrentThreadPriority has no console branch'
 assert '#include "headless/thread_priority.h"' in thread_cpp
 vdec = ps5_block_after(gsv, 'Common::SetCurrentThreadName("nx2:vdec");')
@@ -198,5 +218,5 @@ assert re.search(r'av_opt_set_int\(context->priv_data, "max_frame_delay"', decod
 docs = (root / 'docs/OOT-MEMORY.md').read_text()
 for switch in ('EDEN_PS5_PRIO_LADDER', 'EDEN_PS5_PRIO=', 'EDEN_NX2_VDEC_AHEAD', 'EDEN_NX2_VDEC_FRAME_DELAY', 'EDEN_THREAD_PRIO'):
     assert switch in docs, f'docs/OOT-MEMORY.md does not name {switch}'
-print('Thread priority: PASS parser, ladder and mirror, override by name, phase 0 unchanged, refused and '
+print('Thread priority: PASS parser, ladder and mirror, one base per process, the old call by default, override by name, phase 0 unchanged, refused and '
       'unread priorities, one line per change, decode-ahead and frame-delay parsers, console-only callers, docs')
