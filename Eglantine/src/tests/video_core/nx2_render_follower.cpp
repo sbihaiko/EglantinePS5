@@ -445,7 +445,8 @@ TEST_CASE("Render follower posts a map's call and goes on while the render is in
     std::jthread back{[&] {
         for (const u64 position : {u64{46286}, u64{46294}}) {
             HalfCall call{&halves, position};
-            follower.PostCall(position, &PlayHalf, &call, sizeof(call));
+            // The call always posts; the wait for room is not what this case measures.
+            (void)follower.PostCall(position, &PlayHalf, &call, sizeof(call));
             // The packet owns its copy: this store reaches no play.
             call.position = 0;
         }

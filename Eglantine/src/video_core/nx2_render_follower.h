@@ -244,20 +244,22 @@ public:
 
     /// Runs call(a copy of the `bytes` at `argument`) on R at its place in the stream, and does
     /// not wait for it (issue #61, rule (d)): the packet owns the argument, so the back's frame
-    /// can end before R plays the call. Returns whether E had to wait for room. The copy starts
-    /// at an 8-byte-aligned offset, so `argument` needs no alignment above 8.
-    bool PostCall(u64 position, void (*call)(void*), const void* argument, size_t bytes) {
+    /// can end before R plays the call. The call always posts; the result is `waited_for_room`,
+    /// whether E had to wait for room to post it, never whether it posted. The copy starts at an
+    /// 8-byte-aligned offset, so `argument` needs no alignment above 8.
+    [[nodiscard]] bool PostCall(u64 position, void (*call)(void*), const void* argument,
+                                size_t bytes) {
         constexpr u32 call_bytes = static_cast<u32>(sizeof(void (*)(void*)));
         const u32 copy = static_cast<u32>((bytes + sizeof(u64) - 1) / sizeof(u64) * sizeof(u64));
         const u32 total = static_cast<u32>(PacketBytes(call_bytes + copy));
         std::byte* at;
-        const bool waited = Reserve(total, at);
+        const bool waited_for_room = Reserve(total, at);
         std::memcpy(at + sizeof(Header), &call, sizeof(call));
         if (bytes != 0) {
             std::memcpy(at + sizeof(Header) + call_bytes, argument, bytes);
         }
         Commit(at, total, Kind::Packet, &PlayCall, position);
-        return waited;
+        return waited_for_room;
     }
 
     /// The last packet: PlayNext returns Kind::Stop for it. It holds no position (Floor).
@@ -438,6 +440,9 @@ private:
     }
 
     /// E: room for a packet of "bytes" at the write position, after a pad when the tail is short.
+    /// The caller may already have consumed the map entry end this packet plays (PostMapRaster
+    /// does, before it posts), so a future bounded wait or bail-out here must not become a failure
+    /// path: it would leave a consumed entry whose rasterizer half never plays.
     bool Reserve(u32 bytes, std::byte*& at) {
         ASSERT(bytes <= capacity);
         bool waited = false;

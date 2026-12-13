@@ -632,11 +632,12 @@ public:
         // as it does on the lent path. The front's map drain reads this consume, not GPURender.
         ConsumeMapEntryEnd();
         // PostCall always lands its packet: Reserve blocks for room and Commit follows it, so a
-        // false return means "did not wait", not "did not post"
+        // false result means "did not wait for room", not "did not post"
         // (nx2_render_follower.h:214-226, 392-419). The consume above therefore never names an
         // entry whose half was not dispatched.
-        const bool waited = render_follower->PostCall(back_entry_start, call, argument, bytes);
-        if (waited) {
+        const bool waited_for_room =
+            render_follower->PostCall(back_entry_start, call, argument, bytes);
+        if (waited_for_room) {
             CheckRenderLocks();
         }
         return true;
