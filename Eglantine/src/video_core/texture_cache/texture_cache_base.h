@@ -1095,8 +1095,9 @@ private:
     /// The four cases of tc_recycled_defined.
     enum class RecycledCase : u8 { StaleSkip, MemoryBackoff, LayersNoMemory, UploadNoMemory };
     /// A pooled image whose first use defines none of it is given zeros (see
-    /// TextureCacheRuntime::DefineRecycledContents), otherwise only its layout.
-    void LeaveWithoutContents(Image& image, bool recycled, RecycledCase what, bool may_allocate);
+    /// TextureCacheRuntime::DefineRecycledContents), otherwise only its layout (Left).
+    RecycledFill LeaveWithoutContents(Image& image, bool recycled, RecycledCase what,
+                                      bool may_allocate);
 
     /// The CPU address an image at gpu_addr is keyed by: its backing, or a fixed stand-in.
     [[nodiscard]] std::optional<DAddr> ImageCpuAddress(GPUVAddr gpu_addr, size_t size) const;

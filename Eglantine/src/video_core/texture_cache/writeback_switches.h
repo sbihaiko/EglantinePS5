@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <cstdlib>
+
 #include "common/common_types.h"
 #include "common/settings.h"
 
@@ -11,6 +13,7 @@ namespace VideoCommon::WritebackSwitches {
 inline constexpr u64 DuskbloodsNetworkTestProgramId = 0x0400D1D02399A000ULL;
 inline constexpr u64 KirbyForgottenLandNs2eProgramId = 0x04004D300C5AE001ULL;
 inline constexpr u64 FireEmblemFortunesWeaveProgramId = 0x04007EF01F8AE000ULL;
+inline constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
 
 /// Titles whose collector and join write-backs and stale-page uploads are on: they sample
 /// GPU-written images the collector would drop, which otherwise show recycled host memory
@@ -36,6 +39,20 @@ inline constexpr u64 FireEmblemFortunesWeaveProgramId = 0x04007EF01F8AE000ULL;
 
 [[nodiscard]] inline bool UploadStale() {
     return WritebackDefault();
+}
+
+/// A stale-page skip gives zeros to an image of its own, not only its layout. Ocarina of Time's
+/// post-process targets otherwise keep recycled host memory and wash out after the map (#117).
+/// EDEN_NX2_TC_STALE_ZERO: unset is on for Ocarina of Time only, "0" is off, any other value is on
+/// for every title.
+[[nodiscard]] constexpr bool StaleSkipZero(u64 program_id, const char* env) {
+    return env == nullptr ? program_id == OcarinaOfTimeProgramId
+                          : !(env[0] == '0' && env[1] == '\0');
+}
+
+[[nodiscard]] inline bool StaleSkipZero() {
+    static const char* const env = std::getenv("EDEN_NX2_TC_STALE_ZERO");
+    return StaleSkipZero(Settings::GetCurrentProgramID(), env);
 }
 
 } // namespace VideoCommon::WritebackSwitches
