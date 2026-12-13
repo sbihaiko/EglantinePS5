@@ -1,7 +1,7 @@
 # Swap for the guest's memory
 
-Status, 2026-11-23: implemented in `src/guest_memory_service.inc`, on by default, tested with
-Mario Kart World and Ocarina of Time on a PS5 Pro. `"swap_file": false` under `"performance"` turns
+Status, 2026-11-23: implemented in `src/guest_memory_service.inc`, on by default, tested by the
+upstream project with Mario Kart World and Ocarina of Time on a PS5 Pro. `"swap_file": false` under `"performance"` turns
 it off for every game, as does `EDEN_SWAP=0` in `env.txt` for the whole run.
 
 The per-game **Swap file** switch is part of the #3166 port (ticket #55). It appears only with
@@ -378,7 +378,9 @@ session on its own.
 
 ## Results
 
-A PS5 Pro (the pool is 13,440 MiB) unless said otherwise, release builds with scripted input.
+The upstream sessions used a PS5 Pro (the pool is 13,440 MiB) unless said otherwise, release
+builds with scripted input. This fork's own sessions, of 8 December 2026 and later, ran on a
+retail PS5 (12,224 MiB).
 Mario Kart World at 1x: from the title into a Grand Prix, race after race; the first race starts
 about two minutes after launch. FPS and frames over 100 ms are counted from 2:30 on. "Written"
 is what went to the storage in the session, "found" what went to the store without a write.
