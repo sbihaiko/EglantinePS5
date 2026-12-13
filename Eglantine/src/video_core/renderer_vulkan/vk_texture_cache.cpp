@@ -5688,8 +5688,21 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
         ASSERT(false);
         break;
     }
-    if (info.IsRenderTarget() && rt_texture_type != Shader::NUM_TEXTURE_TYPES) {
-        render_target = CreateLazyView(static_cast<TextureType>(rt_texture_type));
+    if (VideoCore::PortSwitches::PerfCaches()) {
+        // EDEN_NX2_PORT_PERF_CACHES (#57): the render target view is created on first use.
+        if (info.IsRenderTarget() && rt_texture_type != Shader::NUM_TEXTURE_TYPES) {
+            render_target = CreateLazyView(static_cast<TextureType>(rt_texture_type));
+        }
+    } else {
+        // Off, create every view this image view can use up front, as in the base.
+        for (u32 i = 0; i < Shader::NUM_TEXTURE_TYPES; ++i) {
+            if ((allowed_view_types_mask & (1u << i)) != 0) {
+                Handle(static_cast<TextureType>(i));
+            }
+        }
+        if (rt_texture_type != Shader::NUM_TEXTURE_TYPES) {
+            render_target = Handle(static_cast<TextureType>(rt_texture_type));
+        }
     }
 }
 
