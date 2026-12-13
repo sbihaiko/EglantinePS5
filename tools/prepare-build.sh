@@ -60,6 +60,29 @@ fi
 step "libSceAgcDriver link stub"
 bash tools/build-agc-driver-stub.sh
 bash tools/build-common-dialog-stub.sh
+# The RADV setup builds the same pinned zlib from zlib.net and refuses an error page (#92).
+# Its archive is not in the RADV cache, only the extracted result, so a cold build downloads
+# again. Seed the bytes its script pins before the step that runs it; a seed that cannot get
+# them changes nothing, and the setup still tries its own download.
+python3 -B - "$root" "$(dirname "$root")/mihawk-vulkan-review" <<'PY'
+import hashlib, importlib.util, pathlib, sys
+root, vulkan = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location('deps', root / 'tools' / 'deps.py')
+deps = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deps)
+pin = deps.pinned_zlib(vulkan / deps.SETUP_SCRIPT)
+if pin:
+    version, digest, _ = pin
+    zlib = vulkan / '.deps' / 'native' / 'zlib'
+    built = zlib / 'root'
+    stamp = built / '.source-version'
+    done = ((built / 'usr' / 'include' / 'zlib.h').is_file() and stamp.is_file()
+            and stamp.read_text().strip() == version and any(built.rglob('libz.a')))
+    archive = zlib / f'zlib-{version}.tar.gz'
+    kept = archive.is_file() and hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+    if not done and not kept:
+        deps.seed_pinned_zlib(vulkan)
+PY
 # The driver's display code carries this repository's adaptation (tools/patch-radv-wsi.py): a
 # driver built with another version of it is built again (only the changed file compiles).
 # So is a driver built from another Mesa revision than tools/deps.json pins.
