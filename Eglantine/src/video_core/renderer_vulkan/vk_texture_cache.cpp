@@ -3421,15 +3421,6 @@ u64 TextureCacheRuntime::GetDeviceLocalMemory() const {
     return device.GetDeviceLocalMemory();
 }
 
-TextureCacheRuntime::~TextureCacheRuntime() {
-    // The session's huge-image fail-fast counts print from TextureCache::TickFrame, one path that
-    // a session killed by the system keeps; nothing is printed here.
-    // The pool's images belong to this device: destroyed before it is. Neither getting the pool
-    // nor Trim throws. With the pool on and never used, this makes it only to trim nothing:
-    // telling whether it was made would take a second static.
-    TrimImagePool(0);
-}
-
 u64 TextureCacheRuntime::PooledImageBytes() const {
     ImagePool* const pool = ImagePoolEnabled() ? GetImagePool() : nullptr;
     if (pool == nullptr) {
