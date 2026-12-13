@@ -1242,7 +1242,9 @@ RasterizerVulkan::DrawReuse RasterizerVulkan::NoteDrawReuse(const GraphicsPipeli
                                                             bool is_indexed) {
     u64 key = buffer_cache.KeptGraphicsBindingsHash(true, true, false);
     const auto mix = [&key](u64 value) { key = (key ^ value) * 0x100000001b3ULL; };
-    mix(reinterpret_cast<u64>(&pipeline));
+    // The pipeline's identity is its cache key, not the object's address: the cache keeps one
+    // object per key, and the address alone does not name the state the draw carries.
+    mix(static_cast<u64>(pipeline.Key().Hash()));
     if (const Framebuffer* const framebuffer = texture_cache.GetFramebuffer()) {
         mix(reinterpret_cast<u64>(framebuffer->Handle()));
         mix(reinterpret_cast<u64>(framebuffer->RenderPass()));
@@ -1327,15 +1329,19 @@ void RasterizerVulkan::TickDrawReuse() {
     probe.window_start = now;
 }
 
-void RasterizerVulkan::NoteDrawState(GraphicsPipeline& pipeline, bool is_indexed,
+void RasterizerVulkan::NoteDrawState(const GraphicsPipeline& pipeline, bool is_indexed,
                                      bool is_indirect, DrawPath path) {
     namespace Stats = VideoCommon::DrawStateStats;
     const auto mix = [](u64 hash, u64 value) { return (hash ^ value) * 0x100000001b3ULL; };
     Stats::DrawState state;
+    // The cache key is the pipeline's identity: its shader hashes, state enums, render target
+    // formats, depth and color write state and topology. Two draws share a pipeline exactly when
+    // the key matches, where the object address says nothing about the state it carries.
     state.values[static_cast<size_t>(Stats::Category::Pipeline)] =
-        reinterpret_cast<u64>(&pipeline);
-    // The sampled images are the texture pool entries the draw binds; a delta draw keeps the
-    // previous draw's list.
+        static_cast<u64>(pipeline.Key().Hash());
+    // The sampled images are the texture pool entries the draw binds. A delta draw keeps the
+    // previous draw's list, so its texture category repeats by construction and the report keeps
+    // the two paths apart.
     u64 textures = 0xcbf29ce484222325ULL;
     for (const auto& image : pipeline.SampledImages()) {
         textures = mix(textures, (u64{image.stage} << 32) | image.tic);
@@ -1350,7 +1356,9 @@ void RasterizerVulkan::NoteDrawState(GraphicsPipeline& pipeline, bool is_indexed
         other = mix(other, reinterpret_cast<u64>(framebuffer->Handle()));
         other = mix(other, reinterpret_cast<u64>(framebuffer->RenderPass()));
     }
-    other = mix(other, static_cast<u64>(maxwell3d->draw_manager.draw_state.topology));
+    // The pipeline category already covers the topology and the write state, so 'other' holds
+    // only the fields a pipeline key does not: the vertex buffers above, the framebuffer and the
+    // draw kind.
     other = mix(other, (is_indexed ? 1ULL : 0ULL) | (is_indirect ? 2ULL : 0ULL));
     state.values[static_cast<size_t>(Stats::Category::Other)] = other;
     draw_state_stats.Note(state,
@@ -1372,11 +1380,15 @@ void RasterizerVulkan::ReportDrawState() {
     const u64 frame_draws = frame.draws[fast] + frame.draws[plain];
     if (frame_draws != 0) {
         LOG_INFO(Render_Vulkan,
-                 "Draw state per frame: {} draws ({} fast path, {} plain path); {} of {} repeat "
-                 "all state ({:.1f}%); changed from the draw before: pipeline {}, texture pool "
-                 "{}, uniform buffers {}, other state {}",
-                 frame_draws, frame.draws[fast], frame.draws[plain], frame.repeat_all,
-                 frame.compared, 100.0 * Stats::RepeatShare(frame),
+                 "Draw state per frame: {} draws ({} fast path, {} plain path); plain path {} of "
+                 "{} repeat all state ({:.1f}%), fast path {} of {} repeat all state ({:.1f}%); "
+                 "changed from the draw before: pipeline {}, texture pool {}, uniform buffers {}, "
+                 "other state {}",
+                 frame_draws, frame.draws[fast], frame.draws[plain],
+                 frame.repeat_all[plain], frame.compared[plain],
+                 100.0 * Stats::RepeatShare(frame, Stats::Path::Plain),
+                 frame.repeat_all[fast], frame.compared[fast],
+                 100.0 * Stats::RepeatShare(frame, Stats::Path::Fast),
                  changed(frame, Stats::Category::Pipeline),
                  changed(frame, Stats::Category::Textures),
                  changed(frame, Stats::Category::Uniforms), changed(frame, Stats::Category::Other));
@@ -1390,19 +1402,23 @@ void RasterizerVulkan::ReportDrawState() {
     const auto per_second = [seconds](u64 count) {
         return static_cast<double>(count) / seconds;
     };
-    LOG_INFO(Render_Vulkan,
-             "Draw state in {:.1f} s over {} frames: {:.0f} draws/s ({} fast path, {} plain path, "
-             "{:.1f}% fast); {} of {} repeat all state ({:.1f}%); changed per second: pipeline "
-             "{:.0f}, texture pool {:.0f}, uniform buffers {:.0f}, other state {:.0f}",
-             seconds, window.frames, per_second(draws), window.draws[fast], window.draws[plain],
-             draws == 0 ? 0.0
-                        : 100.0 * static_cast<double>(window.draws[fast]) /
-                              static_cast<double>(draws),
-             window.repeat_all, window.compared, 100.0 * Stats::RepeatShare(window),
-             per_second(changed(window, Stats::Category::Pipeline)),
-             per_second(changed(window, Stats::Category::Textures)),
-             per_second(changed(window, Stats::Category::Uniforms)),
-             per_second(changed(window, Stats::Category::Other)));
+    if (draws != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "Draw state in {:.1f} s over {} frames: {:.0f} draws/s ({} fast path, {} plain "
+                 "path, {:.1f}% fast); plain path {} of {} repeat all state ({:.1f}%), fast path "
+                 "{} of {} repeat all state ({:.1f}%); changed per second: pipeline {:.0f}, "
+                 "texture pool {:.0f}, uniform buffers {:.0f}, other state {:.0f}",
+                 seconds, window.frames, per_second(draws), window.draws[fast],
+                 window.draws[plain],
+                 100.0 * static_cast<double>(window.draws[fast]) / static_cast<double>(draws),
+                 window.repeat_all[plain], window.compared[plain],
+                 100.0 * Stats::RepeatShare(window, Stats::Path::Plain), window.repeat_all[fast],
+                 window.compared[fast], 100.0 * Stats::RepeatShare(window, Stats::Path::Fast),
+                 per_second(changed(window, Stats::Category::Pipeline)),
+                 per_second(changed(window, Stats::Category::Textures)),
+                 per_second(changed(window, Stats::Category::Uniforms)),
+                 per_second(changed(window, Stats::Category::Other)));
+    }
     draw_state_stats.ResetWindow();
     draw_state_window_start = now;
 }
@@ -1811,7 +1827,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
         }
     }
     // EDEN_NX2_DRAW_STATE_STATS: one flag test per draw when off. The draw's resources are bound
-    // and its caches locked here, which is the state a batch would have to keep.
+    // and its caches locked here, which is the state a batch would have to keep. The channel state
+    // and buffer cache hashes below are read under buffer_cache.mutex and texture_cache.mutex,
+    // taken above.
     if (VideoCommon::DrawStateStats::Enabled()) {
         NoteDrawState(*pipeline, is_indexed, is_indirect, path);
     }

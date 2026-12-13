@@ -745,10 +745,15 @@ private:
     DrawReuseProbe draw_reuse;
 
     /// EDEN_NX2_DRAW_STATE_STATS: what the draw just configured repeats from the draw before it,
-    /// and the summary of a frame and of a 10 s window.
-    void NoteDrawState(GraphicsPipeline& pipeline, bool is_indexed, bool is_indirect, DrawPath path);
+    /// and the summary of a frame and of a 10 s window. Back thread only, as it reads the draw's
+    /// bound resources and the previous draw it keeps.
+    void NoteDrawState(const GraphicsPipeline& pipeline, bool is_indexed, bool is_indirect,
+                       DrawPath path);
+    /// Ends the frame of the draw state counter and logs a window summary. Back thread only.
     void ReportDrawState();
+    /// Back thread only: NoteDrawState and ReportDrawState write it without a lock.
     VideoCommon::DrawStateStats::Counter draw_state_stats;
+    /// Back thread only, like draw_state_stats.
     u64 draw_state_window_start{};
 
     ReusableDraw reusable_draw;
