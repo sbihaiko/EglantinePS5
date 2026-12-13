@@ -2340,6 +2340,21 @@ u64 BufferCache<P>::KeptGraphicsBindingsHash(bool vertex, bool storage, bool tex
 }
 
 template <class P>
+u64 BufferCache<P>::KeptGraphicsUniformsHash() const {
+    u64 hash = 0xcbf29ce484222325ULL;
+    const auto mix = [&](u64 value) { hash = (hash ^ value) * 0x100000001b3ULL; };
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        mix(channel_state->enabled_uniform_buffer_masks[stage]);
+        ForEachEnabledBit(channel_state->enabled_uniform_buffer_masks[stage], [&](u32 index) {
+            const Binding& binding = channel_state->uniform_buffers[stage][index];
+            mix(binding.device_addr);
+            mix(binding.size);
+        });
+    }
+    return hash;
+}
+
+template <class P>
 void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
     long long since_geo = ::Eden::Performance::MarkStart();
     if (is_indexed) {

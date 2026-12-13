@@ -657,6 +657,10 @@ public:
     /// Fast draw verify (nx2_fast_draw.h): a hash of the bindings a delta draw keeps.
     [[nodiscard]] u64 KeptGraphicsBindingsHash(bool vertex, bool storage, bool texture) const;
 
+    /// EDEN_NX2_DRAW_STATE_STATS (nx2_draw_state_stats.h): a hash of the graphics uniform buffer
+    /// ranges a draw binds, which a batch of consecutive draws would have to share.
+    [[nodiscard]] u64 KeptGraphicsUniformsHash() const;
+
     template <typename Func>
     void BufferOperations(Func&& func) {
         do {

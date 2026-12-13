@@ -22,6 +22,7 @@
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/nx2_draw_state_stats.h"
 #include "video_core/ocarina_camera.h"
 #include "video_core/ocarina_upscale.h"
 #include "video_core/oot_network.h"
@@ -742,6 +743,13 @@ private:
     DrawReuse NoteDrawReuse(const GraphicsPipeline& pipeline, bool is_indexed);
     void TickDrawReuse();
     DrawReuseProbe draw_reuse;
+
+    /// EDEN_NX2_DRAW_STATE_STATS: what the draw just configured repeats from the draw before it,
+    /// and the summary of a frame and of a 10 s window.
+    void NoteDrawState(GraphicsPipeline& pipeline, bool is_indexed, bool is_indirect, DrawPath path);
+    void ReportDrawState();
+    VideoCommon::DrawStateStats::Counter draw_state_stats;
+    u64 draw_state_window_start{};
 
     ReusableDraw reusable_draw;
     ReusableDraw taken_draw; ///< The draw TakeReusableDraw last returned the pipeline of

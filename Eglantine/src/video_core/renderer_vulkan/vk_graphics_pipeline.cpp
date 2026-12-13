@@ -45,6 +45,7 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
 #include "shader_recompiler/exception.h"
+#include "video_core/nx2_draw_state_stats.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
@@ -2113,7 +2114,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         ReportTextureMemo();
     }
     const u64 bound_view_serial = texture_cache.ImageViewRemovalSerial();
-    if (RecordingSampledTextures() || DrawReuseProbeEnabled()) {
+    if (RecordingSampledTextures() || DrawReuseProbeEnabled() ||
+        VideoCommon::DrawStateStats::Enabled()) {
         sampled_images.clear();
         size_t view_index{};
         size_t sampler_index{};

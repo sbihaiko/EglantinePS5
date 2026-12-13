@@ -1327,6 +1327,86 @@ void RasterizerVulkan::TickDrawReuse() {
     probe.window_start = now;
 }
 
+void RasterizerVulkan::NoteDrawState(GraphicsPipeline& pipeline, bool is_indexed,
+                                     bool is_indirect, DrawPath path) {
+    namespace Stats = VideoCommon::DrawStateStats;
+    const auto mix = [](u64 hash, u64 value) { return (hash ^ value) * 0x100000001b3ULL; };
+    Stats::DrawState state;
+    state.values[static_cast<size_t>(Stats::Category::Pipeline)] =
+        reinterpret_cast<u64>(&pipeline);
+    // The sampled images are the texture pool entries the draw binds; a delta draw keeps the
+    // previous draw's list.
+    u64 textures = 0xcbf29ce484222325ULL;
+    for (const auto& image : pipeline.SampledImages()) {
+        textures = mix(textures, (u64{image.stage} << 32) | image.tic);
+        textures = mix(textures, (u64{image.id.index} << 32) | image.sampler.index);
+    }
+    state.values[static_cast<size_t>(Stats::Category::Textures)] = textures;
+    state.values[static_cast<size_t>(Stats::Category::Uniforms)] =
+        buffer_cache.KeptGraphicsUniformsHash();
+    u64 other = 0xcbf29ce484222325ULL;
+    other = mix(other, buffer_cache.KeptGraphicsBindingsHash(true, false, false));
+    if (const Framebuffer* const framebuffer = texture_cache.GetFramebuffer()) {
+        other = mix(other, reinterpret_cast<u64>(framebuffer->Handle()));
+        other = mix(other, reinterpret_cast<u64>(framebuffer->RenderPass()));
+    }
+    other = mix(other, static_cast<u64>(maxwell3d->draw_manager.draw_state.topology));
+    other = mix(other, (is_indexed ? 1ULL : 0ULL) | (is_indirect ? 2ULL : 0ULL));
+    state.values[static_cast<size_t>(Stats::Category::Other)] = other;
+    draw_state_stats.Note(state,
+                          path == DrawPath::Delta ? Stats::Path::Fast : Stats::Path::Plain);
+}
+
+void RasterizerVulkan::ReportDrawState() {
+    namespace Stats = VideoCommon::DrawStateStats;
+    constexpr size_t fast = static_cast<size_t>(Stats::Path::Fast);
+    constexpr size_t plain = static_cast<size_t>(Stats::Path::Plain);
+    const auto changed = [](const Stats::Totals& totals, Stats::Category category) {
+        return totals.changed[static_cast<size_t>(category)];
+    };
+    const u64 now = VideoCommon::Nx2Profile::Now();
+    if (draw_state_window_start == 0) {
+        draw_state_window_start = now;
+    }
+    const Stats::Totals frame = draw_state_stats.EndFrame();
+    const u64 frame_draws = frame.draws[fast] + frame.draws[plain];
+    if (frame_draws != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "Draw state per frame: {} draws ({} fast path, {} plain path); {} of {} repeat "
+                 "all state ({:.1f}%); changed from the draw before: pipeline {}, texture pool "
+                 "{}, uniform buffers {}, other state {}",
+                 frame_draws, frame.draws[fast], frame.draws[plain], frame.repeat_all,
+                 frame.compared, 100.0 * Stats::RepeatShare(frame),
+                 changed(frame, Stats::Category::Pipeline),
+                 changed(frame, Stats::Category::Textures),
+                 changed(frame, Stats::Category::Uniforms), changed(frame, Stats::Category::Other));
+    }
+    if (now - draw_state_window_start < 10'000'000'000ULL) {
+        return;
+    }
+    const Stats::Totals& window = draw_state_stats.Window();
+    const double seconds = static_cast<double>(now - draw_state_window_start) / 1e9;
+    const u64 draws = window.draws[fast] + window.draws[plain];
+    const auto per_second = [seconds](u64 count) {
+        return static_cast<double>(count) / seconds;
+    };
+    LOG_INFO(Render_Vulkan,
+             "Draw state in {:.1f} s over {} frames: {:.0f} draws/s ({} fast path, {} plain path, "
+             "{:.1f}% fast); {} of {} repeat all state ({:.1f}%); changed per second: pipeline "
+             "{:.0f}, texture pool {:.0f}, uniform buffers {:.0f}, other state {:.0f}",
+             seconds, window.frames, per_second(draws), window.draws[fast], window.draws[plain],
+             draws == 0 ? 0.0
+                        : 100.0 * static_cast<double>(window.draws[fast]) /
+                              static_cast<double>(draws),
+             window.repeat_all, window.compared, 100.0 * Stats::RepeatShare(window),
+             per_second(changed(window, Stats::Category::Pipeline)),
+             per_second(changed(window, Stats::Category::Textures)),
+             per_second(changed(window, Stats::Category::Uniforms)),
+             per_second(changed(window, Stats::Category::Other)));
+    draw_state_stats.ResetWindow();
+    draw_state_window_start = now;
+}
+
 bool RasterizerVulkan::MayRunNx2IndirectReset(bool is_indexed, u32 instance_count, bool on_back) {
     const auto& regs = maxwell3d->regs;
     const auto& draw = maxwell3d->draw_manager.draw_state;
@@ -1729,6 +1809,11 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
             kept_bindings != buffer_cache.KeptGraphicsBindingsHash(false, false, true)) {
             ++fast_draw_stats.binding_mismatches;
         }
+    }
+    // EDEN_NX2_DRAW_STATE_STATS: one flag test per draw when off. The draw's resources are bound
+    // and its caches locked here, which is the state a batch would have to keep.
+    if (VideoCommon::DrawStateStats::Enabled()) {
+        NoteDrawState(*pipeline, is_indexed, is_indirect, path);
     }
     if (reuse_start != 0) {
         const u64 probe_start = VideoCommon::Nx2Profile::Now();
@@ -6696,6 +6781,10 @@ void RasterizerVulkan::TickFrameBackPreamble() {
     if (fast_draw_on) {
         ReportFastDraws();
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Frame);
+    }
+    // EDEN_NX2_DRAW_STATE_STATS: ends the frame on the thread that played its draws.
+    if (VideoCommon::DrawStateStats::Enabled()) {
+        ReportDrawState();
     }
     if (DrawReuseProbeEnabled()) {
         TickDrawReuse();
