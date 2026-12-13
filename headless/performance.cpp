@@ -338,6 +338,13 @@ unsigned long long PlacementOverride(const char* name) {
     }
     return 0;
 }
+bool IsAudioThread(const char* name) {
+    static constexpr const char* audio[] = {"DSP_AudioRenderer_Main", "AudioRenderSystemManager",
+                                            "AudioManager", "audio"};
+    for (const char* entry : audio)
+        if (std::strcmp(name, entry) == 0) return true;
+    return false;
+}
 void PlaceSecondary(const char* name) {
     unsigned long long cpus = PlacementOverride(name);
     if (cpus == 0) {
@@ -379,7 +386,17 @@ void PlaceSecondary(const char* name) {
                 // EDEN_PS5_GUEST45_MASK and EDEN_SECONDARY_MASK (hex) replace the two sets for experiments.
                 const char* const guest_mask = std::getenv("EDEN_PS5_GUEST45_MASK");
                 const unsigned long long guest_cpus = guest_mask ? std::strtoull(guest_mask, nullptr, 16) : 0xaaULL;
-                const unsigned long long cpus_here = guest ? guest_cpus : (forced_mask ? forced_mask : 0x1a00ULL);
+                unsigned long long cpus_here = guest ? guest_cpus : (forced_mask ? forced_mask : 0x1a00ULL);
+                // (#116) The audio threads get CPU 12 alone and the movie decoder (libdav1d's
+                // workers inherit its set) gets 1, 3, 5, 7, 9 and 11. Sharing 9, 11 and 12, dav1d's
+                // six threads starved the audio renderer and Ocarina of Time's title music
+                // stuttered (decode p99 38.9 ms); split, the music was clean and decode p99 fell
+                // to 12.4 ms. EDEN_PS5_AV_SPLIT=0 restores the shared set.
+                const char* const av_split = std::getenv("EDEN_PS5_AV_SPLIT");
+                if (!guest && !forced_mask && (av_split == nullptr || av_split[0] != '0')) {
+                    if (IsAudioThread(name)) cpus_here = 0x1000ULL;
+                    else if (std::strcmp(name, "nx2:vdec") == 0) cpus_here = 0xaaaULL;
+                }
                 for (unsigned cpu = 0; cpu < 64; ++cpu)
                     if (cpus_here & (1ULL << cpu)) CPU_SET(cpu, &mask);
                 const int result = cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_TID, -1, 8, &mask);
