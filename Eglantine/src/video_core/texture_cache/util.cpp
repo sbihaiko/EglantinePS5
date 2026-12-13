@@ -1070,8 +1070,14 @@ bool IsGuestImageAllZero(const Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_ad
     }
 
     // Fast 8-point probe across the mapped spans so real non-zero textures bail out immediately.
+    // A probe only shortens the walk: the full scan below always runs, so a target no span
+    // covers just skips its early-out. A span with no bytes cannot be shown to hold zeros and
+    // is not a mapped zero either: answer "not all zero" so the caller takes the copy path.
     size_t total_mapped = 0;
     for (const auto& s : spans) {
+        if (s.empty()) {
+            return false;
+        }
         total_mapped += s.size();
     }
     constexpr size_t NumProbes = 8;

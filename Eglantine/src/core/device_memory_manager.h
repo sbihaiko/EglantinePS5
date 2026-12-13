@@ -345,7 +345,9 @@ private:
     using CachedPages = std::array<CounterEntry, num_counter_entries>;
     std::unique_ptr<CachedPages> cached_pages;
     Common::RangeMutex counter_guard;
-    std::mutex mapping_guard;
+    /// Mutable: the const mapping walks (IsRangeUnbackedZero, CollectReadableHostSpans) read the
+    /// tables it protects while Map and Unmap write them.
+    mutable std::mutex mapping_guard;
     std::atomic<u32> deferred_cached_updates{};
 
     /// Taken before mapping_guard. The pages KeepWrites keeps, by device page; null reads zero.

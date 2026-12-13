@@ -2762,7 +2762,10 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     if (TryNx2IndirectReset(is_indexed, instance_count)) {
         return;
     }
-    if (any_draw_debug_active || Tegra::Engines::g_nx2_trace_draws_after_upscale > 0) {
+    // EDEN_NX2_PORT_PERF_CACHES (#57): skipping the hooks unless a debug variable is set is the
+    // new path. Off, Draw runs them on every draw as the base did.
+    if (!VideoCore::PortSwitches::PerfCaches() || any_draw_debug_active ||
+        Tegra::Engines::g_nx2_trace_draws_after_upscale > 0) {
         if (RunDrawDebugHooks(is_indexed)) {
             return;
         }
@@ -3401,7 +3404,8 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                  static_cast<u32>(regs.rt[0].format), regs.clear_surface.raw, regs.clear_color[0],
                  regs.clear_color[1], regs.clear_color[2], regs.clear_color[3]);
     }
-    if (any_draw_debug_active) {
+    // Off the switch, the base always traced clears; the environment decides inside.
+    if (!VideoCore::PortSwitches::PerfCaches() || any_draw_debug_active) {
         TraceWindowTarget(*maxwell3d, *gpu_memory, "clear", layer_count);
     }
     FlushWork();

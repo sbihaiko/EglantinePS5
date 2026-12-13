@@ -277,7 +277,9 @@ private:
     };
     std::array<BoundVertexState, 32> bound_vertices{};
     u64 last_vertex_epoch = 0;
-    u32 bound_in_epoch_mask = 0;
+    /// One bit per vertex slot: 64 bits so no index below bound_vertices.size() (32) shifts a
+    /// 32-bit type by its width.
+    u64 bound_in_epoch_mask = 0;
 
     /// EDEN_NX2_VERTEX_BIND_CHECK: the vertex buffers bound in the current command buffer, and
     /// what the check found.

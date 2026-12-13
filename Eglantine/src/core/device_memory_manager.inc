@@ -1038,15 +1038,17 @@ bool DeviceMemoryManager<Traits>::IsRangeUnbackedZero(DAddr addr, size_t size) c
     if (end_page >= tracked_entries.size()) {
         return false;
     }
+    // Both tables: Map and Unmap write tracked_entries and kept_pages under this pair of guards
+    // (kept_mutex first), and this walk runs on texture worker threads while mappings change.
+    std::scoped_lock lk(kept_mutex, mapping_guard);
     for (size_t page = start_page; page <= end_page; ++page) {
         if (tracked_entries[page].compressed_physical_ptr != 0) {
             return false;
         }
     }
-    if (kept_count.load(std::memory_order_acquire) == 0) {
+    if (kept_pages.empty()) {
         return true;
     }
-    std::scoped_lock lk(kept_mutex);
     for (size_t page = start_page; page <= end_page; ++page) {
         if (const auto it = kept_pages.find(page); it != kept_pages.end() && it->second) {
             return false;
@@ -1068,7 +1070,9 @@ bool DeviceMemoryManager<Traits>::CollectReadableHostSpans(
     if (end_page >= tracked_entries.size()) {
         return false;
     }
-    const bool check_kept = kept_count.load(std::memory_order_acquire) != 0;
+    // Both tables: Map and Unmap write tracked_entries and kept_pages under this pair of guards
+    // (kept_mutex first), and this walk runs on texture worker threads while mappings change.
+    std::scoped_lock lk(kept_mutex, mapping_guard);
     size_t remaining = size;
     size_t page_index = addr >> Memory::LICHII_PAGEBITS;
     size_t page_offset = addr & Memory::LICHII_PAGEMASK;
@@ -1076,12 +1080,9 @@ bool DeviceMemoryManager<Traits>::CollectReadableHostSpans(
         const TrackedEntry& entry = tracked_entries[page_index];
         const auto phys_addr = entry.compressed_physical_ptr;
         if (phys_addr == 0) {
-            if (check_kept) {
-                std::scoped_lock lk(kept_mutex);
-                if (const auto it = kept_pages.find(page_index);
-                    it != kept_pages.end() && it->second) {
-                    return false;
-                }
+            if (const auto it = kept_pages.find(page_index);
+                it != kept_pages.end() && it->second) {
+                return false;
             }
             const size_t skip = (std::min)(Memory::LICHII_PAGESIZE - page_offset, remaining);
             page_index += 1;

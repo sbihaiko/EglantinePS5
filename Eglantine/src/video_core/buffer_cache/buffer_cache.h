@@ -3994,6 +3994,7 @@ void BufferCache<P>::UpdateIndexBuffer() {
             .size = inline_index_size,
             .buffer_id = inline_buffer_id,
         };
+        index_binding_deletions = buffer_deletions;
         return;
     }
 
@@ -4031,7 +4032,7 @@ void BufferCache<P>::UpdateIndexBuffer() {
     // index buffer resolves its buffer again, as before.
     if (VideoCore::PortSwitches::PerfCaches() && current_index.buffer_id &&
         current_index.buffer_id != NULL_BUFFER_ID && current_index.device_addr == *device_addr &&
-        current_index.size == size) {
+        current_index.size == size && index_binding_deletions == buffer_deletions) {
         return;
     }
     current_index = Binding{
@@ -4039,6 +4040,7 @@ void BufferCache<P>::UpdateIndexBuffer() {
         .size = size,
         .buffer_id = FindBuffer(*device_addr, size, false),
     };
+    index_binding_deletions = buffer_deletions;
 }
 
 template <class P>

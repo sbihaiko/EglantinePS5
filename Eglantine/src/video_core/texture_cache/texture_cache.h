@@ -5578,6 +5578,46 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         image.scale_tick = frame_tick + 1;
     }
     const std::span<const ImageViewId> image_view_ids = image.image_view_ids;
+    // EDEN_NX2_PORT_PERF_CACHES (#57): keeping the old scale's views (and their TIC slots) in
+    // the alternate list is the new path. Off, drop the views and invalidate the bindings, as
+    // the base does.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        auto& dirty = maxwell3d->dirty.flags;
+        dirty[Dirty::RenderTargets] = true;
+        dirty[Dirty::ZetaBuffer] = true;
+        for (size_t rt = 0; rt < NUM_RT; ++rt) {
+            dirty[Dirty::ColorBuffer0 + rt] = true;
+        }
+        for (const ImageViewId image_view_id : image_view_ids) {
+            std::ranges::replace(render_targets.color_buffer_ids, image_view_id, ImageViewId{});
+            if (render_targets.depth_buffer_id == image_view_id) {
+                render_targets.depth_buffer_id = ImageViewId{};
+            }
+        }
+        RemoveImageViewReferences(image_view_ids);
+        RemoveFramebuffers(image_view_ids);
+        for (const ImageViewId image_view_id : image_view_ids) {
+            sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
+            slot_image_views.erase(image_view_id);
+            ++image_view_removal_serial;
+        }
+        image.image_view_ids.clear();
+        image.image_view_infos.clear();
+        for (size_t c : active_channel_ids) {
+            auto& channel_info = channel_storage[c];
+#ifndef NDEBUG
+            if constexpr (ENABLE_VALIDATION) {
+                std::ranges::fill(channel_info.graphics_image_table.LiveBoundIds(), CORRUPT_ID);
+                std::ranges::fill(channel_info.compute_image_table.LiveBoundIds(), CORRUPT_ID);
+            }
+#endif
+            channel_info.graphics_image_table.Invalidate();
+            channel_info.compute_image_table.Invalidate();
+        }
+        ++churn.invalidations;
+        has_deleted_images = true;
+        return;
+    }
     if (!image_view_ids.empty()) {
         auto& dirty = maxwell3d->dirty.flags;
         bool any_rt_dirty = false;

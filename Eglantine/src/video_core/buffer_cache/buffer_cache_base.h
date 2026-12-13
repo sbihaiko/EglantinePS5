@@ -1062,6 +1062,9 @@ private:
     std::array<SingleRangeMemo, 64> single_ranges{};
     /// Counts DeleteBuffer calls: a buffer id older than this count may have been freed or reused.
     u64 buffer_deletions = 0;
+    /// buffer_deletions when the bound index buffer was resolved: an older id may be another
+    /// buffer's since, so UpdateIndexBuffer resolves again.
+    u64 index_binding_deletions = 0;
     /// EDEN_NX2_BUFFER_TRACE: buffers created (with the buffers they joined) and collected, logged
     /// every 10 s, and each creation of 64 MiB or more with the line that asked for it.
     struct CreateTrace {

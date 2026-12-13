@@ -17,6 +17,7 @@
 #include "common/alignment.h"
 #include "common/common_types.h"
 #include "video_core/buffer_cache/word_manager.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/page_filter.h"
 
 namespace VideoCommon {
@@ -181,12 +182,17 @@ public:
             ever_synchronized_pages.Mark(address, size);
             func(address, size);
         };
+        // EDEN_NX2_PORT_PERF_CACHES (#57): one tracker batch for the whole walk is the new path.
+        // Off, each manager applies its own ranges as it finds them, as the base does; the
+        // returned flag is read only on the switch path.
         typename Manager::CollectedRanges batch_ranges;
+        typename Manager::CollectedRanges* const batch =
+            VideoCore::PortSwitches::PerfCaches() ? &batch_ranges : nullptr;
         IteratePages<true>(query_cpu_range, query_size,
-                           [&upload, &batch_ranges](Manager* manager, u64 offset, size_t size) {
+                           [&upload, batch](Manager* manager, u64 offset, size_t size) {
                                manager->ForEachModifiedRange(Type::CPU, true,
                                                              manager->cpu_addr + offset, size,
-                                                             upload, &batch_ranges);
+                                                             upload, batch);
                            });
         if (!batch_ranges.empty()) {
             ApplyBatchTrackRanges(batch_ranges);
@@ -226,21 +232,27 @@ public:
             ever_synchronized_pages.Mark(address, size);
             func(address, size);
         };
+        // EDEN_NX2_PORT_PERF_CACHES (#57): one tracker batch for the whole walk is the new path.
+        // Off, each manager applies its own ranges as it finds them, as the base does; the
+        // returned flag is read only on the switch path.
         typename Manager::CollectedRanges batch_ranges;
-        IteratePages<true>(
-            query_cpu_range, query_size,
-            [&upload, &batch_ranges](Manager* manager, u64 offset, size_t size) {
-                const u64 dirty = manager->DirtyWords(offset / BYTES_PER_WORD,
-                                                      (offset + size - 1) / BYTES_PER_WORD);
-                if (dirty == 0) {
-                    return;
-                }
-                const u64 begin = (std::max<u64>)(offset, std::countr_zero(dirty) * BYTES_PER_WORD);
-                const u64 end =
-                    (std::min<u64>)(offset + size, (64 - std::countl_zero(dirty)) * BYTES_PER_WORD);
-                manager->ForEachModifiedRange(Type::CPU, true, manager->cpu_addr + begin,
-                                              static_cast<s64>(end - begin), upload, &batch_ranges);
-            });
+        typename Manager::CollectedRanges* const batch =
+            VideoCore::PortSwitches::PerfCaches() ? &batch_ranges : nullptr;
+        IteratePages<true>(query_cpu_range, query_size,
+                           [&upload, batch](Manager* manager, u64 offset, size_t size) {
+                               const u64 dirty = manager->DirtyWords(
+                                   offset / BYTES_PER_WORD, (offset + size - 1) / BYTES_PER_WORD);
+                               if (dirty == 0) {
+                                   return;
+                               }
+                               const u64 begin = (std::max<u64>)(
+                                   offset, std::countr_zero(dirty) * BYTES_PER_WORD);
+                               const u64 end = (std::min<u64>)(
+                                   offset + size, (64 - std::countl_zero(dirty)) * BYTES_PER_WORD);
+                               manager->ForEachModifiedRange(
+                                   Type::CPU, true, manager->cpu_addr + begin,
+                                   static_cast<s64>(end - begin), upload, batch);
+                           });
         if (!batch_ranges.empty()) {
             ApplyBatchTrackRanges(batch_ranges);
             return true;

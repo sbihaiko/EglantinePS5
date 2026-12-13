@@ -574,7 +574,7 @@ void BufferArena::Exec(const BindVertexBody& body, std::span<const u8>) {
             cur.extended == body.extended && cur.buffer == body.buffer &&
             cur.offset == vk_offset &&
             (!body.extended || (cur.size == vk_size && cur.stride == body.stride))) {
-            bound_in_epoch_mask |= 1u << body.index;
+            bound_in_epoch_mask |= 1ull << body.index;
             return;
         }
         cur = BoundVertexState{
@@ -586,7 +586,7 @@ void BufferArena::Exec(const BindVertexBody& body, std::span<const u8>) {
             .extended = body.extended,
             .valid = true,
         };
-        bound_in_epoch_mask |= 1u << body.index;
+        bound_in_epoch_mask |= 1ull << body.index;
     }
     if (body.extended) {
         scheduler.Record([index = body.index, buffer = body.buffer, vk_offset, vk_size,
@@ -626,11 +626,11 @@ void BufferArena::Exec(const BindVerticesBody& body, std::span<const VertexBindi
                 return !body.extended || (cur.size == b.size && cur.stride == b.stride);
             };
             while (begin < end && matches(begin)) {
-                bound_in_epoch_mask |= 1u << (body.first + begin);
+                bound_in_epoch_mask |= 1ull << (body.first + begin);
                 ++begin;
             }
             while (end > begin && matches(end - 1)) {
-                bound_in_epoch_mask |= 1u << (body.first + end - 1);
+                bound_in_epoch_mask |= 1ull << (body.first + end - 1);
                 --end;
             }
             if (begin == end) {
@@ -648,7 +648,7 @@ void BufferArena::Exec(const BindVerticesBody& body, std::span<const VertexBindi
                 .extended = body.extended,
                 .valid = true,
             };
-            bound_in_epoch_mask |= 1u << (body.first + i);
+            bound_in_epoch_mask |= 1ull << (body.first + i);
         }
     }
     HandleArray buffers;

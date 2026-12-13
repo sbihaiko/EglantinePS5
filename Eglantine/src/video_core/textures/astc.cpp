@@ -2154,9 +2154,15 @@ bool IsOpaque(std::span<const std::span<const uint8_t>> spans) {
     constexpr size_t ParallelMinBytes = 128 * 1024;
     constexpr size_t ChunkBytes = 64 * 1024;
 
+    // A span that ends part way through a block would drop that block here: the caller copies
+    // the range instead (AstcGpuDataLooksOpaque does the same for split ranges), so answer with
+    // the conservative "not opaque".
     size_t total_bytes = 0;
     for (const auto& s : spans) {
-        total_bytes += s.size() & ~size_t{15};
+        if ((s.size() & 15) != 0) {
+            return false;
+        }
+        total_bytes += s.size();
     }
     if (total_bytes < 16) {
         return true;
