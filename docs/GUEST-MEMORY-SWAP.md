@@ -62,7 +62,7 @@ reasons it is cheap on the storage are the same:
 A slot of the guest's memory is 2 MiB here, where a unit of Lichii's is 64 KiB. It goes as 32
 units, each found or appended on its own, and a unit of zeroes takes no slot of the store. The
 new ones go in one write, side by side: a write costs about 5 ms on the console's storage
-whatever its size (see [an hour of Mario Kart World](#mario-kart-world-an-hour)). With
+whatever its size (see [Results](#results)). With
 `EDEN_SWAP_DATA_BATCH=1` the bytes of several slots that one call appends go in one write as well
 (up to 8 MiB a call): they are side by side in `store.bin`, so the fixed cost of the write is
 divided between them. A slot that comes back is *Clean*: read-only, and where its units are stays
@@ -380,190 +380,70 @@ session on its own.
 
 The upstream sessions used a PS5 Pro (the pool is 13,440 MiB) unless said otherwise, release
 builds with scripted input. This fork's own sessions, of 8 December 2026 and later, ran on a
-retail PS5 (12,224 MiB).
-Mario Kart World at 1x: from the title into a Grand Prix, race after race; the first race starts
-about two minutes after launch. FPS and frames over 100 ms are counted from 2:30 on. "Written"
-is what went to the storage in the session, "found" what went to the store without a write.
+retail PS5 (12,224 MiB). Mario Kart World at 1x: from the title into a Grand Prix, race after
+race; the first race starts about two minutes after launch, and FPS and frames over 100 ms are
+counted from 2:30 on. "Written" is what went to the storage in the session, "found" what went
+to the store without a write, and "dropped" the slots a later write of the game's replaced.
 
-### Mario Kart World, 5 minutes
+| Session | Console | Game | Settings | Outcome | FPS | >100 ms | Worst frame | Written | Found | Dropped |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `main` | Pro | MKW, 5 min | - | ended at 48 s (6 such runs the day before) | - | - | - | - | - | - |
+| the store, empty | Pro | MKW, 5 min | - | ran | 33.7 | 0 | - | 0 | - | - |
+| the store, after two 30-min sessions | Pro | MKW, 5 min | - | ran | 34.1 | 0 | - | 0 | - | - |
+| the store with Lichii's pass, empty | Pro | MKW, 5 min | `EDEN_SWAP_PASS=2` | ran | 35.2 | 1 | - | 648 MiB | - | - |
+| the first design, 6 runs | Pro | MKW, 5 min | - | ran | 34.4-35.5 | 0-1 | - | 0 | - | - |
+| swap off, 2 runs | Pro | MKW, 5 min | `EDEN_SWAP=0` | ran | 34.1-34.2 | 0-1 | - | 0 | - | - |
+| the store on request, 1st session | Pro | MKW, 30 min | 1 GiB, 8 GiB/h | ran | 31.5 | 117 | 3.8 s | 2,468 MiB | 486 MiB | 629 (48%) |
+| the same, 2nd session | Pro | MKW, 30 min | store at 2,468 MiB | ran | 31.0 | 112 | 5.8 s | 2,229 MiB | 1,236 MiB | 668 (54%) |
+| the same on another store, 2nd session | Pro | MKW, 30 min | store at 1,743 MiB | ran | 31.2 | 121 | 4.5 s | 2,152 MiB | 985 MiB | 613 (51%) |
+| Lichii's budget, 1st session | Pro | MKW, 30 min | `EDEN_SWAP_PASS=2` | ended at 29:48, out of device memory | 31.5 | 107 | 3.8 s | 1,717 MiB | 448 MiB | 521 (56%) |
+| Lichii's pass and budget, 2nd session | Pro | MKW, 30 min | store at 654 MiB | ended at 22:15, a render target without memory | 30.1 | 100 | 6.1 s | 1,924 MiB | 865 MiB | 775 (77%) |
+| Lichii's pass and budget, 3rd session | Pro | MKW, 30 min | store at 2,610 MiB | ended at 29:17, out of device memory | 29.6 | 173 | 10.1 s | 2,409 MiB | 1,460 MiB | 1,045 (77%) |
+| swap off, first design | Pro | MKW, 30 min | `EDEN_SWAP=0` | ended at 10:29, out of device memory | 30.7 | 21 | 12.6 s | 0 | - | - |
+| the keeper writes, copies ahead | Pro | MKW, 30 min | first design as built | ran | 30.8 | 116 | 11.1 s | 3,429 MiB | - | 1,594 (75%) |
+| + the count of reuse, last resort | Pro | MKW, 30 min | first design | ran | 30.9 | 111 | 7.5 s | 3,762 MiB | - | 1,630 (70%) |
+| on request only, no copies | Pro | MKW, 30 min | first design | ran | 30.7 | 116 | 5.0 s | 2,757 MiB | - | 948 (56%) |
+| + only what the pool lacks, 3 runs | Pro | MKW, 30 min | first design | 2 ran; 1 ended at 21:14 (a table's commit) | 30.5, 31.2 | 129, 124 | 4.2 s, 4.8 s | 2,287, 2,765 MiB | - | 546 (39%), 896 (52%) |
+| + commits that ask, 2 runs | Pro | MKW, 30 min | first design | ran | 30.6, 30.8 | 148, 128 | 5.7 s, 5.2 s | 2,728, 2,490 MiB | - | 864 (51%), 708 (46%) |
+| before items 9 and 10 | Pro | MKW, 60 min | each from an empty store | ended at 41:28, a render target without memory | 30.4 | 202 | 5.2 s | 4,104 MiB | 1,463 MiB | - |
+| a write for each run of a slot's new units | Pro | MKW, 60 min | each from an empty store | ran | 28.4 | 377 | 29.1 s | 6,934 MiB | 3,376 MiB | - |
+| one write for a slot's new units, now | Pro | MKW, 60 min | each from an empty store | ended at 53 min, a GPU protection fault | 29.9 | 268 | 6.0 s | 5,500 MiB | 2,387 MiB | 86% of the hour |
+| the store, 3 minutes | Pro | OoT | 3 runs | ran | 33.2-33.4 | 0 | - | 0 | - | - |
+| the store with Lichii's pass, 1st and 2nd | Pro | OoT | `EDEN_SWAP_PASS=2` | ran | 33.5, 33.3 | 0 | - | 501 and 497 MiB | 480 MiB (2nd) | - |
+| the first design, 3 minutes | Pro | OoT | 6 runs | ran | 33.5-34.2 | 0 | - | 0 | - | - |
+| `main`, 2 runs | Pro | OoT | - | ran | 33.2, 33.7 | - | - | - | - | - |
+| the store, 3 minutes | Pro | Donkey Kong Bananza | 2 runs | ran | 30.6, 30.1 | - | - | - | - | - |
+| the first design; `main` | Pro | Donkey Kong Bananza | 1 and 1 runs | ran | 30.5; 30.2 | - | - | - | - | - |
+| the store, 1st and 2nd session | PS5 | MKW, 5 min | 12,224 MiB mode | ran | 33.7, 34.0 | 13, 6 | 0.98 s, 0.29 s | 597 and 297 MiB | 12 and 216 MiB | - |
+| the store, 30 minutes asked for | PS5 | MKW | 12,224 MiB mode | ended at 10:40 | 30.0 | 68 | 12.4 s | 2,255 MiB | - | - |
+| the store, 3 minutes | PS5 | OoT | 12,224 MiB mode | ran | 33.3 | 0 | 0.07 s | 0 | - | - |
+| the first design, 2 runs | PS5 | MKW, 5 min | 12,224 MiB mode | ran | 33.8-34.9 | 6-8 | 0.39 s | 433 and 479 MiB | - | - |
+| the first design | PS5 | OoT, 3 min | 12,224 MiB mode | ran | 33.7 | 0 | 0.06 s | 0 | - | - |
+| the store at 256 MiB, 1st session | Pro | MKW, 5 min | `EDEN_SWAP_MIB=256`, pass | ran; wrote 255 MiB, then `full=43` | 33.5-34.8 | - | - | 255 MiB | - | - |
+| the same, 2nd session | Pro | MKW, 5 min | - | ran | 33.5-34.8 | - | - | 0 | 102 MiB | - |
+| the same, 3rd session, `started` 25 h back | Pro | MKW, 5 min | - | ran; starts over | 33.5-34.8 | - | - | 255 MiB | - | - |
+| a game left with Touchpad + L1 | Pro | MKW | Lichii's pass | wrote 1,102 MiB; 418 MiB in the store | - | - | - | 1,102 MiB | - | - |
+| the same game started again | Pro | MKW | Lichii's pass | found 269 MiB, wrote 871 MiB, 295 slots read back | - | - | - | 871 MiB | 269 MiB | - |
 
-| | Runs | Ended early | FPS | Frames over 100 ms | Written |
-|---|---|---|---|---|---|
-| `main` | 1 (and 6 the day before) | all (this one after 48 s) | | | |
-| the store, empty | 1 | 0 | 33.7 (while 1 GiB was read from the console over FTP) | 0 | 0 |
-| the store, after two 30-minute sessions | 1 | 0 | 34.1 | 0 | 0 |
-| the store with Lichii's pass (`EDEN_SWAP_PASS=2`), empty | 1 | 0 | 35.2 | 1 | 648 MiB |
-| the first design | 6 | 0 | 34.4 to 35.5 | 0 to 1 | 0 |
-| `EDEN_SWAP=0` | 2 | 0 | 34.1 to 34.2 | 0 to 1 | 0 |
+What the choices changed is how much is written for the same 30 minutes, not the frame rate: the
+game reuses most of what it can give up, so about half of the slots are dropped by its own next
+write however they are chosen. Writing on request only is what made the difference, in the first
+design and again with the store.
 
-No allocation was refused in any of these: the first races fit once the render resolution
-holds still, and nothing has to be written. Only Lichii's pass writes, ahead of a need that
-does not come.
+An hour of Mario Kart World costs about 7 GiB, more than half of it in the second half: what the
+game holds grows with every race, and each load takes from memory the game reuses. One write for
+a slot's new units is what keeps that second half playable: with a write per run, 971 MiB in the
+last eight minutes took 85 s and frames took 9 to 29 s; with one write, 66 to 157 MiB a second
+and no frame over 6 s. The session that ended at 53 minutes died of a GPU protection fault in the
+driver's 32-bit window, the only such fault in the runs kept. Its cause is not found.
 
-### Mario Kart World, 30 minutes
+Ocarina of Time and Donkey Kong Bananza never needed the store: the pool got short in OoT (its
+largest free block fell to 1.0 GB) and no allocation was refused. Without Pro memory, Mario Kart
+World is a game of short sessions: its first race needs the store, the second finds half of what
+it wrote, and a 30-minute request ends at 10:40 when the write budget runs out.
 
-The store:
-
-| | Store at launch | Outcome | FPS | Frames over 100 ms | Worst frame | Written | Found | Slots written | Dropped by a later write |
-|---|---|---|---|---|---|---|---|---|---|
-| on request, 1 GiB and 8 GiB an hour, 1st session | empty | ran | 31.5 | 117 | 3.8 s | 2,468 MiB | 486 MiB | 1,300 | 629 (48%) |
-| the same, 2nd session | 2,468 MiB | ran | 31.0 | 112 | 5.8 s | 2,229 MiB | 1,236 MiB | 1,233 | 668 (54%) |
-| the same on another store, 2nd session | 1,743 MiB | ran | 31.2 | 121 | 4.5 s | 2,152 MiB | 985 MiB | 1,193 | 613 (51%) |
-| on request with Lichii's budget, 1st session | empty | ended at 29:48 (out of device memory) | 31.5 | 107 | 3.8 s | 1,717 MiB | 448 MiB | 924 | 521 (56%) |
-| Lichii's pass and budget, 2nd session | 654 MiB | ended at 22:15 (a render target without memory) | 30.1 | 100 | 6.1 s | 1,924 MiB | 865 MiB | 1,003 | 775 (77%) |
-| Lichii's pass and budget, 3rd session | 2,610 MiB | ended at 29:17 (out of device memory) | 29.6 | 173 | 10.1 s | 2,409 MiB | 1,460 MiB | 1,356 | 1,045 (77%) |
-
-With slots going on request and the budget at 1 GiB and 8 GiB an hour, 3 of 3 sessions ran
-their 30 minutes, at 31.0 to 31.5 FPS with 2.2 to 2.5 GiB written (the first design, in the
-last two rows of the table below: 30.5 to 31.2 FPS and 2.3 to 2.8 GiB), and so did the first
-half hours of the sessions under "an hour" below. A second session found a third of what it
-sent in the store already (36% and 31%; a first session finds 16%, what it sent before itself)
-and wrote as much as a first one all the same: what the store saves this game is within the
-spread between sessions.
-
-The sessions with Lichii's budget or pass ended for want of memory at a load. With the pass the
-budget was spent ahead of need: 77% of the slots written were dropped by a later write of the
-game's, where it is about half when slots go on request.
-
-The first design (a file per session), for comparison:
-
-| | Outcome | FPS | Frames over 100 ms | Worst frame | Written | Slots written | Dropped by a later write |
-|---|---|---|---|---|---|---|---|
-| `EDEN_SWAP=0` | ended at 10:29 (out of device memory) | 30.7 | 21 | 12.6 s | 0 | | |
-| the keeper writes, copies ahead (as first built) | ran | 30.8 | 116 | 11.1 s | 3,429 MiB | 2,139 | 1,594 (75%) |
-| + the count of reuse, last resort | ran | 30.9 | 111 | 7.5 s | 3,762 MiB | 2,326 | 1,630 (70%) |
-| on request only, no copies | ran | 30.7 | 116 | 5.0 s | 2,757 MiB | 1,705 | 948 (56%) |
-| + only what the pool lacks, 3 runs | 2 ran; 1 ended at 21:14 (a table's commit, see above) | 30.5, 31.2 | 129, 124 | 4.2 s, 4.8 s | 2,287 and 2,765 MiB | 1,414, 1,717 | 546 (39%), 896 (52%) |
-| + commits that ask, 2 runs | ran | 30.6, 30.8 | 148, 128 | 5.7 s, 5.2 s | 2,728 and 2,490 MiB | 1,681, 1,533 | 864 (51%), 708 (46%) |
-
-A long session of this game needs more than the pool holds: at the end of the sessions that
-ran, 1.0 to 1.5 GB of its memory had their bytes on the storage only. Most of what it can give
-up is memory it reuses, which is why about half of the slots are dropped by the game's own next
-write however they are chosen. What the choices changed is how much is written for the same 30
-minutes; the frame rate is the same in all of them. Writing on request only is what made the
-difference, in the first design and again with the store.
-
-What is written goes at a few loads. In the first session of the first table, 722 MiB had been
-written after 21 minutes; 800 MiB went within the next minute and 730 MiB in the session's last
-one, each time for a track's textures (the 560 MiB array and a 128 MiB staging buffer among
-them), which found the pool empty and nothing left to take but memory the game reuses (826
-slots as a last resort, two thirds of the slots written). At the first of those loads 30
-requests in a row found no slot left to take at all. `EDEN_SWAP_LAST_RESORT=0` leaves such
-requests empty-handed from the start; some allocations can do without (an image is not made),
-others end the session, as the run without swap shows.
-
-### Mario Kart World, an hour
-
-Each from an empty store. (The 30-minute sessions above were run before items 9 and 10 above
-and before a slot's new units went in one write; so was everything in the sections below but
-the runs without PS5 Pro memory, which are of the code as it is.)
-
-| | Outcome | FPS | Frames over 100 ms | Worst frame | Written | Found | Time in writes |
-|---|---|---|---|---|---|---|---|
-| before items 9 and 10 above | ended at 41:28 (a render target without memory) | 30.4 | 202 | 5.2 s | 4,104 MiB | 1,463 MiB | 19 s at 40:40 |
-| with them, and a write for each run of a slot's new units | ran | 28.4 | 377 | 29.1 s | 6,934 MiB | 3,376 MiB | 199 s |
-| as it is now: one write for a slot's new units | ended at 53 minutes (a GPU protection fault) | 29.9 | 268 | 6.0 s | 5,500 MiB | 2,387 MiB | 44 s |
-
-The last two, by ten minutes (a write for each run / one write):
-
-| Minutes | FPS | Worst frame | Written by then | Speed of the writes |
-|---|---|---|---|---|
-| 2 to 12 | 31.6 / 31.0 | 1.7 s / 2.5 s | 0.4 / 0.4 GiB | 196 / 161 MiB a second |
-| 12 to 22 | 30.8 / 30.6 | 2.4 s / 4.1 s | 1.1 / 1.5 GiB | 190 / 185 |
-| 22 to 32 | 29.4 / 29.2 | 4.8 s / 3.5 s | 3.0 / 2.8 GiB | 146 / 190 |
-| 32 to 42 | 27.3 / 29.9 | 6.7 s / 6.0 s | 4.0 / 4.1 GiB | 41 / 157 |
-| 42 to 52 | 27.3 / 28.7 | 29.1 s / 5.9 s | 5.8 / 5.4 GiB | 27 / 66 |
-| 52 to 60 | 23.0 / (ended) | 13.7 s | 6.8 GiB | 11 |
-
-The second half of an hour costs more than the first. What the game holds grows with every
-race, each load takes more from memory the game itself reuses (86% of the slots written in the
-hour were dropped by a later write of the game's), and more than half of what an hour writes
-is written in its second half. An hour is about 7 GiB: the store's 8 GiB are little more than
-an hour of this game, after which its long sessions end early again until the store starts over
-the next day.
-
-One write for a slot's new units is what keeps that second half playable. Late in a session the
-store has most units of a slot and the new ones lie scattered among them; each run of them was a
-write of its own, and a write costs about 5 ms on this storage whatever its size. In the last
-eight minutes of the hour that ran, 971 MiB took 85 s to write, and its second half had frames
-of 9 to 29 s while loads waited for writes. With one write a slot that part of a session is
-written at 66 to 157 MiB a second, and no frame took longer than 6 s.
-
-The session that ended at 53 minutes did so with a GPU protection fault: the GPU read a page in
-the driver's 32-bit window (descriptor sets, shader code) that was not mapped, and the system
-ended the app. No allocation had been refused in the minute before. It is the only such fault
-in the runs kept, and its cause is not found. A session of this game close to an hour is at the
-edge of what the pool holds in its 2 MiB pieces; what moves that edge is less graphics memory
-for the game (see [What could lower the writes further](#what-could-lower-the-writes-further)),
-not more swap.
-
-### The Legend of Zelda: Ocarina of Time
-
-| | Runs | FPS | Frames over 100 ms | Written |
-|---|---|---|---|---|
-| the store, 3 minutes | 3 | 33.2 to 33.4 | 0 | 0 |
-| the store with Lichii's pass, 1st and 2nd session | 2 | 33.5, 33.3 | 0 | 501 and 497 MiB (480 MiB found by the 2nd) |
-| the first design, 3 minutes | 6 | 33.5 to 34.2 | 0 | 0 |
-
-The pool gets short (its largest free block goes down to 1.0 GB, and 3.0 GB of the game's memory
-sit Idle), no allocation is refused, and nothing is written. `main` ran the same scene at 33.2
-and 33.7 FPS (2 runs; by the game's frames, which gives 33.5 for the store's runs and 33.6 to
-34.2 for the first design's six). With its pipeline cache removed (the game's own squeeze used
-to be the heap while pipelines compile at the scene's load) it was the same with the first
-design: 33.4 and 33.8 FPS, 33.1 on `main`, the pool's largest free block never under 0.8 GB,
-nothing written. In none of these runs did Ocarina of Time need swap.
-
-### Donkey Kong Bananza
-
-Two 3-minute runs with the store: 30.6 and 30.1 FPS (the first design: 30.5, `main`: 30.2). The
-pool never gets short (its largest free block stays above 6 GB), so the store is not even
-opened.
-
-### Without PS5 Pro memory
-
-The same console with the app's memory mode of a PS5 (12,224 MiB: `attribute3` `0x80040` in
-`param.json`).
-
-| | Runs | Outcome | FPS | Frames over 100 ms | Worst frame | Written |
-|---|---|---|---|---|---|---|
-| Mario Kart World, 5 minutes, the store (1st and 2nd session) | 2 | ran | 33.7, 34.0 | 13, 6 | 0.98 s, 0.29 s | 597 and 297 MiB (12 and 216 MiB found) |
-| Mario Kart World, 30 minutes asked for, the store | 1 | ended at 10:40 | 30.0 | 68 | 12.4 s | 2,255 MiB |
-| Ocarina of Time, 3 minutes, the store | 1 | ran | 33.3 | 0 | 0.07 s | 0 |
-| Mario Kart World, 5 minutes, the first design | 2 | ran | 33.8 to 34.9 | 6 to 8 | 0.39 s | 433 and 479 MiB |
-| Ocarina of Time, 3 minutes, the first design | 1 | ran | 33.7 | 0 | 0.06 s | 0 |
-
-With 1.2 GB less, Mario Kart World's first race needs the store, and its second session finds
-there what the first one wrote: half the writes for the same five minutes. (On 2026-11-07 a
-build of that day ended 4 of 4 times in this mode, 80 to 154 s into the session.)
-
-A longer session does not fit the budget in this mode. It had written 2.3 GiB after ten and a
-half minutes, the budget was used up (4,781 slots refused), a 128 MiB staging buffer found 28
-MiB free, and a read of the guest's memory that could get no block for its slot ended the
-session. `EDEN_SWAP_BURST_MIB` and `EDEN_SWAP_RATE_MIB_HOUR` buy it minutes at that price, 13
-GiB an hour, and the store's 16 GiB would be full after about seventy of them: on a PS5 without Pro
-memory Mario Kart World stays a game of short sessions until it needs less memory.
-
-### A store that fills up, and a game started again
-
-With the store limited to 256 MiB (`EDEN_SWAP_MIB=256`) and Lichii's pass, so that it fills
-within minutes: the first session wrote 255 MiB and then left 43 slots where they were
-(`full=43`). A second session the same day found 102 MiB of what it sent there and wrote
-nothing. With `started` set 25 hours back, the third said `(it was full and starts over)` and
-wrote 255 MiB again. All three ran their five minutes, at 33.5 to 34.8 FPS: nothing needs the
-store that early. A session that needs it and finds it full ends at its next large need, as the
-session with Lichii's budget did.
-
-A game left with Touchpad + L1 and started again from the launcher, in the same process (with
-Lichii's pass again, for writes in both): the first had written 1,102 MiB when it was left, with
-418 MiB of its memory in the store. The second found 269 MiB of what it sent there already,
-wrote 871 MiB, and had 295 slots read back, all as they went.
-
-### What the tests wrote to this console
-
-About 96 GiB in two days: 58.6 GiB by the first design's runs (its ledger's `written_ever`
-after the last of them), most of it by the variants that wrote ahead of need, and about 37 GiB
-by the store's (30 runs, 9 of them sessions of 22 minutes to an hour). The test stores are
-deleted.
+The tests wrote about 96 GiB to this console in two days: 58.6 GiB by the first design's runs and
+about 37 GiB by the store's (30 runs, 9 of 22 minutes to an hour). The test stores are deleted.
 
 ## What was tried and dropped
 
