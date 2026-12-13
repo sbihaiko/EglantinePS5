@@ -6,6 +6,13 @@
 // stays still and the reading stays empty.
 #include "hud.h"
 
+/// The Vulkan scheduler asks its frontend whether the notify-one handoff experiment is on
+/// (vk_scheduler.cpp). The console answers it in tools/linux/port-support.cpp, which this host
+/// build does not link; the host tests run the desktop scheduler's standard notify-all path.
+extern "C" bool eden_vulkan_handoff_enabled() {
+    return false;
+}
+
 namespace Eden {
 void CountPresentedFrame() {}
 HudSnapshot GetVulkanHud() {

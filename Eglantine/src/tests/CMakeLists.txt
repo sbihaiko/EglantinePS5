@@ -46,9 +46,7 @@ add_executable(tests
     video_core/ampere_branch_modifiers.cpp
     video_core/ampere_fast_fusion_logged.cpp
     video_core/fast_fusion_surface_store.cpp
-    video_core/fast_fusion_byte_store.cpp
     video_core/vk_byte_addressed_shadow.cpp
-    video_core/global_memory_coherence.cpp
     video_core/storage_buffer_pointer_tracking.cpp
     video_core/storage_write_extent.cpp
     video_core/storage_buffer_control_flow.cpp
@@ -68,7 +66,6 @@ add_executable(tests
     video_core/ampere_selevet_modes.cpp
     video_core/ampere_selevet_spills.cpp
     video_core/blit_dither.cpp
-    video_core/maxwell_numeric.cpp
     video_core/maxwell_permute_lod.cpp
     video_core/submission_policy.cpp
     video_core/native_pending_policy.cpp
@@ -237,6 +234,16 @@ create_target_directory_groups(tests)
 
 target_link_libraries(tests PRIVATE common core audio_core input_common video_core frontend_common)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
+
+# These cases compare the GLSL and GLASM the shader compiler emits. Those backends build into
+# shader_recompiler only with the OpenGL renderer (ENABLE_OPENGL), so the cases follow that
+# option: a Vulkan-only build (EDEN_HOST_VULKAN, the lavapipe job) has no emitter to link.
+if (ENABLE_OPENGL)
+    target_sources(tests PRIVATE
+        video_core/fast_fusion_byte_store.cpp
+        video_core/global_memory_coherence.cpp
+        video_core/maxwell_numeric.cpp)
+endif()
 
 if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_codegen_options.cpp core/jit_ordered_loads.cpp core/window_trace.cpp)

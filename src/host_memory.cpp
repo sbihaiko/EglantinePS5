@@ -825,6 +825,11 @@ Stats WindowStats() noexcept {
 } // namespace Eden::Fastmem
 
 namespace Common {
+// The core header declares the allocation-failure hook its tests set
+// (tests/common/host_memory_test_access.h). This desktop implementation allocates without it, so
+// it stays null; the definition is still needed by any target that links those tests.
+thread_local HostMemory::AllocationTestControl* HostMemory::allocation_test_control{};
+
 // ponytail: backing plus, on request, the A32 fastmem window above. NCE is unavailable.
 class HostMemory::Impl {
 public:
