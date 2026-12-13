@@ -5260,7 +5260,10 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
     const auto prefault_begin = tc_trace ? TraceClock::now() : TraceClock::time_point{};
     // Single-slice 3D images with block.depth > 0 only read 1/(1<<block.depth) of guest_size_bytes.
     // Reading only z=0 GOB columns avoids prefaulting and copying unused interleaved slices.
-    if (False(image.flags & ImageFlagBits::AcceleratedUpload) &&
+    // EDEN_NX2_PORT_PERF_CACHES (#57): the compaction is new. Off, the full guest range reads
+    // below, as in the base.
+    if (VideoCore::PortSwitches::PerfCaches() &&
+        False(image.flags & ImageFlagBits::AcceleratedUpload) &&
         image.info.type == ImageType::e3D && image.info.size.depth == 1 &&
         image.info.resources.levels == 1 && image.info.resources.layers == 1 &&
         image.info.block.depth > 0 && image.info.num_samples == 1 &&

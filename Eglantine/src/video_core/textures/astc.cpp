@@ -22,6 +22,7 @@
 #include "common/common_types.h"
 #include "common/scope_exit.h"
 #include <ranges>
+#include "video_core/nx2_port_switches.h"
 #include "video_core/textures/astc.h"
 #include "video_core/textures/workers.h"
 
@@ -2167,7 +2168,9 @@ bool IsOpaque(std::span<const std::span<const uint8_t>> spans) {
     if (total_bytes < 16) {
         return true;
     }
-    if (total_bytes < ParallelMinBytes) {
+    // EDEN_NX2_PORT_PERF_CACHES (#57): the chunk fan-out is new. Off, scan every span on this
+    // thread, as in the base.
+    if (total_bytes < ParallelMinBytes || !VideoCore::PortSwitches::PerfCaches()) {
         for (const auto& s : spans) {
             if (!IsOpaqueRange(s, mode_infos, nullptr)) {
                 return false;
@@ -2253,6 +2256,12 @@ bool IsOpaque(std::span<const std::span<const uint8_t>> spans) {
 }
 
 bool IsOpaque(std::span<const uint8_t> data) {
+    // EDEN_NX2_PORT_PERF_CACHES (#57): the span and probe path is new. Off, scan the span
+    // serially on this thread, as in the base.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        static const std::array<BlockModeInfo, 2048> mode_infos = MakeBlockModeInfos();
+        return IsOpaqueRange(data, mode_infos, nullptr);
+    }
     return IsOpaque(std::span<const std::span<const uint8_t>>{&data, 1});
 }
 
