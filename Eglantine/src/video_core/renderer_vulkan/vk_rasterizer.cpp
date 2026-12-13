@@ -790,7 +790,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         (scheduler.RenderRecordersEnabled() &&
          VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_RENDER_OWNS"))) {
         VideoCommon::GpuSplit::Get().SetRenderFlushHook(
-            [](void* argument) { static_cast<Scheduler*>(argument)->FlushDeferred(); },
+            [](void* argument) {
+                static_cast<Scheduler*>(argument)->FlushDeferred("render flush hook");
+            },
             &scheduler);
     }
     VideoCommon::GpuSplit::Get().SetLendHooks(&LendEnter, &LendLeave, this);
@@ -7283,7 +7285,7 @@ bool AccelerateDMA::BufferClear(GPUVAddr src_address, u64 amount, u32 value) {
     buffer_cache.Nx2CollectListCopies(true);
     const bool cleared = buffer_cache.DMAClear(src_address, amount, value);
     if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick()) &&
-        !(DmaDefersFlush() && scheduler.DeferFlush())) {
+        !(DmaDefersFlush() && scheduler.DeferFlush("DMA clear"))) {
         scheduler.Flush({}, {}, std::source_location::current(), "DMA clear");
     }
     buffer_cache.Nx2CollectListCopies(false);
@@ -7297,7 +7299,7 @@ bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 
     boost::container::small_vector<std::pair<DAddr, size_t>, 4> gpu_written;
     const bool copied = buffer_cache.DMACopy(src_address, dest_address, amount, &gpu_written);
     if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick()) &&
-        !(DmaDefersFlush() && scheduler.DeferFlush())) {
+        !(DmaDefersFlush() && scheduler.DeferFlush("DMA copy"))) {
         scheduler.Flush({}, {}, std::source_location::current(), "DMA copy");
     }
     buffer_cache.Nx2CollectListCopies(false);

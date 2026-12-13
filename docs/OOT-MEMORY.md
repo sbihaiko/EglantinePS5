@@ -548,34 +548,56 @@ In Hyrule Castle GPUBack limits the frame. radv/ps5 shows about 2,400 queue subm
 
 Each switch is read once. A switch that is on prints one stderr line with its name and value. `EDEN_NX2_SUBMIT_SITES` prints its line at the first submission. `EDEN_NX2_FENCE_KICK_DEFER` prints its line at the first delayed fence.
 
-`EDEN_NX2_SUBMIT_SITES` prints these lines:
+`EDEN_NX2_SUBMIT_SITES` prints one report every 5 s. The report is formatted into one buffer and written to stderr once:
 
 ```
-EDEN_SUBMIT_SITES window_ms=<ms> submits=<n> finishes=<n> deferred=<n> with_upload=<n> sites_dropped=<n>
-EDEN_SUBMIT_SITE kind=<submit|finish|deferred> per_s=<rate> count=<n> site=<file:line> cause=<cause>
+EDEN_SUBMIT_SITES window_ms=<ms> frames=<n> submits=<n> finishes=<n> per_frame=<rate> deferred=<n> with_upload=<n> queue_submits=<n> sites_dropped=<n>
+EDEN_SUBMIT_SITE kind=<submit|finish|deferred> per_s=<rate> per_frame=<rate> count=<n> site=<file:line> cause=<cause>
+EDEN_SUBMIT_SITE kind=other per_s=<rate> per_frame=<rate> count=<n> sites=<n>
 ```
 
+- `frames` counts the frames presented in the window, at the same point as `EDEN_CPU_FRAME`. It does not need `EDEN_CPU_FRAME`.
+- `per_frame` is the count divided by `frames`. On the total line it is `(submits + finishes) / frames`. It is `-` when the window presented no frame.
+- The report prints the 16 largest sites. The `kind=other` line adds up the rest.
 - `with_upload` counts the submissions that carry the upload command buffer too. Compare Eden's count with the radv/ps5 `count`.
+- `queue_submits` counts the `vkQueueSubmit` calls that returned `VK_SUCCESS` on the Vulkan worker. The worker runs behind the recording thread, so this count can lag `submits + finishes` by a few submissions.
 - The table holds 64 sites. `sites_dropped` counts the submissions of the sites after the 64th.
 - The key uses the pointer of the file name. One file can show on two lines.
 - The present manager's `vkQueueSubmit` calls are not counted.
+- A `deferred` line has the cause of its caller when the caller gives one: `fence queue` (`InnerFence::Queue`), `DMA clear`, `DMA copy`, and, with `EDEN_NX2_FENCE_KICK_DEFER=1`, `fence kick (query report)` and `fence kick (setting)`. The other deferred lines show `-`.
 
-The fence path has two new causes, in this report and in the `EDEN_NX2_GPU_PROFILE` report: `fence kick (query report)` and `fence kick (setting)`. Before, both showed as `fence wait`. The other fence sites keep `fence wait`.
+The fence path has new causes, in this report and in the `EDEN_NX2_GPU_PROFILE` report: `fence kick (query report)`, `fence kick (setting)`, and `fence queue`. Before, the kicks showed as `fence wait` and `InnerFence::Queue` showed as `-`. The other fence sites keep `fence wait`. The render flush hook (GPURender serves the back's request) now shows as `render flush hook`, not `-`.
 
 Why the deferred kick is safe: the fencing thread asks the back for the submission when it waits for the fence (`InnerFence::Wait`, `Scheduler::WaitSubmitted`). The back serves the request between ring entries or before it sleeps. A forced wait (`WaitPendingFences`) still submits for itself, so the documented Ocarina of Time deadlock does not come back. This analysis is from the code. No run proves it.
 
 #### Order to test
 
-Restart the game for each value. Keep `EDEN_PROFILE=1` in every run, and compare `EDEN_CPU_FRAME frame_ms` with GPUBack and the radv/ps5 lines of the same window. Do not set `EDEN_NX2_GPU_PROFILE` in timed runs. Check the GPU accuracy setting first: with High accuracy, every fence takes the delayed path.
+Rules for every run:
 
-1. A: `EDEN_NX2_SUBMIT_SITES=1`. Read the sites. This run decides the next steps.
-2. B: A plus `EDEN_NX2_FENCE_KICK_DEFER=1`.
-3. C: B plus `EDEN_NX2_FENCE_FLUSH_US=2000`, then `500`, then `0`.
+- Check the GPU accuracy setting first. With High accuracy, every fence takes the delayed path.
+- Restart the game for each run. Load the same save.
+- Use one fixed route in Hyrule Castle: the same path and the same camera, for 60 s. Before the route, stand for 30 s as a warm-up. Do not use the warm-up windows.
+- Run each arm 3 times. Use the median of the 3 runs.
+- Compare two values per frame: submissions per frame (`EDEN_SUBMIT_SITES per_frame`) and GPUBack ms per frame (`EDEN_CPU_FRAME gpuback`). Do not compare submissions per second: an arm with a lower frame rate shows fewer submissions a second.
+- An arm wins only when both values are lower than the baseline by more than the spread of the baseline's 3 runs. Use at least 5% as the tolerance.
+- Keep `EDEN_PROFILE=1` and `EDEN_CPU_FRAME=1` in the comparison runs. Do not set `EDEN_NX2_GPU_PROFILE` in timed runs.
+- In every run, search the log for `Waited N s for the GPU thread to submit tick` (`Scheduler::WaitSubmitted`, `vk_scheduler.cpp`). One such line fails the arm: it is the hang signature of a deferred submission that nobody served.
+
+Arms:
+
+1. A (baseline): `EDEN_NX2_SUBMIT_SITES=1`. Read the sites. This run decides the next steps. The `fence kick (query report)` sites in A are the upper bound of what B can remove.
+2. B: A plus `EDEN_NX2_FENCE_KICK_DEFER=1` plus `EDEN_NX2_PRESENT_FENCE_TRACE=1`. The trace shows if presents now wait longer for their fence. In B the kick shows as `kind=deferred cause=fence kick (...)`. The submission that serves it later shows as `cause=idle hook` or `cause=render flush hook`.
+3. C: B plus `EDEN_NX2_FENCE_FLUSH_US=2000`. This is the only new value of the window. `500` is the default, so it repeats B. Also run B plus `EDEN_NX2_FENCE_FLUSH_US=0` as a control: `0` makes `DeferFlush` return false, so it cancels the deferral and `EDEN_NX2_FENCE_KICK_DEFER` has no effect.
 4. D: A plus `EDEN_NX2_IDLE_FLUSH_US=500`, then `0`.
 5. E: A plus `EDEN_NX2_FLUSH_DRAWS=256` (the default is 128).
 6. F: A plus `EDEN_NX2_DMA_DEFER=1`.
 
 Watch `frame_ms` and its peaks, not only the submission count. If most submissions come from the idle GPU, the draw budget, or `Finish`, B removes few of them.
+
+Final runs:
+
+1. Take the winner. Run it and the baseline 3 times each with every profile off: no `EDEN_PROFILE`, no `EDEN_CPU_FRAME`, no `EDEN_NX2_SUBMIT_SITES`. `EDEN_PROFILE=1` slows the castle from about 24 fps to 11-16 fps, so only this run gives the real gain. Compare the frame rate on the same route.
+2. Play the winner for 10 minutes in the forest and 10 minutes in Hyrule Castle (issue #115, AC7). Look for new visual errors, the hang signature above, and freezes.
 
 ### Less host work per JIT entry
 

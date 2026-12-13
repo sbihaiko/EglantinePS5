@@ -52,6 +52,10 @@ class UploadBatch;
 
 struct QueryCacheParams;
 
+/// EDEN_NX2_SUBMIT_SITES=1 (issue #115): one frame was presented. The report gives submissions
+/// per presented frame. With the switch off it is one test of a flag.
+void CountSubmitSiteFrame();
+
 /// The scheduler abstracts command buffer and fence management with an interface that's able to do
 /// OpenGL-like operations on Vulkan command buffers.
 class Scheduler {
@@ -90,8 +94,14 @@ public:
     /// submission is older than a window (EDEN_NX2_FENCE_FLUSH_US, default 500 us, 0 submits at
     /// once); otherwise it goes with the next one. The back submits deferred work before it
     /// sleeps and when another thread asks (WaitSubmitted). True when the flush was deferred.
-    /// EDEN_NX2_GPU_PROFILE counts the deferred ones by `location` ("Flushes deferred ... at").
-    bool DeferFlush(std::source_location location = std::source_location::current());
+    /// EDEN_NX2_GPU_PROFILE counts the deferred ones by `location` ("Flushes deferred ... at");
+    /// EDEN_NX2_SUBMIT_SITES counts them by `location` and `cause` (a string literal, as in Flush).
+    bool DeferFlush(const char* cause = nullptr,
+                    std::source_location location = std::source_location::current());
+    /// EDEN_NX2_SUBMIT_SITES: counts a submission a caller left to the flush window without
+    /// DeferFlush (EDEN_NX2_FENCE_KICK_DEFER), as `deferred` at `location` with `cause`.
+    static void CountDeferredSubmit(
+        const char* cause, std::source_location location = std::source_location::current());
     /// Submits deferred work (the split's back, from its idle hook). The submission is counted at
     /// the caller's `location` with `cause` (see Flush), not at one line of the scheduler. On
     /// another thread, asks the back to submit it and waits until it is dispatched.

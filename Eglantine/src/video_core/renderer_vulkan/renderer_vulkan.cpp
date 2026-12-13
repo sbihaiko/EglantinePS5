@@ -317,6 +317,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         VideoCommon::StutterTrace::OnPresent();
     }
     ::Eden::CpuFrame::Present(); // EDEN_CPU_FRAME=1: one game frame
+    CountSubmitSiteFrame();      // EDEN_NX2_SUBMIT_SITES=1: per-frame submissions
     RenderScreenshot(framebuffers);
     const auto acquiring = trace ? std::chrono::steady_clock::now()
                                  : std::chrono::steady_clock::time_point{};

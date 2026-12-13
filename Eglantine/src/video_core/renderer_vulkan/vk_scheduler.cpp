@@ -36,11 +36,11 @@ extern "C" bool eden_vulkan_handoff_enabled();
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/renderer_vulkan/submit_sites.h"
 #include "video_core/renderer_vulkan/upload_batch.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
-#include "video_core/renderer_vulkan/submit_sites.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
@@ -272,11 +272,18 @@ void ReportSubmitCounts() {
 
 /// EDEN_NX2_SUBMIT_SITES=1 (issue #115): submissions by call site and cause, to stderr every
 /// 5 s, without EDEN_NX2_GPU_PROFILE (which logs to eden_log.txt and costs about 25% of the GPU
-/// thread). One lock and a short search per submission, no allocation. Lines:
-///   EDEN_SUBMIT_SITES window_ms= submits= finishes= deferred= with_upload= sites_dropped=
-///   EDEN_SUBMIT_SITE kind=<submit|finish|deferred> per_s= count= site=<file:line> cause=<cause>
-/// `with_upload` counts submissions that carry the upload command buffer too (two command
-/// buffers in one vkQueueSubmit), to relate Eden's count to the radv/ps5 `count`.
+/// thread). One lock and a short search per submission, no allocation. The report is formatted
+/// into one buffer and written once (FormatSubmitSites): one total line, the 16 largest sites
+/// and one `kind=other` line for the rest. Lines:
+///   EDEN_SUBMIT_SITES window_ms= frames= submits= finishes= per_frame= deferred= with_upload=
+///       queue_submits= sites_dropped=
+///   EDEN_SUBMIT_SITE kind=<submit|finish|deferred> per_s= per_frame= count= site=<file:line>
+///       cause=<cause>
+/// `frames` counts the frames presented in the window (CountSubmitSiteFrame); `per_frame` is
+/// `-` when there were none. `with_upload` counts submissions that carry the upload command
+/// buffer too (two command buffers in one vkQueueSubmit), to relate Eden's count to the
+/// radv/ps5 `count`. `queue_submits` counts vkQueueSubmit calls that succeeded on the Vulkan
+/// worker, which runs behind the recording thread.
 bool SubmitSitesEnabled() {
     static const bool enabled = [] {
         const char* const value = std::getenv("EDEN_NX2_SUBMIT_SITES");
@@ -293,6 +300,8 @@ std::mutex g_sites_mutex;
 SubmitSiteTable g_sites;
 u64 g_sites_window_start = 0;
 std::atomic<u64> g_sites_with_upload{};
+std::atomic<u64> g_sites_queue_submits{};
+std::atomic<u64> g_sites_frames{};
 
 void CountSubmitSite(SubmitSiteKind kind, const std::source_location& location,
                      const char* cause = nullptr) {
@@ -308,42 +317,36 @@ void ReportSubmitSites() {
         return;
     }
     const u64 now = static_cast<u64>(Common::g_wall_clock.GetTimeNS().count());
-    u64 start = 0;
+    SubmitSiteWindow window{};
     SubmitSiteTable::Snapshot snapshot{};
     {
         std::scoped_lock lock{g_sites_mutex};
         if (g_sites_window_start == 0) {
             g_sites_window_start = now;
+            g_sites_frames.store(0, std::memory_order_relaxed);
             return;
         }
         if (now - g_sites_window_start < 5'000'000'000ULL) {
             return;
         }
-        start = g_sites_window_start;
+        window.window_ns = now - g_sites_window_start;
         g_sites_window_start = now;
         snapshot = g_sites.Take();
+        window.frames = g_sites_frames.exchange(0, std::memory_order_relaxed);
+        window.with_upload = g_sites_with_upload.exchange(0, std::memory_order_relaxed);
+        window.queue_submits = g_sites_queue_submits.exchange(0, std::memory_order_relaxed);
     }
-    const double seconds = static_cast<double>(now - start) / 1e9;
-    std::fprintf(stderr,
-                 "EDEN_SUBMIT_SITES window_ms=%.0f submits=%llu finishes=%llu deferred=%llu "
-                 "with_upload=%llu sites_dropped=%llu\n",
-                 seconds * 1e3, static_cast<unsigned long long>(snapshot.totals[0]),
-                 static_cast<unsigned long long>(snapshot.totals[1]),
-                 static_cast<unsigned long long>(snapshot.totals[2]),
-                 static_cast<unsigned long long>(g_sites_with_upload.exchange(0)),
-                 static_cast<unsigned long long>(snapshot.dropped));
-    static constexpr const char* KindNames[] = {"submit", "finish", "deferred"};
-    for (size_t i = 0; i < snapshot.used; ++i) {
-        const SubmitSite& site = snapshot.sites[i];
-        const std::string_view name = SubmitSiteFileName(site.file);
-        std::fprintf(stderr, "EDEN_SUBMIT_SITE kind=%s per_s=%.1f count=%llu site=%.*s:%u cause=%s\n",
-                     KindNames[static_cast<size_t>(site.kind)],
-                     static_cast<double>(site.count) / seconds,
-                     static_cast<unsigned long long>(site.count), static_cast<int>(name.size()),
-                     name.data(), site.line, site.cause != nullptr ? site.cause : "-");
-    }
+    char report[SubmitSiteReportSize];
+    const size_t used = FormatSubmitSites(report, sizeof(report), snapshot, window);
+    std::fwrite(report, 1, used, stderr);
     std::fflush(stderr);
 }
+}
+
+void CountSubmitSiteFrame() {
+    if (SubmitSitesEnabled()) {
+        g_sites_frames.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
@@ -493,7 +496,7 @@ void Scheduler::CountSkippedFlush() {
     }
 }
 
-bool Scheduler::DeferFlush(std::source_location location) {
+bool Scheduler::DeferFlush(const char* cause, std::source_location location) {
     JoinRecorders();
     // Fences come one per compute release: ~11,500 a second in Hyrule Warriors: Age of
     // Imprisonment fights, each a queue submission (~22,000 a second with the others), which
@@ -518,8 +521,12 @@ bool Scheduler::DeferFlush(std::source_location location) {
     flush_pending = true;
     // With the "Submits" sites: how many flushes each caller left to a later submission.
     CountProfileSite("Flushes deferred", location.file_name(), location.line());
-    CountSubmitSite(SubmitSiteKind::Deferred, location);
+    CountSubmitSite(SubmitSiteKind::Deferred, location, cause);
     return true;
+}
+
+void Scheduler::CountDeferredSubmit(const char* cause, std::source_location location) {
+    CountSubmitSite(SubmitSiteKind::Deferred, location, cause);
 }
 
 void Scheduler::FlushDeferred(const char* cause, std::source_location location) {
@@ -1694,6 +1701,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         switch (const VkResult result = master_semaphore->SubmitQueue(
                     cmdbuf, upload_handle, signal_semaphore, wait_semaphore, signal_value)) {
         case VK_SUCCESS:
+            if (SubmitSitesEnabled()) {
+                g_sites_queue_submits.fetch_add(1, std::memory_order_relaxed);
+            }
             // Log successful queue submission
             if (GPU::Logging::IsActive() &&
                 Settings::values.gpu_log_vulkan_calls.GetValue()) {

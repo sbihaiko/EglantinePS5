@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <source_location>
 
 #include "common/logging.h"
 #include "video_core/gpu_split.h"
@@ -28,8 +29,9 @@ void InnerFence::Queue() {
     }
     // Get the current tick so we can wait for it
     wait_tick = scheduler.CurrentTick();
-    if (!scheduler.DeferFlush()) {
-        scheduler.Flush();
+    // The cause names this site in EDEN_NX2_SUBMIT_SITES and the GPU profile.
+    if (!scheduler.DeferFlush("fence queue")) {
+        scheduler.Flush({}, {}, std::source_location::current(), "fence queue");
     }
 }
 
@@ -106,15 +108,17 @@ void FenceManager::SubmitDelayedFenceWork() {
         }
         return on;
     }();
+    // The cause keeps the two reasons apart in EDEN_NX2_SUBMIT_SITES and the GPU profile.
+    const char* const cause = VideoCore::g_signaling_query_report_fence
+                                  ? "fence kick (query report)"
+                                  : "fence kick (setting)";
     if (defer) {
+        Scheduler::CountDeferredSubmit(cause);
         return;
     }
     if (VideoCore::PortSwitches::Phase12() ? VideoCommon::GpuSplit::OwnsScheduler()
                                            : VideoCommon::GpuSplit::OnBackThread()) {
-        // The cause keeps the two reasons apart in EDEN_NX2_SUBMIT_SITES and the GPU profile.
-        scheduler.FlushDeferred(VideoCore::g_signaling_query_report_fence
-                                    ? "fence kick (query report)"
-                                    : "fence kick (setting)");
+        scheduler.FlushDeferred(cause);
     }
 }
 
