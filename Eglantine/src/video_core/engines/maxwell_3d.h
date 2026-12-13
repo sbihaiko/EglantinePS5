@@ -3321,7 +3321,7 @@ public:
     /// constant buffer bind or the buffers a delta draw binds again, or that ProcessMethodCall
     /// handles, so writing them doesn't end draw reuse.
     static const std::array<u8, Regs::NUM_REGS> kFastDrawParamTable;
-    /// EDEN_NX2_PORT_PERF_GPU's table: the base set plus the unread MME DMA, constant colour and
+    /// EDEN_NX2_PORT_PERF_GPU's table: the same marks plus the unread MME DMA, constant colour and
     /// pipeline words.
     static const std::array<u8, Regs::NUM_REGS> kFastDrawParamTablePerfGpu;
 
@@ -3329,7 +3329,8 @@ public:
         if (method >= Regs::NUM_REGS) {
             return false;
         }
-        // EDEN_NX2_PORT_PERF_GPU: the wider table. Off, the base method set.
+        // EDEN_NX2_PORT_PERF_GPU: the wider table, which adds the words the port carries. The
+        // dynamic state marks are in both tables.
         const auto& table = VideoCore::PortSwitches::PerfGpu() ? kFastDrawParamTablePerfGpu
                                                                : kFastDrawParamTable;
         return (table[method] & VideoCommon::Nx2FastDraw::DynamicStateMask()) != 0;

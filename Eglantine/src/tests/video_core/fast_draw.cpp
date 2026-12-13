@@ -913,6 +913,27 @@ TEST_CASE("Fast draw keeps unread, front-only DMA and enabled dynamic state regi
     CHECK(light(MAXWELL3D_REG_INDEX(const_buffer.offset)));
     CHECK(light(MAXWELL3D_REG_INDEX(index_buffer.format)));
 
+    // Dynamic states stay breaking until their capability bit is enabled.
+    constexpr u32 vp_width = MAXWELL3D_REG_INDEX(viewports);
+    constexpr u32 vp_swizzle =
+        MAXWELL3D_REG_INDEX(viewport_transform) +
+        offsetof(Maxwell3D::Regs::ViewportTransform, swizzle) / sizeof(u32);
+    constexpr u32 cull_face = MAXWELL3D_REG_INDEX(gl_cull_face);
+    constexpr u32 rast_en = MAXWELL3D_REG_INDEX(rasterize_enable);
+    constexpr u32 blend_en = MAXWELL3D_REG_INDEX(blend.enable[0]);
+    CHECK_FALSE(light(vp_width));
+    CHECK_FALSE(light(cull_face));
+    CHECK_FALSE(light(rast_en));
+    CHECK_FALSE(light(blend_en));
+
+    // EDEN_NX2_PORT_PERF_GPU still off: the dynamic state marks are the base table's, not the
+    // switch's, so a supported capability already keeps viewports, scissor and blend light.
+    FastDraw::g_dynamic_state_mask.store(Bit::Core | Bit::Ext1 | Bit::Ext2 | Bit::Ext3Blend);
+    CHECK_FALSE(VideoCore::PortSwitches::PerfGpu());
+    CHECK(light(vp_width));
+    CHECK(light(MAXWELL3D_REG_INDEX(scissor_test)));
+    CHECK(light(blend_en));
+
     // EDEN_NX2_PORT_PERF_GPU: the wider table. Always light there: MME DMA read registers,
     // unread const_color_rendering, pipeline register_count.
     VideoCore::PortSwitches::g_perf_gpu.store(true, std::memory_order_relaxed);
@@ -927,22 +948,6 @@ TEST_CASE("Fast draw keeps unread, front-only DMA and enabled dynamic state regi
     CHECK(light(MAXWELL3D_REG_INDEX(pipelines) + 5 * pipe_words + reserved2_word));
     // Actual shader address / enable words must still break.
     CHECK_FALSE(light(MAXWELL3D_REG_INDEX(pipelines) + 5 * pipe_words + reserved1_word));
-
-    // Dynamic states stay breaking until their capability bit is enabled.
-    constexpr u32 vp_width = MAXWELL3D_REG_INDEX(viewports);
-    constexpr u32 vp_swizzle =
-        MAXWELL3D_REG_INDEX(viewport_transform) +
-        offsetof(Maxwell3D::Regs::ViewportTransform, swizzle) / sizeof(u32);
-    constexpr u32 cull_face = MAXWELL3D_REG_INDEX(gl_cull_face);
-    constexpr u32 rast_en = MAXWELL3D_REG_INDEX(rasterize_enable);
-    constexpr u32 blend_en = MAXWELL3D_REG_INDEX(blend.enable[0]);
-    CHECK_FALSE(light(vp_width));
-    CHECK_FALSE(light(cull_face));
-    CHECK_FALSE(light(rast_en));
-    CHECK_FALSE(light(blend_en));
-
-    FastDraw::g_dynamic_state_mask.store(Bit::Core | Bit::Ext1 | Bit::Ext2 | Bit::Ext3Blend);
-    CHECK(light(vp_width));
     CHECK(light(ViewportScaleX));
     CHECK_FALSE(light(vp_swizzle)); // swizzle is in FixedPipelineState
     CHECK(light(cull_face));
@@ -950,4 +955,37 @@ TEST_CASE("Fast draw keeps unread, front-only DMA and enabled dynamic state regi
     CHECK(light(rast_en));
     CHECK(light(blend_en));
     CHECK(light(MAXWELL3D_REG_INDEX(blend_per_target[0].color_op)));
+}
+
+TEST_CASE("Constant buffer bind keeps the base range check with the perf switch off",
+          "[fast_draw]") {
+    DeltaFixture f;
+    const bool previous_perf_gpu =
+        VideoCore::PortSwitches::g_perf_gpu.exchange(false, std::memory_order_relaxed);
+    const bool previous_phase12 =
+        VideoCore::PortSwitches::g_phase12.exchange(true, std::memory_order_relaxed);
+    SCOPE_EXIT {
+        VideoCore::PortSwitches::g_perf_gpu.store(previous_perf_gpu, std::memory_order_relaxed);
+        VideoCore::PortSwitches::g_phase12.store(previous_phase12, std::memory_order_relaxed);
+    };
+    auto& buffer = f.maxwell3d.state.shader_stages[4].const_buffers[3];
+    const auto bind_disabled = [&](u32 address) {
+        f.Write(MAXWELL3D_REG_INDEX(const_buffer.address_high), 0);
+        f.Write(MAXWELL3D_REG_INDEX(const_buffer.address_low), address);
+        f.Write(MAXWELL3D_REG_INDEX(bind_groups[4].raw_config), 0x30); // slot 3, disabled
+    };
+
+    // EDEN_NX2_PORT_PERF_GPU off: a disabled slot still compares its range, so the second bind
+    // lands the new address.
+    bind_disabled(0x10000);
+    REQUIRE_FALSE(buffer.enabled);
+    REQUIRE(buffer.address == 0x10000);
+    bind_disabled(0x20000);
+    CHECK_FALSE(VideoCore::PortSwitches::PerfGpu());
+    CHECK(buffer.address == 0x20000);
+
+    // EDEN_NX2_PORT_PERF_GPU: a disabled slot keeps the range it already holds.
+    VideoCore::PortSwitches::g_perf_gpu.store(true, std::memory_order_relaxed);
+    bind_disabled(0x30000);
+    CHECK(buffer.address == 0x20000);
 }

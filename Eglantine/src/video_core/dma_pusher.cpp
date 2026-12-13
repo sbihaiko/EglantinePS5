@@ -944,55 +944,58 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
             dma_state.is_last_call = true;
             index += max_write;
         } else if (dma_state.method_count) {
-            if (!dma_state.non_incrementing && !dma_increment_once &&
-                dma_state.method >= non_puller_methods && semaphore_watch == 0) {
-                if (split_front_macros && !VideoCommon::MmeCapture::active &&
-                    subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
-                    if (auto* const subchannel = subchannels[dma_state.subchannel]) {
-                        auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
-                        const u32 batch = static_cast<u32>(
-                            std::min<std::size_t>(dma_state.method_count, commands.size() - index));
-                        if (maxwell3d->GetNativeMacroEngine().native_turing &&
-                            dma_state.method + batch <= MacroRegistersStart) {
-                            maxwell3d->FrontCallIncreasing(
-                                system, split, dma_state.method,
-                                reinterpret_cast<const u32*>(&commands[index]), batch,
-                                dma_state.method_count);
-                            dma_state.dma_word_offset =
-                                u64((word_offset + index + batch - 1) * sizeof(u32));
-                            dma_state.method += batch;
-                            dma_state.method_count -= batch;
-                            dma_state.is_last_call = dma_state.method_count == 0;
-                            index += batch;
-                            continue;
-                        }
+            // EDEN_NX2_PORT_PERF_GPU: a split run of increasing Maxwell3D methods goes to the front
+            // as one batch. Off, split_front_macros is false and this arm does nothing.
+            if (split_front_macros && !VideoCommon::MmeCapture::active &&
+                !dma_state.non_incrementing && !dma_increment_once &&
+                dma_state.method >= non_puller_methods && semaphore_watch == 0 &&
+                subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+                if (auto* const subchannel = subchannels[dma_state.subchannel]) {
+                    auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+                    const u32 batch = static_cast<u32>(
+                        std::min<std::size_t>(dma_state.method_count, commands.size() - index));
+                    if (maxwell3d->GetNativeMacroEngine().native_turing &&
+                        dma_state.method + batch <= MacroRegistersStart) {
+                        maxwell3d->FrontCallIncreasing(
+                            system, split, dma_state.method,
+                            reinterpret_cast<const u32*>(&commands[index]), batch,
+                            dma_state.method_count);
+                        dma_state.dma_word_offset =
+                            u64((word_offset + index + batch - 1) * sizeof(u32));
+                        dma_state.method += batch;
+                        dma_state.method_count -= batch;
+                        dma_state.is_last_call = dma_state.method_count == 0;
+                        index += batch;
+                        continue;
                     }
-                } else if (!split.Active()) {
-                    auto subchannel = subchannels[dma_state.subchannel];
-                    if (subchannel != nullptr) {
-                        const size_t available =
-                            std::min<size_t>(dma_state.method_count, commands.size() - index);
-                        u32 batch_count = 0;
-                        while (batch_count < available &&
-                               (dma_state.method + batch_count) <
-                                   subchannel->execution_mask.size() &&
-                               !subchannel->execution_mask[dma_state.method + batch_count]) {
-                            ++batch_count;
+                }
+            }
+            // Fast-path batching for consecutive non-execution methods in increasing mode
+            if (!dma_state.non_incrementing && !dma_increment_once &&
+                dma_state.method >= non_puller_methods &&
+                !VideoCommon::GpuSplit::Get().Active() &&
+                semaphore_watch == 0) {
+                auto subchannel = subchannels[dma_state.subchannel];
+                if (subchannel != nullptr) {
+                    const size_t available = std::min<size_t>(dma_state.method_count, commands.size() - index);
+                    u32 batch_count = 0;
+                    while (batch_count < available &&
+                           (dma_state.method + batch_count) < subchannel->execution_mask.size() &&
+                           !subchannel->execution_mask[dma_state.method + batch_count]) {
+                        ++batch_count;
+                    }
+                    if (batch_count > 1) {
+                        if (!subchannel->reports_fast_draw_breaks) {
+                            VideoCommon::Nx2FastDraw::BreakUnsplit(
+                                VideoCommon::Nx2FastDraw::Reason::OtherEngine);
                         }
-                        if (batch_count > 1) {
-                            if (!subchannel->reports_fast_draw_breaks) {
-                                VideoCommon::Nx2FastDraw::BreakUnsplit(
-                                    VideoCommon::Nx2FastDraw::Reason::OtherEngine);
-                            }
-                            for (u32 i = 0; i < batch_count; ++i) {
-                                subchannel->method_sink.emplace_back(dma_state.method + i,
-                                                                     commands[index + i].argument);
-                            }
-                            dma_state.method += batch_count;
-                            dma_state.method_count -= batch_count;
-                            index += batch_count;
-                            continue;
+                        for (u32 i = 0; i < batch_count; ++i) {
+                            subchannel->method_sink.emplace_back(dma_state.method + i, commands[index + i].argument);
                         }
+                        dma_state.method += batch_count;
+                        dma_state.method_count -= batch_count;
+                        index += batch_count;
+                        continue;
                     }
                 }
             }
