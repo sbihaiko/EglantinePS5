@@ -243,8 +243,11 @@ if (TARGET dynarmic::dynarmic)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 
+# tests/common/test_log.h sends the test run's log to the build tree; the tests target runs it
+# too (#62).
 target_compile_definitions(tests PRIVATE
-    LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
+    LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures"
+    LICHII_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
 
 add_test(NAME tests COMMAND tests)
 
@@ -352,4 +355,10 @@ if (NOT MSVC)
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+endif()
+
+# The core header core/file_sys/fssystem/fssystem_bucket_tree.h frees an entry with the sized
+# delete operator, which clang only declares with this flag; the core builds carry it (#62).
+if (NOT MSVC)
+    target_compile_options(tests PRIVATE $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>)
 endif()
