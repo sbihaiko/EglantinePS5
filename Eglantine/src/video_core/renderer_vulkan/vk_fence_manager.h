@@ -63,6 +63,7 @@ protected:
     bool IsFenceSignaled(Fence& fence) const override;
     void WaitFence(Fence& fence) override;
     void SubmitDeferredWork() override;
+    void SubmitDelayedFenceWork() override;
 
 private:
     Scheduler& scheduler;

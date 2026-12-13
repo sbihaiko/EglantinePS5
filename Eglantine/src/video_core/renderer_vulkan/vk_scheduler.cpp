@@ -268,6 +268,119 @@ void ReportSubmitCounts() {
         }
     }
 }
+
+/// EDEN_NX2_SUBMIT_SITES=1 (issue #115): submissions by call site and cause, to stderr every
+/// 5 s, without EDEN_NX2_GPU_PROFILE (which logs to eden_log.txt and costs about 25% of the GPU
+/// thread). One lock and a short search per submission, no allocation. Lines:
+///   EDEN_SUBMIT_SITES window_ms= submits= finishes= deferred= with_upload= sites_dropped=
+///   EDEN_SUBMIT_SITE kind=<submit|finish|deferred> per_s= count= site=<file:line> cause=<cause>
+/// `with_upload` counts submissions that carry the upload command buffer too (two command
+/// buffers in one vkQueueSubmit), to relate Eden's count to the radv/ps5 `count`.
+bool SubmitSitesEnabled() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_SUBMIT_SITES");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+enum class SubmitSiteKind : u8 { Submit, Finish, Deferred };
+
+struct SubmitSite {
+    const char* file;
+    u32 line;
+    const char* cause;
+    SubmitSiteKind kind;
+    u64 count;
+};
+
+constexpr size_t MaxSubmitSites = 64;
+std::mutex g_sites_mutex;
+std::array<SubmitSite, MaxSubmitSites> g_sites{};
+size_t g_sites_used = 0;
+u64 g_sites_dropped = 0;
+u64 g_sites_window_start = 0;
+std::atomic<u64> g_sites_with_upload{};
+
+void CountSubmitSite(SubmitSiteKind kind, const std::source_location& location,
+                     const char* cause = nullptr) {
+    if (!SubmitSitesEnabled()) {
+        return;
+    }
+    const char* const file = location.file_name();
+    const u32 line = location.line();
+    std::scoped_lock lock{g_sites_mutex};
+    for (size_t i = 0; i < g_sites_used; ++i) {
+        SubmitSite& site = g_sites[i];
+        if (site.line == line && site.kind == kind &&
+            site.cause == cause && site.file == file) {
+            ++site.count;
+            return;
+        }
+    }
+    if (g_sites_used == MaxSubmitSites) {
+        ++g_sites_dropped;
+        return;
+    }
+    g_sites[g_sites_used++] = SubmitSite{file, line, cause, kind, 1};
+}
+
+void ReportSubmitSites() {
+    if (!SubmitSitesEnabled()) {
+        return;
+    }
+    const u64 now = static_cast<u64>(Common::g_wall_clock.GetTimeNS().count());
+    std::array<SubmitSite, MaxSubmitSites> sites;
+    size_t used = 0;
+    u64 dropped = 0;
+    u64 start = 0;
+    {
+        std::scoped_lock lock{g_sites_mutex};
+        if (g_sites_window_start == 0) {
+            g_sites_window_start = now;
+            return;
+        }
+        if (now - g_sites_window_start < 5'000'000'000ULL) {
+            return;
+        }
+        start = g_sites_window_start;
+        g_sites_window_start = now;
+        used = g_sites_used;
+        dropped = g_sites_dropped;
+        std::copy_n(g_sites.begin(), used, sites.begin());
+        g_sites_used = 0;
+        g_sites_dropped = 0;
+    }
+    const double seconds = static_cast<double>(now - start) / 1e9;
+    u64 totals[3]{};
+    for (size_t i = 0; i < used; ++i) {
+        totals[static_cast<size_t>(sites[i].kind)] += sites[i].count;
+    }
+    std::fprintf(stderr,
+                 "EDEN_SUBMIT_SITES window_ms=%.0f submits=%llu finishes=%llu deferred=%llu "
+                 "with_upload=%llu sites_dropped=%llu\n",
+                 seconds * 1e3, static_cast<unsigned long long>(totals[0]),
+                 static_cast<unsigned long long>(totals[1]),
+                 static_cast<unsigned long long>(totals[2]),
+                 static_cast<unsigned long long>(g_sites_with_upload.exchange(0)),
+                 static_cast<unsigned long long>(dropped));
+    std::sort(sites.begin(), sites.begin() + used,
+              [](const SubmitSite& a, const SubmitSite& b) { return a.count > b.count; });
+    static constexpr const char* KindNames[] = {"submit", "finish", "deferred"};
+    for (size_t i = 0; i < used; ++i) {
+        std::string_view name{sites[i].file};
+        if (const auto slash = name.find_last_of('/'); slash != std::string_view::npos) {
+            name.remove_prefix(slash + 1);
+        }
+        std::fprintf(stderr, "EDEN_SUBMIT_SITE kind=%s per_s=%.1f count=%llu site=%.*s:%u cause=%s\n",
+                     KindNames[static_cast<size_t>(sites[i].kind)],
+                     static_cast<double>(sites[i].count) / seconds,
+                     static_cast<unsigned long long>(sites[i].count),
+                     static_cast<int>(name.size()), name.data(), sites[i].line,
+                     sites[i].cause != nullptr ? sites[i].cause : "-");
+    }
+    std::fflush(stderr);
+}
 }
 
 void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
@@ -390,6 +503,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
         VideoCommon::GpuSplit::CheckOwner("Scheduler::Flush");
     }
     CountProfileSite("Submits", location.file_name(), location.line(), 1, cause);
+    CountSubmitSite(SubmitSiteKind::Submit, location, cause);
     // When flushing, we only send data to the worker thread; no waiting is necessary.
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
     if (::Eden::DevVulkan::sync_submissions) {
@@ -441,6 +555,7 @@ bool Scheduler::DeferFlush(std::source_location location) {
     flush_pending = true;
     // With the "Submits" sites: how many flushes each caller left to a later submission.
     CountProfileSite("Flushes deferred", location.file_name(), location.line());
+    CountSubmitSite(SubmitSiteKind::Deferred, location);
     return true;
 }
 
@@ -560,6 +675,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
         VideoCommon::GpuSplit::CheckOwner("Scheduler::Finish");
     }
     CountProfileSite("Submits", location.file_name(), location.line());
+    CountSubmitSite(SubmitSiteKind::Finish, location);
     // When finishing, we need to wait for the submission to have executed on the device.
     const VideoCommon::StutterTrace::SiteScope site{VideoCommon::StutterTrace::Site::SchedulerFinish};
     const u64 presubmit_tick = CurrentTick();
@@ -1554,6 +1670,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         g_profile_submits.fetch_add(1, std::memory_order_relaxed);
         ReportSubmitCounts();
     }
+    ReportSubmitSites();
     EndPendingOperations();
     InvalidateState();
 
@@ -1578,6 +1695,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             }
             current_upload_cmdbuf.End();
             upload_handle = *current_upload_cmdbuf;
+            if (SubmitSitesEnabled()) {
+                g_sites_with_upload.fetch_add(1, std::memory_order_relaxed);
+            }
             upload_cmdbuf_active = false;
             upload_cmdbuf_has_writes = false;
         }

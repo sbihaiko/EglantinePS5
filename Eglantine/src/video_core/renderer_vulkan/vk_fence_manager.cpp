@@ -1,6 +1,7 @@
 #include "performance.h"
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <memory>
 
 #include "common/logging.h"
@@ -86,6 +87,29 @@ void FenceManager::SubmitDeferredWork() {
     if (VideoCore::PortSwitches::Phase12() ? VideoCommon::GpuSplit::OwnsScheduler()
                                            : VideoCommon::GpuSplit::OnBackThread()) {
         scheduler.FlushDeferred("fence wait");
+    }
+}
+
+void FenceManager::SubmitDelayedFenceWork() {
+    // EDEN_NX2_FENCE_KICK_DEFER=1 (issue #115): a fence delayed by setting leaves its submission
+    // to the flush window (Scheduler::DeferFlush) instead of submitting it at once. Ocarina of
+    // Time delays every fence that writes a query report, so the window never batched them. The
+    // fencing thread asks the back for the submission when it waits for the fence
+    // (InnerFence::Wait, Scheduler::WaitSubmitted), and the back serves it between ring entries
+    // or before it sleeps. A forced wait still submits for itself (WaitPendingFences).
+    static const bool defer = [] {
+        const char* const value = std::getenv("EDEN_NX2_FENCE_KICK_DEFER");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (defer) {
+        return;
+    }
+    if (VideoCore::PortSwitches::Phase12() ? VideoCommon::GpuSplit::OwnsScheduler()
+                                           : VideoCommon::GpuSplit::OnBackThread()) {
+        // The cause keeps the two reasons apart in EDEN_NX2_SUBMIT_SITES and the GPU profile.
+        scheduler.FlushDeferred(VideoCore::g_signaling_query_report_fence
+                                    ? "fence kick (query report)"
+                                    : "fence kick (setting)");
     }
 }
 

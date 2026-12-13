@@ -214,7 +214,7 @@ private:
         // either should_flush is true or an earlier real fence sits ahead of us in `fences`
         // and may still be awaiting a deferred submit.
         if (delay_by_setting) {
-            SubmitDeferredWork();
+            SubmitDelayedFenceWork();
         }
         rasterizer.InvalidateGPUCache();
     }
@@ -462,6 +462,12 @@ protected:
     virtual void WaitFence(TFence& fence) = 0;
     /// Submits work whose submission the backend deferred (called before blocking on a fence).
     virtual void SubmitDeferredWork() {}
+    /// The submission at the end of a fence delayed by setting (a fence-flagged query report, or
+    /// High accuracy). A backend may leave it to its flush window: the fencing thread asks for it
+    /// when it waits for that fence.
+    virtual void SubmitDelayedFenceWork() {
+        SubmitDeferredWork();
+    }
 
     VideoCore::RasterizerInterface& rasterizer;
     Tegra::GPU& gpu;
