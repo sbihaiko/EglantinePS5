@@ -8,8 +8,9 @@
 # 32-bit increment and decrement translation, the compute mesh NaN corner drop, the Maxwell GOB
 # order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer read traps across
 # uncache, recache and unmap, the render-lock park a split join reports, the dirty flags an
-# unlent clear leaves on the back, and the tracker count a batched upload owes for every page it
-# untracks.
+# unlent clear leaves on the back, the tracker count a batched upload owes for every page it
+# untracks, the zeros a stale-page skip gives an Ocarina of Time image (#117,
+# texture_cache_gob_layout.cpp), and the write-back switches (writeback_switches.cpp).
 # The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
 # target. That target stays off in the release build.
 #
@@ -50,8 +51,10 @@ add_executable(video_core_tests
     split_fence_wait.cpp
     submit_ticks.cpp
     texture_cache_cube_gob_order.cpp
+    texture_cache_gob_layout.cpp
     typeless_storage_view.cpp
-    unlent_clear_flags.cpp)
+    unlent_clear_flags.cpp
+    writeback_switches.cpp)
 target_link_libraries(video_core_tests PRIVATE common core video_core Catch2::Catch2WithMain
     Threads::Threads ${PLATFORM_LIBRARIES})
 add_test(NAME video_core_tests COMMAND video_core_tests)
