@@ -40,6 +40,7 @@ extern "C" bool eden_vulkan_handoff_enabled();
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+#include "video_core/renderer_vulkan/submit_sites.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
@@ -279,26 +280,17 @@ void ReportSubmitCounts() {
 bool SubmitSitesEnabled() {
     static const bool enabled = [] {
         const char* const value = std::getenv("EDEN_NX2_SUBMIT_SITES");
-        return value != nullptr && value[0] == '1';
+        const bool on = value != nullptr && std::strtol(value, nullptr, 10) != 0;
+        if (on) {
+            std::fprintf(stderr, "EDEN_NX2_SUBMIT_SITES=%s\n", value);
+        }
+        return on;
     }();
     return enabled;
 }
 
-enum class SubmitSiteKind : u8 { Submit, Finish, Deferred };
-
-struct SubmitSite {
-    const char* file;
-    u32 line;
-    const char* cause;
-    SubmitSiteKind kind;
-    u64 count;
-};
-
-constexpr size_t MaxSubmitSites = 64;
 std::mutex g_sites_mutex;
-std::array<SubmitSite, MaxSubmitSites> g_sites{};
-size_t g_sites_used = 0;
-u64 g_sites_dropped = 0;
+SubmitSiteTable g_sites;
 u64 g_sites_window_start = 0;
 std::atomic<u64> g_sites_with_upload{};
 
@@ -307,22 +299,8 @@ void CountSubmitSite(SubmitSiteKind kind, const std::source_location& location,
     if (!SubmitSitesEnabled()) {
         return;
     }
-    const char* const file = location.file_name();
-    const u32 line = location.line();
     std::scoped_lock lock{g_sites_mutex};
-    for (size_t i = 0; i < g_sites_used; ++i) {
-        SubmitSite& site = g_sites[i];
-        if (site.line == line && site.kind == kind &&
-            site.cause == cause && site.file == file) {
-            ++site.count;
-            return;
-        }
-    }
-    if (g_sites_used == MaxSubmitSites) {
-        ++g_sites_dropped;
-        return;
-    }
-    g_sites[g_sites_used++] = SubmitSite{file, line, cause, kind, 1};
+    g_sites.Count(kind, location.file_name(), location.line(), cause);
 }
 
 void ReportSubmitSites() {
@@ -330,10 +308,8 @@ void ReportSubmitSites() {
         return;
     }
     const u64 now = static_cast<u64>(Common::g_wall_clock.GetTimeNS().count());
-    std::array<SubmitSite, MaxSubmitSites> sites;
-    size_t used = 0;
-    u64 dropped = 0;
     u64 start = 0;
+    SubmitSiteTable::Snapshot snapshot{};
     {
         std::scoped_lock lock{g_sites_mutex};
         if (g_sites_window_start == 0) {
@@ -345,39 +321,26 @@ void ReportSubmitSites() {
         }
         start = g_sites_window_start;
         g_sites_window_start = now;
-        used = g_sites_used;
-        dropped = g_sites_dropped;
-        std::copy_n(g_sites.begin(), used, sites.begin());
-        g_sites_used = 0;
-        g_sites_dropped = 0;
+        snapshot = g_sites.Take();
     }
     const double seconds = static_cast<double>(now - start) / 1e9;
-    u64 totals[3]{};
-    for (size_t i = 0; i < used; ++i) {
-        totals[static_cast<size_t>(sites[i].kind)] += sites[i].count;
-    }
     std::fprintf(stderr,
                  "EDEN_SUBMIT_SITES window_ms=%.0f submits=%llu finishes=%llu deferred=%llu "
                  "with_upload=%llu sites_dropped=%llu\n",
-                 seconds * 1e3, static_cast<unsigned long long>(totals[0]),
-                 static_cast<unsigned long long>(totals[1]),
-                 static_cast<unsigned long long>(totals[2]),
+                 seconds * 1e3, static_cast<unsigned long long>(snapshot.totals[0]),
+                 static_cast<unsigned long long>(snapshot.totals[1]),
+                 static_cast<unsigned long long>(snapshot.totals[2]),
                  static_cast<unsigned long long>(g_sites_with_upload.exchange(0)),
-                 static_cast<unsigned long long>(dropped));
-    std::sort(sites.begin(), sites.begin() + used,
-              [](const SubmitSite& a, const SubmitSite& b) { return a.count > b.count; });
+                 static_cast<unsigned long long>(snapshot.dropped));
     static constexpr const char* KindNames[] = {"submit", "finish", "deferred"};
-    for (size_t i = 0; i < used; ++i) {
-        std::string_view name{sites[i].file};
-        if (const auto slash = name.find_last_of('/'); slash != std::string_view::npos) {
-            name.remove_prefix(slash + 1);
-        }
+    for (size_t i = 0; i < snapshot.used; ++i) {
+        const SubmitSite& site = snapshot.sites[i];
+        const std::string_view name = SubmitSiteFileName(site.file);
         std::fprintf(stderr, "EDEN_SUBMIT_SITE kind=%s per_s=%.1f count=%llu site=%.*s:%u cause=%s\n",
-                     KindNames[static_cast<size_t>(sites[i].kind)],
-                     static_cast<double>(sites[i].count) / seconds,
-                     static_cast<unsigned long long>(sites[i].count),
-                     static_cast<int>(name.size()), name.data(), sites[i].line,
-                     sites[i].cause != nullptr ? sites[i].cause : "-");
+                     KindNames[static_cast<size_t>(site.kind)],
+                     static_cast<double>(site.count) / seconds,
+                     static_cast<unsigned long long>(site.count), static_cast<int>(name.size()),
+                     name.data(), site.line, site.cause != nullptr ? site.cause : "-");
     }
     std::fflush(stderr);
 }

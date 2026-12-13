@@ -535,6 +535,48 @@ Use the same place in the world for every run. Change one switch at a time.
 5. Measure FPS for each candidate again with the profile off.
 6. Test the best values together.
 
+### Queue submissions by call site and the delayed-fence kick (issue #115, 2026-12-13)
+
+In Hyrule Castle GPUBack limits the frame. radv/ps5 shows about 2,400 queue submissions a second, about 150 a frame. Their suspend, AGC, claim, copy, and flush cost about 230 ms a second, about 30% of GPUBack. Two switches are new. Both are off by default. Nothing here is compiled by CI yet or measured on the console.
+
+#### Switches
+
+| Switch | Default | What it does | Risk |
+| --- | --- | --- | --- |
+| `EDEN_NX2_SUBMIT_SITES=1` | unset or `0` = off | Counts submissions (`Scheduler::Flush`), finishes (`Scheduler::Finish`), and deferred flushes (`Scheduler::DeferFlush`) by call site and cause. Prints them to stderr every 5 s. Needs no `EDEN_NX2_GPU_PROFILE`. | One lock and a short search per submission. |
+| `EDEN_NX2_FENCE_KICK_DEFER=1` | unset or `0` = off | A fence delayed by setting (a query report that asks for a fence, or High GPU accuracy) does not submit at once. The fence waits for the flush window (`EDEN_NX2_FENCE_FLUSH_US`), the idle hook, or the fencing thread's request. | A query report or a delayed syncpoint can arrive later, up to the end of the back's current ring entry. |
+
+Each switch is read once. A switch that is on prints one stderr line with its name and value. `EDEN_NX2_SUBMIT_SITES` prints its line at the first submission. `EDEN_NX2_FENCE_KICK_DEFER` prints its line at the first delayed fence.
+
+`EDEN_NX2_SUBMIT_SITES` prints these lines:
+
+```
+EDEN_SUBMIT_SITES window_ms=<ms> submits=<n> finishes=<n> deferred=<n> with_upload=<n> sites_dropped=<n>
+EDEN_SUBMIT_SITE kind=<submit|finish|deferred> per_s=<rate> count=<n> site=<file:line> cause=<cause>
+```
+
+- `with_upload` counts the submissions that carry the upload command buffer too. Compare Eden's count with the radv/ps5 `count`.
+- The table holds 64 sites. `sites_dropped` counts the submissions of the sites after the 64th.
+- The key uses the pointer of the file name. One file can show on two lines.
+- The present manager's `vkQueueSubmit` calls are not counted.
+
+The fence path has two new causes, in this report and in the `EDEN_NX2_GPU_PROFILE` report: `fence kick (query report)` and `fence kick (setting)`. Before, both showed as `fence wait`. The other fence sites keep `fence wait`.
+
+Why the deferred kick is safe: the fencing thread asks the back for the submission when it waits for the fence (`InnerFence::Wait`, `Scheduler::WaitSubmitted`). The back serves the request between ring entries or before it sleeps. A forced wait (`WaitPendingFences`) still submits for itself, so the documented Ocarina of Time deadlock does not come back. This analysis is from the code. No run proves it.
+
+#### Order to test
+
+Restart the game for each value. Keep `EDEN_PROFILE=1` in every run, and compare `EDEN_CPU_FRAME frame_ms` with GPUBack and the radv/ps5 lines of the same window. Do not set `EDEN_NX2_GPU_PROFILE` in timed runs. Check the GPU accuracy setting first: with High accuracy, every fence takes the delayed path.
+
+1. A: `EDEN_NX2_SUBMIT_SITES=1`. Read the sites. This run decides the next steps.
+2. B: A plus `EDEN_NX2_FENCE_KICK_DEFER=1`.
+3. C: B plus `EDEN_NX2_FENCE_FLUSH_US=2000`, then `500`, then `0`.
+4. D: A plus `EDEN_NX2_IDLE_FLUSH_US=500`, then `0`.
+5. E: A plus `EDEN_NX2_FLUSH_DRAWS=256` (the default is 128).
+6. F: A plus `EDEN_NX2_DMA_DEFER=1`.
+
+Watch `frame_ms` and its peaks, not only the submission count. If most submissions come from the idle GPU, the draw budget, or `Finish`, B removes few of them.
+
 ### Less host work per JIT entry
 
 Each of the six guest cores enters the JIT 560-720 times per frame. Every entry paid host work that produced nothing. Three changes in `Eglantine/src/dynarmic/src/dynarmic/backend/x64/a64_interface.cpp` cut it. Two are switches in env.txt, both off by default. The first JIT made reads each switch once, and each JIT keeps the answer.

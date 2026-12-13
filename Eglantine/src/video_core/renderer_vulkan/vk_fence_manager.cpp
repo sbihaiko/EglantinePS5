@@ -1,6 +1,7 @@
 #include "performance.h"
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 
@@ -99,7 +100,11 @@ void FenceManager::SubmitDelayedFenceWork() {
     // or before it sleeps. A forced wait still submits for itself (WaitPendingFences).
     static const bool defer = [] {
         const char* const value = std::getenv("EDEN_NX2_FENCE_KICK_DEFER");
-        return value != nullptr && value[0] == '1';
+        const bool on = value != nullptr && std::strtol(value, nullptr, 10) != 0;
+        if (on) {
+            std::fprintf(stderr, "EDEN_NX2_FENCE_KICK_DEFER=%s\n", value);
+        }
+        return on;
     }();
     if (defer) {
         return;

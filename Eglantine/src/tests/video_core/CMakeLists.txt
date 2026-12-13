@@ -3,7 +3,7 @@
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
 # map drain the front waits on, the render flush a deferred submit waits for, the split fence wait,
-# the split's front wait, the submit ticks, the
+# the split's front wait, the submit ticks, the submission count by call site, the
 # acquire drain valve, the per-phase profile line, the typeless storage view keying, the Maxwell
 # 32-bit increment and decrement translation, the compute mesh NaN corner drop, the Maxwell GOB
 # order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer read traps across
@@ -49,6 +49,7 @@ add_executable(video_core_tests
     spirv_image_query_levels.cpp
     spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
+    submit_sites.cpp
     submit_ticks.cpp
     texture_cache_cube_gob_order.cpp
     typeless_storage_view.cpp
