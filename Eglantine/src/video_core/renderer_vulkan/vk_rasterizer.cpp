@@ -1793,10 +1793,10 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
     const bool early_unlock = !is_indirect && !frame_dump.Capturing() && !prepared &&
                               !OcarinaTemporalEnabled() && oot_4k_scene_frame != render_trace_frame &&
                               !native_draw_capture;
-    if (early_unlock) {
-        texture_lock.unlock();
+    // The upstream early unlock of the texture and buffer locks stays out: our Draw holds no such
+    // locks. The early work record keeps the perf caches' download check fed.
+    if (VideoCore::PortSwitches::PerfCaches() && early_unlock) {
         buffer_cache.NoteWorkRecorded(false);
-        buffer_lock.unlock();
     }
 
     if (prepared) {
