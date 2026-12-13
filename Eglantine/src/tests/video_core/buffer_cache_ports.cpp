@@ -395,11 +395,12 @@ struct BufferCacheTestAccess {
         ++entry.writes;
     }
     template <class C>
-    static void UseGpuMemory(Cache& cache, Tegra::MemoryManager& memory) {
-        cache.gpu_memory = &memory;
-    }
     static void Download(C& cache, std::span<const std::pair<DAddr, u64>> ranges) {
         cache.DownloadRangesMemory(ranges);
+    }
+    template <class C>
+    static void UseGpuMemory(C& cache, Tegra::MemoryManager& memory) {
+        cache.gpu_memory = &memory;
     }
     /// A draw or dispatch binds [address, address + size) of buffer `id`: its CPU-modified bytes
     /// are uploaded.
