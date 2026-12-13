@@ -76,6 +76,9 @@ struct Runtime {
     u64 GetMaxStorageBufferRange() const {
         return 1ULL << 30;
     }
+    u64 GetBufferAllocationTail() const {
+        return 0;
+    }
     u32 GetStorageBufferAlignment() const {
         return alignment;
     }
@@ -353,8 +356,13 @@ struct BufferCacheTestAccess {
         cache.memory_tracker.ForEachUploadRange(address, size, [](auto, auto) {});
         return id;
     }
-    static Buffer& Get(Cache& cache, BufferId id) {
+    template <class C>
+    static Buffer& Get(C& cache, BufferId id) {
         return cache.slot_buffers[id];
+    }
+    /// The cache reads GPU-written memory through `memory` (indirect dispatch arguments).
+    static void UseGpuMemory(Cache& cache, Tegra::MemoryManager& memory) {
+        cache.gpu_memory = &memory;
     }
     /// Add without the upload: guest memory not yet read into the buffer.
     static BufferId Register(Cache& cache, DAddr address, u32 size) {
