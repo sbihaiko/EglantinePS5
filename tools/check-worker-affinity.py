@@ -93,6 +93,21 @@ int main(){
  // Probed once per process: a later game keeps the layout found by the first.
  fail_restore=false;current=0x1fff;worker_topology_ready=false;CheckWorkerTopology();assert(worker_topology_ready);
  current=3;CheckWorkerTopology();assert(worker_topology_ready && current==3);
+ // (#116) One-cluster layout: the audio threads alone on CPU 12, the movie decoder on 1, 3, 5, 7,
+ // 9 and 11, every other secondary thread on 9, 11 and 12. EDEN_PS5_AV_SPLIT=0 shares them again.
+ secondary_cpus=0x1caa;placement_secondary=true;setenv("EDEN_PS5_ONE_CLUSTER","1",1);
+ for(const char* audio:{"DSP_AudioRenderer_Main","AudioRenderSystemManager","AudioManager","audio"}){
+  current=0x1fff;PlaceSecondary(audio);assert(current==0x1000);
+ }
+ current=0x1fff;PlaceSecondary("nx2:vdec");assert(current==0xaaa);
+ current=0x1fff;PlaceSecondary("VkShaderCpu");assert(current==0x1a00);
+ current=0x1fff;PlaceSecondary("CPUCore_4");assert(current==0xaa);
+ setenv("EDEN_PS5_PLACE","audio=9",1);current=0x1fff;PlaceSecondary("audio");assert(current==0x200);
+ unsetenv("EDEN_PS5_PLACE");
+ setenv("EDEN_PS5_AV_SPLIT","0",1);
+ current=0x1fff;PlaceSecondary("audio");assert(current==0x1a00);
+ current=0x1fff;PlaceSecondary("nx2:vdec");assert(current==0x1a00);
+ unsetenv("EDEN_PS5_AV_SPLIT");unsetenv("EDEN_PS5_ONE_CLUSTER");
  return 0;
 }
 '''
@@ -100,4 +115,4 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'affinity'
     subprocess.run(['c++','-std=c++20','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-x','c++','-','-o',str(exe)],input=code,text=True,check=True)
     subprocess.run([str(exe)],check=True)
-print('Worker topology: PASS physical sibling exclusion, OS/APIC permutations, allowed masks, the layout by timing, fallback and restoration failures, one probe per process, HostTiming and VSyncThread by name, a driver thread on one CPU')
+print('Worker topology: PASS physical sibling exclusion, OS/APIC permutations, allowed masks, the layout by timing, fallback and restoration failures, one probe per process, HostTiming and VSyncThread by name, a driver thread on one CPU, the audio and movie decoder split')
