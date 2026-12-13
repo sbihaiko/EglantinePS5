@@ -60,26 +60,34 @@ public:
     [[nodiscard]] const u8* GetPagePointer(const MemoryManager& gpu_memory,
                                            GPUVAddr gpu_addr) const noexcept {
         if constexpr (requires { gpu_memory.HostPointerSerial(); }) {
-            const u64 host_serial = gpu_memory.HostPointerSerial();
-            const void* const mem_id = static_cast<const void*>(&gpu_memory);
-            if (host_serial != cached_host_serial || mem_id != cached_memory) [[unlikely]] {
-                ResetHostPageCache(mem_id, host_serial);
-            }
-            const size_t page_offset = static_cast<size_t>(gpu_addr & Core::Memory::LICHII_PAGEMASK);
-            const size_t page_idx =
-                static_cast<size_t>((gpu_addr >> Core::Memory::LICHII_PAGEBITS) - base_page);
-            if (page_idx < host_pages.size()) [[likely]] {
-                const u8* page = host_pages[page_idx];
-                if (page == UnresolvedPage()) [[unlikely]] {
-                    page = gpu_memory.GetPointer(gpu_addr &
-                                                 ~GPUVAddr{Core::Memory::LICHII_PAGEMASK});
-                    host_pages[page_idx] = page;
+            // EDEN_NX2_PORT_PHASE12: the host page pointer cache is the base switch's. With it
+            // off, every read asks for the pointer. EDEN_NX2_PORT_PERF_CACHES (#46) widens the
+            // same cache. A resolved page returns its cached pointer plus the offset; only a page
+            // that did not resolve falls back to the per-read lookup.
+            if (VideoCore::PortSwitches::Phase12() || VideoCore::PortSwitches::PerfCaches()) {
+                const u64 host_serial = gpu_memory.HostPointerSerial();
+                const void* const mem_id = static_cast<const void*>(&gpu_memory);
+                if (host_serial != cached_host_serial || mem_id != cached_memory) [[unlikely]] {
+                    ResetHostPageCache(mem_id, host_serial);
+                }
+                const size_t page_offset =
+                    static_cast<size_t>(gpu_addr & Core::Memory::LICHII_PAGEMASK);
+                const size_t page_idx =
+                    static_cast<size_t>((gpu_addr >> Core::Memory::LICHII_PAGEBITS) - base_page);
+                if (page_idx < host_pages.size()) [[likely]] {
+                    const u8* page = host_pages[page_idx];
+                    if (page == UnresolvedPage()) [[unlikely]] {
+                        page = gpu_memory.GetPointer(gpu_addr &
+                                                     ~GPUVAddr{Core::Memory::LICHII_PAGEMASK});
+                        host_pages[page_idx] = page;
+                    }
+                    if (page != nullptr) {
+                        return page + page_offset;
+                    }
                 }
             }
-            return gpu_memory.GetPointer(gpu_addr);
-        } else {
-            return gpu_memory.GetPointer(gpu_addr);
         }
+        return gpu_memory.GetPointer(gpu_addr);
     }
 
     template <class MemoryManager>
@@ -151,10 +159,14 @@ public:
             invalidated = false;
         }
         if constexpr (requires { gpu_memory.HostPointerSerial(); }) {
-            const u64 serial = gpu_memory.HostPointerSerial();
-            const void* const mem_id = static_cast<const void*>(&gpu_memory);
-            if (serial != cached_host_serial || mem_id != cached_memory) {
-                ResetHostPageCache(mem_id, serial);
+            // EDEN_NX2_PORT_PHASE12 and EDEN_NX2_PORT_PERF_CACHES keep the host page cache. Off,
+            // no read consults it, so there is nothing to prepare.
+            if (VideoCore::PortSwitches::Phase12() || VideoCore::PortSwitches::PerfCaches()) {
+                const u64 serial = gpu_memory.HostPointerSerial();
+                const void* const mem_id = static_cast<const void*>(&gpu_memory);
+                if (serial != cached_host_serial || mem_id != cached_memory) {
+                    ResetHostPageCache(mem_id, serial);
+                }
             }
         }
     }
@@ -169,16 +181,24 @@ public:
         const u8* host = nullptr;
         if (one_page) {
             if constexpr (requires { gpu_memory.HostPointerSerial(); }) {
-                const size_t page_index =
-                    static_cast<size_t>((gpu_addr >> Core::Memory::LICHII_PAGEBITS) - base_page);
-                if (page_index < host_pages.size()) {
-                    const u8* page_ptr = host_pages[page_index];
-                    if (page_ptr == UnresolvedPage()) {
-                        page_ptr = gpu_memory.GetPointer(gpu_addr & ~Core::Memory::LICHII_PAGEMASK);
-                        host_pages[page_index] = page_ptr;
-                    }
-                    if (page_ptr != nullptr) {
-                        host = page_ptr + page_offset;
+                // EDEN_NX2_PORT_PHASE12 and EDEN_NX2_PORT_PERF_CACHES reuse the host page cache.
+                // Off, every read asks for the pointer, as before the port.
+                if (VideoCore::PortSwitches::Phase12() ||
+                    VideoCore::PortSwitches::PerfCaches()) {
+                    const size_t page_index = static_cast<size_t>(
+                        (gpu_addr >> Core::Memory::LICHII_PAGEBITS) - base_page);
+                    if (page_index < host_pages.size()) {
+                        const u8* page_ptr = host_pages[page_index];
+                        if (page_ptr == UnresolvedPage()) {
+                            page_ptr =
+                                gpu_memory.GetPointer(gpu_addr & ~Core::Memory::LICHII_PAGEMASK);
+                            host_pages[page_index] = page_ptr;
+                        }
+                        if (page_ptr != nullptr) {
+                            host = page_ptr + page_offset;
+                        }
+                    } else {
+                        host = gpu_memory.GetPointer(gpu_addr);
                     }
                 } else {
                     host = gpu_memory.GetPointer(gpu_addr);

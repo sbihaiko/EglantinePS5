@@ -47,11 +47,15 @@ public:
     static constexpr u32 MaxBytes = 4096; // BufferCache's DEFAULT_SKIP_CACHE_SIZE
     static constexpr size_t NumStages = 5;
     static constexpr size_t NumSlots = 18; // Maxwell constant buffers per stage
-    /// After this many binds in a row with other bytes than the slot's last, the slot's next
-    /// direct burst skips the compare (per-draw matrices change every bind), backing off from
-    /// DirectBinds up to DirectBindsMax on consecutive miss streaks until a reuse hit resets it.
-    static constexpr u16 MissStreak = 3;
-    static constexpr u16 DirectBinds = 128;
+    /// EDEN_NX2_PORT_PHASE13: after this many binds in a row with other bytes than the slot's
+    /// last, the slot's next direct_cap binds skip the compare (per-draw matrices change every
+    /// bind). The cap backs off from DirectBinds up to DirectBindsMax on consecutive miss
+    /// streaks until a reuse hit resets it.
+    static constexpr u16 Phase13MissStreak = 3;
+    static constexpr u16 DirectBinds = 64;
+    /// EDEN_NX2_PORT_PERF_CACHES (#46): the same window with prefix compares and a wider burst.
+    static constexpr u16 MissStreak = Phase13MissStreak;
+    static constexpr u16 PerfDirectBinds = 128;
     static constexpr u16 DirectBindsMax = 1024;
 
     struct Slot {
@@ -66,13 +70,15 @@ public:
     };
 
     void Reset() noexcept {
+        // EDEN_NX2_PORT_PERF_CACHES widens the direct burst. Off, the base cap holds.
+        const u16 cap = VideoCore::PortSwitches::PerfCaches() ? PerfDirectBinds : DirectBinds;
         for (auto& stage : slots) {
             for (Slot& slot : stage) {
                 slot.size = 0;
                 slot.tick = 0;
                 slot.misses = 0;
                 slot.direct = 0;
-                slot.direct_cap = DirectBinds;
+                slot.direct_cap = cap;
             }
         }
     }
@@ -122,18 +128,145 @@ template <class DeviceMemory>
     return nullptr;
 }
 
+/// With EDEN_NX2_PORT_PERF_CACHES off: the base behaviour. EDEN_NX2_PORT_PHASE13 alone keeps its
+/// own direct window, an exact size compare and the base DirectBinds cap.
 template <class Runtime, class DeviceMemory, class Reuse>
-[[nodiscard]] bool BindUniformSlotReusing(Reuse& reuse, typename Reuse::Slot& slot,
-                                          Runtime& runtime, DeviceMemory& device_memory,
-                                          size_t bind_stage, u32 binding_index, u64 device_addr,
-                                          u32 size, bool verify_keeps, u32* kept_size) {
-    // EDEN_NX2_PORT_PERF_CACHES (#46): read once, off by default. Off, every read goes through
-    // ReadBlockUnsafe into the slot or the stream allocation, as before the port. The base
-    // EDEN_NX2_PORT_PHASE13 direct window keeps the same reads when it is on.
-    const u8* const direct_ptr =
-        (VideoCore::PortSwitches::PerfCaches() || VideoCore::PortSwitches::Phase13())
-            ? DirectUniformPointer(device_memory, device_addr, size)
-            : nullptr;
+[[nodiscard]] bool BindUniformSlotBase(Reuse& reuse, typename Reuse::Slot& slot, Runtime& runtime,
+                                       DeviceMemory& device_memory, size_t bind_stage,
+                                       u32 binding_index, u64 device_addr, u32 size,
+                                       bool verify_keeps, u32* kept_size) {
+    slot.device_addr = device_addr;
+    // EDEN_NX2_PORT_PHASE13: read once, off by default. With the switch off every bind compares
+    // its bytes, as before the port: no direct window, no BAR mapping read.
+    const bool phase13 = VideoCore::PortSwitches::Phase13();
+    // EDEN_NX2_PORT_PHASE13: small uniform buffers stream straight from the guest mapping when
+    // it is CPU-visible, so the copy never reads back from the write-combined BAR.
+    const u8* direct_ptr = nullptr;
+    if (phase13) {
+        if constexpr (requires(DeviceMemory& dm, u64 addr) { dm.template GetPointer<u8>(addr); }) {
+            constexpr u64 PageSize = 4096;
+            const u64 page_off = device_addr & (PageSize - 1);
+            if (page_off + size <= PageSize) [[likely]] {
+                direct_ptr = device_memory.template GetPointer<u8>(device_addr);
+            } else if (const u8* const p0 = device_memory.template GetPointer<u8>(device_addr)) {
+                const u64 first_chunk = PageSize - page_off;
+                const u8* const p1 =
+                    device_memory.template GetPointer<u8>(device_addr + first_chunk);
+                if (p1 == p0 + first_chunk) [[likely]] {
+                    direct_ptr = p0;
+                }
+            }
+        }
+    }
+    if (phase13 && slot.direct != 0) {
+        // EDEN_NX2_PORT_PHASE13 only: the direct window copies without comparing. Keeps use the
+        // allocation, not its CPU copy. The next comparison and the verifier still need the
+        // previous bind's bytes. Never read back from `span` (write-combined BAR).
+        const bool snapshot = --slot.direct == 0 || verify_keeps;
+        slot.size = size;
+        const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
+        if (direct_ptr != nullptr) [[likely]] {
+            std::memcpy(span.data(), direct_ptr, size);
+            if (snapshot) {
+                std::memcpy(slot.bytes.data(), direct_ptr, size);
+            }
+        } else if (snapshot) {
+            device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
+            std::memcpy(span.data(), slot.bytes.data(), size);
+        } else {
+            device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        }
+        slot.ref = runtime.LastStreamUniformRef();
+        slot.tick = runtime.CurrentTick();
+        if (kept_size != nullptr) {
+            *kept_size = size;
+        }
+        return true;
+    }
+    if (slot.size != size) {
+        slot.size = size;
+        const bool enter_direct = phase13 && ++slot.misses >= Reuse::Phase13MissStreak;
+        if (enter_direct) {
+            slot.misses = 0;
+            slot.direct = slot.direct_cap;
+            if (slot.direct_cap < Reuse::DirectBindsMax) {
+                slot.direct_cap = static_cast<u16>(
+                    (std::min<u32>)(u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
+            }
+        }
+        const bool keep_copy = !enter_direct || verify_keeps;
+        const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
+        if (direct_ptr != nullptr) [[likely]] {
+            std::memcpy(span.data(), direct_ptr, size);
+            if (keep_copy) {
+                std::memcpy(slot.bytes.data(), direct_ptr, size);
+            }
+        } else if (keep_copy) {
+            device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
+            std::memcpy(span.data(), slot.bytes.data(), size);
+        } else {
+            device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        }
+        slot.ref = runtime.LastStreamUniformRef();
+        slot.tick = runtime.CurrentTick();
+        if (kept_size != nullptr) {
+            *kept_size = size;
+        }
+        return true;
+    }
+    const u8* src = direct_ptr;
+    if (src == nullptr) {
+        u8* const scratch = reuse.scratch.data();
+        device_memory.ReadBlockUnsafe(device_addr, scratch, size);
+        src = scratch;
+    }
+
+    const bool same_bytes = std::memcmp(slot.bytes.data(), src, size) == 0;
+    if (same_bytes && slot.tick == runtime.CurrentTick()) {
+        slot.misses = 0;
+        slot.direct_cap = Reuse::DirectBinds;
+        runtime.RebindStreamUniform(slot.ref, size);
+        if (kept_size != nullptr) {
+            *kept_size = size;
+        }
+        return true;
+    }
+    const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
+    std::memcpy(span.data(), src, size);
+    if (!same_bytes) {
+        const bool enter_direct = phase13 && ++slot.misses >= Reuse::Phase13MissStreak;
+        if (enter_direct) {
+            slot.misses = 0;
+            slot.direct = slot.direct_cap;
+            if (slot.direct_cap < Reuse::DirectBindsMax) {
+                slot.direct_cap = static_cast<u16>(
+                    (std::min<u32>)(u32{slot.direct_cap} * 2, Reuse::DirectBindsMax));
+            }
+        }
+        if (!enter_direct || verify_keeps) {
+            std::memcpy(slot.bytes.data(), src, size);
+        }
+    } else {
+        slot.misses = 0;
+        slot.direct_cap = Reuse::DirectBinds;
+    }
+    slot.ref = runtime.LastStreamUniformRef();
+    // After the allocation: the tick the stream region is tagged with is the one current now.
+    slot.tick = runtime.CurrentTick();
+    if (kept_size != nullptr) {
+        *kept_size = size;
+    }
+    return true;
+}
+
+template <class Runtime, class DeviceMemory, class Reuse>
+[[nodiscard]] bool BindUniformSlotPerf(Reuse& reuse, typename Reuse::Slot& slot, Runtime& runtime,
+                                       DeviceMemory& device_memory, size_t bind_stage,
+                                       u32 binding_index, u64 device_addr, u32 size,
+                                       bool verify_keeps, u32* kept_size) {
+    // EDEN_NX2_PORT_PERF_CACHES (#46): this path runs only with the switch on. It compares a
+    // prefix of the slot's last bind and keeps the wider direct burst.
+    const u8* const direct_ptr = DirectUniformPointer(device_memory, device_addr, size);
     if (slot.direct != 0) {
         // Keeps use the allocation, not its CPU copy. The next comparison and the verifier
         // still need the previous bind's bytes. Never read back from `span` (write-combined BAR).
@@ -167,7 +300,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
             slot.size >= size && std::memcmp(slot.bytes.data(), direct_ptr, size) == 0;
         if (same_bytes && slot.tick == runtime.CurrentTick()) {
             slot.misses = 0;
-            slot.direct_cap = Reuse::DirectBinds;
+            slot.direct_cap = Reuse::PerfDirectBinds;
             if (slot.device_addr != device_addr) {
                 slot.device_addr = device_addr;
                 slot.size = size;
@@ -191,7 +324,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
         slot.size = size;
         if (same_bytes) {
             slot.misses = 0;
-            slot.direct_cap = Reuse::DirectBinds;
+            slot.direct_cap = Reuse::PerfDirectBinds;
         } else if (enter_direct || ++slot.misses >= Reuse::MissStreak) {
             slot.misses = 0;
             slot.direct = slot.direct_cap;
@@ -213,7 +346,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
         slot.size >= size && std::memcmp(slot.bytes.data(), scratch, size) == 0;
     if (same_bytes && slot.tick == runtime.CurrentTick()) {
         slot.misses = 0;
-        slot.direct_cap = Reuse::DirectBinds;
+        slot.direct_cap = Reuse::PerfDirectBinds;
         if (slot.device_addr != device_addr) {
             slot.device_addr = device_addr;
             slot.size = size;
@@ -233,7 +366,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
     slot.size = size;
     if (same_bytes) {
         slot.misses = 0;
-        slot.direct_cap = Reuse::DirectBinds;
+        slot.direct_cap = Reuse::PerfDirectBinds;
     } else {
         const bool enter_direct = !verify_keeps && (slot.misses + 1 >= Reuse::MissStreak);
         if (!enter_direct) {
@@ -252,6 +385,22 @@ template <class Runtime, class DeviceMemory, class Reuse>
         *kept_size = size;
     }
     return true;
+}
+
+template <class Runtime, class DeviceMemory, class Reuse>
+[[nodiscard]] bool BindUniformSlotReusing(Reuse& reuse, typename Reuse::Slot& slot,
+                                          Runtime& runtime, DeviceMemory& device_memory,
+                                          size_t bind_stage, u32 binding_index, u64 device_addr,
+                                          u32 size, bool verify_keeps, u32* kept_size) {
+    // EDEN_NX2_PORT_PERF_CACHES (#46): read once, off by default. Off, the base path reads every
+    // bind through ReadBlockUnsafe and requires an exact size match; the base
+    // EDEN_NX2_PORT_PHASE13 direct window stays available inside it.
+    if (VideoCore::PortSwitches::PerfCaches()) {
+        return BindUniformSlotPerf(reuse, slot, runtime, device_memory, bind_stage, binding_index,
+                                   device_addr, size, verify_keeps, kept_size);
+    }
+    return BindUniformSlotBase(reuse, slot, runtime, device_memory, bind_stage, binding_index,
+                               device_addr, size, verify_keeps, kept_size);
 }
 
 } // namespace uniform_reuse_detail
@@ -285,7 +434,8 @@ template <class Runtime, class DeviceMemory>
 }
 
 /// Whether RebindKeptUniform binds the slot's last allocation again for this range: the slot's
-/// last bind read the same range (or a larger prefix of it) in the command buffer that is current.
+/// last bind read the same range in the command buffer that is current. EDEN_NX2_PORT_PERF_CACHES
+/// also accepts the slot's last bind as a larger prefix of this range.
 template <class Runtime>
 [[nodiscard]] bool KeptUniformMatches(
     const UniformStreamReuse<typename Runtime::StreamUniformRef>& reuse, Runtime& runtime,
@@ -296,8 +446,9 @@ template <class Runtime>
         return false;
     }
     const typename Reuse::Slot& slot = reuse.slots[stage][index];
-    return slot.size >= size && slot.device_addr == device_addr &&
-           slot.tick == runtime.CurrentTick();
+    const bool size_matches = VideoCore::PortSwitches::PerfCaches() ? slot.size >= size
+                                                                   : slot.size == size;
+    return size_matches && slot.device_addr == device_addr && slot.tick == runtime.CurrentTick();
 }
 
 template <class Runtime>
@@ -340,12 +491,18 @@ template <class Runtime, class DeviceMemory>
         return false;
     }
     const typename Reuse::Slot& slot = reuse.slots[stage][index];
-    if (slot.size < size || slot.device_addr != device_addr) {
+    // EDEN_NX2_PORT_PERF_CACHES (#46): the prefix compare and the host mapping read are new. Off,
+    // the base exact size check reads guest memory through ReadBlockUnsafe.
+    if (VideoCore::PortSwitches::PerfCaches()) {
+        if (slot.size < size || slot.device_addr != device_addr) {
+            return false;
+        }
+        if (const u8* const direct_ptr =
+                uniform_reuse_detail::DirectUniformPointer(device_memory, device_addr, size)) {
+            return std::memcmp(slot.bytes.data(), direct_ptr, size) == 0;
+        }
+    } else if (slot.size != size || slot.device_addr != device_addr) {
         return false;
-    }
-    if (const u8* const direct_ptr =
-            uniform_reuse_detail::DirectUniformPointer(device_memory, device_addr, size)) {
-        return std::memcmp(slot.bytes.data(), direct_ptr, size) == 0;
     }
     device_memory.ReadBlockUnsafe(device_addr, reuse.scratch.data(), size);
     return std::memcmp(slot.bytes.data(), reuse.scratch.data(), size) == 0;

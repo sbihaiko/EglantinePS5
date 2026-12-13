@@ -76,8 +76,7 @@ public:
     }
 
     [[nodiscard]] bool IsRegionUsed(u64 offset, u64 size) const noexcept {
-        return tracker.IsUsed(offset, size) ||
-               (prev_usage_tick != 0 && prev_tracker.IsUsed(offset, size));
+        return tracker.IsUsed(offset, size);
     }
 
     [[nodiscard]] bool IsCurrRegionUsed(u64 offset, u64 size) const noexcept {
