@@ -36,6 +36,11 @@ import tempfile
 from eglantine_source import EGLANTINE, source as eglantine_source  # the core, part of this repository
 
 root = Path(__file__).resolve().parents[1]
+cache = Path((root / '.local/headless-cache').read_text().strip())
+# unordered_map.h includes boost; the build fetches it into the CPM cache, and CI installs no
+# system copy. The fixture's plain c++ call needs the same include path the build uses.
+boost_includes = ['-I' + str(p) for p in (cache / 'source/.cache/cpm/boost').glob('*/libs/*/include')]
+assert boost_includes, f'Boost headers not found under {cache}/source/.cache/cpm/boost'
 pool = 'src/video_core/renderer_vulkan/vk_staging_buffer_pool'
 cpp = eglantine_source(pool + '.cpp')
 header = eglantine_source(pool + '.h')
@@ -314,7 +319,8 @@ with tempfile.TemporaryDirectory(prefix='eglantine-staging-keep-') as directory:
     source_path.write_text(code)
     subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
                     '-fsanitize=address,undefined', '-I' + str(root / 'headless'),
-                    '-I' + str(EGLANTINE / 'src'), str(source_path), '-o', str(executable)], check=True)
+                    '-I' + str(EGLANTINE / 'src'), *boost_includes,
+                    str(source_path), '-o', str(executable)], check=True)
 
     lines = run(executable, 'off', {})
     expect(lines == [], 'no switch, yet the pool wrote a line', lines)
