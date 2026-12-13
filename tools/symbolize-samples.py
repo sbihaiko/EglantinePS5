@@ -10,6 +10,7 @@ MS apart from... no: lists the samples in windows given as --from/--to seconds s
 """
 import argparse, collections, importlib.util, struct, subprocess
 from pathlib import Path
+SAMPLE_WORDS = 14  # headless/hang_stacks.h's SampleWords: one record is 14 u64 words.
 here = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('symcrash', here / 'symbolize-crash.py')
 sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
@@ -23,7 +24,8 @@ ap.add_argument('--from', dest='start', type=float, default=None)
 ap.add_argument('--to', dest='end', type=float, default=None)
 a = ap.parse_args()
 def read_samples(path):
-    """The THREAD records of a samples.bin, refusing a bad header or a short record."""
+    """The THREAD records of a samples.bin, refusing a bad header, a short record, or a record
+    with another word count."""
     data = Path(path).read_bytes(); pos = 0; threads = []
     while pos < len(data):
         end = data.find(b'\n', pos)
@@ -34,8 +36,11 @@ def read_samples(path):
             n, words = int(fields[2]), int(fields[3])
         except (IndexError, ValueError):
             raise SystemExit(f'{path}: bad header at byte {pos}: {data[pos:end]!r}')
-        if fields[0] != b'THREAD' or len(fields) != 4 or n < 0 or words < 1:
+        if fields[0] != b'THREAD' or len(fields) != 4 or n < 0:
             raise SystemExit(f'{path}: bad header at byte {pos}: {data[pos:end]!r}')
+        if words != SAMPLE_WORDS:
+            raise SystemExit(f'{path}: bad header at byte {pos}: a record is {SAMPLE_WORDS} words, '
+                             f'not {words}: {data[pos:end]!r}')
         size_of = n * words * 8
         if end + 1 + size_of > len(data):
             raise SystemExit(f'{path}: truncated: header at byte {pos} promises {size_of} bytes, '

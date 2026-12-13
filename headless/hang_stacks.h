@@ -26,6 +26,7 @@
 #include <string>
 #include <thread>
 
+#include "sample_name.h"
 #include "storage_paths.h"
 
 // The app's code, from the console link (tools/unwind.ld); weak: host tests link without it.
@@ -149,35 +150,26 @@ inline void Report(double seconds) {
 // EDEN_PS5_SAMPLE_ARM=<file> samples on demand instead: it polls the file every 500 ms and runs
 // one window each time its first integer changes (a new sequence number). Each window goes to
 // <stem>-<sequence>.bin. A missing file, or a first integer of 0, means no window.
-// EDEN_PS5_SAMPLE_OUT=<name> picks the output file name; a name without an extension gets .bin.
-// Every output path goes through Eden::LogFile, so it lands in the log dir. These switch values
-// are read once, when the sampler thread starts.
-inline std::string SampleFileName(const char* configured, const char* sequence) {
-    std::string name{configured != nullptr && *configured != '\0' ? configured : "samples.bin"};
-    // A dot is an extension only after the last separator: /data/logs/v1.2/run has none.
-    const std::size_t slash = name.find_last_of('/');
-    const std::size_t dot = name.rfind('.');
-    const bool has_extension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
-    const std::size_t stem = has_extension ? dot : name.size();
-    const std::string extension = has_extension ? name.substr(dot) : ".bin";
-    const std::string base = name.substr(0, stem);
-    if (sequence == nullptr) return base + extension;
-    return base + "-" + sequence + extension;
-}
+// EDEN_PS5_SAMPLE_OUT=<name> picks the output file name (headless/sample_name.h: a name without
+// an extension gets .bin). Every output path goes through Eden::LogFile, so it lands in the log
+// dir. These switch values are read once, when the sampler thread starts.
 
-// The arm file's first integer; 0 means no window (the file is absent or holds 0).
+// The arm file's first integer. A missing file and a first integer of 0 both mean no window. The
+// warning follows the file: it repeats on each change from readable to unreadable, so a file that
+// comes and goes is visible without one line per 500 ms poll.
 inline unsigned long long ArmSequence(const char* path) {
+    static bool readable = true;
     std::FILE* file = std::fopen(path, "r");
     if (file == nullptr) {
-        static bool warned = false;
-        if (!warned) {
-            std::fprintf(stderr, "EDEN_PS5_SAMPLE: cannot open arm file %s; no window until it exists\n",
-                         path);
+        if (readable) {
+            std::fprintf(stderr, "EDEN_PS5_SAMPLE: cannot open arm file %s; a missing file and a "
+                                 "first integer of 0 both mean no window\n", path);
             std::fflush(stderr);
         }
-        warned = true;
+        readable = false;
         return 0;
     }
+    readable = true;
     unsigned long long sequence = 0;
     if (std::fscanf(file, "%llu", &sequence) != 1) sequence = 0;
     std::fclose(file);
@@ -186,13 +178,6 @@ inline unsigned long long ArmSequence(const char* path) {
 
 inline void SampleWindow(const char* names, double seconds, const std::string& file_name) {
     const unsigned count = slot_count.load(std::memory_order_acquire);
-    // A window starts clean for every named slot: the count and the buffer an earlier window
-    // left behind must not reach this window's file.
-    for (unsigned i = 0; i < count; ++i) {
-        slots[i].samples.store(new std::uintptr_t[std::size_t{SampleCap} * SampleWords],
-                               std::memory_order_release);
-        slots[i].sample_count.store(0, std::memory_order_release);
-    }
     unsigned picked[96], picks = 0;
     for (unsigned i = 0; i < count && picks < 96; ++i) {
         for (const char* at = names; *at != 0;) {
@@ -204,6 +189,16 @@ inline void SampleWindow(const char* names, double seconds, const std::string& f
             }
             at += length + (end != nullptr ? 1 : 0);
         }
+    }
+    // Only the picked slots get a buffer, so a SIGUSR1 outside a window still collects its
+    // thread's rip and rsp. Every window starts at count 0, and the buffer an earlier window left
+    // behind is freed here instead of leaked.
+    for (unsigned p = 0; p < picks; ++p) {
+        Slot& slot = slots[picked[p]];
+        delete[] slot.samples.exchange(nullptr, std::memory_order_acq_rel);
+        auto* const buffers = new std::uintptr_t[std::size_t{SampleCap} * SampleWords];
+        slot.samples.store(buffers, std::memory_order_release);
+        slot.sample_count.store(0, std::memory_order_release);
     }
     const auto stop = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < stop) {
@@ -231,11 +226,12 @@ inline void SampleWindow(const char* names, double seconds, const std::string& f
         std::fwrite(samples, sizeof(std::uintptr_t), std::size_t{n} * SampleWords, file);
         std::fprintf(stderr, "EDEN_PS5_SAMPLE %s: %u samples -> %s\n", slot.name, n,
                      Eden::LogFile(file_name).c_str());
+        delete[] samples;
     }
     if (file != nullptr) std::fclose(file);
     // Drop the buffers: OnSignal takes the sampler path whenever one is set, so a later
     // SIGUSR1 from the hang-stack report would never collect its thread's rip and rsp.
-    for (unsigned i = 0; i < count; ++i) slots[i].samples.store(nullptr, std::memory_order_release);
+    for (unsigned p = 0; p < picks; ++p) delete[] slots[picked[p]].samples.exchange(nullptr);
     std::fflush(stderr);
 }
 

@@ -110,7 +110,8 @@ EDEN_PS5_SAMPLE_ARM=/data/eglantineps5/logs/native-profile-arm.txt
 
 Each window writes `samples.bin` in fixed mode, or `<stem>-<sequence>.bin` in arm mode (default
 `<stem>` is `samples`, so `samples-<sequence>.bin`). A configured name without an extension gets
-`.bin`. The format is `THREAD <name> <count> 14`, then 14 little-endian `u64` per sample. Word 0
+`.bin`; a trailing dot, or a dot that starts the last path component, is no extension either. The
+format is `THREAD <name> <count> 14`, then 14 little-endian `u64` per sample. Word 0
 is a monotonic timestamp in microseconds, word 1 the PC (offset from the app's code when it is
 inside it, the absolute value for JIT and system code), words 2-12 the stack words in code, word
 13 the thread's CPU time. A truncated record makes both readers exit nonzero with an error that
