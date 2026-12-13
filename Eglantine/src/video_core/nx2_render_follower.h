@@ -378,6 +378,10 @@ public:
     [[nodiscard]] u64 OutOfOrder() const {
         return out_of_order;
     }
+    /// The size of the position table.
+    [[nodiscard]] size_t Slots() const noexcept {
+        return slots;
+    }
 
 private:
     using Clock = std::chrono::steady_clock;
