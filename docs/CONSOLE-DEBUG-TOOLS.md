@@ -72,3 +72,53 @@ Useful lines:
 | `[EglantinePS5 diag] ...` | the app's own early diagnostics |
 | `GPU_FAULT_PAGE_FAULT_ASYNC` | the GPU touched unmapped memory; a crash follows |
 | `[SceShellCore] FMEM a/ b c/ d NAME` | ShellCore's per-process memory table in MiB (two used/peak pairs; which pool each pair is has not been checked) |
+
+## Sampling profiler (PS5)
+
+`headless/hang_stacks.h` samples the named host threads on the console. It needs no debugger:
+each sample is the thread's PC and the code addresses on its stack, taken by `SIGUSR1` every
+2 ms. The switch is read from `env.txt` at start.
+
+| Switch | Default | Meaning |
+|---|---|---|
+| `EDEN_PS5_SAMPLE` | off | Name prefixes to sample, comma separated: `CPUCore*`, `GPU`, `GPUBack`, `*` for every named thread (96 at most) |
+| `EDEN_PS5_SAMPLE_START` | 80 | Seconds after the first named thread before the window starts |
+| `EDEN_PS5_SAMPLE_SECONDS` | 30 | Length of the window |
+| `EDEN_PS5_SAMPLE_ARM` | off | Sample on demand: poll this file and run one window each time its first integer changes |
+| `EDEN_PS5_SAMPLE_OUT` | `samples.bin` | Output file name in the log dir; arm mode adds `-<sequence>` before the extension |
+
+One fixed window:
+
+```text
+EDEN_PS5_SAMPLE=CPUCore*,GPU,GPUBack
+EDEN_PS5_SAMPLE_START=20
+EDEN_PS5_SAMPLE_SECONDS=40
+```
+
+On demand, for a specific scene. Leave the file at `0` before the launch, then write a new integer
+when the scene is up:
+
+```text
+EDEN_PS5_SAMPLE=CPUCore*,GPU,GPUBack
+EDEN_PS5_SAMPLE_ARM=/data/eglantineps5/logs/native-profile-arm.txt
+```
+
+Each window writes `samples.bin` (or `samples-<sequence>.bin`) to the log dir:
+`THREAD <name> <count> 14`, then 14 little-endian `u64` per sample. Word 0 is a monotonic
+timestamp in microseconds, word 1 the PC (offset from the app's code when it is inside it, the
+absolute value for JIT and system code), words 2-12 the stack words in code, word 13 the
+thread's CPU time.
+
+Read it on the PC against the matching debug build:
+
+```sh
+python3 -I tools/symbolize-samples.py samples.bin eden-headless.elf --top 40
+python3 -I tools/symbolize-samples.py samples.bin eden-headless.elf --groups Draw,Swap,Fence,JIT
+python3 -I tools/samples-timeline.py samples.bin eden-headless.elf --from 0 --to 30 --step 50
+```
+
+For Ocarina of Time, sample three windows: boot (area load), the open field, and combat. Compare
+the same window with the switch on and off to price the sampler itself.
+
+The release package carries no debug symbols. Use a `-g` build, or keep the `.debug` pair from
+the package, to name the addresses.

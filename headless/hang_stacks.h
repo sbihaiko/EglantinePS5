@@ -23,7 +23,10 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <string>
 #include <thread>
+
+#include "storage_paths.h"
 
 // The app's code, from the console link (tools/unwind.ld); weak: host tests link without it.
 extern const char __eden_text_start[] __attribute__((weak));
@@ -141,15 +144,30 @@ inline void Report(double seconds) {
 // thread, 96 at most): a sampling profiler.
 // From EDEN_PS5_SAMPLE_START seconds after the first named thread (default 80) for
 // EDEN_PS5_SAMPLE_SECONDS (default 30), the matching threads get SIGUSR1 every 2 ms; the samples
-// go to /data/eglantineps5/logs/samples.bin (a header line per thread, then its words, code
-// addresses as offsets from the code's start). tools/symbolize-samples.py names them.
-inline void Sample(const char* names) {
-    const auto env = [](const char* name, double fallback) {
-        const char* value = std::getenv(name);
-        return value != nullptr ? std::atof(value) : fallback;
-    };
-    std::this_thread::sleep_for(std::chrono::duration<double>(env("EDEN_PS5_SAMPLE_START", 80)));
-    const double seconds = env("EDEN_PS5_SAMPLE_SECONDS", 30);
+// go to the log dir's samples.bin (a header line per thread, then its words, code addresses as
+// offsets from the code's start). tools/symbolize-samples.py names them.
+// EDEN_PS5_SAMPLE_ARM=<file> samples on demand instead: it polls the file every 500 ms and runs
+// one window each time its first integer changes (a new sequence number). Each window goes to
+// samples-<sequence>.bin. EDEN_PS5_SAMPLE_OUT=<name> picks the file name.
+inline std::string SampleFileName(const char* sequence) {
+    const char* configured = std::getenv("EDEN_PS5_SAMPLE_OUT");
+    std::string name{configured != nullptr && *configured != '\0' ? configured : "samples.bin"};
+    if (sequence == nullptr) return name;
+    const std::size_t dot = name.rfind('.');
+    if (dot == std::string::npos) return name + "-" + sequence;
+    return name.substr(0, dot) + "-" + sequence + name.substr(dot);
+}
+
+inline unsigned long long ArmSequence(const char* path) {
+    std::FILE* file = std::fopen(path, "r");
+    if (file == nullptr) return 0;
+    unsigned long long sequence = 0;
+    if (std::fscanf(file, "%llu", &sequence) != 1) sequence = 0;
+    std::fclose(file);
+    return sequence;
+}
+
+inline void SampleWindow(const char* names, double seconds, const std::string& file_name) {
     const unsigned count = slot_count.load(std::memory_order_acquire);
     unsigned picked[96], picks = 0;
     for (unsigned i = 0; i < count && picks < 96; ++i) {
@@ -164,6 +182,7 @@ inline void Sample(const char* names) {
         }
     }
     for (unsigned p = 0; p < picks; ++p) {
+        slots[picked[p]].sample_count.store(0, std::memory_order_release);
         slots[picked[p]].samples.store(new std::uintptr_t[std::size_t{SampleCap} * SampleWords],
                                        std::memory_order_release);
     }
@@ -173,7 +192,7 @@ inline void Sample(const char* names) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::FILE* const file = std::fopen("/data/eglantineps5/logs/samples.bin", "wb");
+    std::FILE* const file = std::fopen(Eden::LogFile(file_name).c_str(), "wb");
     const auto code = reinterpret_cast<std::uintptr_t>(__eden_text_start);
     const auto code_end = reinterpret_cast<std::uintptr_t>(__eden_text_end);
     for (unsigned p = 0; p < picks && file != nullptr; ++p) {
@@ -191,10 +210,34 @@ inline void Sample(const char* names) {
         }
         std::fprintf(file, "THREAD %s %u %u\n", slot.name, n, SampleWords);
         std::fwrite(samples, sizeof(std::uintptr_t), std::size_t{n} * SampleWords, file);
-        std::fprintf(stderr, "EDEN_PS5_SAMPLE %s: %u samples\n", slot.name, n);
+        std::fprintf(stderr, "EDEN_PS5_SAMPLE %s: %u samples -> %s\n", slot.name, n,
+                     Eden::LogFile(file_name).c_str());
     }
     if (file != nullptr) std::fclose(file);
     std::fflush(stderr);
+}
+
+inline void Sample(const char* names) {
+    const auto env = [](const char* name, double fallback) {
+        const char* value = std::getenv(name);
+        return value != nullptr ? std::atof(value) : fallback;
+    };
+    const char* arm = std::getenv("EDEN_PS5_SAMPLE_ARM");
+    if (arm == nullptr || *arm == '\0') {
+        std::this_thread::sleep_for(
+            std::chrono::duration<double>(env("EDEN_PS5_SAMPLE_START", 80)));
+        SampleWindow(names, env("EDEN_PS5_SAMPLE_SECONDS", 30), SampleFileName(nullptr));
+        return;
+    }
+    unsigned long long previous = ArmSequence(arm);
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        const unsigned long long sequence = ArmSequence(arm);
+        if (sequence == 0 || sequence == previous) continue;
+        previous = sequence;
+        const std::string at = std::to_string(sequence);
+        SampleWindow(names, env("EDEN_PS5_SAMPLE_SECONDS", 30), SampleFileName(at.c_str()));
+    }
 }
 
 inline void Watch() {
