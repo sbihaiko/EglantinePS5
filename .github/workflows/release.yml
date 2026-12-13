@@ -574,7 +574,9 @@ jobs:
       - name: Build the tests and run vk_framebuffer_clear on lavapipe
         run: |
           start=$SECONDS
-          cmake --build "$RUNNER_TEMP/build-vulkan" --target tests -j "$JOBS"
+          # The target had never been built when this job landed, so ninja keeps going after a
+          # failed object (-k 0): one run lists every file that does not compile, not the first.
+          cmake --build "$RUNNER_TEMP/build-vulkan" --target tests -j "$JOBS" -- -k 0
           built=$SECONDS
           run_cases() {
             "$RUNNER_TEMP/build-vulkan/bin/tests" "$1" > "$2" 2>&1 || { cat "$2"; return 1; }
