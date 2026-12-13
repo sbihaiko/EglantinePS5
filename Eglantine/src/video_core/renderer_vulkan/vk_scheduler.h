@@ -637,7 +637,7 @@ private:
 
     class CommandChunk final {
     public:
-        void ExecuteAll(vk::CommandBuffer cmdbuf);
+        void ExecuteAll(vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf);
 
         template <typename T>
         bool Record(T& command) {
@@ -958,10 +958,10 @@ private:
     std::mutex execution_mutex;
     std::mutex reserve_mutex;
     std::mutex queue_mutex;
-    std::condition_variable_any work_cv;
-    std::condition_variable empty_cv;
+    std::condition_variable_any event_cv;
+    std::condition_variable drain_cv;
+    unsigned drain_waiters{};
     bool worker_waiting{}; ///< The worker is waiting for work (guarded by queue_mutex)
-    u32 empty_waiters{};   ///< Threads waiting for work_queue.empty() (guarded by queue_mutex)
     std::jthread worker_thread;
 
     FramePacer frame_pacer;
