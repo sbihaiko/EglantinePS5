@@ -3,13 +3,13 @@
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
 # map drain the front waits on, the render flush a deferred submit waits for, the split fence wait,
-# the split's front wait, the submit ticks, the
-# acquire drain valve, the per-phase profile line, the typeless storage view keying, the Maxwell
-# 32-bit increment and decrement translation, the compute mesh NaN corner drop, the Maxwell GOB
-# order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer read traps across
-# uncache, recache and unmap, the render-lock park a split join reports, the dirty flags an
-# unlent clear leaves on the back, and the tracker count a batched upload owes for every page it
-# untracks.
+# the split's front wait, the submit ticks, the surface capabilities cache the presenter keeps
+# between acquires, the acquire drain valve, the per-phase profile line, the typeless storage view
+# keying, the Maxwell 32-bit increment and decrement translation, the compute mesh NaN corner drop,
+# the Maxwell GOB order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer
+# read traps across uncache, recache and unmap, the render-lock park a split join reports, the
+# dirty flags an unlent clear leaves on the back, and the tracker count a batched upload owes for
+# every page it untracks.
 # The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
 # target. That target stays off in the release build.
 #
@@ -49,6 +49,7 @@ add_executable(video_core_tests
     spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
     submit_ticks.cpp
+    surface_capabilities_cache.cpp
     texture_cache_cube_gob_order.cpp
     typeless_storage_view.cpp
     unlent_clear_flags.cpp)

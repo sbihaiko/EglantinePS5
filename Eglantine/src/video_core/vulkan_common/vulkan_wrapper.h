@@ -1294,6 +1294,12 @@ public:
 
     VkSurfaceCapabilitiesKHR GetSurfaceCapabilitiesKHR(VkSurfaceKHR) const;
 
+    /// Reads capabilities through vkGetPhysicalDeviceSurfaceCapabilitiesKHR and returns the raw
+    /// result instead of raising it; `capabilities` holds an answer only for VK_SUCCESS. Lets a
+    /// caller keep the answer it already has when a repeated query fails.
+    VkResult GetSurfaceCapabilitiesKHR(VkSurfaceKHR surface,
+                                       VkSurfaceCapabilitiesKHR& capabilities) const noexcept;
+
     /// Fills capabilities (and its pNext chain) through VK_KHR_get_surface_capabilities2. Returns
     /// false when the instance does not have it.
     bool GetSurfaceCapabilities2KHR(VkSurfaceKHR surface,

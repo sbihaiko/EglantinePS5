@@ -20,6 +20,7 @@
 #include "common/common_types.h"
 #include "common/settings_enums.h"
 #include "video_core/renderer_vulkan/vk_present_recovery.h"
+#include "video_core/renderer_vulkan/vk_surface_capabilities_cache.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Layout {
@@ -257,6 +258,10 @@ private:
 
     const Device& device;
     Scheduler& scheduler;
+
+    /// The surface capabilities the presenter reads on every acquire; Create invalidates them
+    /// and primes them with the answer creation reads (EDEN_CACHE_SURFACE_CAPS).
+    mutable SurfaceCapabilitiesCache surface_capabilities;
 
     vk::SwapchainKHR swapchain;
 

@@ -225,6 +225,7 @@ Swapchain::Swapchain(
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
+    , surface_capabilities{CacheSurfaceCapabilitiesFromEnvironment()}
 {
     if (!Create(surface, width_, height_, requested.format, requested.colorSpace)) {
         LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed: surface has zero extent");
@@ -252,6 +253,9 @@ bool Swapchain::Create(
     surface = surface_;
     requested_format = requested_format_;
     requested_color_space = requested_color_space_;
+    // A surface that is created or resized, or changes format or color space, answers the
+    // capabilities query differently: the next acquire asks it again.
+    surface_capabilities.Invalidate();
 
     const auto physical_device = device.GetPhysical();
     const auto capabilities{physical_device.GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface))};
@@ -456,7 +460,19 @@ bool Swapchain::SurfaceExtentChanged() const {
     if (!swapchain) {
         return false;
     }
-    const auto capabilities = device.GetPhysical().GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface));
+    const VkSurfaceKHR current_surface = VkSurfaceKHR(surface);
+    if (surface_capabilities.Enabled()) {
+        const auto& entry = surface_capabilities.Get(
+            current_surface,
+            [this](VkSurfaceKHR queried_surface, VkSurfaceCapabilitiesKHR& capabilities) {
+                const auto& physical = device.GetPhysical();
+                return physical.GetSurfaceCapabilitiesKHR(queried_surface, capabilities);
+            });
+        // A cache with no answer yet (the first query failed) must not read as a resize.
+        return entry.valid &&
+               Vulkan::SurfaceExtentChanged(entry.capabilities.currentExtent, extent);
+    }
+    const auto capabilities = device.GetPhysical().GetSurfaceCapabilitiesKHR(current_surface);
     return Vulkan::SurfaceExtentChanged(capabilities.currentExtent, extent);
 }
 
@@ -635,6 +651,9 @@ void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {
     };
     // Request the size again to reduce the possibility of a TOCTOU race condition.
     const auto updated_capabilities = physical_device.GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface));
+    // The answer creation just read becomes the cache's first answer, so the first acquire does
+    // not query the surface again.
+    surface_capabilities.Store(VkSurfaceKHR(surface), updated_capabilities);
     swapchain_ci.imageExtent = ChooseSwapExtent(updated_capabilities, width, height);
     // Don't add code within this and the swapchain creation.
     try {

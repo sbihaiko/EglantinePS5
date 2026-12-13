@@ -1093,6 +1093,11 @@ VkSurfaceCapabilitiesKHR PhysicalDevice::GetSurfaceCapabilitiesKHR(VkSurfaceKHR 
     return capabilities;
 }
 
+VkResult PhysicalDevice::GetSurfaceCapabilitiesKHR(
+    VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR& capabilities) const noexcept {
+    return dld->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &capabilities);
+}
+
 bool PhysicalDevice::GetSurfaceCapabilities2KHR(VkSurfaceKHR surface,
                                                 VkSurfaceCapabilities2KHR& capabilities) const {
     if (dld->vkGetPhysicalDeviceSurfaceCapabilities2KHR == nullptr) {
