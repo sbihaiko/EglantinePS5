@@ -766,7 +766,10 @@ no download, no staging buffer, and no CPU copy.
 Console check: set `EDEN_NX2_TC_TRACE=1`. After the map, every `TCTRACE stale-skip` line of a
 960x540 `fmt=16` or 640x360 `fmt=105` target must say `fill=zero`. With
 `EDEN_NX2_TC_STALE_ZERO=0` the same lines say `fill=left`, and the washout must return. A line with
-`pooled=1` came from the transient image pool, which gave zeros before this fix. The fps is not
+`pooled=1` came from the transient image pool, which gave zeros before this fix. The `fill=` and
+`pooled=` fields come after `frame=`, so a parser that reads the line up to `frame=` reads it as
+before. The 600-frame summary keeps its `pooled images given zeros` field for pooled images only,
+and adds `zeroed stale-page skips` for images of their own that the switch gave zeros. The fps is not
 measured yet. Run the Castle Town route against build #105; the drop must stay under 5%.
 
 ## Open
