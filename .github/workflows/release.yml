@@ -452,9 +452,10 @@ jobs:
 
   # The Vulkan device tests (#62). vk_framebuffer_clear (the three #52 clear fixes) and
   # maxwell_atom_inc_execution (ATOM.E.INC and ATOM.E.DEC on the device) record commands and run
-  # them on a real device. The job runs vk_framebuffer_clear twice, in separate steps: green, and
-  # once with the three fixes reverted, which must fail (AC2's red state). The host build leaves
-  # the Vulkan renderer out by default, so they
+  # them on a real device. The job runs vk_framebuffer_clear three times, in separate steps:
+  # green; with EDEN_NX2_CLEAR_FIXES=0, which restores the three behaviours at run time; and
+  # against the source with the three fix commits reverted. Both red runs must fail (AC2). The
+  # host build leaves the Vulkan renderer out by default, so they
   # cannot link there, and they sit in the full tests target. This job configures that target
   # with EDEN_HOST_VULKAN (off by default) and runs the two files' tags on Mesa's lavapipe
   # (mesa-vulkan-drivers), a CPU Vulkan device; VK_ICD_FILENAMES names its ICD so that no other
@@ -486,6 +487,9 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The source-revert step reads the three #52 fix commits and their parents.
+          fetch-depth: 0
 
       - name: Locate the caches
         run: |
@@ -594,11 +598,10 @@ jobs:
       # AC2's red state, apart from the green run above: the three #52 clear fixes sit behind
       # EDEN_NX2_CLEAR_FIXES, read once at start (vk_rasterizer.cpp and blit_image.cpp), and 0
       # restores all three behaviours from before them: the packed attachment index, the masked
-      # clear's slot 0, and its depth-stencil state. Reverting the three commits in the source
-      # instead would also drop the harness and restore ClearColor's old signature, which the
-      # cases call, so the build would fail before any case ran. Here the cases must fail: a skip
-      # exits 0 and proves nothing, and a crash writes no report, so the step requires a non-zero
-      # exit and a failed assertion in the JUnit report.
+      # clear's slot 0, and its depth-stencil state. The step after maxwell_atom_inc_execution
+      # proves the same cases against the source with those commits reverted. Here the cases must
+      # fail: a skip exits 0 and proves nothing, and a crash writes no report, so the step
+      # requires a non-zero exit and a failed assertion in the JUnit report.
       - name: "Run vk_framebuffer_clear with the three #52 clear fixes reverted"
         run: |
           tests="$RUNNER_TEMP/build-vulkan/bin/tests"
@@ -629,6 +632,48 @@ jobs:
             exit 1
           fi
           echo "::notice title=Vulkan device tests on lavapipe::maxwell_atom_inc_execution $((SECONDS - start)) s"
+
+      # AC2's red state from the source: revert the three #52 fix commits' renderer hunks in the
+      # tree the cases build against, then rebuild and run the cases; they must fail. The cases
+      # stay at HEAD: they are the proof, not the code under test. A whole-commit git revert would
+      # delete the cases (the first commit adds the file) and take the query-cache guard the
+      # cases need (the same commit), so this reverts only the renderer paths that carry the
+      # fixes; tools/ci/shim-clear-revert.py gives the old ClearColor the slot argument the cases
+      # pass and drops it. A skip exits 0 and a crash writes no report, so the run must fail with
+      # a failed assertion in its JUnit report. The green run and the atom-inc run above keep the
+      # unreverted tree.
+      - name: "Rebuild and run vk_framebuffer_clear with the three #52 fix commits reverted"
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          paths=(
+            Eglantine/src/video_core/host_shaders/vulkan_color_clear.frag
+            Eglantine/src/video_core/renderer_vulkan/blit_image.cpp
+            Eglantine/src/video_core/renderer_vulkan/blit_image.h
+            Eglantine/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+          )
+          for commit in d97b77e06e fde97f411a a5887dbdd8; do
+            patch="$RUNNER_TEMP/clear-revert-$commit.patch"
+            git diff "$commit^" "$commit" -- "${paths[@]}" > "$patch"
+            if [ -s "$patch" ]; then
+              git apply -R "$patch"
+            fi
+          done
+          python3 tools/ci/shim-clear-revert.py
+          bash tools/sync-eden-source.sh "$RUNNER_TEMP/eden-host"
+          cmake --build "$RUNNER_TEMP/build-vulkan" --target tests -j "$JOBS" -- -k 0
+          tests="$RUNNER_TEMP/build-vulkan/bin/tests"
+          if "$tests" -r junit -o "$RUNNER_TEMP/clear-source-reverted.xml" \
+              "[video_core][vulkan][texture_cache]" > "$RUNNER_TEMP/clear-source-reverted.log" 2>&1; then
+            cat "$RUNNER_TEMP/clear-source-reverted.log"
+            echo "the source-reverted run passed: the clear cases do not catch the three #52 fixes"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/clear-source-reverted.log"
+          grep -Eq 'failures="[1-9][0-9]*"' "$RUNNER_TEMP/clear-source-reverted.xml" || {
+            echo "the source-reverted run failed without a failed assertion: it crashed or ran none"
+            exit 1
+          }
+          echo "::notice title=Vulkan device tests on lavapipe::vk_framebuffer_clear fails with the three #52 fix commits reverted in the source"
 
       # AC4: the job's time, for the #42 AC3 budget check. The status comment also reads it from
       # the run's jobs.
