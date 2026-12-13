@@ -1796,12 +1796,14 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
         }
     }
 
-    const bool early_unlock = !is_indirect && !frame_dump.Capturing() && !prepared &&
-                              !OcarinaTemporalEnabled() && oot_4k_scene_frame != render_trace_frame &&
-                              !native_draw_capture;
+    // EDEN_NX2_PORT_PERF_CACHES (#57): the early work record moves ahead of the draw. Off, the
+    // post-draw record below runs as in the base, so completed early downloads keep landing.
+    const bool early_unlock = VideoCore::PortSwitches::PerfCaches() && !is_indirect &&
+                              !frame_dump.Capturing() && !prepared && !OcarinaTemporalEnabled() &&
+                              oot_4k_scene_frame != render_trace_frame && !native_draw_capture;
     // The upstream early unlock of the texture and buffer locks stays out: our Draw holds no such
     // locks. The early work record keeps the perf caches' download check fed.
-    if (VideoCore::PortSwitches::PerfCaches() && early_unlock) {
+    if (early_unlock) {
         buffer_cache.NoteWorkRecorded(false);
     }
 
