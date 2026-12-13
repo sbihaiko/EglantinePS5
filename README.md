@@ -31,12 +31,13 @@ This repository adds the memory and swap work, the driver guard for broken pipel
 
 Ocarina of Time on a PS5 Pro, 8 and 9 December 2026:
 
-| Change | Result |
-|---|---|
-| Store bound at 16 GiB | A session passed 8 GiB and kept running; before, the app ended at 8192 MiB. |
-| `EDEN_PIPELINE_KEEP=3000` | Driver memory fell from 3,699 to 1,502 MiB; about 33 FPS at 15 minutes, against 15 FPS. |
-| `EDEN_SWAP_BURST_MIB=1024` against 4096 | 2,027 writes took 18 s, about 9 ms each, against 250 s. |
-| A kept store against an empty one | 6% of windows below 20 FPS against 37%; the kept session averaged 37.7 FPS. |
+| Session | Switches | Result |
+|---|---|---|
+| 8 December | `EDEN_SWAP_MIB=12288`, `EDEN_SWAP_BURST_MIB=4096`, `EDEN_SWAP_KEEPER=1` | A later session passed 8 GiB and kept running; before, the app ended at 8192 MiB. |
+| 8 December | `EDEN_SWAP_BURST_MIB=4096`, `EDEN_SWAP_KEEPER=1` | 24 of 266 windows fell below 20 FPS; the open field held 37 FPS. |
+| 9 December | `EDEN_PIPELINE_KEEP=3000` | Driver memory fell from 3,699 MiB to 1,502 MiB; about 33 FPS at 15 minutes. |
+| 9 December | `EDEN_SWAP_BURST_MIB=1024` against 4096 | 2,027 writes took 18 s, about 9 ms each; 2,327 writes at 4096 took 250 s. |
+| 9 December | a kept store against an empty one | The empty store ran 5 minutes, with 16 of 43 windows below 20 FPS; the kept store ran 12 minutes, with 8 of 133. The kept session averaged 37.7 FPS. |
 
 Full notes: [docs/CHANGELOG.md](docs/CHANGELOG.md), [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
 
@@ -54,7 +55,7 @@ Full notes: [docs/CHANGELOG.md](docs/CHANGELOG.md), [docs/GUEST-MEMORY-SWAP.md](
 
 1. Download and extract the release ZIP.
 2. Copy the `PPSA98515` folder to `/data/homebrew/PPSA98515`, or to a folder that [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus/releases/tag/1.7beta4) 1.7beta4+ scans.
-3. Make sure the local ELF loader listens on TCP port 9021; menu updates use it.
+3. Make sure the local ELF loader listens on TCP port 9021; menu updates use it. With a ShadowMountPlus older than 1.7beta4, the app falls back to its bundled Lapy helper, sent through the same loader; keep `self-updater.elf` in the app folder.
 4. Put your own dumped keys, firmware and games in a game files folder:
 
 ```text
@@ -98,7 +99,7 @@ The app keeps its data in `/data/eglantineps5`: settings in `config/`, saves in 
 
 A Switch 2 game (title ID `0400…`) starts with **Faster GPU emulation** on and **Reactive flushing** off; Ocarina of Time starts with **Faster CPU emulation** on. `"gpu_clock"` takes `normal`, `boost`, `overclock` or `fixed`; Mario Kart World gets `fixed`.
 
-**The swap store** holds compressed memory in `cache/swap/`. It writes only after an allocation fails, at most 1 GiB at once and 8 GiB an hour, never into the last 1 GiB free. Deleting it with no game running is safe. Rules: [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
+**The swap store** holds compressed memory in `cache/swap/`. With the keeper off (the default), it writes only after an allocation fails; `EDEN_SWAP_KEEPER=1` writes once the pool has stayed short for 3 s. It writes at most 1 GiB at once and 8 GiB an hour, never into the last 1 GiB free. The 16,384 value takes 2 MiB more of the heap. Deleting it with no game running is safe. Rules: [docs/GUEST-MEMORY-SWAP.md](docs/GUEST-MEMORY-SWAP.md).
 
 **Switches in `env.txt`.** The app reads `/data/homebrew/PPSA98515/env.txt` at start, one `NAME=value` per line. Every switch is off unless the file sets it.
 
@@ -123,7 +124,7 @@ Other switches are in their documents under `docs/`.
 - **Ocarina of Time drops frames at area changes.** 24 of 266 windows fell below 20 FPS; the open field held 37 FPS.
 - **The pool is short under pressure.** The store holds memory free at the price of stalls of 0.3 to 4.6 s.
 - **Two pipelines have no vertex shader in every session.** [#16](https://github.com/sbihaiko/EglantinePS5/issues/16) tracks them.
-- **Mario Kart World** has frames of several seconds when a track loads, and some games hang on the loading screen.
+- **Mario Kart World** has frames of several seconds when a track loads, and some games hang on the loading screen. Before memory went in 64 KiB pieces, the store wrote 2.2 to 2.5 GiB in 30 minutes; it now writes 0.5 to 0.9 GiB. An hour-long session has not been measured since.
 
 This is a testing pre-release, not a compatibility guarantee.
 
@@ -142,9 +143,9 @@ Open a [GitHub issue](https://github.com/sbihaiko/EglantinePS5/issues) with the 
 
 ## Thanks
 
-Filesystem elevation follows [PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon) by ArkSama. Fork contributions:
+All credit for the emulator core belongs to the Eglantine and Eden projects and their contributors.
 
-Fork contributions:
+Filesystem elevation follows [PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon) by ArkSama.
 
 | Contributor | Contribution |
 |---|---|
