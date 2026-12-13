@@ -1092,6 +1092,8 @@ private:
     /// format, and no memory for zeros or no layout to put them in).
     std::array<u64, 4> tc_recycled_defined{};
     u64 tc_recycled_left{};
+    /// Images of their own that StaleSkipZero gave zeros at a stale-page skip (#117).
+    u64 tc_stale_zeroed{};
     /// The four cases of tc_recycled_defined.
     enum class RecycledCase : u8 { StaleSkip, MemoryBackoff, LayersNoMemory, UploadNoMemory };
     /// A pooled image whose first use defines none of it is given zeros (see
