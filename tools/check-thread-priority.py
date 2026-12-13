@@ -209,10 +209,17 @@ vdec = ps5_block_after(gsv, 'Common::SetCurrentThreadName("nx2:vdec");')
 assert 'Apply("nx2:vdec", "Decoder", ::Eden::ThreadPriority::kDecoderStep)' in vdec
 loop = body_of(gsv, 'void DecodeLoop()')
 assert 'DecodedAheadFrom(std::getenv("EDEN_NX2_VDEC_AHEAD"))' in loop and 'MaxDecodedAhead' not in gsv
-manager = (src / 'audio_core/audio_manager.cpp').read_text()
-assert 'SetCurrentThreadPriority(Common::ThreadPriority::High)' in ps5_block_after(manager, 'SetCurrentThreadName("AudioManager");')
-service = (src / 'core/hle/service/audio/audio.cpp').read_text()
-assert 'SetCurrentThreadPriority(Common::ThreadPriority::High)' in ps5_block_after(service, 'void LoopProcess(Core::System& system) {')
+# AudioManager and audio never set a priority before #116: switches off, they only log (no
+# fallback, so no legacy pthread_setschedparam call), as nx2:vdec.
+high_no_fallback = re.compile(r'::Eden::ThreadPriority::Apply\(Common::CurrentThreadName\(\), "High",\s*'
+                              r'::Eden::ThreadPriority::kLevelSteps\[2\]\);')
+for path, anchor in (('audio_core/audio_manager.cpp', 'SetCurrentThreadName("AudioManager");'),
+                     ('core/hle/service/audio/audio.cpp', 'void LoopProcess(Core::System& system) {')):
+    text = (src / path).read_text()
+    block = ps5_block_after(text, anchor)
+    assert high_no_fallback.search(block), f'{path}: no High Apply without fallback'
+    assert 'SetCurrentThreadPriority' not in block and 'legacy' not in block, f'{path}: passes a fallback'
+    assert '#include "headless/thread_priority.h"' in text, path
 assert 'FrameDelayFrom(std::getenv("EDEN_NX2_VDEC_FRAME_DELAY"))' in decoder
 assert re.search(r'av_opt_set_int\(context->priv_data, "max_frame_delay"', decoder)
 docs = (root / 'docs/OOT-MEMORY.md').read_text()

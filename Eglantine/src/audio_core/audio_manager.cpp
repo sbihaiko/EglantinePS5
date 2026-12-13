@@ -7,6 +7,7 @@
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/hle/service/audio/errors.h"
+#include "headless/thread_priority.h"
 
 namespace AudioCore {
 
@@ -15,8 +16,10 @@ AudioManager::AudioManager() {
         Common::SetCurrentThreadName("AudioManager");
 #if !defined(__PROSPERO__) // not PS5
 #else // PS5
-        // (#116) As the audio renderer's threads; only logged without EDEN_PS5_PRIO_LADDER.
-        Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
+        // (#116) High, as the audio renderer's threads, with EDEN_PS5_PRIO_LADDER or EDEN_PS5_PRIO;
+        // otherwise only logged. No fallback: this thread never set a priority before.
+        ::Eden::ThreadPriority::Apply(Common::CurrentThreadName(), "High",
+                                      ::Eden::ThreadPriority::kLevelSteps[2]);
 #endif // PS5
         std::unique_lock l{events.GetAudioEventLock()};
         events.ClearEvents();

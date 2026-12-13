@@ -18,6 +18,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm/sm.h"
+#include "headless/thread_priority.h"
 
 namespace Service::Audio {
 
@@ -188,9 +189,11 @@ public:
 void LoopProcess(Core::System& system) {
 #if !defined(__PROSPERO__) // not PS5
 #else // PS5
-    // (#116) The audio service thread ("audio") as the audio renderer's threads; only logged
-    // without EDEN_PS5_PRIO_LADDER.
-    Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
+    // (#116) The audio service thread ("audio"): High, as the audio renderer's threads, with
+    // EDEN_PS5_PRIO_LADDER or EDEN_PS5_PRIO; otherwise only logged. No fallback: this thread never
+    // set a priority before.
+    ::Eden::ThreadPriority::Apply(Common::CurrentThreadName(), "High",
+                                  ::Eden::ThreadPriority::kLevelSteps[2]);
 #endif // PS5
     auto server_manager = std::make_unique<ServerManager>(system);
     auto sysmix = std::make_shared<Nx2SysmixStreams>(system);
