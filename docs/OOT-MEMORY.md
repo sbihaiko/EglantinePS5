@@ -537,7 +537,7 @@ Use the same place in the world for every run. Change one switch at a time.
 
 ### Queue submissions by call site and the delayed-fence kick (issue #115, 2026-12-13)
 
-In Hyrule Castle GPUBack limits the frame. radv/ps5 shows about 2,400 queue submissions a second, about 150 a frame. Their suspend, AGC, claim, copy, and flush cost about 230 ms a second, about 30% of GPUBack. Two switches are new. Both are off by default. Nothing here is compiled by CI yet or measured on the console.
+In Hyrule Castle GPUBack limits the frame. radv/ps5 shows about 2,400 queue submissions a second, about 150 a frame. Their suspend, AGC, claim, copy, and flush cost about 230 ms a second, about 30% of GPUBack. Two switches are new. Both are off by default. CI compiles this change and runs the host test. The console measurement is pending for the owner: no console session has run it.
 
 #### Switches
 
@@ -561,14 +561,28 @@ EDEN_SUBMIT_SITE kind=other per_s=<rate> per_frame=<rate> count=<n> sites=<n>
 - The report prints the 16 largest sites. The `kind=other` line adds up the rest.
 - `with_upload` counts the submissions that carry the upload command buffer too. Compare Eden's count with the radv/ps5 `count`.
 - `queue_submits` counts the `vkQueueSubmit` calls that returned `VK_SUCCESS` on the Vulkan worker. The worker runs behind the recording thread, so this count can lag `submits + finishes` by a few submissions.
-- The table holds 64 sites. `sites_dropped` counts the submissions of the sites after the 64th.
+- The table holds 64 sites. `sites_dropped` counts the events of the sites after the 64th. The total line and the kind totals still count them; only their own lines are missing.
 - The key uses the pointer of the file name. One file can show on two lines.
 - The present manager's `vkQueueSubmit` calls are not counted.
 - A `deferred` line has the cause of its caller when the caller gives one: `fence queue` (`InnerFence::Queue`), `DMA clear`, `DMA copy`, and, with `EDEN_NX2_FENCE_KICK_DEFER=1`, `fence kick (query report)` and `fence kick (setting)`. The other deferred lines show `-`.
 
-The fence path has new causes, in this report and in the `EDEN_NX2_GPU_PROFILE` report: `fence kick (query report)`, `fence kick (setting)`, and `fence queue`. Before, the kicks showed as `fence wait` and `InnerFence::Queue` showed as `-`. The other fence sites keep `fence wait`. The render flush hook (GPURender serves the back's request) now shows as `render flush hook`, not `-`.
+With `EDEN_NX2_SUBMIT_SITES=1` or `EDEN_NX2_FENCE_KICK_DEFER=1` on, the fence path has new causes, in this report and in the `EDEN_NX2_GPU_PROFILE` report: `fence kick (query report)`, `fence kick (setting)`, and `fence queue`. With both switches off, the kick keeps the old cause `fence wait`, so the profile's `Submits` lines do not change. Before, the kicks showed as `fence wait` and `InnerFence::Queue` showed as `-`. The other fence sites keep `fence wait`. With `EDEN_NX2_SUBMIT_SITES=1`, the render flush hook (GPURender serves the back's request) shows as `render flush hook`; with the switch off, its cause stays `-`.
 
 Why the deferred kick is safe: the fencing thread asks the back for the submission when it waits for the fence (`InnerFence::Wait`, `Scheduler::WaitSubmitted`). The back serves the request between ring entries or before it sleeps. A forced wait (`WaitPendingFences`) still submits for itself, so the documented Ocarina of Time deadlock does not come back. This analysis is from the code. No run proves it.
+
+#### Measurements pending
+
+The console belongs to the owner, and no console session has run this change. Every acceptance criterion of issue #115 is open:
+
+1. AC1: no 60 s `EDEN_NX2_GPU_PROFILE=1` capture in Hyrule Castle.
+2. AC2: no table of submissions a second by Eden call site and the radv/ps5 `count`.
+3. AC3: no answer whether one radv/ps5 submission equals one `Scheduler::Flush`.
+4. AC4: no A/B of `EDEN_NX2_FENCE_FLUSH_US` at 500, 2000 and 0.
+5. AC5: no measured 40% cut in castle submissions a second against fix57.
+6. AC6: no `EDEN_CPU_FRAME frame_ms` comparison.
+7. AC7: no 10-minute play in the forest and the castle.
+
+The "Order to test" below is the plan for those runs. It holds no result.
 
 #### Order to test
 

@@ -58,12 +58,34 @@ TEST_CASE("Submit sites drop new sites past the limit and empty on take",
     REQUIRE(full.used == SubmitSiteTable::MaxSites);
     REQUIRE(full.dropped == 3);
     REQUIRE(full.sites[0].count == 2);
+    // 64 stored events, 3 dropped events for the sites past the limit, and one repeat.
     REQUIRE(full.totals[static_cast<size_t>(SubmitSiteKind::Submit)] ==
-            SubmitSiteTable::MaxSites + 1);
+            SubmitSiteTable::MaxSites + 4);
 
     const auto empty = table.Take();
     REQUIRE(empty.used == 0);
     REQUIRE(empty.dropped == 0);
+}
+
+TEST_CASE("Submit sites count a dropped site in its kind total",
+          "[video_core][submit_sites]") {
+    SubmitSiteTable table;
+    for (u32 line = 0; line < SubmitSiteTable::MaxSites; ++line) {
+        table.Count(SubmitSiteKind::Submit, FileA, line, nullptr);
+    }
+    for (u32 line = 0; line < 3; ++line) {
+        table.Count(SubmitSiteKind::Finish, FileB, line, nullptr);
+    }
+    table.Count(SubmitSiteKind::Deferred, FileB, 20, Kick);
+
+    const auto snapshot = table.Take();
+    REQUIRE(snapshot.used == SubmitSiteTable::MaxSites);
+    REQUIRE(snapshot.dropped == 4);
+    // The sites after the 64th have no line of their own, but the totals still hold them.
+    REQUIRE(snapshot.totals[static_cast<size_t>(SubmitSiteKind::Submit)] ==
+            SubmitSiteTable::MaxSites);
+    REQUIRE(snapshot.totals[static_cast<size_t>(SubmitSiteKind::Finish)] == 3);
+    REQUIRE(snapshot.totals[static_cast<size_t>(SubmitSiteKind::Deferred)] == 1);
 }
 
 TEST_CASE("Submit site file names drop their directories", "[video_core][submit_sites]") {

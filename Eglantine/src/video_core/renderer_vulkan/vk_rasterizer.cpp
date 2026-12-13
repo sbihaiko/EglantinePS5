@@ -791,7 +791,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
          VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_RENDER_OWNS"))) {
         VideoCommon::GpuSplit::Get().SetRenderFlushHook(
             [](void* argument) {
-                static_cast<Scheduler*>(argument)->FlushDeferred("render flush hook");
+                // The cause is for EDEN_NX2_SUBMIT_SITES; with it off the GPU profile keeps "-".
+                static_cast<Scheduler*>(argument)->FlushDeferred(
+                    SubmitSitesEnabled() ? "render flush hook" : nullptr);
             },
             &scheduler);
     }

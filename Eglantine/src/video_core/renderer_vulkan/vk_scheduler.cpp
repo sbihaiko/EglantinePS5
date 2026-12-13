@@ -48,6 +48,20 @@ extern "C" bool eden_vulkan_handoff_enabled();
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
+
+/// EDEN_NX2_SUBMIT_SITES=1 (issue #115): the report is on. Read once, at the first call.
+bool SubmitSitesEnabled() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_SUBMIT_SITES");
+        const bool on = value != nullptr && std::strtol(value, nullptr, 10) != 0;
+        if (on) {
+            std::fprintf(stderr, "EDEN_NX2_SUBMIT_SITES=%s\n", value);
+        }
+        return on;
+    }();
+    return enabled;
+}
+
 namespace {
 // GPU execution time: timestamps at the start and end of each upload+graphics submission, summed
 // once the GPU has run it. For development (dev_vulkan.h gpu_time) printed every 5 s as
@@ -284,18 +298,6 @@ void ReportSubmitCounts() {
 /// buffer too (two command buffers in one vkQueueSubmit), to relate Eden's count to the
 /// radv/ps5 `count`. `queue_submits` counts vkQueueSubmit calls that succeeded on the Vulkan
 /// worker, which runs behind the recording thread.
-bool SubmitSitesEnabled() {
-    static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_SUBMIT_SITES");
-        const bool on = value != nullptr && std::strtol(value, nullptr, 10) != 0;
-        if (on) {
-            std::fprintf(stderr, "EDEN_NX2_SUBMIT_SITES=%s\n", value);
-        }
-        return on;
-    }();
-    return enabled;
-}
-
 std::mutex g_sites_mutex;
 SubmitSiteTable g_sites;
 u64 g_sites_window_start = 0;
@@ -341,7 +343,7 @@ void ReportSubmitSites() {
     std::fwrite(report, 1, used, stderr);
     std::fflush(stderr);
 }
-}
+} // namespace
 
 void CountSubmitSiteFrame() {
     if (SubmitSitesEnabled()) {
@@ -523,10 +525,6 @@ bool Scheduler::DeferFlush(const char* cause, std::source_location location) {
     CountProfileSite("Flushes deferred", location.file_name(), location.line());
     CountSubmitSite(SubmitSiteKind::Deferred, location, cause);
     return true;
-}
-
-void Scheduler::CountDeferredSubmit(const char* cause, std::source_location location) {
-    CountSubmitSite(SubmitSiteKind::Deferred, location, cause);
 }
 
 void Scheduler::FlushDeferred(const char* cause, std::source_location location) {

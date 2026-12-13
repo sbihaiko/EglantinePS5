@@ -37,11 +37,13 @@ public:
         std::array<SubmitSite, MaxSites> sites;
         size_t used;
         u64 dropped;
-        /// Totals by SubmitSiteKind.
+        /// Totals by SubmitSiteKind, including the events of the sites past MaxSites.
         std::array<u64, 3> totals;
     };
 
     void Count(SubmitSiteKind kind, const char* file, u32 line, const char* cause) noexcept {
+        // A site past MaxSites has no line of its own, but its event still reaches the totals.
+        ++totals[static_cast<size_t>(kind)];
         for (size_t i = 0; i < used; ++i) {
             SubmitSite& site = sites[i];
             if (site.line == line && site.kind == kind && site.cause == cause &&
@@ -63,18 +65,18 @@ public:
         std::copy_n(sites.begin(), used, snapshot.sites.begin());
         snapshot.used = used;
         snapshot.dropped = dropped;
+        snapshot.totals = totals;
         used = 0;
         dropped = 0;
+        totals = {};
         std::sort(snapshot.sites.begin(), snapshot.sites.begin() + snapshot.used,
                   [](const SubmitSite& a, const SubmitSite& b) { return a.count > b.count; });
-        for (size_t i = 0; i < snapshot.used; ++i) {
-            snapshot.totals[static_cast<size_t>(snapshot.sites[i].kind)] += snapshot.sites[i].count;
-        }
         return snapshot;
     }
 
 private:
     std::array<SubmitSite, MaxSites> sites{};
+    std::array<u64, 3> totals{};
     size_t used = 0;
     u64 dropped = 0;
 };

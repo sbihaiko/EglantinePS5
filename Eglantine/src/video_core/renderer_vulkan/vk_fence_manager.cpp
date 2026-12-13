@@ -29,9 +29,11 @@ void InnerFence::Queue() {
     }
     // Get the current tick so we can wait for it
     wait_tick = scheduler.CurrentTick();
-    // The cause names this site in EDEN_NX2_SUBMIT_SITES and the GPU profile.
-    if (!scheduler.DeferFlush("fence queue")) {
-        scheduler.Flush({}, {}, std::source_location::current(), "fence queue");
+    // The cause names this site in EDEN_NX2_SUBMIT_SITES and the GPU profile while the report is
+    // on. With it off, the profile's Submits line keeps the cause it had ("-").
+    const char* const cause = SubmitSitesEnabled() ? "fence queue" : nullptr;
+    if (!scheduler.DeferFlush(cause)) {
+        scheduler.Flush({}, {}, std::source_location::current(), cause);
     }
 }
 
@@ -108,12 +110,19 @@ void FenceManager::SubmitDelayedFenceWork() {
         }
         return on;
     }();
-    // The cause keeps the two reasons apart in EDEN_NX2_SUBMIT_SITES and the GPU profile.
-    const char* const cause = VideoCore::g_signaling_query_report_fence
-                                  ? "fence kick (query report)"
-                                  : "fence kick (setting)";
-    if (defer) {
-        Scheduler::CountDeferredSubmit(cause);
+    // The new causes name the two kicks in EDEN_NX2_SUBMIT_SITES and the GPU profile. With both
+    // switches off, keep the cause this path had through SubmitDeferredWork ("fence wait"), so
+    // the profile's Submits lines do not change.
+    const bool named = defer || SubmitSitesEnabled();
+    const char* const cause =
+        named ? (VideoCore::g_signaling_query_report_fence ? "fence kick (query report)"
+                                                          : "fence kick (setting)")
+              : "fence wait";
+    // With the switch on, leave the submission to the flush window (Scheduler::DeferFlush), which
+    // sets flush_pending so the back serves it before it sleeps or when another thread asks. If
+    // the window has passed or the caller is not the back, DeferFlush declines and the submit
+    // below runs, as it does with the switch off.
+    if (defer && scheduler.DeferFlush(cause)) {
         return;
     }
     if (VideoCore::PortSwitches::Phase12() ? VideoCommon::GpuSplit::OwnsScheduler()
