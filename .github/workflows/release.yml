@@ -452,7 +452,9 @@ jobs:
 
   # The Vulkan device tests (#62). vk_framebuffer_clear (the three #52 clear fixes) and
   # maxwell_atom_inc_execution (ATOM.E.INC and ATOM.E.DEC on the device) record commands and run
-  # them on a real device. The host build leaves the Vulkan renderer out by default, so they
+  # them on a real device. The job runs vk_framebuffer_clear twice, in separate steps: green, and
+  # once with the three fixes reverted, which must fail (AC2's red state). The host build leaves
+  # the Vulkan renderer out by default, so they
   # cannot link there, and they sit in the full tests target. This job configures that target
   # with EDEN_HOST_VULKAN (off by default) and runs the two files' tags on Mesa's lavapipe
   # (mesa-vulkan-drivers), a CPU Vulkan device; VK_ICD_FILENAMES names its ICD so that no other
@@ -586,6 +588,31 @@ jobs:
           run_cases "[video_core][vulkan][scheduler]" "$RUNNER_TEMP/clear-rescale.log" 1
           ran=$SECONDS
           echo "::notice title=Vulkan device tests on lavapipe::build $((built - start)) s, vk_framebuffer_clear $((ran - built)) s"
+
+      # AC2's red state, apart from the green run above: the three #52 clear fixes sit behind
+      # EDEN_NX2_CLEAR_FIXES, read once at start (vk_rasterizer.cpp and blit_image.cpp), and 0
+      # restores all three behaviours from before them: the packed attachment index, the masked
+      # clear's slot 0, and its depth-stencil state. Reverting the three commits in the source
+      # instead would also drop the harness and restore ClearColor's old signature, which the
+      # cases call, so the build would fail before any case ran. Here the cases must fail: a skip
+      # exits 0 and proves nothing, and a crash writes no report, so the step requires a non-zero
+      # exit and a failed assertion in the JUnit report.
+      - name: "Run vk_framebuffer_clear with the three #52 clear fixes reverted"
+        run: |
+          tests="$RUNNER_TEMP/build-vulkan/bin/tests"
+          if EDEN_NX2_CLEAR_FIXES=0 "$tests" -r junit \
+              -o "$RUNNER_TEMP/clear-reverted.xml" \
+              "[video_core][vulkan][texture_cache]" > "$RUNNER_TEMP/clear-reverted.log" 2>&1; then
+            cat "$RUNNER_TEMP/clear-reverted.log"
+            echo "the reverted run passed: the clear cases do not catch the three #52 fixes"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/clear-reverted.log"
+          grep -Eq 'failures="[1-9][0-9]*"' "$RUNNER_TEMP/clear-reverted.xml" || {
+            echo "the reverted run failed without a failed assertion: it crashed or ran none"
+            exit 1
+          }
+          echo "::notice title=Vulkan device tests on lavapipe::vk_framebuffer_clear fails with the #52 fixes reverted"
 
       # AC3: maxwell_atom_inc_execution runs on lavapipe, and its assertion count proves it did.
       - name: Run maxwell_atom_inc_execution on lavapipe
