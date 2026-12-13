@@ -28,3 +28,14 @@ TEST_CASE("Overlap write-backs stay on only for the tested titles",
     REQUIRE_FALSE(
         WritebackDefault(FireEmblemFortunesWeaveProgramId, RendererBackend::OpenGL_SPIRV));
 }
+
+TEST_CASE("A stale-page skip gives zeros by default only in Ocarina of Time",
+          "[video_core][texture_cache][writeback]") {
+    using namespace VideoCommon::WritebackSwitches;
+    // Post-process targets wash out after the map (#117): the skip leaves recycled host memory.
+    REQUIRE(StaleSkipZero(OcarinaOfTimeProgramId, nullptr));
+    REQUIRE_FALSE(StaleSkipZero(0, nullptr));
+    REQUIRE_FALSE(StaleSkipZero(OcarinaOfTimeProgramId, "0"));
+    REQUIRE(StaleSkipZero(0, "1"));
+    REQUIRE(StaleSkipZero(OcarinaOfTimeProgramId, "1"));
+}

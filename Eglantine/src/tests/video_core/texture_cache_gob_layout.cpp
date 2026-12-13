@@ -1262,6 +1262,43 @@ TEST_CASE("A pooled image's first refresh gives it zeros where nothing is upload
     }
 }
 
+TEST_CASE("A stale-page skip gives zeros to an image of its own in Ocarina of Time",
+          "[video_core][texture_cache][image_pool]") {
+    // #117: a skipped post-process target otherwise keeps recycled host memory (Inf and NaN).
+    Fixture f;
+    Cache& cache = *f.cache;
+    const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
+    auto& image = Access::Image(cache, id);
+    const u64 saved_program_id = Settings::GetCurrentProgramID();
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramID(saved_program_id);
+    };
+    // Relies on no page of this range being marked as written by a buffer (see above).
+    Tegra::g_nx2_ampere.store(true);
+    SCOPE_EXIT {
+        Tegra::g_nx2_ampere.store(false);
+    };
+
+    SECTION("Ocarina of Time") {
+        Settings::SetCurrentProgramID(0x0400486024DEC000ULL);
+        Access::MarkStale(cache, image.cpu_addr, image.guest_size_bytes);
+        image.recycled = false;
+        Access::RefreshContents(cache, id);
+        CHECK(f.runtime.defined_calls == 1);
+        CHECK(f.runtime.defined_may_allocate);
+        CHECK(f.runtime.transitions == 0);
+        CHECK(Access::RecycledDefinedIn(cache, RecycledCase::StaleSkip) == 1);
+    }
+    SECTION("Any other title keeps only the layout") {
+        Settings::SetCurrentProgramID(0);
+        Access::MarkStale(cache, image.cpu_addr, image.guest_size_bytes);
+        image.recycled = false;
+        Access::RefreshContents(cache, id);
+        CHECK(f.runtime.defined_calls == 0);
+        CHECK(f.runtime.transitions == 1);
+    }
+}
+
 TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the throw is caught",
           "[video_core][texture_cache][image_pool]") {
     Fixture f;
