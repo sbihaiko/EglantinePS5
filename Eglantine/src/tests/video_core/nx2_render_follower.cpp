@@ -16,6 +16,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_render_follower.h"
 
 namespace {
@@ -25,6 +27,20 @@ using VideoCommon::Nx2RenderFollower;
 void PlayUntilStop(Nx2RenderFollower& follower) {
     while (follower.PlayNext() != Nx2RenderFollower::Kind::Stop) {
     }
+}
+
+/// Sets EDEN_NX2_PORT_PERF_GPU the way the process reads it at start, then reads it.
+void SetPerfGpuEnv(const char* value) {
+#ifdef _WIN32
+    _putenv_s("EDEN_NX2_PORT_PERF_GPU", value != nullptr ? value : "");
+#else
+    if (value != nullptr) {
+        setenv("EDEN_NX2_PORT_PERF_GPU", value, 1);
+    } else {
+        unsetenv("EDEN_NX2_PORT_PERF_GPU");
+    }
+#endif
+    VideoCore::PortSwitches::ReadSwitch();
 }
 
 /// The trace the follower writes while a side stays parked: the sink runs on that side's thread.
@@ -281,6 +297,58 @@ TEST_CASE("Render follower ring keeps 10k mixed packets in order across wraps",
     CHECK(follower.OutOfOrder() == 0);
     CHECK(follower.Wraps() > 100);
     CHECK(follower.MaxDepth() > 1);
+}
+
+TEST_CASE("Render follower takes the ported ring only with EDEN_NX2_PORT_PERF_GPU",
+          "[nx2_render_follower]") {
+    // 4096 / 32 + 1 = 129 base slots; the ported ring rounds them up to 256.
+    REQUIRE(sizeof(Nx2RenderFollower::Header) == 32);
+    SCOPE_EXIT {
+        SetPerfGpuEnv(nullptr);
+    };
+    // GpuSplit::MaybeStart's call shape: spin, ahead, bytes.
+    SetPerfGpuEnv(nullptr);
+    Nx2RenderFollower off{std::chrono::nanoseconds{0}, true, 4096};
+    CHECK(off.Slots() == 129);
+    SetPerfGpuEnv("1");
+    Nx2RenderFollower on{std::chrono::nanoseconds{0}, true, 4096};
+    CHECK(on.Slots() == 256);
+
+    // The ported ring serves packets across many wraps, with a pad at the tail.
+    struct Small {
+        std::vector<u64>* out;
+        u64 sequence;
+        void operator()() const {
+            out->push_back(sequence);
+        }
+    };
+    struct Large {
+        std::vector<u64>* out;
+        u64 sequence;
+        std::array<u64, 40> words;
+        void operator()() const {
+            out->push_back(sequence);
+        }
+    };
+    std::vector<u64> played;
+    played.reserve(600);
+    std::jthread render{[&] { PlayUntilStop(on); }};
+    for (u64 sequence = 0; sequence < 600; ++sequence) {
+        if (sequence % 5 == 2) {
+            on.Post(sequence, Large{&played, sequence, {}});
+        } else {
+            on.Post(sequence, Small{&played, sequence});
+        }
+    }
+    on.Stop();
+    render.join();
+
+    REQUIRE(played.size() == 600);
+    for (u64 sequence = 0; sequence < played.size(); ++sequence) {
+        CHECK(played[sequence] == sequence);
+    }
+    CHECK(on.OutOfOrder() == 0);
+    CHECK(on.Wraps() > 0);
 }
 
 TEST_CASE("Render follower lends a call to GPURender and returns its result and exception",
