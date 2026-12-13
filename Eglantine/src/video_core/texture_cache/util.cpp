@@ -30,6 +30,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/decode_bc.h"
 #include "video_core/texture_cache/format_lookup_table.h"
@@ -1269,6 +1270,13 @@ void ParallelUnswizzleTexture(std::span<u8> output, std::span<const u8> input, u
                               u32 width, u32 height, u32 depth, u32 block_height, u32 block_depth,
                               u32 stride_alignment, bool native_tiling) {
     using namespace Common::Literals;
+    // EDEN_NX2_PORT_PERF_CACHES (#57): the band fan-out is new. Off, unswizzle on this thread as
+    // in the base.
+    if (!VideoCore::PortSwitches::PerfCaches()) {
+        UnswizzleTexture(output, input, bytes_per_pixel, width, height, depth, block_height,
+                         block_depth, stride_alignment, native_tiling);
+        return;
+    }
     const size_t pitch = size_t{width} * bytes_per_pixel;
     const size_t slice_host_bytes = pitch * height;
     const size_t total_host_bytes = slice_host_bytes * depth;
@@ -1433,8 +1441,11 @@ boost::container::small_vector<BufferImageCopy, 16> UnswizzleImage(
         size_t guest_layer_offset = 0;
         const size_t total_level_host_bytes =
             size_t{host_bytes_per_layer} * static_cast<size_t>(info.resources.layers);
+        // EDEN_NX2_PORT_PERF_CACHES (#57): the layer fan-out is new. Off, the loop below decodes
+        // every layer on this thread, as in the base.
         const bool can_parallel_layers =
-            info.resources.layers >= 4 && total_level_host_bytes >= (size_t{2} << 20) &&
+            VideoCore::PortSwitches::PerfCaches() && info.resources.layers >= 4 &&
+            total_level_host_bytes >= (size_t{2} << 20) &&
             guest_offset + static_cast<size_t>(info.resources.layers - 1) * layer_stride +
                     level_sizes[level] <=
                 input.size() &&
