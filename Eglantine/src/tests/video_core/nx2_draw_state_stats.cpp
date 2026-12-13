@@ -174,8 +174,11 @@ TEST_CASE("DrawStateStats: the repeat share of each path is counted apart", "[vi
     counter.Note(b, Path::Plain);
     counter.Note(b, Path::Plain);
     const Totals frame = counter.EndFrame();
+    REQUIRE(frame.compared[Index(Path::Fast)] == 1);
+    REQUIRE(frame.compared[Index(Path::Plain)] == 2);
     REQUIRE(RepeatShare(frame, Path::Fast) == 1.0);
-    REQUIRE(RepeatShare(frame, Path::Plain) == 1.0);
+    // The first plain draw changed the pipeline; the second repeated it.
+    REQUIRE(RepeatShare(frame, Path::Plain) == 0.5);
     REQUIRE(frame.changed[Index(Category::Pipeline)] == 1);
 }
 
