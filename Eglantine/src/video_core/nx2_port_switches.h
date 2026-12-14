@@ -173,6 +173,7 @@ inline std::atomic<bool> g_back_light_boundary{false};
 inline std::atomic<bool> g_uniform_keep_shrink{false};
 inline std::atomic<bool> g_payload_page_tag{false};
 inline std::atomic<bool> g_payload_cache_guard_skip{false};
+inline std::atomic<bool> g_vertex_repack_mask{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -244,6 +245,8 @@ inline void ReadSwitch() {
     g_payload_page_tag.store(Parse("EDEN_NX2_PAYLOAD_PAGE_TAG"), std::memory_order_relaxed);
     g_payload_cache_guard_skip.store(Parse("EDEN_NX2_PAYLOAD_CACHE_GUARD_SKIP"),
                                      std::memory_order_relaxed);
+    g_vertex_repack_mask.store(Parse("EDEN_NX2_PORT_VERTEX_REPACK_MASK"),
+                               std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -490,6 +493,12 @@ inline void ReadSwitch() {
 /// FenceManager::SignalOrdering. Off, the guard call stays, as before.
 [[nodiscard]] inline bool PayloadCacheGuardSkip() noexcept {
     return g_payload_cache_guard_skip.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_VERTEX_REPACK_MASK=1: GPUBack computes the next vertex repack mask read-only
+/// and lends a repacked draw before storing any mask. Off, it stores the mask first, as before.
+[[nodiscard]] inline bool VertexRepackMaskPlan() noexcept {
+    return g_vertex_repack_mask.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
