@@ -74,3 +74,33 @@ TEST_CASE("The dropped-image write-back switch is off by default and read at sta
     ReadSwitch();
     REQUIRE(GpuDropWriteback());
 }
+
+TEST_CASE("The keep-GPU-depth switch is off by default and read at start",
+          "[video_core][texture_cache][writeback]") {
+    using namespace VideoCommon::WritebackSwitches;
+    const char* const previous = std::getenv("EDEN_NX2_TC_KEEP_GPU_DEPTH");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_KEEP_GPU_DEPTH");
+        }
+        ReadSwitch();
+    };
+
+    unsetenv("EDEN_NX2_TC_KEEP_GPU_DEPTH");
+    ReadSwitch();
+    REQUIRE_FALSE(KeepGpuDepth());
+
+    setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "0", 1);
+    ReadSwitch();
+    REQUIRE_FALSE(KeepGpuDepth());
+
+    // Set after the read: the switch keeps what it read until the next ReadSwitch.
+    setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "1", 1);
+    REQUIRE_FALSE(KeepGpuDepth());
+    ReadSwitch();
+    REQUIRE(KeepGpuDepth());
+}

@@ -451,6 +451,14 @@ struct TextureCacheTestAccess {
         cache.frame_tick += 1000;
         cache.RunGarbageCollector(true, false);
     }
+    /// One collector run as if device memory had run out, with images old enough for the
+    /// aggressive pass (age 10) but not for the high-priority pass (age 25) or the bad-overlap
+    /// pass (age 12).
+    template <class C>
+    static void CollectAggressive(C& cache) {
+        cache.frame_tick += 15;
+        cache.RunGarbageCollector(true, false);
+    }
     template <class C>
     static void PollWritebacks(C& cache) {
         cache.FinishAsyncOverlapDownloads(false);
@@ -1643,4 +1651,101 @@ TEST_CASE("A dropped GPU-written image is written back so its next image keeps t
     REQUIRE_FALSE(f.runtime.uploaded_bytes.empty());
     CHECK(std::all_of(f.runtime.uploaded_bytes.begin(), f.runtime.uploaded_bytes.end(),
                       [](u8 byte) { return byte == fill; }));
+}
+
+TEST_CASE("The aggressive collector keeps a GPU-written depth image behind its switch",
+          "[video_core][texture_cache][collector_writeback]") {
+    // #120: after the map closes, Ocarina of Time's shadow depth maps were dropped by the
+    // aggressive collector with no write-back. Their pages stayed stale, and the next image over
+    // the range took the stale-page skip with zeros (#117). With EDEN_NX2_TC_KEEP_GPU_DEPTH=1 the
+    // aggressive pass keeps a GPU-written depth image with no guest copy; a colour image goes.
+    using VideoCommon::ImageFlagBits;
+    using VideoCore::Surface::PixelFormat;
+    Fixture f;
+    Cache& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.allow_cpu_uploads = true;
+    constexpr GPUVAddr depth_gpu_addr = 0x100000;
+    constexpr DAddr depth_cpu_addr = 0x10000;
+    constexpr GPUVAddr color_gpu_addr = 0x104000;
+    constexpr DAddr color_cpu_addr = 0x14000;
+    constexpr u8 depth_fill = 0xA5;
+    constexpr u8 color_fill = 0x5A;
+    auto depth_info = MakeInfo();
+    depth_info.format = PixelFormat::D32_FLOAT;
+    const auto color_info = MakeInfo();
+    const u64 saved_program_id = Settings::GetCurrentProgramID();
+    auto restore_program_id = SCOPE_GUARD { Settings::SetCurrentProgramID(saved_program_id); };
+    const bool saved_ampere = Tegra::g_nx2_ampere.load();
+    auto restore_ampere = SCOPE_GUARD { Tegra::g_nx2_ampere.store(saved_ampere); };
+    const auto save_env = [](const char* name) {
+        const char* const previous = std::getenv(name);
+        return previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    };
+    const auto restore_env = [](const char* name, const std::optional<std::string>& value) {
+        if (value) {
+            setenv(name, value->c_str(), 1);
+        } else {
+            unsetenv(name);
+        }
+    };
+    const auto previous_keep = save_env("EDEN_NX2_TC_KEEP_GPU_DEPTH");
+    const auto previous_drop = save_env("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+    SCOPE_EXIT {
+        restore_env("EDEN_NX2_TC_KEEP_GPU_DEPTH", previous_keep);
+        restore_env("EDEN_NX2_TC_GPU_DROP_WRITEBACK", previous_drop);
+        VideoCommon::WritebackSwitches::ReadSwitch();
+    };
+    Tegra::Nx2ClearGpuWrittenPages();
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::OcarinaOfTimeProgramId);
+    Tegra::g_nx2_ampere.store(true);
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "0", 1);
+
+    const auto depth = Access::Insert(cache, depth_info, depth_gpu_addr, depth_cpu_addr);
+    auto& depth_image = Access::Image(cache, depth);
+    const size_t depth_guest_size = depth_image.guest_size_bytes;
+    Access::WriteGpu(cache, depth, std::vector<u8>(depth_image.unswizzled_size_bytes, depth_fill));
+    // Not downloadable, as the console's huge depth shadow maps are (#120).
+    depth_image.flags |= ImageFlagBits::TrimmedLevels;
+    const auto color = Access::Insert(cache, color_info, color_gpu_addr, color_cpu_addr);
+    auto& color_image = Access::Image(cache, color);
+    const size_t color_guest_size = color_image.guest_size_bytes;
+    Access::WriteGpu(cache, color, std::vector<u8>(color_image.unswizzled_size_bytes, color_fill));
+
+    SECTION("Switch on: the depth image stays and the colour image goes") {
+        setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "1", 1);
+        VideoCommon::WritebackSwitches::ReadSwitch();
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, depth_cpu_addr, depth_guest_size) == 1);
+        CHECK(Access::ImagesIn(cache, color_cpu_addr, color_guest_size) == 0);
+        CHECK(f.runtime.downloads == 1);
+        CHECK(f.runtime.finishes == 1);
+        const auto kept = Access::Find(cache, depth_info, depth_gpu_addr);
+        CHECK(kept == depth);
+        if (kept != VideoCommon::NULL_IMAGE_ID) {
+            CHECK(True(Access::Image(cache, kept).flags & ImageFlagBits::GpuModified));
+        }
+        // Before the fix the depth image was dropped here and the next image over the range took
+        // the stale-page skip and got zeros. With the image kept, nothing is defined or uploaded.
+        if (kept == VideoCommon::NULL_IMAGE_ID) {
+            const auto next = Access::Insert(cache, depth_info, depth_gpu_addr, depth_cpu_addr);
+            Access::RefreshContents(cache, next);
+        }
+        CHECK(f.runtime.defined_calls == 0);
+        CHECK(f.runtime.transitions == 0);
+        CHECK(f.runtime.uploaded.empty());
+    }
+    SECTION("Switch off: the depth image is dropped and the next image gets zeros") {
+        unsetenv("EDEN_NX2_TC_KEEP_GPU_DEPTH");
+        VideoCommon::WritebackSwitches::ReadSwitch();
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, depth_cpu_addr, depth_guest_size) == 0);
+        CHECK(Access::ImagesIn(cache, color_cpu_addr, color_guest_size) == 0);
+        CHECK(f.runtime.downloads == 1);
+        const auto next = Access::Insert(cache, depth_info, depth_gpu_addr, depth_cpu_addr);
+        Access::RefreshContents(cache, next);
+        CHECK(f.runtime.defined_calls == 1);
+        CHECK(f.runtime.transitions == 0);
+        CHECK(f.runtime.uploaded.empty());
+    }
 }
