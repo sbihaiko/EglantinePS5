@@ -64,3 +64,77 @@ TEST_CASE("An unlent clear leaves the viewport swizzles and the shaders on the b
     CHECK_FALSE(base_engine.test(Vulkan::Dirty::ViewportSwizzles));
     CHECK(base_engine.test(VideoCommon::Dirty::Shaders));
 }
+
+// The packet raised VertexBuffers and VertexInput on the view, and GPURender consumes them
+// there. The back's next draw consumes both: BufferCache::UpdateVertexBuffers reads
+// VertexBuffers, and the pipeline lookup reads VertexInput. A clear runs none of them, so the
+// clear must leave the two flags on the back's engine behind EDEN_NX2_PORT_VERTEX_DIRTY_KEEP.
+TEST_CASE("An unlent clear leaves the vertex dirty flags on the back behind the switch",
+          "[video_core][nx2_render_view]") {
+    using Flags = Tegra::Engines::Maxwell3D::DirtyState::Flags;
+    // Both switches are off by default: arm them the way a user does, through the environment
+    // and the central switch read, and restore both afterwards.
+    const char* const prev_vertex_env = std::getenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
+    const std::optional<std::string> prev_vertex_value =
+        prev_vertex_env != nullptr ? std::optional<std::string>{prev_vertex_env} : std::nullopt;
+    const char* const prev_swizzles_env = std::getenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES");
+    const std::optional<std::string> prev_swizzles_value =
+        prev_swizzles_env != nullptr ? std::optional<std::string>{prev_swizzles_env} : std::nullopt;
+    SCOPE_EXIT {
+        if (prev_vertex_value) {
+            setenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP", prev_vertex_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
+        }
+        if (prev_swizzles_value) {
+            setenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES", prev_swizzles_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+
+    // With the switch off the clear takes both vertex flags, as it did before the switch.
+    unsetenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
+    setenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES", "0", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::VertexDirtyKeep());
+    Flags base_engine;
+    base_engine.set(VideoCommon::Dirty::VertexBuffers);
+    base_engine.set(Vulkan::Dirty::VertexInput);
+    base_engine.set(VideoCommon::Dirty::Shaders);
+    base_engine &= ~Vulkan::UnlentClearTaken();
+    CHECK_FALSE(base_engine.test(VideoCommon::Dirty::VertexBuffers));
+    CHECK_FALSE(base_engine.test(Vulkan::Dirty::VertexInput));
+    CHECK(base_engine.test(VideoCommon::Dirty::Shaders));
+
+    // With the switch on the clear leaves both flags for the back's next draw.
+    setenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::VertexDirtyKeep());
+    Flags engine;
+    engine.set(Vulkan::Dirty::Blending);
+    engine.set(VideoCommon::Dirty::VertexBuffers);
+    engine.set(Vulkan::Dirty::VertexInput);
+    engine.set(VideoCommon::Dirty::Shaders);
+    engine &= ~Vulkan::UnlentClearTaken();
+    // The packet consumes a flag a draw rebuilds from the clear's own state.
+    CHECK_FALSE(engine.test(Vulkan::Dirty::Blending));
+    // The back's next draw consumes these, so the clear must not drop them.
+    CHECK(engine.test(VideoCommon::Dirty::VertexBuffers));
+    CHECK(engine.test(Vulkan::Dirty::VertexInput));
+    CHECK(engine.test(VideoCommon::Dirty::Shaders));
+
+    // With both keep switches on the clear leaves the viewport swizzles as well.
+    setenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::UnlentClearKeepSwizzles());
+    Flags both_engine;
+    both_engine.set(Vulkan::Dirty::ViewportSwizzles);
+    both_engine.set(VideoCommon::Dirty::VertexBuffers);
+    both_engine.set(Vulkan::Dirty::VertexInput);
+    both_engine &= ~Vulkan::UnlentClearTaken();
+    CHECK(both_engine.test(Vulkan::Dirty::ViewportSwizzles));
+    CHECK(both_engine.test(VideoCommon::Dirty::VertexBuffers));
+    CHECK(both_engine.test(Vulkan::Dirty::VertexInput));
+}
