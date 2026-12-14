@@ -687,7 +687,7 @@ TEST_CASE("A refused sparse tile bind leaves the upload pending for read-only pr
     } else {
         image.flags &= ~ImageFlagBits::CpuModified;
     }
-    SCOPE_EXIT {
+    auto destroy_region = SCOPE_GUARD {
         if (discover_all) {
             Tegra::Nx2SparseRegionDestroyed(gpu_addr);
         }
@@ -747,7 +747,7 @@ TEST_CASE("A successful sparse reload while preparing a GPU write consumes the p
     cache.MarkStorageWrite(Access::View(cache, id));
     REQUIRE(image.storage_written_levels == 1);
     Tegra::Nx2SparseRegionCreated(gpu_addr, image.guest_size_bytes, gob_bytes);
-    SCOPE_EXIT { Tegra::Nx2SparseRegionDestroyed(gpu_addr); };
+    auto destroy_region = SCOPE_GUARD { Tegra::Nx2SparseRegionDestroyed(gpu_addr); };
     Tegra::Nx2SparseBlockWritten(gpu_addr, 0);
     f.bytes[0] = 0x11;
     cache.WriteMemory(cpu_addr, 1);
@@ -788,7 +788,7 @@ TEST_CASE("Async texture allocation failure retires without uploading",
 
     {
         Access::BlockDecoder(cache, release);
-        SCOPE_EXIT { release.count_down(); };
+        auto release_decode = SCOPE_GUARD { release.count_down(); };
         Access::ScheduleDecode(cache, id, std::numeric_limits<size_t>::max());
         SECTION("A later decode for another image still uploads") {
             target = Access::Insert(cache, info, 0x104000, 0x14000);
@@ -1121,7 +1121,7 @@ TEST_CASE("Cached Xenoblade LUT layout is invalidated by a conflicting write",
 
     Fixture f;
     const u64 saved_program_id = Settings::GetCurrentProgramID();
-    SCOPE_EXIT { Settings::SetCurrentProgramID(saved_program_id); };
+    auto restore_program_id = SCOPE_GUARD { Settings::SetCurrentProgramID(saved_program_id); };
     const auto program_id =
         GENERATE(0x0400E95004038001ULL, 0x0400FF500E34A001ULL, 0x0400453019AA8001ULL,
                  0x0100453019AA8000ULL);
@@ -1254,7 +1254,7 @@ TEST_CASE("A pooled image's first refresh gives it zeros where nothing is upload
         // Relies on no page of this range being marked as written by a buffer (process-wide
         // state): Nx2MayBeGpuWritten would then upload instead of skipping.
         Tegra::g_nx2_ampere.store(true);
-        SCOPE_EXIT {
+        auto restore_ampere = SCOPE_GUARD {
             Tegra::g_nx2_ampere.store(false);
         };
         Access::MarkStale(cache, image.cpu_addr, image.guest_size_bytes);
@@ -1281,7 +1281,7 @@ TEST_CASE("A pooled image's first refresh gives it zeros where nothing is upload
     SECTION("An upload that cannot allocate") {
         f.runtime.immediate_staging = true;
         g_upload_throws = true;
-        SCOPE_EXIT {
+        auto restore_upload_throws = SCOPE_GUARD {
             g_upload_throws = false;
         };
         image.recycled = true;
@@ -1306,12 +1306,12 @@ TEST_CASE("A stale-page skip gives zeros to an image of its own in Ocarina of Ti
     const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
     auto& image = Access::Image(cache, id);
     const u64 saved_program_id = Settings::GetCurrentProgramID();
-    SCOPE_EXIT {
+    auto restore_program_id = SCOPE_GUARD {
         Settings::SetCurrentProgramID(saved_program_id);
     };
     // Relies on no page of this range being marked as written by a buffer (see above).
     Tegra::g_nx2_ampere.store(true);
-    SCOPE_EXIT {
+    auto restore_ampere = SCOPE_GUARD {
         Tegra::g_nx2_ampere.store(false);
     };
 
@@ -1360,7 +1360,7 @@ TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the thr
     SECTION("The recovery from an upload that cannot allocate") {
         f.runtime.immediate_staging = true;
         g_upload_throws = true;
-        SCOPE_EXIT {
+        auto restore_upload_throws = SCOPE_GUARD {
             g_upload_throws = false;
         };
         image.recycled = true;
