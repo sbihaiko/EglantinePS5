@@ -1087,6 +1087,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         // num_image_elements equals the number of texture and image handles over all stages. The
         // handles go into a pre-sized array, and the host page pointer outlives the stage loop.
         const bool fp = VideoCore::PortSwitches::FramePacing();
+        const bool handle_cache = VideoCore::PortSwitches::HandleCache();
         u32* handle_out = nullptr;
         u32* handle_end = nullptr;
         if (fp) {
@@ -1153,8 +1154,16 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 }
                 return gpu_memory->Read<u32>(addr);
             }};
+            const auto storage_base{[&](u32 binding) -> GPUVAddr {
+                return VideoCommon::StorageBufferBase(info, binding, *gpu_memory, cbuf_address,
+                                                      device.GetStorageBufferAlignment());
+            }};
             const auto read_raw{[&](const auto& desc, u32 index) -> u32 {
                 if (desc.handle_program != ~0U) {
+                    if (handle_cache) {
+                        return VideoCommon::EvaluateTextureHandleCached(
+                            info, desc.handle_program, cbuf_address, read_u32, storage_base, index);
+                    }
                     return VideoCommon::EvaluateTextureHandle(
                         info, desc.handle_program, *gpu_memory, cbuf_address,
                         device.GetStorageBufferAlignment(), index);
@@ -1175,10 +1184,16 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             }};
             for (const auto& desc : info.texture_descriptors) {
                 if (desc.count > 1 && desc.handle_program != ~0U) {
-                    VideoCommon::EvaluateTextureHandles(
-                        info, desc.handle_program, *gpu_memory, cbuf_address,
-                        device.GetStorageBufferAlignment(), desc.count,
-                        [&](u32, u32 raw) { put_handle(raw); });
+                    if (handle_cache) {
+                        VideoCommon::EvaluateTextureHandlesCached(
+                            info, desc.handle_program, cbuf_address, read_u32, storage_base,
+                            desc.count, [&](u32, u32 raw) { put_handle(raw); });
+                    } else {
+                        VideoCommon::EvaluateTextureHandles(
+                            info, desc.handle_program, *gpu_memory, cbuf_address,
+                            device.GetStorageBufferAlignment(), desc.count,
+                            [&](u32, u32 raw) { put_handle(raw); });
+                    }
                     continue;
                 }
                 for (u32 index = 0; index < desc.count; ++index) {
