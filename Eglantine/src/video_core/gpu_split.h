@@ -174,6 +174,25 @@ inline constexpr std::array<const char*, static_cast<size_t>(DrainSite::Count)> 
     "front verify",    "ring full",     "back register", "back code", "safe read",
 };
 
+/// EDEN_NX2_PORT_BACK_RELOAD (#123): after an entry, the back reloads the published position
+/// when it caught up with the batch it holds, so a batch that keeps growing never returns to the
+/// wait. GpuSplit reads the switch once when the back starts and passes it here.
+[[nodiscard]] inline bool Nx2BackReloadsCaughtUp(bool back_reload, u64 read_position,
+                                                 u64 available) noexcept {
+    return back_reload && read_position == available;
+}
+
+/// The back hands ring space back after an entry once 4096 words or the front's wait target
+/// came, and only while the batch still has entries: the path after the loop seals and stores
+/// the final position. EDEN_NX2_PORT_BACK_RELOAD feeds this same test. A reloaded position that
+/// grew keeps the batch going; the handback then stores the position the reload passed, and one
+/// that stayed ends the batch for the loop's exit path.
+[[nodiscard]] inline bool Nx2BackHandsBackRingSpace(u64 read_position, u64 available,
+                                                    u64 last_store, u64 wait_target) noexcept {
+    return (read_position - last_store >= 4096 || read_position >= wait_target) &&
+           read_position != available;
+}
+
 // Splits the GPU thread in two (NX2_GPU_THREAD_SPLIT.md). The GPU thread (the front) takes the
 // CPU's commands, parses command lists and runs the puller; engine method calls and everything
 // behind them (register state, macros, draws, the rasterizer and its caches) run in order on a

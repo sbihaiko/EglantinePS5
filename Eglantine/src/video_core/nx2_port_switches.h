@@ -84,7 +84,9 @@
 // - EDEN_NX2_PORT_WRITTEN_WORDS=1: Nx2MayBeGpuWritten tests the bitmap a word at a time. Off, it
 //   tests one page at a time, as before.
 // - EDEN_NX2_PORT_BACK_RELOAD=1: a back that caught up with the published position reloads it
-//   before it hands ring space back, and keeps the batch going. Off, it stops at the old position.
+//   after an entry. A position that grew keeps the batch going through the new entries; one that
+//   stayed ends the batch, where the path after the loop hands the ring space back. Off, the back
+//   ends the batch at the position it loaded before the loop.
 // - EDEN_NX2_PORT_SETTLED_RAN=1: a write the back already ran is settled, even while an older
 //   fenced release waits. Off, a queued write below the target counts as unsettled, as before.
 namespace VideoCore::PortSwitches {
@@ -286,7 +288,8 @@ inline void ReadSwitch() {
     return g_payload_sync_skip.load(std::memory_order_relaxed);
 }
 
-/// EDEN_NX2_PORT_WRITTEN_WORDS=1: Nx2MayBeGpuWritten scans the GPU-written bitmap a word at a time.
+/// EDEN_NX2_PORT_WRITTEN_WORDS=1: Nx2MayBeGpuWritten scans the GPU-written bitmap a word at a
+/// time. ReadSwitch runs at start, and Nx2MayBeGpuWritten reads the value once at its first call.
 [[nodiscard]] inline bool WrittenWords() noexcept {
     return g_written_words.load(std::memory_order_relaxed);
 }
@@ -296,7 +299,10 @@ inline void ReadSwitch() {
     return g_settled_ran.load(std::memory_order_relaxed);
 }
 
-/// EDEN_NX2_PORT_BACK_RELOAD=1: the back reloads the published position once it catches up.
+/// EDEN_NX2_PORT_BACK_RELOAD=1: after an entry, the back reloads the published position when it
+/// caught up with the batch it holds. A position that grew keeps the batch going; one that
+/// stayed ends the batch, where the path after the loop hands the ring space back. Read once when
+/// the back starts.
 [[nodiscard]] inline bool BackReload() noexcept {
     return g_back_reload.load(std::memory_order_relaxed);
 }
