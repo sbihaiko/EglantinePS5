@@ -267,18 +267,6 @@ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool
     return GetStagingBuffer(size, usage, deferred);
 }
 
-void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) noexcept {
-    const auto lock = LockSharedPool();
-    StagingBuffers& cache_level = GetCache(ref.usage)[ref.log2_level];
-    const bool retired = cache_level.RetireDeferred(ref.index, Now());
-    ASSERT(retired);
-    // EDEN_STAGING_KEEP_FRAMES: it was in use until now, however long ago it was handed out.
-    if (auto& entries = cache_level.entries;
-        !entries.empty() && entries.back().index == ref.index) {
-        entries.back().last_use_frame = frame_count;
-    }
-}
-
 void StagingBufferPool::ExtendTick(u64 from_tick) noexcept {
     if (!VideoCore::PortSwitches::StreamExtendTick()) {
         return;
@@ -295,6 +283,18 @@ void StagingBufferPool::ExtendTick(u64 from_tick) noexcept {
                 entry.tick = now;
             }
         }
+    }
+}
+
+void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) noexcept {
+    const auto lock = LockSharedPool();
+    StagingBuffers& cache_level = GetCache(ref.usage)[ref.log2_level];
+    const bool retired = cache_level.RetireDeferred(ref.index, Now());
+    ASSERT(retired);
+    // EDEN_STAGING_KEEP_FRAMES: it was in use until now, however long ago it was handed out.
+    if (auto& entries = cache_level.entries;
+        !entries.empty() && entries.back().index == ref.index) {
+        entries.back().last_use_frame = frame_count;
     }
 }
 
