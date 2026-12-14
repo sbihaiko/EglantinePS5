@@ -56,11 +56,11 @@ TEST_CASE("A caught-up back reloads the published position behind EDEN_NX2_PORT_
     // Caught up: the back holds every entry the front published so far.
     constexpr u64 read_position = 4096;
     constexpr u64 available = 4096;
-    CHECK(VideoCore::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
+    CHECK(VideoCommon::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
     // Off, the back stops at the position it loaded before the loop.
-    CHECK_FALSE(VideoCore::Nx2BackReloadsCaughtUp(false, read_position, available));
+    CHECK_FALSE(VideoCommon::Nx2BackReloadsCaughtUp(false, read_position, available));
     // An entry still in the batch: no reload, the loop has work to run at once.
-    CHECK_FALSE(VideoCore::Nx2BackReloadsCaughtUp(back_reload, read_position, available + 8));
+    CHECK_FALSE(VideoCommon::Nx2BackReloadsCaughtUp(back_reload, read_position, available + 8));
 }
 
 TEST_CASE("A reloaded position feeds the ring-space handback over a caught-up ring",
@@ -78,22 +78,22 @@ TEST_CASE("A reloaded position feeds the ring-space handback over a caught-up ri
     u64 stored = 0;
 
     // The reload runs before the handback: the front published 64 more entries.
-    REQUIRE(VideoCore::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
+    REQUIRE(VideoCommon::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
     available = read_position + 64;
     // The reloaded position feeds the same test: the handback is due and the batch still has
     // entries, so the back stores 4096 and keeps going to 4160.
     REQUIRE(
-        VideoCore::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
+        VideoCommon::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
     stored = read_position;
     last_store = read_position;
 
     // The batch runs to the end and catches up again. The reload finds no more work, so the
     // handback stays off, the loop exits, and the path after the loop stores 4160.
     read_position = available;
-    REQUIRE(VideoCore::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
+    REQUIRE(VideoCommon::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
     available = read_position;
     CHECK_FALSE(
-        VideoCore::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
+        VideoCommon::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
 
     CHECK(stored == 4096);
     CHECK(last_store == 4096);
@@ -104,11 +104,11 @@ TEST_CASE("The ring-space handback keeps the base rule", "[video_core][gpu_split
     constexpr u64 wait_target = u64{1} << 20;
 
     // 4096 words since the last store: hand back while the batch still has entries.
-    CHECK(VideoCore::Nx2BackHandsBackRingSpace(4096, 4160, 0, wait_target));
+    CHECK(VideoCommon::Nx2BackHandsBackRingSpace(4096, 4160, 0, wait_target));
     // The front waits for this position: hand back now, below the stride too.
-    CHECK(VideoCore::Nx2BackHandsBackRingSpace(100, 164, 0, 100));
+    CHECK(VideoCommon::Nx2BackHandsBackRingSpace(100, 164, 0, 100));
     // Neither the stride nor the target came: keep the batch going and store nothing.
-    CHECK_FALSE(VideoCore::Nx2BackHandsBackRingSpace(100, 164, 0, wait_target));
+    CHECK_FALSE(VideoCommon::Nx2BackHandsBackRingSpace(100, 164, 0, wait_target));
     // Caught up: the batch ends here, and the path after the loop stores the final position.
-    CHECK_FALSE(VideoCore::Nx2BackHandsBackRingSpace(4160, 4160, 0, wait_target));
+    CHECK_FALSE(VideoCommon::Nx2BackHandsBackRingSpace(4160, 4160, 0, wait_target));
 }
