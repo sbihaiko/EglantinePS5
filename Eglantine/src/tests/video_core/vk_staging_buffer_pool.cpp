@@ -167,6 +167,12 @@ TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode
     const VideoCommon::ImageInfo info = TranscodeInfo();
     Vulkan::Image image(h.runtime, info, 0x200000, 0);
     REQUIRE_FALSE(image.OutOfMemory());
+    // A failed REQUIRE leaves this case early: drain the GPU before the image destroys, since the
+    // decode still reads and writes it. Declared after the image, so this runs first on the way
+    // out. The red run in the release job takes that path.
+    SCOPE_EXIT {
+        h.scheduler.Finish();
+    };
 
     // Above the stream ring's region (the buffer is at most 128 MiB in 16 regions, so at most
     // 8 MiB): the pool owns a cached buffer and Retain can re-stamp it. The decoder reads only
