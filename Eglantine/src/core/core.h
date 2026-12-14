@@ -318,6 +318,9 @@ public:
     /// Gets the manager for the guest device memory
     [[nodiscard]] const Core::DeviceMemory& DeviceMemory() const;
 
+    /// Whether the guest device memory exists. Initialize makes it, unless the allocation failed.
+    [[nodiscard]] bool HasDeviceMemory() const;
+
     /// Provides a pointer to the application process
     [[nodiscard]] Kernel::KProcess* ApplicationProcess();
 

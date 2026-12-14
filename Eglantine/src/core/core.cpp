@@ -1071,6 +1071,10 @@ const Core::DeviceMemory& System::DeviceMemory() const {
     return *impl->device_memory;
 }
 
+bool System::HasDeviceMemory() const {
+    return impl->device_memory.has_value();
+}
+
 const Kernel::KProcess* System::ApplicationProcess() const {
     return impl->kernel.ApplicationProcess();
 }

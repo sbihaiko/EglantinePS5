@@ -581,7 +581,8 @@ using Access = VideoCommon::TextureCacheTestAccess;
 
 /// A second guest memory block made while the system's first lives ends the process.
 Core::DeviceMemory& InitializeGuestMemory(Core::System& system) {
-    system.Initialize();
+    REQUIRE_FALSE(system.HasDeviceMemory());
+    REQUIRE(system.Initialize());
     return system.DeviceMemory();
 }
 
