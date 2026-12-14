@@ -10,6 +10,7 @@
 
 #include "common/alignment.h"
 #include "common/common_types.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Vulkan {
 
@@ -83,6 +84,26 @@ public:
     /// they fit before the end and the regions they cover are free. The submitted ticks are done,
     /// so the ring after its last range is free unless the open tick wrapped into it; the ranges
     /// before it may hold data for commands not recorded yet.
+    /// Extends any region written at or after `from_tick` (plus the open cursor regions) to
+    /// `to_tick` when a scheduler flush occurred between allocation and draw/dispatch recording.
+    void ExtendTick(u64 from_tick, u64 to_tick) noexcept {
+        if (!VideoCore::PortSwitches::StreamExtendTick() || to_tick <= from_tick) {
+            return;
+        }
+        for (u64& tick : sync_ticks) {
+            if (tick >= from_tick && tick < to_tick) {
+                tick = to_tick;
+            }
+        }
+        const size_t region_begin = Region(used_iterator);
+        const size_t region_end = (std::min)(Region(iterator), NumRegions - 1);
+        for (size_t region = region_begin; region <= region_end; ++region) {
+            if (sync_ticks[region] < to_tick) {
+                sync_ticks[region] = to_tick;
+            }
+        }
+    }
+
     template <typename IsFree>
     [[nodiscard]] std::optional<size_t> TakeAtCursor(size_t bytes, IsFree&& is_free) {
         if (iterator + bytes >= size ||
