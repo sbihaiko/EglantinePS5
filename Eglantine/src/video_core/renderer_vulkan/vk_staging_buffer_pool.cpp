@@ -219,7 +219,19 @@ bool StagingBufferPool::IsFree(u64 tick) const noexcept {
     return clock->IsFree(tick, [this](u64 real) { return scheduler.IsFree(real); });
 }
 
-void StagingBufferPool::Retain(const StagingBufferRef&) {}
+void StagingBufferPool::Retain(const StagingBufferRef& ref) {
+    // Stream ring regions keep the tick of their own allocation.
+    if (ref.buffer == StreamBuf()) {
+        return;
+    }
+    const auto lock = LockSharedPool();
+    for (StagingBuffer& entry : GetCache(ref.usage)[ref.log2_level].entries) {
+        if (entry.index == ref.index) {
+            entry.tick = Now();
+            return;
+        }
+    }
+}
 
 // Its address, next to a caller's in the large-request line below, places the caller in the build's
 // ELF: caller - anchor + the anchor's ELF address.
