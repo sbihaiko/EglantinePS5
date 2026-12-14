@@ -34,10 +34,20 @@ struct Model {
     u64 known = 0;
     std::vector<Range> pending;
     size_t fallbacks = 0;
+    size_t fast = 0;
 
     /// A stream request: the offset handed out, or none for a fallback.
     std::optional<size_t> Request(size_t bytes) {
         return Check(bytes, ring.Allocate(bytes, tick, [this](u64 t) { return IsFree(t); }));
+    }
+
+    /// The stream path's request: the fast path first, then the full check.
+    std::optional<size_t> RequestFast(size_t bytes) {
+        if (const std::optional<size_t> offset = ring.TryAllocateFast(bytes)) {
+            ++fast;
+            return Check(bytes, offset);
+        }
+        return Request(bytes);
     }
 
     /// The out-of-memory path's request at the cursor, of any size.
@@ -211,6 +221,53 @@ TEST_CASE("The stream ring checks its start after the out-of-memory path moved t
     model.known = 3;
     model.tick = 4;
     REQUIRE(model.Request(RegionBytes) == 0U);
+}
+
+TEST_CASE("The fast stream path hands out the offset the full check hands out",
+          "[video_core][stream_ring]") {
+    // With every region free the full check never refuses, so it gives the offsets the fast path
+    // must match.
+    const auto is_free = [](u64) { return true; };
+    for (u32 seed = 1; seed <= 64; ++seed) {
+        CAPTURE(seed);
+        Ring fast_ring{RingBytes, Alignment};
+        Ring full_ring{RingBytes, Alignment};
+        Draw draw{std::mt19937{seed}};
+        size_t fast_hits = 0;
+        for (int i = 0; i < 2000; ++i) {
+            const size_t bytes = draw.Size(RegionBytes);
+            const std::optional<size_t> expected = full_ring.Allocate(bytes, 1, is_free);
+            std::optional<size_t> offset = fast_ring.TryAllocateFast(bytes);
+            if (offset) {
+                ++fast_hits;
+            } else {
+                offset = fast_ring.Allocate(bytes, 1, is_free);
+            }
+            REQUIRE(offset == expected);
+        }
+        REQUIRE(fast_hits > 0);
+    }
+}
+
+TEST_CASE("The fast stream path never hands out a range the GPU still reads",
+          "[video_core][stream_ring]") {
+    for (u32 seed = 1; seed <= 64; ++seed) {
+        CAPTURE(seed);
+        Model model;
+        Draw draw{std::mt19937{seed}};
+        for (int i = 0; i < 4000; ++i) {
+            model.RequestFast(draw.Size(RegionBytes));
+            if (draw.Below(100) < 10) {
+                ++model.tick;
+            }
+            if (draw.Below(100) < 5) {
+                const u64 behind = std::min<u64>(model.tick - 1, draw.Below(3));
+                model.known = std::max(model.known, model.tick - 1 - behind);
+            }
+        }
+        REQUIRE(model.fast > 0);
+        REQUIRE(model.fallbacks > 0);
+    }
 }
 
 TEST_CASE("The stream ring refuses a request larger than a region", "[video_core][stream_ring]") {

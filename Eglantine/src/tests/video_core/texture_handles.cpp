@@ -515,6 +515,39 @@ TEST_CASE("Handle tables read storage buffers past binding 31 from their own bas
     CHECK(VideoCommon::EvaluateTextureHandle(info, 0, memory, cbuf_address, 0) == 34U);
 }
 
+TEST_CASE("Cached handle reads give the handles the plain reads give",
+          "[video_core][texture_handles]") {
+    constexpr GPUVAddr cbuf = 0x1000;
+    HandleTestMemory memory;
+    memory.words[cbuf + 0x10] = 0x2000;
+    memory.words[cbuf + 0x14] = 0;
+    memory.words[cbuf + 0x20] = 0x60;
+    for (u32 element = 0; element < 4; ++element) {
+        memory.words[0x2000 + 0x10 + element * 0x60] = 0x100 + element;
+    }
+    Shader::Info info;
+    info.storage_buffers_descriptors.push_back(
+        {.cbuf_index = 0, .cbuf_offset = 0x10, .count = 1, .is_written = false});
+    using Op = Shader::HandleOp;
+    info.handle_programs.push_back({static_cast<u32>(Op::Index), static_cast<u32>(Op::Cbuf), 0U,
+                                    0x20U, static_cast<u32>(Op::Mul),
+                                    static_cast<u32>(Op::Immediate), 0x10U,
+                                    static_cast<u32>(Op::Add), static_cast<u32>(Op::Storage), 0U});
+    const auto cbuf_address = [](u32 index) -> GPUVAddr { return index == 0 ? cbuf : 0; };
+    const auto read_u32 = [&memory](GPUVAddr address) -> u32 {
+        return memory.Read<u32>(address);
+    };
+    const auto storage_base = [](u32 binding) -> GPUVAddr { return binding == 0 ? 0x2000 : 0; };
+    CHECK(VideoCommon::EvaluateTextureHandleCached(info, 0, cbuf_address, read_u32, storage_base,
+                                                   2) == 0x102U);
+    std::vector<u32> handles;
+    VideoCommon::EvaluateTextureHandlesCached(info, 0, cbuf_address, read_u32, storage_base, 4,
+                                              [&handles](u32, u32 handle) {
+                                                  handles.push_back(handle);
+                                              });
+    CHECK(handles == std::vector<u32>{0x100, 0x101, 0x102, 0x103});
+}
+
 namespace {
 // A light loop's shadow map handle: each invocation reads a light index from its own list, at an
 // address only it knows, then the handle of that light from a table of 96-byte entries.

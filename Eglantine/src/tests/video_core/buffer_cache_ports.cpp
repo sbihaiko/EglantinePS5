@@ -1460,6 +1460,28 @@ struct OwedFixture : BasicFixture<OwedRuntime, OwedCache> {
 };
 } // Anonymous namespace
 
+TEST_CASE("Owed words past eight keep their overlap answers in the flat set",
+          "[buffer_ports][owed_flat]") {
+    struct OwedFlatScope {
+        OwedFlatScope() {
+            VideoCore::PortSwitches::g_owed_flat.store(true, std::memory_order_relaxed);
+        }
+        ~OwedFlatScope() {
+            VideoCore::PortSwitches::g_owed_flat.store(false, std::memory_order_relaxed);
+        }
+    } scope;
+    Tegra::Nx2ListIndirect::OwedWords owed;
+    constexpr DAddr base = 0x10000;
+    for (u32 i = 0; i < 20; ++i) {
+        owed.Note(base + 0x100 * i, i, 1);
+    }
+    REQUIRE(owed.OverlapsOnBack(base + 0x100 * 19, 4));
+    REQUIRE(owed.OverlapsOnBack(base + 0x100 * 7 + 2, 1));
+    REQUIRE_FALSE(owed.OverlapsOnBack(base + 0x104, 0xFC));
+    REQUIRE_FALSE(owed.OverlapsOnBack(base + 0x100 * 20, 0x100));
+    REQUIRE(owed.Span(base + 0x300, 0x1000) == std::pair{base + 0x300, base + 0x1200 + 4});
+}
+
 TEST_CASE("List words: a DMA copy gets owed words as the host GPU has them",
           "[video_core][buffer_ports]") {
     OwedFixture f;
