@@ -286,7 +286,12 @@ void BufferCache<P>::TickFrameLight() {
     AdvanceUniformCacheHistory(channel_state->uniform_cache_hits);
     AdvanceUniformCacheHistory(channel_state->uniform_cache_shots);
     const bool skip_preferred = hits * 256 < shots * 251;
-    channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
+    const u32 new_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
+    if (VideoCore::PortSwitches::UniformKeepShrink() &&
+        new_skip_cache_size < channel_state->uniform_buffer_skip_cache_size) {
+        uniform_keep.clean = {};
+    }
+    channel_state->uniform_buffer_skip_cache_size = new_skip_cache_size;
     ++frame_tick;
     WriteCompletedReadDownloads();
     if (!async_buffers_death_ring.empty()) {

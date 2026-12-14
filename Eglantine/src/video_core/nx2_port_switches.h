@@ -170,6 +170,7 @@ inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
 inline std::atomic<bool> g_stream_extend_tick{false};
 inline std::atomic<bool> g_back_light_boundary{false};
+inline std::atomic<bool> g_uniform_keep_shrink{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -235,6 +236,8 @@ inline void ReadSwitch() {
     g_stream_extend_tick.store(Parse("EDEN_NX2_PORT_STREAM_EXTEND_TICK"),
                                std::memory_order_relaxed);
     g_back_light_boundary.store(Parse("EDEN_NX2_PORT_BACK_LIGHT_BOUNDARY"),
+                                std::memory_order_relaxed);
+    g_uniform_keep_shrink.store(Parse("EDEN_NX2_PORT_UNIFORM_KEEP_SHRINK"),
                                 std::memory_order_relaxed);
 }
 
@@ -462,6 +465,12 @@ inline void ReadSwitch() {
 /// lands owed words, as the full tick does. Off, the light tick skips both, as before.
 [[nodiscard]] inline bool BackLightBoundary() noexcept {
     return g_back_light_boundary.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_UNIFORM_KEEP_SHRINK=1: TickFrameLight clears uniform_keep.clean when the
+/// uniform buffer skip cache size shrinks. Off, it keeps the old clean set, as before.
+[[nodiscard]] inline bool UniformKeepShrink() noexcept {
+    return g_uniform_keep_shrink.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
