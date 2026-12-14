@@ -548,6 +548,62 @@ TEST_CASE("Cached handle reads give the handles the plain reads give",
     CHECK(handles == std::vector<u32>{0x100, 0x101, 0x102, 0x103});
 }
 
+TEST_CASE("Cached handle reads read nothing from a base of zero or an unbound binding",
+          "[video_core][texture_handles]") {
+    constexpr GPUVAddr cbuf = 0x1000;
+    HandleTestMemory memory;
+    memory.words[0x4] = 0x55;
+    memory.words[0x8] = 0x66;
+    Shader::Info info;
+    using Op = Shader::HandleOp;
+    info.handle_programs.push_back({static_cast<u32>(Op::Cbuf), 1U, 0x4U});
+    info.handle_programs.push_back({static_cast<u32>(Op::Immediate), 0x8U,
+                                    static_cast<u32>(Op::Storage), 3U});
+    const auto cbuf_address = [cbuf](u32 index) -> GPUVAddr { return index == 0 ? cbuf : 0; };
+    const auto read_u32 = [&memory](GPUVAddr address) -> u32 {
+        return memory.Read<u32>(address);
+    };
+    const auto storage_base = [](u32 binding) -> GPUVAddr { return binding == 0 ? 0x2000 : 0; };
+    for (u32 program = 0; program < 2; ++program) {
+        const u32 plain{
+            VideoCommon::EvaluateTextureHandle(info, program, memory, cbuf_address, 0)};
+        CHECK(plain == 0U);
+        CHECK(VideoCommon::EvaluateTextureHandleCached(info, program, cbuf_address, read_u32,
+                                                       storage_base) == plain);
+    }
+}
+
+TEST_CASE("Cached handle reads sum the same words past the sixteen the cache holds",
+          "[video_core][texture_handles]") {
+    constexpr GPUVAddr cbuf = 0x1000;
+    constexpr u32 words = 17;
+    HandleTestMemory memory;
+    using Op = Shader::HandleOp;
+    std::vector<u32> program;
+    u32 expected{};
+    for (u32 word = 0; word < words; ++word) {
+        memory.words[cbuf + 4 * word] = 0x100 + word;
+        expected += 0x100 + word;
+        program.push_back(static_cast<u32>(Op::Cbuf));
+        program.push_back(0U);
+        program.push_back(4 * word);
+        if (word > 0) {
+            program.push_back(static_cast<u32>(Op::Add));
+        }
+    }
+    Shader::Info info;
+    info.handle_programs.push_back(program);
+    const auto cbuf_address = [cbuf](u32 index) -> GPUVAddr { return index == 0 ? cbuf : 0; };
+    const auto read_u32 = [&memory](GPUVAddr address) -> u32 {
+        return memory.Read<u32>(address);
+    };
+    const auto storage_base = [](u32) -> GPUVAddr { return 0; };
+    const u32 plain{VideoCommon::EvaluateTextureHandle(info, 0, memory, cbuf_address, 0)};
+    CHECK(plain == expected);
+    CHECK(VideoCommon::EvaluateTextureHandleCached(info, 0, cbuf_address, read_u32, storage_base) ==
+          plain);
+}
+
 namespace {
 // A light loop's shadow map handle: each invocation reads a light index from its own list, at an
 // address only it knows, then the handle of that light from a table of 96-byte entries.

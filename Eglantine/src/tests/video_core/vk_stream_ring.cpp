@@ -249,6 +249,42 @@ TEST_CASE("The fast stream path hands out the offset the full check hands out",
     }
 }
 
+TEST_CASE("The fast stream path gives the offset the full check gives while the GPU lags",
+          "[video_core][stream_ring]") {
+    // Both rings see the same requests, ticks and GPU progress. A fast hit must be an offset the
+    // full check, with the same tick checks, gives too, and it must stay inside the ring.
+    for (u32 seed = 1; seed <= 64; ++seed) {
+        CAPTURE(seed);
+        Ring fast_ring{RingBytes, Alignment};
+        Ring full_ring{RingBytes, Alignment};
+        Draw draw{std::mt19937{seed}};
+        u64 tick = 1;
+        u64 known = 0;
+        const auto is_free = [&known](u64 region_tick) { return region_tick <= known; };
+        size_t fast_hits = 0;
+        for (int i = 0; i < 4000; ++i) {
+            const size_t bytes = draw.Size(RegionBytes);
+            const std::optional<size_t> expected = full_ring.Allocate(bytes, tick, is_free);
+            std::optional<size_t> offset = fast_ring.TryAllocateFast(bytes);
+            if (offset) {
+                ++fast_hits;
+                REQUIRE(*offset + bytes <= RingBytes);
+            } else {
+                offset = fast_ring.Allocate(bytes, tick, is_free);
+            }
+            REQUIRE(offset == expected);
+            if (draw.Below(100) < 10) {
+                ++tick;
+            }
+            if (draw.Below(100) < 5) {
+                const u64 behind = std::min<u64>(tick - 1, draw.Below(3));
+                known = std::max(known, tick - 1 - behind);
+            }
+        }
+        REQUIRE(fast_hits > 0);
+    }
+}
+
 TEST_CASE("The fast stream path never hands out a range the GPU still reads",
           "[video_core][stream_ring]") {
     for (u32 seed = 1; seed <= 64; ++seed) {

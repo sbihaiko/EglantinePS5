@@ -374,7 +374,8 @@ inline void ReadSwitch() {
 }
 
 /// EDEN_NX2_PORT_OWED_FLAT=1: the owed-word flat set holds 32 words. Read once when an OwedWords
-/// is constructed, so a set keeps the limit it started with.
+/// is constructed, so a set keeps the limit it started with. It takes effect with
+/// EDEN_NX2_PORT_PHASE10=1 only; without it, the overlap checks use the base path.
 [[nodiscard]] inline bool OwedFlat() noexcept {
     return g_owed_flat.load(std::memory_order_relaxed);
 }

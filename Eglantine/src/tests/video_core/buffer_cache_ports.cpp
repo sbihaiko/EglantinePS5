@@ -1464,19 +1464,27 @@ TEST_CASE("Owed words past eight keep their overlap answers in the flat set",
           "[buffer_ports][owed_flat]") {
     struct OwedFlatScope {
         OwedFlatScope() {
-            VideoCore::PortSwitches::g_owed_flat.store(true, std::memory_order_relaxed);
+            SetEnv("EDEN_NX2_PORT_PHASE10", "1");
+            SetEnv("EDEN_NX2_PORT_OWED_FLAT", "1");
+            VideoCore::PortSwitches::ReadSwitch();
         }
         ~OwedFlatScope() {
-            VideoCore::PortSwitches::g_owed_flat.store(false, std::memory_order_relaxed);
+            SetEnv("EDEN_NX2_PORT_PHASE10", nullptr);
+            SetEnv("EDEN_NX2_PORT_OWED_FLAT", nullptr);
+            VideoCore::PortSwitches::ReadSwitch();
         }
     } scope;
+    REQUIRE(VideoCore::PortSwitches::OwedFlat());
     Tegra::Nx2ListIndirect::OwedWords owed;
     constexpr DAddr base = 0x10000;
     for (u32 i = 0; i < 20; ++i) {
         owed.Note(base + 0x100 * i, i, 1);
     }
+    // A word is four bytes wide: the word at base + 0x700 covers 0x700 to 0x703.
     REQUIRE(owed.OverlapsOnBack(base + 0x100 * 19, 4));
     REQUIRE(owed.OverlapsOnBack(base + 0x100 * 7 + 2, 1));
+    REQUIRE(owed.OverlapsOnBack(base + 0x100 * 7 + 3, 1));
+    REQUIRE_FALSE(owed.OverlapsOnBack(base + 0x100 * 7 + 4, 1));
     REQUIRE_FALSE(owed.OverlapsOnBack(base + 0x104, 0xFC));
     REQUIRE_FALSE(owed.OverlapsOnBack(base + 0x100 * 20, 0x100));
     REQUIRE(owed.Span(base + 0x300, 0x1000) == std::pair{base + 0x300, base + 0x1200 + 4});
