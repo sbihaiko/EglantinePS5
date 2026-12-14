@@ -12,11 +12,10 @@
 
 namespace Vulkan::OomSkip {
 
-enum class Kind : u8 { Draw, Upload };
+enum class Kind : u8 { Draw };
 
 struct Counts {
     u32 draws = 0;
-    u32 uploads = 0;
 };
 
 /// EDEN_DRAW_OOM_SKIP=0 turns the skip off. A device memory failure then propagates as before.
@@ -67,8 +66,6 @@ public:
         }
         if (kind == Kind::Draw) {
             ++pending.draws;
-        } else {
-            ++pending.uploads;
         }
     }
 
@@ -80,11 +77,10 @@ private:
     static constexpr Clock::duration WindowLength = std::chrono::seconds{5};
 
     void Print() const {
-        if (pending.draws == 0 && pending.uploads == 0) {
+        if (pending.draws == 0) {
             return;
         }
-        LOG_WARNING(Render_Vulkan, "EDEN_OOM_SKIP draws={} uploads={}", pending.draws,
-                    pending.uploads);
+        LOG_WARNING(Render_Vulkan, "EDEN_OOM_SKIP draws={}", pending.draws);
     }
 
     bool enabled;
