@@ -394,6 +394,10 @@ struct TextureCacheTestAccess {
         return cache.tc_recycled_left;
     }
     template <class C>
+    static u64 StaleZeroed(const C& cache) {
+        return cache.tc_stale_zeroed;
+    }
+    template <class C>
     static u64 RecycledDefinedIn(const C& cache, typename C::RecycledCase what) {
         return cache.tc_recycled_defined[static_cast<size_t>(what)];
     }
@@ -1309,7 +1313,10 @@ TEST_CASE("A stale-page skip gives zeros to an image of its own in Ocarina of Ti
         CHECK(f.runtime.defined_calls == 1);
         CHECK(f.runtime.defined_may_allocate);
         CHECK(f.runtime.transitions == 0);
-        CHECK(Access::RecycledDefinedIn(cache, RecycledCase::StaleSkip) == 1);
+        // The pooled field counts pooled images only: an image of its own that the switch gave
+        // zeros has its own field (#117).
+        CHECK(Access::RecycledDefinedIn(cache, RecycledCase::StaleSkip) == 0);
+        CHECK(Access::StaleZeroed(cache) == 1);
     }
     SECTION("Any other title keeps only the layout") {
         Settings::SetCurrentProgramID(0);
@@ -1318,6 +1325,7 @@ TEST_CASE("A stale-page skip gives zeros to an image of its own in Ocarina of Ti
         Access::RefreshContents(cache, id);
         CHECK(f.runtime.defined_calls == 0);
         CHECK(f.runtime.transitions == 1);
+        CHECK(Access::StaleZeroed(cache) == 0);
     }
 }
 
