@@ -3,7 +3,8 @@
 
 # The video_core tests the release gate runs (LICHII_VIDEO_CORE_TESTS): the render follower, the
 # map drain the front waits on, the render flush a deferred submit waits for, the split fence wait,
-# the split's front wait, the submit ticks, the submission count by call site, the
+# the back reload's ring-space handback, the split's front wait, the submit ticks, the submission
+# count by call site, the
 # acquire drain valve, the per-phase profile line, the typeless storage view keying, the Maxwell
 # 32-bit increment and decrement translation, the compute mesh NaN corner drop, the Maxwell GOB
 # order of hinted cube arrays, the H.264 Exp-Golomb codes, the armed rasterizer read traps across
@@ -31,6 +32,7 @@ add_executable(video_core_tests
     ampere_tessellation_refusals.cpp
     draw_oom_skip.cpp
     drain_stamp_valve.cpp
+    gpu_split.cpp
     gpu_split_payload_guard.cpp
     gpu_split_render_locks.cpp
     eden_profile.cpp
