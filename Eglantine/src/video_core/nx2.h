@@ -133,7 +133,10 @@ inline void Nx2ClearGpuWrittenPages() {
 /// False only when no page of [device_address, device_address + size) has been GPU-written.
 /// Every range the buffer cache records as GPU-modified also marks its pages here, under its
 /// lock, so this answers MustFlushRegion without taking it. Ranges past the bitmap answer true.
-[[nodiscard]] inline bool Nx2MayBeGpuWritten(u64 device_address, u64 size) {
+/// `word_scan` picks the scan: a word at a time (EDEN_NX2_PORT_WRITTEN_WORDS=1) or a page at a
+/// time, as the base does. Both answer the same; the host test checks that against a reference
+/// built from the writes.
+[[nodiscard]] inline bool Nx2MayBeGpuWrittenWithScan(u64 device_address, u64 size, bool word_scan) {
     if (size == 0) {
         return false;
     }
@@ -142,7 +145,7 @@ inline void Nx2ClearGpuWrittenPages() {
     if (last < first || last >= g_nx2_gpu_written_pages.size() * 64) {
         return true;
     }
-    if (VideoCore::PortSwitches::WrittenWords()) {
+    if (word_scan) {
         const auto word = [](u64 index) {
             return g_nx2_gpu_written_pages[index].load(std::memory_order_relaxed);
         };
@@ -169,6 +172,17 @@ inline void Nx2ClearGpuWrittenPages() {
         }
     }
     return false;
+}
+
+/// False only when no page of [device_address, device_address + size) has been GPU-written.
+/// Every range the buffer cache records as GPU-modified also marks its pages here, under its
+/// lock, so this answers MustFlushRegion without taking it. Ranges past the bitmap answer true.
+[[nodiscard]] inline bool Nx2MayBeGpuWritten(u64 device_address, u64 size) {
+    // EDEN_NX2_PORT_WRITTEN_WORDS (#123): read once, at the first call, as PerfCommon does.
+    // ReadSwitch runs in CreateGPU, before any GPU work reaches this, and the hot path then
+    // tests a cached bool instead of loading the atomic on every call.
+    static const bool word_scan = VideoCore::PortSwitches::WrittenWords();
+    return Nx2MayBeGpuWrittenWithScan(device_address, size, word_scan);
 }
 
 // NVN2 queues release their progress values into the second page of a two-page GPU-accessible
