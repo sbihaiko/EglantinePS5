@@ -934,8 +934,13 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(const Tegra::Memory
         return std::nullopt;
     }
     // Read after Ran: the back marks the pages its stores wrote before it stores its position.
-    if ((queued ? queued->position < others : !Ran(others)) ||
-        Tegra::Nx2MayBeGpuWritten(device_address, sizeof(u32))) {
+    // EDEN_NX2_PORT_SETTLED_RAN: a write the back already ran is settled, even while an older
+    // fenced release waits. Off, a queued write below the target counts as unsettled.
+    const bool others_unsettled =
+        VideoCore::PortSwitches::SettledRan()
+            ? !Ran(others) && (!queued || queued->position < others)
+            : (queued ? queued->position < others : !Ran(others));
+    if (others_unsettled || Tegra::Nx2MayBeGpuWritten(device_address, sizeof(u32))) {
         why = AcquireUnsettled::Writes;
         return std::nullopt;
     }

@@ -83,6 +83,8 @@
 // SPEC 29, #123: the GPU-written bitmap hunk of Lichii 53e049bf50 (zortos293/Lichii nx2):
 // - EDEN_NX2_PORT_WRITTEN_WORDS=1: Nx2MayBeGpuWritten tests the bitmap a word at a time. Off, it
 //   tests one page at a time, as before.
+// - EDEN_NX2_PORT_SETTLED_RAN=1: a write the back already ran is settled, even while an older
+//   fenced release waits. Off, a queued write below the target counts as unsettled, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -110,6 +112,7 @@ inline std::atomic<bool> g_back_quiet{false};
 inline std::atomic<bool> g_back_frame_boundary{false};
 inline std::atomic<bool> g_payload_sync_skip{false};
 inline std::atomic<bool> g_written_words{false};
+inline std::atomic<bool> g_settled_ran{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -155,6 +158,7 @@ inline void ReadSwitch() {
                                 std::memory_order_relaxed);
     g_payload_sync_skip.store(Parse("EDEN_NX2_PORT_PAYLOAD_SYNC_SKIP"), std::memory_order_relaxed);
     g_written_words.store(Parse("EDEN_NX2_PORT_WRITTEN_WORDS"), std::memory_order_relaxed);
+    g_settled_ran.store(Parse("EDEN_NX2_PORT_SETTLED_RAN"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -281,6 +285,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_WRITTEN_WORDS=1: Nx2MayBeGpuWritten scans the GPU-written bitmap a word at a time.
 [[nodiscard]] inline bool WrittenWords() noexcept {
     return g_written_words.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SETTLED_RAN=1: an acquire settles a word whose queued write the back already ran.
+[[nodiscard]] inline bool SettledRan() noexcept {
+    return g_settled_ran.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
