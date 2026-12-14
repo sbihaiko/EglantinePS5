@@ -3,8 +3,9 @@
 
 // Issue #121: a buffer allocation that runs out of device memory skips the draw or the upload
 // it serves, and the process goes on. MemoryAllocator::CreateBuffer needs a Vulkan device, so
-// the host check stands a failing allocation in for it: a callable that throws the same
-// exception CreateBuffer throws through vk::Check.
+// the host check stands a failing allocation in for it: a callable that throws an error with
+// the same VkResult. vk::Exception itself is not thrown here: its vtable lives in
+// vulkan_wrapper.cpp, which video_core_tests does not link.
 
 #include <chrono>
 
@@ -16,13 +17,20 @@ using namespace std::chrono_literals;
 
 namespace {
 
+struct FakeVkError {
+    VkResult result;
+    [[nodiscard]] VkResult GetResult() const noexcept {
+        return result;
+    }
+};
+
 using Vulkan::OomSkip::Kind;
-using SkipWindow = Vulkan::OomSkip::Window;
+using SkipWindow = Vulkan::OomSkip::BasicWindow<FakeVkError>;
 
 const SkipWindow::Clock::time_point start{};
 
 void FailingAllocation() {
-    throw Vulkan::vk::Exception(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    throw FakeVkError{VK_ERROR_OUT_OF_DEVICE_MEMORY};
 }
 
 } // namespace
@@ -72,12 +80,12 @@ TEST_CASE("Other Vulkan errors still propagate out of a skip window",
           "[video_core][oom_skip]") {
     SkipWindow window{true};
     REQUIRE_THROWS_AS(window.Run(Kind::Draw, [] {
-        throw Vulkan::vk::Exception(VK_ERROR_OUT_OF_HOST_MEMORY);
-    }), Vulkan::vk::Exception);
+        throw FakeVkError{VK_ERROR_OUT_OF_HOST_MEMORY};
+    }), FakeVkError);
 }
 
 TEST_CASE("With the switch off a device memory failure propagates",
           "[video_core][oom_skip]") {
     SkipWindow window{false};
-    REQUIRE_THROWS_AS(window.Run(Kind::Draw, FailingAllocation), Vulkan::vk::Exception);
+    REQUIRE_THROWS_AS(window.Run(Kind::Draw, FailingAllocation), FakeVkError);
 }

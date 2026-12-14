@@ -26,11 +26,15 @@ struct Counts {
 }
 
 /// Counts the skips of one window. A window with skips logs one line when it closes.
-class Window {
+/// Error is the exception a failed allocation throws; it must have GetResult(). Production code
+/// uses vk::Exception. A host test passes a stand-in, because vk::Exception's vtable lives in
+/// vulkan_wrapper.cpp, which video_core_tests does not link.
+template <typename Error>
+class BasicWindow {
 public:
     using Clock = std::chrono::steady_clock;
 
-    explicit Window(bool enabled_) noexcept : enabled{enabled_} {}
+    explicit BasicWindow(bool enabled_) noexcept : enabled{enabled_} {}
 
     /// Runs fn. A device memory failure skips the work, counts it, and returns false.
     template <typename Fn>
@@ -42,7 +46,7 @@ public:
         try {
             fn();
             return true;
-        } catch (const Vulkan::vk::Exception& e) {
+        } catch (const Error& e) {
             if (e.GetResult() != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
                 throw;
             }
@@ -88,5 +92,7 @@ private:
     Clock::time_point start{};
     Counts pending{};
 };
+
+using Window = BasicWindow<Vulkan::vk::Exception>;
 
 } // namespace Vulkan::OomSkip
