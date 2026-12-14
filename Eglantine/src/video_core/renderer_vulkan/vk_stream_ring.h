@@ -27,6 +27,21 @@ public:
         return region_size;
     }
 
+    /// The offset of `bytes` when they fit the current region, which this lap already checked, or
+    /// none. Allocate gives the same offset for such a request, with no tick query.
+    [[nodiscard]] std::optional<size_t> TryAllocateFast(size_t bytes) noexcept {
+        const size_t end = iterator + bytes;
+        if (bytes <= region_size && end < size && Region(used_iterator) == Region(iterator) &&
+            Region(end) <= Region(free_iterator)) [[likely]] {
+            const size_t offset = iterator;
+            used_iterator = iterator;
+            free_iterator = (std::max)(free_iterator, end);
+            iterator = Common::AlignUp(end, alignment);
+            return offset;
+        }
+        return std::nullopt;
+    }
+
     /// The offset of `bytes` for writes in `tick`, or none when a region it needs may still be
     /// read: `is_free(region_tick)` says whether the GPU is past a tick. Then the caller takes a
     /// separate buffer and the cursor stays where it is, so the next request asks again. Requests

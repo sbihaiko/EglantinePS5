@@ -107,6 +107,9 @@
 // SPEC 29, #126: the GPUBack half of Lichii 6e429eb4c3 (zortos293/Lichii nx2, PR 3217):
 // - EDEN_NX2_PORT_OWED_FLAT=1: the owed-word flat set holds 32 words, and an overlap check that
 //   the flat set settles returns without a map walk. Off, the flat set holds 8, as before.
+// - EDEN_NX2_PORT_STREAM_FAST=1: a stream request that fits the current region, which the ring
+//   already checked this lap, takes the fast path with no tick query. Off, every request runs the
+//   full region check, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -142,6 +145,7 @@ inline std::atomic<bool> g_direct_entries{false};
 inline std::atomic<bool> g_semaphore_page{false};
 inline std::atomic<bool> g_acquire_cache_only{false};
 inline std::atomic<bool> g_owed_flat{false};
+inline std::atomic<bool> g_stream_fast{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -196,6 +200,7 @@ inline void ReadSwitch() {
     g_acquire_cache_only.store(Parse("EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY"),
                                std::memory_order_relaxed);
     g_owed_flat.store(Parse("EDEN_NX2_PORT_OWED_FLAT"), std::memory_order_relaxed);
+    g_stream_fast.store(Parse("EDEN_NX2_PORT_STREAM_FAST"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -367,6 +372,11 @@ inline void ReadSwitch() {
 /// is constructed, so a set keeps the limit it started with.
 [[nodiscard]] inline bool OwedFlat() noexcept {
     return g_owed_flat.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_STREAM_FAST=1: a stream request that fits the current region takes the fast path.
+[[nodiscard]] inline bool StreamFast() noexcept {
+    return g_stream_fast.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

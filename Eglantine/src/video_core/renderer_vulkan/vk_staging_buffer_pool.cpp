@@ -18,6 +18,7 @@
 #include "common/common_types.h"
 #include "common/literals.h"
 #include "common/logging.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -412,8 +413,14 @@ auto StagingBufferPool::WithRegionFree(F&& f) const {
 }
 
 StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
-    const std::optional<size_t> offset = WithRegionFree(
-        [&](const auto& is_free) { return stream_ring.Allocate(size, Now(), is_free); });
+    std::optional<size_t> offset;
+    if (VideoCore::PortSwitches::StreamFast()) [[likely]] {
+        offset = stream_ring.TryAllocateFast(size);
+    }
+    if (!offset) {
+        offset = WithRegionFree(
+            [&](const auto& is_free) { return stream_ring.Allocate(size, Now(), is_free); });
+    }
     if (!offset) {
         // Avoid waiting for the previous usages to be free
         return GetStagingBuffer(size, MemoryUsage::Upload);
