@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -579,6 +580,16 @@ namespace {
 
 using Access = VideoCommon::TextureCacheTestAccess;
 
+/// The guest range the fixture hands out, as the guest's kernel does: GuestBytes at GuestAddress.
+constexpr DAddr GuestAddress = 0x10000;
+constexpr u64 GuestBytes = 0x40000;
+constexpr u64 GuestPageSize = Core::Memory::LICHII_PAGESIZE;
+constexpr u64 GuestPages = GuestBytes / GuestPageSize;
+/// The page-table width that covers the range, and the entry of its first page.
+constexpr std::size_t GuestAddressBits =
+    static_cast<std::size_t>(std::bit_width(GuestAddress + GuestBytes));
+constexpr u64 FirstGuestPage = GuestAddress / GuestPageSize;
+
 /// A second guest memory block made while the system's first lives ends the process.
 Core::DeviceMemory& InitializeGuestMemory(Core::System& system) {
     REQUIRE_FALSE(system.HasDeviceMemory());
@@ -604,27 +615,30 @@ struct Fixture {
     Fixture() {
         process = std::make_unique<Kernel::KProcess>(system.Kernel());
         auto& table = process->GetPageTable().GetImpl();
-        table.Resize(24, 12);
-        bytes = physical.GetPointerFromRaw<u8>(0x10000);
+        table.Resize(GuestAddressBits, Core::Memory::LICHII_PAGEBITS);
+        bytes = physical.GetPointerFromRaw<u8>(GuestAddress);
+        REQUIRE(bytes != nullptr);
+        REQUIRE(physical.GetPointerFromRaw<u8>(GuestAddress + GuestBytes - 1) ==
+                bytes + GuestBytes - 1);
         // The guest's memory is read-only until its kernel announces a range. The fixture writes
         // the pages the kernel would have handed out, so it announces them first: the guest write
         // fault handler promotes a slot, but Catch2 engages its own signal handlers for each test
         // case and restores the previous ones after it, so the handler serves only the first case.
-        Common::CommitGuestMemory(0x10000, 0x40000);
-        std::memset(bytes, 0, 0x40000);
-        for (u64 page = 0; page < 64; ++page) {
-            table.entries.GetAndFault(0x10 + page)
+        Common::CommitGuestMemory(GuestAddress, GuestBytes);
+        std::memset(bytes, 0, GuestBytes);
+        for (u64 page = 0; page < GuestPages; ++page) {
+            table.entries.GetAndFault(FirstGuestPage + page)
                 .Store(false, Common::PageType::Memory, 1,
-                       reinterpret_cast<uintptr_t>(bytes) - 0x10000);
+                       reinterpret_cast<uintptr_t>(bytes) - GuestAddress);
         }
         process->GetMemory().SetCurrentPageTable(*process);
         asid = device.RegisterProcess(&process->GetMemory());
         device.BindInterface(&rasterizer);
-        device.Map(0x10000, 0x10000, 0x40000, asid);
+        device.Map(GuestAddress, GuestAddress, GuestBytes, asid);
         memory = std::make_shared<Tegra::MemoryManager>(system, device, 32, 1ULL << 31, 16);
         memory->BindRasterizer(&rasterizer);
         memory->EnableNativeTiling();
-        memory->Map(0x100000, 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+        memory->Map(0x100000, GuestAddress, 0x10000, Tegra::PTEKind::PITCH, true);
         state.memory_manager = memory.get();
         state.payload.emplace(system, *memory, state);
         cache = std::make_unique<Cache>(runtime, device);
@@ -634,7 +648,7 @@ struct Fixture {
     ~Fixture() {
         cache.reset();
         memory.reset();
-        device.Unmap(0x10000, 0x40000);
+        device.Unmap(GuestAddress, GuestBytes);
         device.UnregisterProcess(asid);
         system.Kernel().UnregisterKernelObject(process.get());
     }
