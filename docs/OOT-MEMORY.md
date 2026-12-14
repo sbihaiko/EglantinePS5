@@ -880,6 +880,29 @@ before. The 600-frame summary keeps its `pooled images given zeros` field for po
 and adds `zeroed stale-page skips` for images of their own that the switch gave zeros. The fps is not
 measured yet. Run the Castle Town route against build #105; the drop must stay under 5%.
 
+## Dark shadow square after the map closes (#120, 2026-12-14)
+
+After the map closes, a dark square about 3 m around the player follows the character. The near
+shadow cascade is GPU-written and BadOverlap. Ocarina of Time's collector write-backs are off
+(#2038), so the collector dropped the image with `MarkStale` and no download. The next image over
+the same guest range took the stale-page skip: with #117 it got zeros, so every depth sample was
+zero and the square was in shadow. Without #117 it read recycled host memory.
+
+The fix queues a collector write-back to guest memory for a GPU-written image the collector would
+drop without one (downloadable, with a guest range). The image stays registered until the
+write-back lands, as for any collector write-back, and goes after it. A write-back that cannot
+land still marks the pages stale and removes the image. `EDEN_NX2_TC_GPU_DROP_WRITEBACK`:
+
+| Value | Effect |
+|---|---|
+| unset or `0` | Off: the collector drops the image and marks its pages stale, as before |
+| `1` | On: the collector writes the image back to guest memory before dropping it |
+
+Console check: set `EDEN_NX2_TC_GPU_DROP_WRITEBACK=1`. Open and close the map in Castle Town
+Market. The dark square around the player must not appear. With `EDEN_NX2_TC_GPU_DROP_WRITEBACK`
+unset the square is expected as before. The host test `A dropped GPU-written image is written back
+so its next image keeps the contents` drops and re-creates a GPU-written BadOverlap image.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB

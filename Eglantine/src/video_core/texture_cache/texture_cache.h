@@ -487,6 +487,7 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
         } else {
             auto& image = slot_images[image_id];
             bool download_queued = false;
+            bool writeback_queued = false;
             // A GPU-written overlap the collector may write back, and whether newer write-backs
             // already hold all of it (then its data is not lost with it).
             const bool overlap_writeback =
@@ -522,15 +523,29 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                     ClearStaleGpu(*memory, image.gpu_addr, image.guest_size_bytes);
                 }
             } else {
-                if (OverlapWritebacksEnabled() && True(image.flags & ImageFlagBits::GpuModified) &&
-                    HasGuestRange(image)) {
-                    // Its data is lost, but it is newer than what older images would write back.
-                    // Under newer write-backs it is not lost: they hold what supersedes it.
-                    NoteOverlapWriteback(image, !covered || last_cover_lost);
+                // #120: a GPU-written image the collector drops without a write-back (BadOverlap
+                // on a title whose write-backs are off) keeps its contents in guest memory when
+                // EDEN_NX2_TC_GPU_DROP_WRITEBACK=1. Otherwise its pages are marked stale and the
+                // next image over the range takes the stale-page skip and gets zeros (#117).
+                const bool write_back_drop = WritebackSwitches::GpuDropWriteback() && !covered &&
+                                             IsDownloadable(image) && HasGuestRange(image);
+                if (write_back_drop) {
+                    QueueWriteBack(image, image_id);
+                    writeback_queued = true;
+                } else {
+                    if (OverlapWritebacksEnabled() &&
+                        True(image.flags & ImageFlagBits::GpuModified) && HasGuestRange(image)) {
+                        // Its data is lost, but it is newer than what older images would write
+                        // back. Under newer write-backs it is not lost: they hold what supersedes
+                        // it.
+                        NoteOverlapWriteback(image, !covered || last_cover_lost);
+                    }
+                    MarkStale(image); // before UntrackImage (see MarkStale)
                 }
-                MarkStale(image); // before UntrackImage (see MarkStale)
             }
-            RemoveImage(image_id, false, download_queued, DeleteReason());
+            if (!writeback_queued) {
+                RemoveImage(image_id, false, download_queued, DeleteReason());
+            }
         }
         if (out_of_memory) {
             return false;
