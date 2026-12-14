@@ -4,9 +4,11 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <bitset>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -67,6 +69,16 @@ struct RegPair {
     u32 index;
     u32 value;
 };
+
+/// Writes the registers of one dirty word, the bits set in `bits`, to `out`, and returns the end.
+inline RegPair* PackDirtyWord(u32 word, u64 bits, std::span<const u32> reg_array, RegPair* out) {
+    const u32 reg_base = word * 64;
+    for (; bits != 0; bits &= bits - 1) {
+        const u32 index = reg_base + static_cast<u32>(std::countr_zero(bits));
+        *out++ = {index, reg_array[index]};
+    }
+    return out;
+}
 
 struct DrawValues {
     Maxwell3D::Regs::PrimitiveTopology topology{};

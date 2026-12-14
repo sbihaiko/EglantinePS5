@@ -16,6 +16,7 @@
 #include "common/logging.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_render_view.h"
 
 namespace VideoCommon::Nx2RenderView {
@@ -272,18 +273,27 @@ void Writes::PackInto(Maxwell3D& engine, bool events, Packet& packet) {
     key_words_written |= key_dirty != 0;
     key_dirty = 0;
     if (const u64 wm_all = std::exchange(dirty_words_mask, 0); wm_all != 0) {
-        size_t total_words = 0;
-        for (u64 wm = wm_all; wm != 0; wm &= wm - 1) {
-            total_words += static_cast<size_t>(std::popcount(dirty[std::countr_zero(wm)]));
-        }
-        const size_t base = packet.words.size();
-        packet.words.resize(base + total_words, boost::container::default_init);
-        RegPair* out = packet.words.data() + base;
-        for (u64 wm = wm_all; wm != 0; wm &= wm - 1) {
-            const u32 word = static_cast<u32>(std::countr_zero(wm));
-            for (u64 bits = std::exchange(dirty[word], 0); bits != 0; bits &= bits - 1) {
-                const u32 index = word * 64 + static_cast<u32>(std::countr_zero(bits));
-                *out++ = {index, reg_array[index]};
+        if (VideoCore::PortSwitches::PackOneWord() && (wm_all & (wm_all - 1)) == 0) [[likely]] {
+            const u32 word = static_cast<u32>(std::countr_zero(wm_all));
+            const u64 bits = std::exchange(dirty[word], 0);
+            const size_t base = packet.words.size();
+            packet.words.resize(base + static_cast<size_t>(std::popcount(bits)),
+                                boost::container::default_init);
+            PackDirtyWord(word, bits, reg_array, packet.words.data() + base);
+        } else {
+            size_t total_words = 0;
+            for (u64 wm = wm_all; wm != 0; wm &= wm - 1) {
+                total_words += static_cast<size_t>(std::popcount(dirty[std::countr_zero(wm)]));
+            }
+            const size_t base = packet.words.size();
+            packet.words.resize(base + total_words, boost::container::default_init);
+            RegPair* out = packet.words.data() + base;
+            for (u64 wm = wm_all; wm != 0; wm &= wm - 1) {
+                const u32 word = static_cast<u32>(std::countr_zero(wm));
+                for (u64 bits = std::exchange(dirty[word], 0); bits != 0; bits &= bits - 1) {
+                    const u32 index = word * 64 + static_cast<u32>(std::countr_zero(bits));
+                    *out++ = {index, reg_array[index]};
+                }
             }
         }
     }

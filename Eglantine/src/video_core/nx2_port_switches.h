@@ -93,6 +93,8 @@
 // - EDEN_NX2_PORT_FERMI2D_DST=1: a 2D blit's destination is a cache write, sized from the
 //   shadowed dst registers, so an acquire need not drain the back. Off, a blit writes unplaced,
 //   as before.
+// - EDEN_NX2_PORT_PACK_ONE_WORD=1: Writes::PackInto packs a single dirty register word in one
+//   pass. Off, it counts the word first, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -123,6 +125,7 @@ inline std::atomic<bool> g_written_words{false};
 inline std::atomic<bool> g_settled_ran{false};
 inline std::atomic<bool> g_back_reload{false};
 inline std::atomic<bool> g_fermi2d_dst{false};
+inline std::atomic<bool> g_pack_one_word{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -171,6 +174,7 @@ inline void ReadSwitch() {
     g_settled_ran.store(Parse("EDEN_NX2_PORT_SETTLED_RAN"), std::memory_order_relaxed);
     g_back_reload.store(Parse("EDEN_NX2_PORT_BACK_RELOAD"), std::memory_order_relaxed);
     g_fermi2d_dst.store(Parse("EDEN_NX2_PORT_FERMI2D_DST"), std::memory_order_relaxed);
+    g_pack_one_word.store(Parse("EDEN_NX2_PORT_PACK_ONE_WORD"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -316,6 +320,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_FERMI2D_DST=1: a 2D blit's destination is a placed cache write.
 [[nodiscard]] inline bool Fermi2DDst() noexcept {
     return g_fermi2d_dst.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_PACK_ONE_WORD=1: Writes::PackInto packs a single dirty word in one pass.
+[[nodiscard]] inline bool PackOneWord() noexcept {
+    return g_pack_one_word.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
