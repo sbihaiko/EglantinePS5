@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -161,6 +162,19 @@ public:
     /// FlushCaching hands the written ranges, merged, to the rasterizer's
     /// InvalidateConstantBufferData instead of InnerInvalidation.
     void WriteConstantBufferData(DAddr device_addr, const void* data, std::size_t size);
+    /// Records [device_addr, +size) in constant_buffer_writes (caller already stamped & copied).
+    void RecordConstantBufferWrite(DAddr device_addr, std::size_t size) {
+        if (!constant_buffer_writes.empty()) [[likely]] {
+            auto& [last, last_size] = constant_buffer_writes.back();
+            if (device_addr <= last + last_size && last <= device_addr + size) [[likely]] {
+                const DAddr end = (std::max)(last + last_size, device_addr + size);
+                last = (std::min)(last, device_addr);
+                last_size = end - last;
+                return;
+            }
+        }
+        constant_buffer_writes.emplace_back(device_addr, size);
+    }
     /// Whether device memory at [device_addr, device_addr + size) already holds `data`.
     [[nodiscard]] bool ConstantBufferDataMatches(DAddr device_addr, const void* data,
                                                  std::size_t size);
@@ -253,6 +267,11 @@ public:
 
     /// GetMemoryLayoutSize from the kind map under its lock (the answer with Nx2Perf off).
     size_t GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const;
+
+    [[nodiscard]] bool HasCachedWrites() const noexcept {
+        return !accumulator.Empty() || !inline_accumulator.Empty() ||
+               !constant_buffer_writes.empty();
+    }
 
     void FlushCaching();
 

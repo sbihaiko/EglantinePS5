@@ -989,16 +989,7 @@ void MemoryManager::WriteConstantBufferData(DAddr device_addr, const void* data,
         address += amount;
         src += amount;
     }
-    if (!constant_buffer_writes.empty()) {
-        auto& [last, last_size] = constant_buffer_writes.back();
-        if (device_addr <= last + last_size && last <= device_addr + size) {
-            const DAddr end = (std::max)(last + last_size, device_addr + size);
-            last = (std::min)(last, device_addr);
-            last_size = end - last;
-            return;
-        }
-    }
-    constant_buffer_writes.emplace_back(device_addr, size);
+    RecordConstantBufferWrite(device_addr, size);
 }
 
 bool MemoryManager::ConstantBufferDataMatches(DAddr device_addr, const void* data,

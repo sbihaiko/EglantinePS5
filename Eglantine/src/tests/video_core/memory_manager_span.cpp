@@ -158,15 +158,15 @@ TEST_CASE("ReadBlockUnsafe copies across mapped big and small pages behind EDEN_
         }
         VideoCore::PortSwitches::ReadSwitch();
     };
+    SCOPE_EXIT {
+        restore_switch();
+    };
     unsetenv("EDEN_NX2_PORT_SPAN_READ");
     VideoCore::PortSwitches::ReadSwitch();
     REQUIRE_FALSE(VideoCore::PortSwitches::SpanRead());
     setenv("EDEN_NX2_PORT_SPAN_READ", "1", 1);
     VideoCore::PortSwitches::ReadSwitch();
     REQUIRE(VideoCore::PortSwitches::SpanRead());
-    SCOPE_EXIT {
-        restore_switch();
-    };
 
     ScopedSystemTestContext context;
     Core::System system;
@@ -235,15 +235,15 @@ TEST_CASE("MemoryManager reports cached writes until FlushCaching behind the gua
         }
         VideoCore::PortSwitches::ReadSwitch();
     };
+    SCOPE_EXIT {
+        restore_switch();
+    };
     unsetenv("EDEN_NX2_PORT_FLUSH_GUARD");
     VideoCore::PortSwitches::ReadSwitch();
     REQUIRE_FALSE(VideoCore::PortSwitches::FlushGuard());
     setenv("EDEN_NX2_PORT_FLUSH_GUARD", "1", 1);
     VideoCore::PortSwitches::ReadSwitch();
     REQUIRE(VideoCore::PortSwitches::FlushGuard());
-    SCOPE_EXIT {
-        restore_switch();
-    };
 
     ScopedSystemTestContext context;
     Core::System system;

@@ -118,6 +118,9 @@
 // - EDEN_NX2_PORT_SPAN_READ=1: ReadBlockUnsafe copies multi-page ranges through GpuToCpuSpan and
 //   the page TLB, and falls back to ReadBlockImpl only for unmapped, sparse or non-continuous big
 //   pages. Off, any read outside one 4 KiB page takes ReadBlockImpl, as before.
+// - EDEN_NX2_PORT_FLUSH_GUARD=1: the unlent draw calls FlushCaching only when the memory manager
+//   holds cached writes or deferred CPU writes. Off, every unlent draw calls FlushCaching, as
+//   before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -156,6 +159,7 @@ inline std::atomic<bool> g_owed_flat{false};
 inline std::atomic<bool> g_stream_fast{false};
 inline std::atomic<bool> g_handle_cache{false};
 inline std::atomic<bool> g_span_read{false};
+inline std::atomic<bool> g_flush_guard{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -213,6 +217,7 @@ inline void ReadSwitch() {
     g_stream_fast.store(Parse("EDEN_NX2_PORT_STREAM_FAST"), std::memory_order_relaxed);
     g_handle_cache.store(Parse("EDEN_NX2_PORT_HANDLE_CACHE"), std::memory_order_relaxed);
     g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
+    g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -401,6 +406,11 @@ inline void ReadSwitch() {
 /// span. Off, every read outside one 4 KiB page takes ReadBlockImpl, as before.
 [[nodiscard]] inline bool SpanRead() noexcept {
     return g_span_read.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FLUSH_GUARD=1: an unlent draw skips FlushCaching while no cached write waits.
+[[nodiscard]] inline bool FlushGuard() noexcept {
+    return g_flush_guard.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

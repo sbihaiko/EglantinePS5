@@ -2430,9 +2430,12 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
     }
     // The draw's start: cached writes reach the caches, lent where they reach GPURender's.
     unlend_gather_hit = false;
-    gpu_memory->FlushCaching();
-    if (unlend_gather_hit) {
-        return lend(Reason::Gather);
+    if (!VideoCore::PortSwitches::FlushGuard() || gpu_memory->HasCachedWrites() ||
+        ::Eden::Performance::gpu_dirty_pending.load(std::memory_order_relaxed)) {
+        gpu_memory->FlushCaching();
+        if (unlend_gather_hit) {
+            return lend(Reason::Gather);
+        }
     }
     const View::Flags& forwarded = View::Forwarded();
     const View::Flags start_flags = maxwell3d->dirty.flags & forwarded;
