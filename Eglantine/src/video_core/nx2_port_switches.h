@@ -34,8 +34,9 @@
 // - EDEN_NX2_PORT_PERF_CACHES=1: the buffer, texture, query and sampler fast paths of #3166.
 // - EDEN_NX2_PORT_PAGE_TLB=1: the 128-entry big-page TLB, the cached fast-draw mask and the
 //   aligned delta.
-// - EDEN_NX2_PORT_MEM_FAST=1: MemoryManager cache-line split, the 4 KiB small-page TLB and the
-//   inline SSE2 uniform copies.
+// - EDEN_NX2_PORT_MEM_FAST=1: MemoryManager cache-line split, the 4 KiB small-page TLB, the
+//   inline SSE2 uniform copies and compare, the inline state block copy, the front-hold skip and
+//   the direct register zeroing in the Turing macro JIT.
 // - EDEN_NX2_PORT_BACKLOOP=1: the inlined GpuSplit back-loop fast kinds (wrap, engine and state
 //   run in the loop instead of Execute) and the 128-entry clean-invalidation table.
 // SPEC 29 follow-up, #79: the hinted cube array Maxwell GOB order (zortos293/Lichii nx2
@@ -186,6 +187,10 @@ inline void ReadSwitch() {
     return g_page_tlb.load(std::memory_order_relaxed);
 }
 
+/// EDEN_NX2_PORT_MEM_FAST=1: the MemoryManager cache-line split, the 256-entry small-page TLB,
+/// the inline small copies and compare, the inline state block copy and the front-hold skip.
+/// Read once at start. Off, GpuToCpuAddress keeps the big-page cache only, every copy is a
+/// memcpy and the front looks for a channel on every macro, as the base does.
 [[nodiscard]] inline bool MemFast() noexcept {
     return g_mem_fast.load(std::memory_order_relaxed);
 }

@@ -15,6 +15,7 @@
 #include "common/x64/xbyak.h"
 
 #include "video_core/macro_turing.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Tegra {
 
@@ -132,7 +133,15 @@ public:
     Result Execute(Word start, std::vector<Word>& parameters, std::span<Word> data_ram, Read read,
                    Emit emit, Word* last_pc, const FastAccess& fast) {
         State state;
-        state.regs.fill(0);
+        // EDEN_NX2_PORT_MEM_FAST (#60): the direct zero loop avoids the STL's out-of-line memset
+        // under /Ob1. Off, the registers are zeroed with std::array::fill, as before the port.
+        if (VideoCore::PortSwitches::MemFast()) {
+            for (Word& r : state.regs) {
+                r = 0;
+            }
+        } else {
+            state.regs.fill(0);
+        }
         state.carry = state.method = state.increment = 0;
         state.loop_count = state.loop_start = state.loop_end = 0;
         state.consumed = 0;

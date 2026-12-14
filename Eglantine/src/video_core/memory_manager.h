@@ -319,6 +319,9 @@ private:
     GPUVAddr split_address;
     const u64 page_bits;
     u64 address_space_size;
+    // Kept in the read-only header so GpuToCpuAddress never false-shares with GPUBack's
+    // InvalidationAccumulator.
+    const size_t unique_identifier;
     u64 page_size;
     u64 page_mask;
     u64 page_table_mask;
@@ -364,7 +367,7 @@ private:
     VideoCommon::GpuTrace::MapLog trace_maps;
     mutable std::mutex guard;
     /// Bumped after each page table change; readers keep their MappingSnapshot until then.
-    std::atomic<u64> map_serial{};
+    alignas(64) std::atomic<u64> map_serial{};
 
     struct ContinuousRun {
         GPUVAddr end;
@@ -372,15 +375,14 @@ private:
     };
     /// Maximal GPU ranges, keyed by their start, that are mapped to one device range: what
     /// MaxContinuousRangeUncached walks to. Kept only with Nx2Perf on.
-    std::map<GPUVAddr, ContinuousRun> continuous_runs;
+    alignas(64) std::map<GPUVAddr, ContinuousRun> continuous_runs;
     mutable std::shared_ptr<const MappingSnapshot> snapshot;
     mutable u64 snapshot_serial{};
     mutable std::mutex runs_guard;
 
     static constexpr size_t continuous_bits = 64;
 
-    const size_t unique_identifier;
-    VideoCommon::InvalidationAccumulator accumulator;
+    alignas(64) VideoCommon::InvalidationAccumulator accumulator;
     VideoCommon::InvalidationAccumulator inline_accumulator;
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> constant_buffer_writes;
 

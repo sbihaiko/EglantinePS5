@@ -10,6 +10,9 @@
 #include <cstring>
 #include <span>
 #include <type_traits>
+#ifdef ARCHITECTURE_x86_64
+#include <emmintrin.h>
+#endif
 
 #include "common/common_types.h"
 #include "video_core/nx2_port_switches.h"
@@ -128,6 +131,91 @@ template <class DeviceMemory>
     return nullptr;
 }
 
+/// EDEN_NX2_PORT_MEM_FAST (#60): a small compare reads 16 bytes at a time. Read once, off by
+/// default. Off, the compare is std::memcmp, as before the port.
+[[nodiscard]] inline bool SmallBytesEqual(const u8* a, const u8* b, u32 size) noexcept {
+    if (!VideoCore::PortSwitches::MemFast()) {
+        return std::memcmp(a, b, size) == 0;
+    }
+#ifdef ARCHITECTURE_x86_64
+    if (size <= 256) [[likely]] {
+        if (size >= 16) [[likely]] {
+            u32 off = 0;
+            while (off + 16 < size) {
+                const __m128i va = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + off));
+                const __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + off));
+                if (_mm_movemask_epi8(_mm_cmpeq_epi8(va, vb)) != 0xFFFF) {
+                    return false;
+                }
+                off += 16;
+            }
+            const __m128i va = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + size - 16));
+            const __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + size - 16));
+            return _mm_movemask_epi8(_mm_cmpeq_epi8(va, vb)) == 0xFFFF;
+        }
+        if (size >= 8) {
+            u64 x1, y1;
+            std::memcpy(&x1, a + size - 8, sizeof(u64));
+            std::memcpy(&y1, b + size - 8, sizeof(u64));
+            return x1 == y1;
+        }
+        for (u32 i = 0; i < size; ++i) {
+            if (a[i] != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+#endif
+    return std::memcmp(a, b, size) == 0;
+}
+
+/// EDEN_NX2_PORT_MEM_FAST (#60): a small copy goes 16 bytes at a time. Read once, off by
+/// default. Off, the copy is std::memcpy, as before the port.
+inline void SmallBytesCopy(u8* dst, const u8* src, u32 size) noexcept {
+    if (!VideoCore::PortSwitches::MemFast()) {
+        std::memcpy(dst, src, size);
+        return;
+    }
+#ifdef ARCHITECTURE_x86_64
+    if (size <= 256) [[likely]] {
+        if (size >= 16) [[likely]] {
+            u32 off = 0;
+            while (off + 16 < size) {
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + off),
+                                 _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + off)));
+                off += 16;
+            }
+            _mm_storeu_si128(
+                reinterpret_cast<__m128i*>(dst + size - 16),
+                _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + size - 16)));
+            return;
+        }
+        if (size >= 8) {
+            u64 a, b;
+            std::memcpy(&a, src, 8);
+            std::memcpy(&b, src + size - 8, 8);
+            std::memcpy(dst, &a, 8);
+            std::memcpy(dst + size - 8, &b, 8);
+            return;
+        }
+        if (size >= 4) {
+            u32 a, b;
+            std::memcpy(&a, src, 4);
+            std::memcpy(&b, src + size - 4, 4);
+            std::memcpy(dst, &a, 4);
+            std::memcpy(dst + size - 4, &b, 4);
+            return;
+        }
+        for (u32 i = 0; i < size; ++i) {
+            dst[i] = src[i];
+        }
+        return;
+    }
+#endif
+    std::memcpy(dst, src, size);
+}
+
 /// With EDEN_NX2_PORT_PERF_CACHES off: the base behaviour. EDEN_NX2_PORT_PHASE13 alone keeps its
 /// own direct window, an exact size compare and the base DirectBinds cap.
 template <class Runtime, class DeviceMemory, class Reuse>
@@ -166,13 +254,13 @@ template <class Runtime, class DeviceMemory, class Reuse>
         slot.size = size;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
         if (direct_ptr != nullptr) [[likely]] {
-            std::memcpy(span.data(), direct_ptr, size);
+            SmallBytesCopy(span.data(), direct_ptr, size);
             if (snapshot) {
-                std::memcpy(slot.bytes.data(), direct_ptr, size);
+                SmallBytesCopy(slot.bytes.data(), direct_ptr, size);
             }
         } else if (snapshot) {
             device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
-            std::memcpy(span.data(), slot.bytes.data(), size);
+            SmallBytesCopy(span.data(), slot.bytes.data(), size);
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
         }
@@ -197,13 +285,13 @@ template <class Runtime, class DeviceMemory, class Reuse>
         const bool keep_copy = !enter_direct || verify_keeps;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
         if (direct_ptr != nullptr) [[likely]] {
-            std::memcpy(span.data(), direct_ptr, size);
+            SmallBytesCopy(span.data(), direct_ptr, size);
             if (keep_copy) {
-                std::memcpy(slot.bytes.data(), direct_ptr, size);
+                SmallBytesCopy(slot.bytes.data(), direct_ptr, size);
             }
         } else if (keep_copy) {
             device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
-            std::memcpy(span.data(), slot.bytes.data(), size);
+            SmallBytesCopy(span.data(), slot.bytes.data(), size);
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
         }
@@ -221,7 +309,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
         src = scratch;
     }
 
-    const bool same_bytes = std::memcmp(slot.bytes.data(), src, size) == 0;
+    const bool same_bytes = SmallBytesEqual(slot.bytes.data(), src, size);
     if (same_bytes && slot.tick == runtime.CurrentTick()) {
         slot.misses = 0;
         slot.direct_cap = Reuse::DirectBinds;
@@ -232,7 +320,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
         return true;
     }
     const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
-    std::memcpy(span.data(), src, size);
+    SmallBytesCopy(span.data(), src, size);
     if (!same_bytes) {
         const bool enter_direct = phase13 && ++slot.misses >= Reuse::Phase13MissStreak;
         if (enter_direct) {
@@ -244,7 +332,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
             }
         }
         if (!enter_direct || verify_keeps) {
-            std::memcpy(slot.bytes.data(), src, size);
+            SmallBytesCopy(slot.bytes.data(), src, size);
         }
     } else {
         slot.misses = 0;
@@ -273,7 +361,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
         const bool snapshot = --slot.direct == 0 || verify_keeps;
         if (snapshot) {
             if (direct_ptr != nullptr) [[likely]] {
-                std::memcpy(slot.bytes.data(), direct_ptr, size);
+                SmallBytesCopy(slot.bytes.data(), direct_ptr, size);
             } else {
                 device_memory.ReadBlockUnsafe(device_addr, slot.bytes.data(), size);
             }
@@ -282,9 +370,9 @@ template <class Runtime, class DeviceMemory, class Reuse>
         slot.size = size;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
         if (direct_ptr != nullptr) [[likely]] {
-            std::memcpy(span.data(), direct_ptr, size);
+            SmallBytesCopy(span.data(), direct_ptr, size);
         } else if (snapshot) {
-            std::memcpy(span.data(), slot.bytes.data(), size);
+            SmallBytesCopy(span.data(), slot.bytes.data(), size);
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
         }
@@ -297,7 +385,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
     }
     if (direct_ptr != nullptr) [[likely]] {
         const bool same_bytes =
-            slot.size >= size && std::memcmp(slot.bytes.data(), direct_ptr, size) == 0;
+            slot.size >= size && SmallBytesEqual(slot.bytes.data(), direct_ptr, size);
         if (same_bytes && slot.tick == runtime.CurrentTick()) {
             slot.misses = 0;
             slot.direct_cap = Reuse::PerfDirectBinds;
@@ -314,10 +402,10 @@ template <class Runtime, class DeviceMemory, class Reuse>
         const bool enter_direct = !same_bytes && !verify_keeps &&
                                   (slot.misses + 1 >= Reuse::MissStreak);
         if (!same_bytes && !enter_direct) {
-            std::memcpy(slot.bytes.data(), direct_ptr, size);
+            SmallBytesCopy(slot.bytes.data(), direct_ptr, size);
         }
         const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
-        std::memcpy(span.data(), direct_ptr, size);
+        SmallBytesCopy(span.data(), direct_ptr, size);
         slot.ref = runtime.LastStreamUniformRef();
         slot.tick = runtime.CurrentTick();
         slot.device_addr = device_addr;
@@ -358,7 +446,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
         return true;
     }
     const std::span<u8> span = runtime.BindMappedUniformBuffer(bind_stage, binding_index, size);
-    std::memcpy(span.data(), scratch, size);
+    SmallBytesCopy(span.data(), scratch, size);
     slot.ref = runtime.LastStreamUniformRef();
     // After the allocation: the tick the stream region is tagged with is the one current now.
     slot.tick = runtime.CurrentTick();
@@ -370,7 +458,7 @@ template <class Runtime, class DeviceMemory, class Reuse>
     } else {
         const bool enter_direct = !verify_keeps && (slot.misses + 1 >= Reuse::MissStreak);
         if (!enter_direct) {
-            std::memcpy(slot.bytes.data(), scratch, size);
+            SmallBytesCopy(slot.bytes.data(), scratch, size);
         }
         if (enter_direct || ++slot.misses >= Reuse::MissStreak) {
             slot.misses = 0;

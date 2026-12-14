@@ -1364,8 +1364,27 @@ void GpuSplit::FlushStateSlow() {
     u64* const entry = Reserve(size);
     entry[0] = static_cast<u64>(Kind::State) | (state_breaks ? HasBreak : 0) |
                (u64{state_break & 0xffff} << 8) | (u64{count} << 32);
-    std::memcpy(entry + 1, state_flags.data(), sizeof(state_flags));
-    std::memcpy(entry + 1 + StateFlagWords, state_writes.data(), size_t{count} * sizeof(u64));
+    // EDEN_NX2_PORT_MEM_FAST (#60): a short block copies word by word and clears the source as
+    // it goes. Off, two memcpy calls and a fill copy the block, as before the port.
+    if (VideoCore::PortSwitches::MemFast()) {
+        for (size_t i = 0; i < StateFlagWords; ++i) {
+            entry[1 + i] = state_flags[i];
+            state_flags[i] = 0;
+        }
+        if (count <= 16) [[likely]] {
+            u64* const dst = entry + 1 + StateFlagWords;
+            for (u32 i = 0; i < count; ++i) {
+                dst[i] = state_writes[i];
+            }
+        } else {
+            std::memcpy(entry + 1 + StateFlagWords, state_writes.data(),
+                        size_t{count} * sizeof(u64));
+        }
+    } else {
+        std::memcpy(entry + 1, state_flags.data(), sizeof(state_flags));
+        std::memcpy(entry + 1 + StateFlagWords, state_writes.data(), size_t{count} * sizeof(u64));
+        state_flags.fill(0);
+    }
     Commit(size);
     if (state_anywhere) {
         // A deferred draw the block may issue writes guest memory through the GPU caches only,
@@ -1375,7 +1394,6 @@ void GpuSplit::FlushStateSlow() {
     }
     state_breaks = false;
     state_anywhere = false;
-    state_flags.fill(0);
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {

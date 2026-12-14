@@ -676,6 +676,12 @@ inline std::array<u16, SlotCount>& FrontHolds() {
     return holds;
 }
 
+inline u32 g_front_hold_total = 0;
+
+[[nodiscard]] inline bool HasFrontHolds() noexcept {
+    return g_front_hold_total != 0;
+}
+
 /// A channel's data RAM words that hold list words, and what its 3D macros can read. Its compute
 /// engine's front puts list words there; its 3D engine's front checks its macros against them.
 struct DataRamWords {
@@ -718,12 +724,14 @@ inline void ForgetChannel(const void* data_ram) {
     });
     if (Channels().empty()) {
         FrontHolds().fill(0);
+        g_front_hold_total = 0;
     }
 }
 
 /// Drops a front hold of `slot`; `release(slot)` once the front holds it no more.
 template <typename Release>
 void DropHold(u32 slot, Release&& release) {
+    --g_front_hold_total;
     if (--FrontHolds()[slot] == 0) {
         release(slot);
     }
@@ -745,6 +753,7 @@ void Prune(std::vector<Holder>& holders, Value&& value, Release&& release) {
 template <typename Release>
 void Hold(std::vector<Holder>& holders, u32 address, u32 value, bool tagged, Release&& release) {
     if (tagged) {
+        ++g_front_hold_total;
         ++FrontHolds()[PlaceholderSlot(value)]; // First: an old hold of the slot stays above 0
     }
     const auto it = std::ranges::find(holders, address, &Holder::address);
@@ -899,6 +908,7 @@ class ComputeFront {
             DropPending(ctx);
         }
         pending = Pending{slot, count, true};
+        ++g_front_hold_total;
         ++FrontHolds()[slot];
         return true;
     }
@@ -1131,6 +1141,7 @@ class ComputeFront {
             if (write.tagged &&
                 std::ranges::find(committing, PlaceholderSlot(write.value)) == committing.end()) {
                 committing.push_back(PlaceholderSlot(write.value));
+                ++g_front_hold_total;
                 ++FrontHolds()[committing.back()];
             }
         };

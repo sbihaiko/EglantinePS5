@@ -2517,9 +2517,13 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const bool on_back = FrontRunOnBack(system, split, fs, engine, start);
     if (!on_back) {
         VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
-        if (auto* channel = Nx2ListIndirect::FindChannel(&native_data_ram);
-            channel != nullptr && !channel->words.empty()) {
-            ConcretizeListWords(split, rasterizer, *channel, native_data_ram, engine, start);
+        // EDEN_NX2_PORT_MEM_FAST (#60): without a front hold there is nothing to concretize,
+        // so the channel lookup is skipped. Off, the lookup always runs, as before the port.
+        if (!VideoCore::PortSwitches::MemFast() || Nx2ListIndirect::HasFrontHolds()) {
+            if (auto* channel = Nx2ListIndirect::FindChannel(&native_data_ram);
+                channel != nullptr && !channel->words.empty()) {
+                ConcretizeListWords(split, rasterizer, *channel, native_data_ram, engine, start);
+            }
         }
         ::Eden::MacroNative::Bench native_bench{engine.native_front_matches, engine.native_code, engine.native_code_generation, start, "front"};
         if (!::Eden::MacroNative::TryRun(engine.native_front_matches, engine.native_code,
@@ -2644,7 +2648,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                            engine.native_interpreter.data_ram_writes);
     }
     fs.parameters.clear();
-    FrontFlushInstances(split, fs);
+    // EDEN_NX2_PORT_MEM_FAST (#60): a front with no pending instance has nothing to flush, so the
+    // call is skipped. Off, the call runs and returns at once, as before the port.
+    if (!VideoCore::PortSwitches::MemFast() || fs.pending_instances != 0) {
+        FrontFlushInstances(split, fs);
+    }
     if (fs.draw_pending) {
         fs.instance_coalesce_ready = false;
         fs.draw_pending = false;
