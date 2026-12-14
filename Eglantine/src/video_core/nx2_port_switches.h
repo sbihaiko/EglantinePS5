@@ -166,6 +166,7 @@ inline std::atomic<bool> g_handle_cache{false};
 inline std::atomic<bool> g_span_read{false};
 inline std::atomic<bool> g_flush_guard{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
+inline std::atomic<bool> g_render_image_fix{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -225,6 +226,7 @@ inline void ReadSwitch() {
     g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
+    g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -424,6 +426,13 @@ inline void ReadSwitch() {
 /// back's engine. Off, the clear takes both flags, as before.
 [[nodiscard]] inline bool VertexDirtyKeep() noexcept {
     return g_vertex_dirty_keep.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_RENDER_IMAGE_FIX=1: the render image cache serves only pipelines with no
+/// storage images, so a written storage image never skips FillImageViews and MarkModification.
+/// Off, a pipeline with storage images takes the cache when the count fits, as before.
+[[nodiscard]] inline bool RenderImageFix() noexcept {
+    return g_render_image_fix.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
