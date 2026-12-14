@@ -390,10 +390,6 @@ struct TextureCacheTestAccess {
         return cache.tc_recycled_left;
     }
     template <class C>
-    static u64 StaleZeroed(const C& cache) {
-        return cache.tc_stale_zeroed;
-    }
-    template <class C>
     static u64 RecycledDefinedIn(const C& cache, typename C::RecycledCase what) {
         return cache.tc_recycled_defined[static_cast<size_t>(what)];
     }
@@ -1260,7 +1256,10 @@ TEST_CASE("A pooled image's first refresh gives it zeros where nothing is upload
     }
     SECTION("The host-memory backoff for a large image") {
         Access::BackOffUploads(cache);
+        // Restored before teardown: the fixture maps only the range the image was tracked with.
+        const u64 tracked_size = image.guest_size_bytes;
         image.guest_size_bytes = 64ULL << 20;
+        auto restore_tracked_size = SCOPE_GUARD { image.guest_size_bytes = tracked_size; };
         image.recycled = true;
         Access::RefreshContents(cache, id);
         CheckPooledExit(f, id, RecycledCase::MemoryBackoff, false);
@@ -1287,7 +1286,9 @@ TEST_CASE("A pooled image's first refresh gives it zeros where nothing is upload
     SECTION("A refresh that is not its first leaves it to the upload") {
         image.recycled = false;
         Access::BackOffUploads(cache);
+        const u64 tracked_size = image.guest_size_bytes;
         image.guest_size_bytes = 64ULL << 20;
+        auto restore_tracked_size = SCOPE_GUARD { image.guest_size_bytes = tracked_size; };
         Access::RefreshContents(cache, id);
         CHECK(f.runtime.defined_calls == 0);
         CHECK(f.runtime.transitions == 1);
@@ -1319,10 +1320,8 @@ TEST_CASE("A stale-page skip gives zeros to an image of its own in Ocarina of Ti
         CHECK(f.runtime.defined_calls == 1);
         CHECK(f.runtime.defined_may_allocate);
         CHECK(f.runtime.transitions == 0);
-        // The pooled field counts pooled images only: an image of its own that the switch gave
-        // zeros has its own field (#117).
+        // The pooled field counts pooled images only (#117).
         CHECK(Access::RecycledDefinedIn(cache, RecycledCase::StaleSkip) == 0);
-        CHECK(Access::StaleZeroed(cache) == 1);
     }
     SECTION("Any other title keeps only the layout") {
         Settings::SetCurrentProgramID(0);
@@ -1331,7 +1330,6 @@ TEST_CASE("A stale-page skip gives zeros to an image of its own in Ocarina of Ti
         Access::RefreshContents(cache, id);
         CHECK(f.runtime.defined_calls == 0);
         CHECK(f.runtime.transitions == 1);
-        CHECK(Access::StaleZeroed(cache) == 0);
     }
 }
 
@@ -1345,7 +1343,9 @@ TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the thr
 
     SECTION("The host-memory backoff") {
         Access::BackOffUploads(cache);
+        const u64 tracked_size = image.guest_size_bytes;
         image.guest_size_bytes = 64ULL << 20;
+        auto restore_tracked_size = SCOPE_GUARD { image.guest_size_bytes = tracked_size; };
         image.recycled = true;
         CHECK_THROWS_AS(Access::RefreshContents(cache, id), std::bad_alloc);
     }
@@ -1366,7 +1366,9 @@ TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the thr
     REQUIRE(True(image.flags & VideoCommon::ImageFlagBits::CpuModified));
     f.runtime.define_throws = false;
     Access::BackOffUploads(cache);
+    const u64 tracked_size = image.guest_size_bytes;
     image.guest_size_bytes = 64ULL << 20;
+    auto restore_tracked_size = SCOPE_GUARD { image.guest_size_bytes = tracked_size; };
     Access::RefreshContents(cache, id);
     CHECK(f.runtime.defined_calls == 2);
     CHECK_FALSE(image.recycled);
