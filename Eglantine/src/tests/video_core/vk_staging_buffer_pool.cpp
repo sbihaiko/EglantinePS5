@@ -143,24 +143,17 @@ VideoCommon::ImageInfo TranscodeInfo() {
     return info;
 }
 
-} // Anonymous namespace
+// The same reading as TranscodeAstcToBcn: the retain is on unless the variable starts with '0'.
+bool RetainSwitchInEnvironment() {
+    const char* const value = std::getenv("EDEN_PS5_TRANSCODE_SOURCE_RETAIN");
+    return value == nullptr || value[0] != '0';
+}
 
-// #127: the ASTC decode reads the upload buffer after a submit the request tick does not carry,
-// so the source must stay busy until the decode completes. The case drives the texture cache's own
-// entry point (AccelerateImageUpload -> TranscodeAstcToBcn) with EDEN_PS5_TRANSCODE_SOURCE_RETAIN=1,
-// set below when the environment leaves it unset. With =0 the call to StagingBufferPool::Retain is
-// left out, as if the line were deleted, and the case must fail: the pool hands the source to the
-// next upload while the decode still reads it. The release workflow's red step requires that
-// failure.
-TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode completes",
-          "[vulkan_staging_retain]") {
-    if (std::getenv("EDEN_PS5_TRANSCODE_SOURCE_RETAIN") == nullptr) {
-#ifdef _WIN32
-        _putenv_s("EDEN_PS5_TRANSCODE_SOURCE_RETAIN", "1");
-#else
-        setenv("EDEN_PS5_TRANSCODE_SOURCE_RETAIN", "1", 1);
-#endif
-    }
+// Drives the texture cache's own entry point (AccelerateImageUpload -> TranscodeAstcToBcn) with
+// a source upload above the stream ring's region: the pool owns a cached buffer and Retain can
+// re-stamp it. With the retain the source stays busy after its request tick completes, so the
+// next request gets another buffer; without it the pool hands the source to that request.
+void CheckTranscodeRetain(bool retain) {
     TranscodeHarness h;
     // A device with native ASTC keeps the image as ASTC and never reaches TranscodeAstcToBcn.
     REQUIRE_FALSE(h.test.device->IsOptimalAstcSupported());
@@ -169,7 +162,7 @@ TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode
     REQUIRE_FALSE(image.OutOfMemory());
     // A failed REQUIRE leaves this case early: drain the GPU before the image destroys, since the
     // decode still reads and writes it. Declared after the image, so this runs first on the way
-    // out. The red run in the release job takes that path.
+    // out.
     SCOPE_EXIT {
         h.scheduler.Finish();
     };
@@ -191,6 +184,10 @@ TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode
     h.scheduler.Wait(requested_tick);
     const Vulkan::StagingBufferRef next = h.staging.Request(size, usage);
     REQUIRE(next.buffer != VK_NULL_HANDLE);
+    if (!retain) {
+        REQUIRE(next.index == source.index);
+        return;
+    }
     REQUIRE(next.index != source.index);
 
     // Once the decode's submission completes, both buffers are reusable, and the two requests
@@ -203,4 +200,27 @@ TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode
     std::ranges::sort(reused);
     std::ranges::sort(expected);
     REQUIRE(reused == expected);
+}
+
+} // Anonymous namespace
+
+// #127: the ASTC decode reads the upload buffer after a submit the request tick does not carry,
+// so the source must stay busy until the decode completes. #129: the retain is on by default;
+// EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0 turns it off. TranscodeAstcToBcn reads the switch once at
+// start, so each case runs in its own process with the environment it tests: the release job runs
+// [vulkan_staging_retain] with the variable unset and [vulkan_staging_retain_off] with it set to 0.
+TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode completes",
+          "[vulkan_staging_retain]") {
+    if (!RetainSwitchInEnvironment()) {
+        SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0: the retain-off case runs instead");
+    }
+    CheckTranscodeRetain(true);
+}
+
+TEST_CASE("Vulkan staging: with the retain switch off the next upload reuses the transcode source",
+          "[vulkan_staging_retain_off]") {
+    if (RetainSwitchInEnvironment()) {
+        SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN is not 0: the default retain case runs instead");
+    }
+    CheckTranscodeRetain(false);
 }
