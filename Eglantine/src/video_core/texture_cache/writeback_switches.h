@@ -62,13 +62,26 @@ inline constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
 /// EDEN_NX2_TC_GPU_DROP_WRITEBACK=1 turns it on; read once at start.
 inline std::atomic<bool> g_gpu_drop_writeback{false};
 
+/// The aggressive collector keeps a GPU-written depth image that has no guest copy instead of
+/// dropping it (#120). Off, the image is dropped as before; other collector passes keep their
+/// behaviour. EDEN_NX2_TC_KEEP_GPU_DEPTH=1 turns it on; read once at start.
+inline std::atomic<bool> g_keep_gpu_depth{false};
+
 inline void ReadSwitch() {
-    const char* const value = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
-    g_gpu_drop_writeback.store(value != nullptr && value[0] == '1', std::memory_order_relaxed);
+    const char* const drop_value = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+    g_gpu_drop_writeback.store(drop_value != nullptr && drop_value[0] == '1',
+                               std::memory_order_relaxed);
+    const char* const depth_value = std::getenv("EDEN_NX2_TC_KEEP_GPU_DEPTH");
+    g_keep_gpu_depth.store(depth_value != nullptr && depth_value[0] == '1',
+                           std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool GpuDropWriteback() noexcept {
     return g_gpu_drop_writeback.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool KeepGpuDepth() noexcept {
+    return g_keep_gpu_depth.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCommon::WritebackSwitches
