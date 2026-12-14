@@ -71,6 +71,9 @@ class OwedWords {
         if (Empty() || Outside(address, size)) {
             return false;
         }
+        if (owed_flat && flat_count <= flat_limit && VideoCore::PortSwitches::Phase10()) {
+            return true;
+        }
         const auto it = words.lower_bound(address >= 3 ? address - 3 : 0);
         return it != words.end() && it->first < address + size;
     }
@@ -159,7 +162,8 @@ class OwedWords {
         u32 value;
         u64 tick;
     };
-    static constexpr size_t MaxFlat = 8;
+    static constexpr size_t MaxFlat = 32;
+    static constexpr size_t BaseFlat = 8;
     static constexpr u32 PageBit(DAddr page) noexcept {
         return static_cast<u32>(((page * 0x9E3779B97F4A7C15ULL) >> 58) & 63U);
     }
@@ -180,15 +184,15 @@ class OwedWords {
         for (const auto& [addr, _] : words) {
             bloom |= u64{1} << PageBit(addr >> Core::DEVICE_PAGEBITS);
             bloom |= u64{1} << PageBit((addr + 3) >> Core::DEVICE_PAGEBITS);
-            if (flat < MaxFlat) {
+            if (flat < flat_limit) {
                 flat_addrs[flat++] = addr;
             }
         }
         page_bloom = bloom;
-        flat_count = n <= MaxFlat ? flat : static_cast<u8>(MaxFlat + 1);
+        flat_count = n <= flat_limit ? flat : static_cast<u8>(flat_limit + 1);
     }
-    /// No word overlaps [address, +size): inline bounds, exact flat scan (<= 8 words), and
-    /// single-page bloom filter avoid std::map RB-tree walks on every uniform/buffer bind.
+    /// No word overlaps [address, +size): inline bounds, exact flat scan (up to flat_limit words),
+    /// and single-page bloom filter avoid std::map RB-tree walks on every uniform/buffer bind.
     [[nodiscard]] bool Outside(DAddr address, u64 size) const noexcept {
         if (!VideoCore::PortSwitches::Phase10()) {
             return words.empty() || words.begin()->first >= address + size ||
@@ -198,8 +202,11 @@ class OwedWords {
             return true;
         }
         const DAddr end = address + size;
-        if (flat_count <= MaxFlat) {
+        if (flat_count <= flat_limit) {
             for (u8 i = 0; i < flat_count; ++i) {
+                if (owed_flat && flat_addrs[i] >= end) {
+                    return true;
+                }
                 if (flat_addrs[i] < end && flat_addrs[i] + 4 > address) {
                     return false;
                 }
@@ -219,6 +226,8 @@ class OwedWords {
     DAddr min_addr{~DAddr{0}};
     DAddr max_end{};
     u64 page_bloom{};
+    const bool owed_flat{VideoCore::PortSwitches::OwedFlat()};
+    const size_t flat_limit{owed_flat ? MaxFlat : BaseFlat};
     std::array<DAddr, MaxFlat> flat_addrs{};
     u8 flat_count{};
     std::deque<Word> order; ///< As noted (the back's): ticks never go down

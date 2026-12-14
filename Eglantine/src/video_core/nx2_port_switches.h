@@ -104,6 +104,9 @@
 // - EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY=1: an acquire that only shader stores hold back waits
 //   without a drain when the word it reads does not match the value the queued write leaves.
 //   Off, that acquire drains, as before.
+// SPEC 29, #126: the GPUBack half of Lichii 6e429eb4c3 (zortos293/Lichii nx2, PR 3217):
+// - EDEN_NX2_PORT_OWED_FLAT=1: the owed-word flat set holds 32 words, and an overlap check that
+//   the flat set settles returns without a map walk. Off, the flat set holds 8, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -138,6 +141,7 @@ inline std::atomic<bool> g_pack_one_word{false};
 inline std::atomic<bool> g_direct_entries{false};
 inline std::atomic<bool> g_semaphore_page{false};
 inline std::atomic<bool> g_acquire_cache_only{false};
+inline std::atomic<bool> g_owed_flat{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -191,6 +195,7 @@ inline void ReadSwitch() {
     g_semaphore_page.store(Parse("EDEN_NX2_PORT_SEMAPHORE_PAGE"), std::memory_order_relaxed);
     g_acquire_cache_only.store(Parse("EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY"),
                                std::memory_order_relaxed);
+    g_owed_flat.store(Parse("EDEN_NX2_PORT_OWED_FLAT"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -356,6 +361,12 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY=1: an acquire that shader stores hold back waits, no drain.
 [[nodiscard]] inline bool AcquireCacheOnly() noexcept {
     return g_acquire_cache_only.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_OWED_FLAT=1: the owed-word flat set holds 32 words. Read once when an OwedWords
+/// is constructed, so a set keeps the limit it started with.
+[[nodiscard]] inline bool OwedFlat() noexcept {
+    return g_owed_flat.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
