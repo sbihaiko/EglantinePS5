@@ -148,8 +148,9 @@ void EvaluateTextureHandlesCached(const Shader::Info& info, u32 program, CbufAdd
         u32 offset;
         u32 value;
     };
-    // Past 16 distinct words a read goes to memory, as the plain path reads every word.
-    std::array<CbufWord, 16> words;
+    // Past CbufWordCache distinct words a read goes to memory, as the plain path reads every word.
+    constexpr size_t CbufWordCache = 16;
+    std::array<CbufWord, CbufWordCache> words;
     size_t num_words{};
     std::array<GPUVAddr, Shader::Info::MAX_SSBOS> bases;
     static_assert(Shader::Info::MAX_SSBOS <= 64);

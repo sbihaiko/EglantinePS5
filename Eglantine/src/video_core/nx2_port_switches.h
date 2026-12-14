@@ -105,8 +105,9 @@
 //   without a drain when the word it reads does not match the value the queued write leaves.
 //   Off, that acquire drains, as before.
 // SPEC 29, #126: the GPUBack half of Lichii 6e429eb4c3 (zortos293/Lichii nx2, PR 3217):
-// - EDEN_NX2_PORT_OWED_FLAT=1: the owed-word flat set holds 32 words, and an overlap check that
-//   the flat set settles returns without a map walk. Off, the flat set holds 8, as before.
+// - EDEN_NX2_PORT_OWED_FLAT=1: with EDEN_NX2_PORT_PHASE10=1, the owed-word flat set holds 32
+//   words, and an overlap check that the flat set settles returns without a map walk. Without
+//   PHASE10, or with OWED_FLAT off, the flat set holds 8, as before.
 // - EDEN_NX2_PORT_STREAM_FAST=1: a stream request that fits the current region, which the ring
 //   already checked this lap, takes the fast path with no tick query. Off, every request runs the
 //   full region check, as before.

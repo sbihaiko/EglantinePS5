@@ -71,6 +71,7 @@ class OwedWords {
         if (Empty() || Outside(address, size)) {
             return false;
         }
+        // Outside found an overlapping flat word, so the answer is true without a map walk.
         if (owed_flat && flat_count <= flat_limit && VideoCore::PortSwitches::Phase10()) {
             return true;
         }
@@ -226,7 +227,7 @@ class OwedWords {
     DAddr min_addr{~DAddr{0}};
     DAddr max_end{};
     u64 page_bloom{};
-    const bool owed_flat{VideoCore::PortSwitches::OwedFlat()};
+    const bool owed_flat{VideoCore::PortSwitches::OwedFlat() && VideoCore::PortSwitches::Phase10()};
     const size_t flat_limit{owed_flat ? MaxFlat : BaseFlat};
     std::array<DAddr, MaxFlat> flat_addrs{};
     u8 flat_count{};

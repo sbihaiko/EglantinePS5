@@ -5,6 +5,7 @@
 #include <atomic>
 #include <barrier>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -1463,16 +1465,23 @@ struct OwedFixture : BasicFixture<OwedRuntime, OwedCache> {
 TEST_CASE("Owed words past eight keep their overlap answers in the flat set",
           "[buffer_ports][owed_flat]") {
     struct OwedFlatScope {
-        OwedFlatScope() {
+        OwedFlatScope()
+            : phase10{Saved("EDEN_NX2_PORT_PHASE10")}, owed_flat{Saved("EDEN_NX2_PORT_OWED_FLAT")} {
             SetEnv("EDEN_NX2_PORT_PHASE10", "1");
             SetEnv("EDEN_NX2_PORT_OWED_FLAT", "1");
             VideoCore::PortSwitches::ReadSwitch();
         }
         ~OwedFlatScope() {
-            SetEnv("EDEN_NX2_PORT_PHASE10", nullptr);
-            SetEnv("EDEN_NX2_PORT_OWED_FLAT", nullptr);
+            SetEnv("EDEN_NX2_PORT_PHASE10", phase10 ? phase10->c_str() : nullptr);
+            SetEnv("EDEN_NX2_PORT_OWED_FLAT", owed_flat ? owed_flat->c_str() : nullptr);
             VideoCore::PortSwitches::ReadSwitch();
         }
+        static std::optional<std::string> Saved(const char* name) {
+            const char* value = std::getenv(name);
+            return value ? std::optional<std::string>{value} : std::nullopt;
+        }
+        std::optional<std::string> phase10;
+        std::optional<std::string> owed_flat;
     } scope;
     REQUIRE(VideoCore::PortSwitches::OwedFlat());
     Tegra::Nx2ListIndirect::OwedWords owed;
