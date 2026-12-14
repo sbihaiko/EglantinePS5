@@ -46,6 +46,9 @@ public:
     StagingBufferRef Request(size_t size, MemoryUsage usage, bool deferred = false);
     void FreeDeferred(StagingBufferRef& ref) noexcept;
 
+    /// Keeps a buffer that recorded work still reads busy until the work recorded so far completes.
+    void Retain(const StagingBufferRef& ref);
+
     [[nodiscard]] VkBuffer StreamBuf() const noexcept {
         return *stream_buffer;
     }

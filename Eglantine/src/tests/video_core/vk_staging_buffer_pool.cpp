@@ -95,3 +95,28 @@ TEST_CASE("Vulkan staging: follower threads can reuse and retire the same pool",
     pool.ReleaseMemory();
     REQUIRE(pool.CachedBytes(usage) == 0);
 }
+
+TEST_CASE("Vulkan staging: a buffer retained past a flush stays busy until that work completes",
+          "[vulkan_staging_retain]") {
+    VideoCore::Tests::VulkanTestDevice test;
+    Vulkan::MemoryAllocator allocator(*test.device);
+    Vulkan::StateTracker state_tracker;
+    Vulkan::Scheduler scheduler(*test.device, state_tracker);
+    Vulkan::StagingBufferPool pool(*test.device, allocator, scheduler);
+
+    constexpr size_t size = size_t{64} << 20;
+    constexpr auto usage = Vulkan::MemoryUsage::Upload;
+    const u64 requested_tick = scheduler.CurrentTick();
+    const Vulkan::StagingBufferRef source = pool.Request(size, usage);
+    scheduler.Flush();
+    pool.Retain(source);
+    scheduler.Wait(requested_tick);
+
+    const Vulkan::StagingBufferRef next = pool.Request(size, usage);
+    REQUIRE(next.buffer != VK_NULL_HANDLE);
+    REQUIRE(next.index != source.index);
+
+    scheduler.Finish();
+    const Vulkan::StagingBufferRef later = pool.Request(size, usage);
+    REQUIRE((later.index == source.index || later.index == next.index));
+}

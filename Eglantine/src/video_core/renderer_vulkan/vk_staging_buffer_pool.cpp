@@ -253,6 +253,8 @@ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) noexcept {
     }
 }
 
+void StagingBufferPool::Retain(const StagingBufferRef&) {}
+
 void StagingBufferPool::ReleaseCompleted() {
     const auto idle = [this](const StagingBuffer& entry) {
         return IsFree(entry.tick);
