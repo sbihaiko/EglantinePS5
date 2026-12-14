@@ -1245,10 +1245,6 @@ TEST_CASE("A pooled image's first refresh gives it zeros where nothing is upload
     Cache& cache = *f.cache;
     const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
     auto& image = Access::Image(cache, id);
-    // Teardown untracks the size the image was tracked with; the fixture maps 0x40000 bytes only.
-    SCOPE_EXIT {
-        image.guest_size_bytes = 0x10000;
-    };
 
     SECTION("The stale-page skip") {
         // Relies on no page of this range being marked as written by a buffer (process-wide
@@ -1345,10 +1341,6 @@ TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the thr
     Cache& cache = *f.cache;
     const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
     auto& image = Access::Image(cache, id);
-    // Teardown untracks the size the image was tracked with; the fixture maps 0x40000 bytes only.
-    SCOPE_EXIT {
-        image.guest_size_bytes = 0x10000;
-    };
     f.runtime.define_throws = true;
 
     SECTION("The host-memory backoff") {
