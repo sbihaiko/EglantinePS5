@@ -219,6 +219,8 @@ bool StagingBufferPool::IsFree(u64 tick) const noexcept {
     return clock->IsFree(tick, [this](u64 real) { return scheduler.IsFree(real); });
 }
 
+void StagingBufferPool::Retain(const StagingBufferRef&) {}
+
 // Its address, next to a caller's in the large-request line below, places the caller in the build's
 // ELF: caller - anchor + the anchor's ELF address.
 [[gnu::noinline]] static void StagingRequestAnchor() {}
@@ -252,8 +254,6 @@ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) noexcept {
         entries.back().last_use_frame = frame_count;
     }
 }
-
-void StagingBufferPool::Retain(const StagingBufferRef&) {}
 
 void StagingBufferPool::ReleaseCompleted() {
     const auto idle = [this](const StagingBuffer& entry) {

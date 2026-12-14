@@ -592,6 +592,7 @@ jobs:
           }
           run_cases "[video_core][vulkan][texture_cache]" "$RUNNER_TEMP/clear-slots.log" 4
           run_cases "[video_core][vulkan][scheduler]" "$RUNNER_TEMP/clear-rescale.log" 1
+          run_cases "[vulkan_staging_retain]" "$RUNNER_TEMP/staging-retain.log" 1
           ran=$SECONDS
           echo "::notice title=Vulkan device tests on lavapipe::build $((built - start)) s, vk_framebuffer_clear $((ran - built)) s"
 
