@@ -874,9 +874,9 @@ bool GpuSplit::SyncpointIncrementLanded(u32 id) const {
     return id < NumTrackedSyncpoints && InMemory(syncpoint_writes[id]);
 }
 
-std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(const Tegra::MemoryManager& memory,
-                                                             GPUVAddr address, u64 device_address,
-                                                             AcquireUnsettled& why) {
+std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(
+    const Tegra::MemoryManager& memory, GPUVAddr address, u64 device_address,
+    AcquireUnsettled& why, std::optional<u32>* cache_only_value) {
     // Unaligned, it reads part of two words, neither of which a note names (NoteSemaphoreWrite).
     if (device_address % sizeof(u32) != 0) {
         why = AcquireUnsettled::Unknown;
@@ -942,11 +942,27 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(const Tegra::Memory
     // Read after Ran: the back marks the pages its stores wrote before it stores its position.
     // EDEN_NX2_PORT_SETTLED_RAN: a write the back already ran is settled, even while an older
     // fenced release waits. Off, a queued write below the target counts as unsettled.
-    const bool others_unsettled =
-        VideoCore::PortSwitches::SettledRan()
-            ? !Ran(others) && (!queued || queued->position < others)
-            : (queued ? queued->position < others : !Ran(others));
-    if (others_unsettled || Tegra::Nx2MayBeGpuWritten(device_address, sizeof(u32))) {
+    const auto unsettled_at = [&](u64 target) {
+        return VideoCore::PortSwitches::SettledRan()
+                   ? !Ran(target) && (!queued || queued->position < target)
+                   : (queued ? queued->position < target : !Ran(target));
+    };
+    const bool others_unsettled = unsettled_at(others);
+    const bool gpu_written = Tegra::Nx2MayBeGpuWritten(device_address, sizeof(u32));
+    if (others_unsettled || gpu_written) {
+        // EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY: only shader stores hold the word back, so the value the
+        // acquire reads is the one a queued release leaves, or the guest word. Off, it stays null.
+        if (cache_only_value != nullptr && !gpu_written && !unsettled_at(other_target) &&
+            (!queued || !queued->fenced)) {
+            if (queued) {
+                *cache_only_value = queued->payload;
+            } else {
+                const u32 guest = memory.Read<u32>(address);
+                if (!Tegra::Nx2ListIndirect::IsPlaceholder(guest)) {
+                    *cache_only_value = shadow.Read(device_address, guest).value_or(guest);
+                }
+            }
+        }
         why = AcquireUnsettled::Writes;
         return std::nullopt;
     }

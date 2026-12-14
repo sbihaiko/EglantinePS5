@@ -101,6 +101,9 @@
 // SPEC 29, #125: the video_core half of Lichii 0f13dd08c9 (zortos293/Lichii nx2, PR 3206):
 // - EDEN_NX2_PORT_SEMAPHORE_PAGE=1: an acquire on a queue semaphore first page waits only for the
 //   other writes to that page, not for shader stores. Off, shader stores count there as well.
+// - EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY=1: an acquire that only shader stores hold back waits
+//   without a drain when the word it reads does not match the value the queued write leaves.
+//   Off, that acquire drains, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -134,6 +137,7 @@ inline std::atomic<bool> g_fermi2d_dst{false};
 inline std::atomic<bool> g_pack_one_word{false};
 inline std::atomic<bool> g_direct_entries{false};
 inline std::atomic<bool> g_semaphore_page{false};
+inline std::atomic<bool> g_acquire_cache_only{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -185,6 +189,8 @@ inline void ReadSwitch() {
     g_pack_one_word.store(Parse("EDEN_NX2_PORT_PACK_ONE_WORD"), std::memory_order_relaxed);
     g_direct_entries.store(Parse("EDEN_NX2_PORT_DIRECT_ENTRIES"), std::memory_order_relaxed);
     g_semaphore_page.store(Parse("EDEN_NX2_PORT_SEMAPHORE_PAGE"), std::memory_order_relaxed);
+    g_acquire_cache_only.store(Parse("EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY"),
+                               std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -345,6 +351,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_SEMAPHORE_PAGE=1: an acquire on a queue semaphore first page ignores shader stores.
 [[nodiscard]] inline bool SemaphorePage() noexcept {
     return g_semaphore_page.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY=1: an acquire that shader stores hold back waits, no drain.
+[[nodiscard]] inline bool AcquireCacheOnly() noexcept {
+    return g_acquire_cache_only.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
