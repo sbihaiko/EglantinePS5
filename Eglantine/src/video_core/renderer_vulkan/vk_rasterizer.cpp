@@ -1571,6 +1571,16 @@ void SyncProbe(Scheduler& scheduler, const char* kind, const void* pipeline) {
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_indirect,
                                    std::optional<u32> direct_instances, bool note_plain_flush) {
+    oom_skip.Run(Vulkan::OomSkip::Kind::Draw, [&] {
+        PrepareDrawBody(is_indexed, std::forward<Func>(draw_func), is_indirect, direct_instances,
+                        note_plain_flush);
+    });
+}
+
+template <typename Func>
+void RasterizerVulkan::PrepareDrawBody(bool is_indexed, Func&& draw_func, bool is_indirect,
+                                       std::optional<u32> direct_instances,
+                                       bool note_plain_flush) {
     auto& split = VideoCommon::GpuSplit::Get();
     std::optional<VideoCommon::Nx2RenderView::DrawCheck> view_check;
     if (VideoCommon::Nx2RenderView::Enabled()) {

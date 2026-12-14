@@ -28,6 +28,7 @@
 #include "video_core/oot_network.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/blit_image.h"
+#include "video_core/renderer_vulkan/oom_skip.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_descriptor_buffer.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
@@ -230,6 +231,9 @@ private:
     void PrepareDraw(bool is_indexed, Func&&, bool is_indirect = false,
                      std::optional<u32> direct_instances = std::nullopt,
                      bool note_plain_flush = false);
+    template <typename Func>
+    void PrepareDrawBody(bool is_indexed, Func&&, bool is_indirect,
+                         std::optional<u32> direct_instances, bool note_plain_flush);
 
     void CaptureIndirectTrace();
     void CollectIndirectTrace();
@@ -772,6 +776,8 @@ private:
     FastDrawStats fast_draw_stats;
     /// Nx2FastDraw::Enabled and VerifyEnabled as the drawing thread last read them.
     bool fast_draw_on{};
+    /// EDEN_DRAW_OOM_SKIP: a draw whose buffer allocation runs out of device memory is skipped.
+    Vulkan::OomSkip::Window oom_skip{Vulkan::OomSkip::Enabled()};
     bool fast_draw_verify{};
     /// EDEN_NX2_FAST_DRAW_VERIFY: this draw passed DeltaStillHolds, so UpdateVertexInput compares
     /// the vertex input recorded last with what the registers give now.

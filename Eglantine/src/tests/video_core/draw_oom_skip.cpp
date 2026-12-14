@@ -34,7 +34,7 @@ TEST_CASE("A draw whose buffer allocation runs out of device memory is skipped",
     const bool ran = window.Run(Kind::Draw, [&] {
         FailingAllocation();
         drawn = true;
-    }, start);
+    });
     REQUIRE_FALSE(ran);
     REQUIRE_FALSE(drawn);
     REQUIRE(window.Pending().draws == 1);
@@ -48,7 +48,7 @@ TEST_CASE("An upload whose buffer allocation runs out of device memory is skippe
     const bool ran = window.Run(Kind::Upload, [&] {
         FailingAllocation();
         uploaded = true;
-    }, start);
+    });
     REQUIRE_FALSE(ran);
     REQUIRE_FALSE(uploaded);
     REQUIRE(window.Pending().uploads == 1);
@@ -58,12 +58,12 @@ TEST_CASE("An upload whose buffer allocation runs out of device memory is skippe
 TEST_CASE("A skip window counts until five seconds pass, then the next skip starts a new one",
           "[video_core][oom_skip]") {
     Window window{true};
-    window.Run(Kind::Draw, FailingAllocation, start);
-    window.Run(Kind::Upload, FailingAllocation, start + 1s);
+    window.Note(Kind::Draw, start);
+    window.Note(Kind::Upload, start + 1s);
     REQUIRE(window.Pending().draws == 1);
     REQUIRE(window.Pending().uploads == 1);
 
-    window.Run(Kind::Draw, FailingAllocation, start + 6s);
+    window.Note(Kind::Draw, start + 6s);
     REQUIRE(window.Pending().draws == 1);
     REQUIRE(window.Pending().uploads == 0);
 }
@@ -73,11 +73,11 @@ TEST_CASE("Other Vulkan errors still propagate out of a skip window",
     Window window{true};
     REQUIRE_THROWS_AS(window.Run(Kind::Draw, [] {
         throw Vulkan::vk::Exception(VK_ERROR_OUT_OF_HOST_MEMORY);
-    }, start), Vulkan::vk::Exception);
+    }), Vulkan::vk::Exception);
 }
 
 TEST_CASE("With the switch off a device memory failure propagates",
           "[video_core][oom_skip]") {
     Window window{false};
-    REQUIRE_THROWS_AS(window.Run(Kind::Draw, FailingAllocation, start), Vulkan::vk::Exception);
+    REQUIRE_THROWS_AS(window.Run(Kind::Draw, FailingAllocation), Vulkan::vk::Exception);
 }
