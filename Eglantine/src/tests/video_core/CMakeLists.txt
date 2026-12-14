@@ -42,6 +42,7 @@ add_executable(video_core_tests
     maxwell_atom_inc.cpp
     maxwell_bitfield.cpp
     maxwell_half_fmz.cpp
+    memory_manager_span.cpp
     memory_read_traps.cpp
     memory_tracker_batch.cpp
     mesh_nan_drop.cpp
