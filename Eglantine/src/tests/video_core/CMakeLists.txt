@@ -36,6 +36,7 @@ add_executable(video_core_tests
     gpu_split_payload_guard.cpp
     gpu_split_render_locks.cpp
     eden_profile.cpp
+    fermi2d_dst_bytes.cpp
     h264_bit_writer.cpp
     heap_cap.cpp
     lower_fp16_to_fp32.cpp
@@ -48,6 +49,7 @@ add_executable(video_core_tests
     native_layout_override.cpp
     nx2_draw_state_stats.cpp
     nx2_map_consume.cpp
+    nx2_pack_dirty_word.cpp
     nx2_render_flush.cpp
     nx2_render_follower.cpp
     nx2_split_wait.cpp
