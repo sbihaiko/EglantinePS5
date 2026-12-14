@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <barrier>
+#include <cstdlib>
 #include <exception>
 #include <thread>
 
@@ -14,8 +15,14 @@
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 
 #include "tests/video_core/vulkan_test_device.h"
+#include "video_core/renderer_vulkan/blit_image.h"
+#include "video_core/renderer_vulkan/vk_descriptor_pool.h"
+#include "video_core/renderer_vulkan/vk_render_pass_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+#include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/texture_cache/util.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
 TEST_CASE("Vulkan staging: follower threads can reuse and retire the same pool",
@@ -96,27 +103,98 @@ TEST_CASE("Vulkan staging: follower threads can reuse and retire the same pool",
     REQUIRE(pool.CachedBytes(usage) == 0);
 }
 
-TEST_CASE("Vulkan staging: a buffer retained past a flush stays busy until that work completes",
-          "[vulkan_staging_retain]") {
+namespace {
+
+// The device stack TextureCacheRuntime needs, as vk_framebuffer_clear's harness builds it.
+struct TranscodeHarness {
+    TranscodeHarness()
+        : allocator(*test.device), scheduler(*test.device, tracker),
+          staging(*test.device, allocator, scheduler),
+          descriptors(*test.device, scheduler),
+          blit(*test.device, scheduler, tracker, descriptors), render_passes(*test.device),
+          queue(*test.device, Vulkan::UpdateDescriptorQueue::COMPUTE_FRAME_PAYLOAD_SIZE),
+          runtime(*test.device, scheduler, allocator, staging, blit, render_passes, descriptors,
+                  queue) {}
+
     VideoCore::Tests::VulkanTestDevice test;
-    Vulkan::MemoryAllocator allocator(*test.device);
-    Vulkan::StateTracker state_tracker;
-    Vulkan::Scheduler scheduler(*test.device, state_tracker);
-    Vulkan::StagingBufferPool pool(*test.device, allocator, scheduler);
+    Vulkan::MemoryAllocator allocator;
+    Vulkan::StateTracker tracker;
+    Vulkan::Scheduler scheduler;
+    Vulkan::StagingBufferPool staging;
+    Vulkan::DescriptorPool descriptors;
+    Vulkan::BlitImageHelper blit;
+    Vulkan::RenderPassCache render_passes;
+    Vulkan::UpdateDescriptorQueue queue;
+    Vulkan::TextureCacheRuntime runtime;
+};
 
-    constexpr size_t size = size_t{64} << 20;
+// A small ASTC 4x4 texture the GPU re-compresses to BC3: AccelerateImageUpload sends it through
+// TranscodeAstcToBcn, the two-pass decode with no fused pass (EDEN_NX2_ASTC_FUSED is unset).
+VideoCommon::ImageInfo TranscodeInfo() {
+    VideoCommon::ImageInfo info;
+    info.format = VideoCore::Surface::PixelFormat::ASTC_2D_4X4_UNORM;
+    info.type = VideoCommon::ImageType::e2D;
+    info.size = {128, 128, 1};
+    info.block = {0, 4, 0};
+    info.resources.levels = 1;
+    info.resources.layers = 1;
+    info.layer_stride = VideoCommon::CalculateLayerStride(info);
+    info.maybe_unaligned_layer_stride = VideoCommon::CalculateLayerSize(info);
+    return info;
+}
+
+} // Anonymous namespace
+
+// #127: the ASTC decode reads the upload buffer after a submit the request tick does not carry,
+// so the source must stay busy until the decode completes. The case drives the texture cache's own
+// entry point (AccelerateImageUpload -> TranscodeAstcToBcn) with EDEN_PS5_TRANSCODE_SOURCE_RETAIN=1,
+// set below when the environment leaves it unset. With =0 the call to StagingBufferPool::Retain is
+// left out, as if the line were deleted, and the case must fail: the pool hands the source to the
+// next upload while the decode still reads it. The release workflow's red step requires that
+// failure.
+TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode completes",
+          "[vulkan_staging_retain]") {
+    if (std::getenv("EDEN_PS5_TRANSCODE_SOURCE_RETAIN") == nullptr) {
+#ifdef _WIN32
+        _putenv_s("EDEN_PS5_TRANSCODE_SOURCE_RETAIN", "1");
+#else
+        setenv("EDEN_PS5_TRANSCODE_SOURCE_RETAIN", "1", 1);
+#endif
+    }
+    TranscodeHarness h;
+    // A device with native ASTC keeps the image as ASTC and never reaches TranscodeAstcToBcn.
+    REQUIRE_FALSE(h.test.device->IsOptimalAstcSupported());
+    const VideoCommon::ImageInfo info = TranscodeInfo();
+    Vulkan::Image image(h.runtime, info, 0x200000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+
+    // Above the stream ring's region (the buffer is at most 128 MiB in 16 regions, so at most
+    // 8 MiB): the pool owns a cached buffer and Retain can re-stamp it. The decoder reads only
+    // the guest bytes.
+    constexpr size_t size = size_t{16} << 20;
     constexpr auto usage = Vulkan::MemoryUsage::Upload;
-    const u64 requested_tick = scheduler.CurrentTick();
-    const Vulkan::StagingBufferRef source = pool.Request(size, usage);
-    scheduler.Flush();
-    pool.Retain(source);
-    scheduler.Wait(requested_tick);
+    const u64 requested_tick = h.scheduler.CurrentTick();
+    const Vulkan::StagingBufferRef source = h.staging.Request(size, usage);
+    // The submission the source was requested in ends before the decode is recorded, as it does
+    // when the upload waits for earlier frames.
+    h.scheduler.Flush();
 
-    const Vulkan::StagingBufferRef next = pool.Request(size, usage);
+    const auto swizzles = VideoCommon::FullUploadSwizzles(info);
+    h.runtime.AccelerateImageUpload(image, source, swizzles, 0, 0);
+
+    h.scheduler.Wait(requested_tick);
+    const Vulkan::StagingBufferRef next = h.staging.Request(size, usage);
     REQUIRE(next.buffer != VK_NULL_HANDLE);
     REQUIRE(next.index != source.index);
 
-    scheduler.Finish();
-    const Vulkan::StagingBufferRef later = pool.Request(size, usage);
-    REQUIRE((later.index == source.index || later.index == next.index));
+    // Once the decode's submission completes, both buffers are reusable, and the two requests
+    // take them both. Which one comes first is the pool's scan order, not part of the contract.
+    h.scheduler.Finish();
+    const Vulkan::StagingBufferRef after_a = h.staging.Request(size, usage);
+    const Vulkan::StagingBufferRef after_b = h.staging.Request(size, usage);
+    std::array<u64, 2> reused{after_a.index, after_b.index};
+    std::array<u64, 2> expected{source.index, next.index};
+    std::ranges::sort(reused);
+    std::ranges::sort(expected);
+    REQUIRE(reused == expected);
 }

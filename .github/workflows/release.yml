@@ -592,9 +592,32 @@ jobs:
           }
           run_cases "[video_core][vulkan][texture_cache]" "$RUNNER_TEMP/clear-slots.log" 4
           run_cases "[video_core][vulkan][scheduler]" "$RUNNER_TEMP/clear-rescale.log" 1
+          retain_start=$SECONDS
           run_cases "[vulkan_staging_retain]" "$RUNNER_TEMP/staging-retain.log" 1
           ran=$SECONDS
-          echo "::notice title=Vulkan device tests on lavapipe::build $((built - start)) s, vk_framebuffer_clear $((ran - built)) s"
+          echo "::notice title=Vulkan device tests on lavapipe::build $((built - start)) s, vk_framebuffer_clear $((retain_start - built)) s, vulkan_staging_retain $((ran - retain_start)) s"
+
+      # #127's red state: TranscodeAstcToBcn keeps its source upload busy by calling
+      # StagingBufferPool::Retain, behind EDEN_PS5_TRANSCODE_SOURCE_RETAIN, read once at start; 0
+      # leaves that call out, as deleting the line would. The staging case must then fail: a skip
+      # exits 0 and proves nothing, and a crash writes no report, so the step requires a non-zero
+      # exit and a failed assertion in the JUnit report.
+      - name: "Run vulkan_staging_retain with the #127 source retain off"
+        run: |
+          tests="$RUNNER_TEMP/build-vulkan/bin/tests"
+          if EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0 "$tests" -r junit \
+              -o "$RUNNER_TEMP/staging-retain-red.xml" \
+              "[vulkan_staging_retain]" > "$RUNNER_TEMP/staging-retain-red.log" 2>&1; then
+            cat "$RUNNER_TEMP/staging-retain-red.log"
+            echo "the run passed with the source retain off: the case does not catch the #127 fix"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/staging-retain-red.log"
+          grep -Eq 'failures="[1-9][0-9]*"' "$RUNNER_TEMP/staging-retain-red.xml" || {
+            echo "the run failed without a failed assertion: it crashed or ran none"
+            exit 1
+          }
+          echo "::notice title=Vulkan device tests on lavapipe::vulkan_staging_retain fails with the #127 source retain off"
 
       # AC2's red state, apart from the green run above: the three #52 clear fixes sit behind
       # EDEN_NX2_CLEAR_FIXES, read once at start (vk_rasterizer.cpp and blit_image.cpp), and 0
