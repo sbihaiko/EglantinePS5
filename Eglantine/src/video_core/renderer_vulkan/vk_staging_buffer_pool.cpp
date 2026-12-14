@@ -225,11 +225,22 @@ void StagingBufferPool::Retain(const StagingBufferRef& ref) {
         return;
     }
     const auto lock = LockSharedPool();
-    for (StagingBuffer& entry : GetCache(ref.usage)[ref.log2_level].entries) {
-        if (entry.index == ref.index) {
-            entry.tick = Now();
-            return;
+    if (ref.log2_level < NUM_LEVELS) {
+        for (StagingBuffer& entry : GetCache(ref.usage)[ref.log2_level].entries) {
+            if (entry.index == ref.index) {
+                entry.tick = Now();
+                return;
+            }
         }
+    }
+    // A buffer handed out deferred sits in the cache's deferred map, not in entries, so no entry
+    // takes the stamp. Name the miss (EDEN_STAGING_RETAIN_MISS, the first 8): the caller retains a
+    // buffer this cache does not hand out by tick, and could see it reused before its work.
+    static std::atomic<unsigned> misses{0};
+    if (misses.fetch_add(1, std::memory_order_relaxed) < 8) {
+        std::fprintf(stderr, "EDEN_STAGING_RETAIN_MISS usage=%u level=%u index=%llu\n",
+                     unsigned(ref.usage), unsigned(ref.log2_level),
+                     static_cast<unsigned long long>(ref.index));
     }
 }
 
