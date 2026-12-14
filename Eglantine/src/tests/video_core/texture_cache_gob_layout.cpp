@@ -1673,6 +1673,7 @@ TEST_CASE("The aggressive collector keeps a GPU-written depth image behind its s
     constexpr u8 color_fill = 0x5A;
     auto depth_info = MakeInfo();
     depth_info.format = PixelFormat::D32_FLOAT;
+    depth_info.native_tiling = true;
     const auto color_info = MakeInfo();
     const u64 saved_program_id = Settings::GetCurrentProgramID();
     auto restore_program_id = SCOPE_GUARD { Settings::SetCurrentProgramID(saved_program_id); };
@@ -1722,12 +1723,12 @@ TEST_CASE("The aggressive collector keeps a GPU-written depth image behind its s
         CHECK(f.runtime.finishes == 1);
         const auto kept = Access::Find(cache, depth_info, depth_gpu_addr);
         CHECK(kept == depth);
-        if (kept != VideoCommon::NULL_IMAGE_ID) {
+        if (kept != VideoCommon::ImageId{}) {
             CHECK(True(Access::Image(cache, kept).flags & ImageFlagBits::GpuModified));
         }
         // Before the fix the depth image was dropped here and the next image over the range took
         // the stale-page skip and got zeros. With the image kept, nothing is defined or uploaded.
-        if (kept == VideoCommon::NULL_IMAGE_ID) {
+        if (kept == VideoCommon::ImageId{}) {
             const auto next = Access::Insert(cache, depth_info, depth_gpu_addr, depth_cpu_addr);
             Access::RefreshContents(cache, next);
         }
