@@ -1,8 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdlib>
+#include <optional>
+#include <string>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
 #include "video_core/texture_cache/writeback_switches.h"
 
 TEST_CASE("Overlap write-backs stay on only for the tested titles",
@@ -38,4 +43,34 @@ TEST_CASE("A stale-page skip gives zeros by default only in Ocarina of Time",
     REQUIRE_FALSE(StaleSkipZero(OcarinaOfTimeProgramId, "0"));
     REQUIRE(StaleSkipZero(0, "1"));
     REQUIRE(StaleSkipZero(OcarinaOfTimeProgramId, "1"));
+}
+
+TEST_CASE("The dropped-image write-back switch is off by default and read at start",
+          "[video_core][texture_cache][writeback]") {
+    using namespace VideoCommon::WritebackSwitches;
+    const char* const previous = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+        }
+        ReadSwitch();
+    };
+
+    unsetenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+    ReadSwitch();
+    REQUIRE_FALSE(GpuDropWriteback());
+
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "0", 1);
+    ReadSwitch();
+    REQUIRE_FALSE(GpuDropWriteback());
+
+    // Set after the read: the switch keeps what it read until the next ReadSwitch.
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "1", 1);
+    REQUIRE_FALSE(GpuDropWriteback());
+    ReadSwitch();
+    REQUIRE(GpuDropWriteback());
 }

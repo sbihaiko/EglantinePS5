@@ -38,6 +38,7 @@
 #if !defined(EDEN_NO_VULKAN)
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #endif
+#include "video_core/texture_cache/writeback_switches.h"
 #include "video_core/video_core.h"
 
 namespace {
@@ -91,6 +92,7 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     Tegra::Nx2ListIndirect::Stats::ReadSwitch();
     VideoCommon::GpuTrace::ReadSwitch();
     VideoCore::PortSwitches::ReadSwitch();
+    VideoCommon::WritebackSwitches::ReadSwitch();
     VideoCommon::Nx2DrainStamp::ReadSwitch();
 
     const auto nvdec_value = Settings::values.nvdec_emulation.GetValue();

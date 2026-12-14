@@ -34,6 +34,7 @@
 #include "video_core/renderer_null/null_rasterizer.h"
 #include "video_core/texture_cache/descriptor_table.h"
 #include "video_core/texture_cache/texture_cache.h"
+#include "video_core/texture_cache/writeback_switches.h"
 #include "video_core/textures/decoders.h"
 
 namespace {
@@ -196,6 +197,8 @@ struct TestRuntime {
     /// Every image uploaded, by address. A CPU decode upload fails the test unless
     /// allow_cpu_uploads is set.
     std::vector<GPUVAddr> uploaded;
+    /// The staging buffer of the last upload, as decoded from guest memory.
+    std::vector<u8> uploaded_bytes;
     bool allow_cpu_uploads{};
     /// The collector's tests: it may wait for the GPU (counted), and its downloads get their own
     /// buffers.
@@ -232,6 +235,7 @@ struct TestImage : VideoCommon::ImageBase {
         if (runtime == nullptr || !runtime->allow_cpu_uploads) {
             FAIL("Unexpected CPU decode upload");
         }
+        runtime->uploaded_bytes.assign(map.mapped_span.begin(), map.mapped_span.end());
         if (True(flags & VideoCommon::ImageFlagBits::SparseTiles)) {
             constexpr u32 bytes_per_texel = 4;
             gpu_bytes.resize(info.size.width * info.size.height * bytes_per_texel);
@@ -1577,4 +1581,66 @@ TEST_CASE("The collector writes its victims back after one GPU wait",
             CHECK(Access::ImagesIn(cache, 0x10000 + i * GuestSize, GuestSize) == 1);
         }
     }
+}
+
+TEST_CASE("A dropped GPU-written image is written back so its next image keeps the contents",
+          "[video_core][texture_cache][collector_writeback]") {
+    // #120: Ocarina of Time's near shadow cascade is GPU-written and BadOverlap. Its collector
+    // write-backs are off, so the collector dropped it without writing it back and marked its
+    // pages stale. The next image over the range took the stale-page skip and got zeros (#117):
+    // a dark square that follows the player after the map closes. With
+    // EDEN_NX2_TC_GPU_DROP_WRITEBACK=1 the dropped image is written back to guest memory first.
+    Fixture f;
+    Cache& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.allow_cpu_uploads = true;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    constexpr u8 fill = 0xA5;
+    const auto info = MakeInfo();
+    const u64 saved_program_id = Settings::GetCurrentProgramID();
+    auto restore_program_id = SCOPE_GUARD { Settings::SetCurrentProgramID(saved_program_id); };
+    const bool saved_ampere = Tegra::g_nx2_ampere.load();
+    auto restore_ampere = SCOPE_GUARD { Tegra::g_nx2_ampere.store(saved_ampere); };
+    const char* const previous = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+        }
+        VideoCommon::WritebackSwitches::ReadSwitch();
+    };
+    Tegra::Nx2ClearGpuWrittenPages();
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::OcarinaOfTimeProgramId);
+    Tegra::g_nx2_ampere.store(true);
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "1", 1);
+    VideoCommon::WritebackSwitches::ReadSwitch();
+
+    const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+    auto& image = Access::Image(cache, id);
+    const size_t guest_size = image.guest_size_bytes;
+    Access::WriteGpu(cache, id, std::vector<u8>(image.unswizzled_size_bytes, fill));
+    image.flags |= VideoCommon::ImageFlagBits::BadOverlap;
+
+    Access::CollectOutOfMemory(cache);
+    CHECK(f.runtime.downloads == 1);
+    CHECK(f.runtime.finishes == 1);
+    CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+    CHECK(f.bytes[0] == fill);
+    CHECK(std::all_of(f.bytes, f.bytes + guest_size, [](u8 byte) { return byte == fill; }));
+
+    // The next image over the range uploads those bytes instead of taking the stale-page skip
+    // and getting zeros.
+    f.runtime.uploaded.clear();
+    f.runtime.uploaded_bytes.clear();
+    const auto next = Access::Insert(cache, info, gpu_addr, cpu_addr);
+    Access::RefreshContents(cache, next);
+    CHECK(f.runtime.defined_calls == 0);
+    REQUIRE(f.runtime.uploaded == std::vector<GPUVAddr>{gpu_addr});
+    REQUIRE_FALSE(f.runtime.uploaded_bytes.empty());
+    CHECK(std::all_of(f.runtime.uploaded_bytes.begin(), f.runtime.uploaded_bytes.end(),
+                      [](u8 byte) { return byte == fill; }));
 }

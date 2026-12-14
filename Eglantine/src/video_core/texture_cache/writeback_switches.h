@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdlib>
 
 #include "common/common_types.h"
@@ -53,6 +54,21 @@ inline constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
 [[nodiscard]] inline bool StaleSkipZero() {
     static const char* const env = std::getenv("EDEN_NX2_TC_STALE_ZERO");
     return StaleSkipZero(Settings::GetCurrentProgramID(), env);
+}
+
+/// A GPU-written image the collector drops without a write-back (BadOverlap on a title whose
+/// write-backs are off, such as Ocarina of Time) keeps its contents in guest memory through a
+/// collector write-back (#120). Off, the image is dropped as before and its pages marked stale.
+/// EDEN_NX2_TC_GPU_DROP_WRITEBACK=1 turns it on; read once at start.
+inline std::atomic<bool> g_gpu_drop_writeback{false};
+
+inline void ReadSwitch() {
+    const char* const value = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
+    g_gpu_drop_writeback.store(value != nullptr && value[0] == '1', std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool GpuDropWriteback() noexcept {
+    return g_gpu_drop_writeback.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCommon::WritebackSwitches
