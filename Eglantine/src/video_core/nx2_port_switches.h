@@ -89,6 +89,10 @@
 //   ends the batch at the position it loaded before the loop.
 // - EDEN_NX2_PORT_SETTLED_RAN=1: a write the back already ran is settled, even while an older
 //   fenced release waits. Off, a queued write below the target counts as unsettled, as before.
+// SPEC 29, #124: the 2D blit destination of Lichii 05c43ff125 (zortos293/Lichii nx2, PR 3231):
+// - EDEN_NX2_PORT_FERMI2D_DST=1: a 2D blit's destination is a cache write, sized from the
+//   shadowed dst registers, so an acquire need not drain the back. Off, a blit writes unplaced,
+//   as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -118,6 +122,7 @@ inline std::atomic<bool> g_payload_sync_skip{false};
 inline std::atomic<bool> g_written_words{false};
 inline std::atomic<bool> g_settled_ran{false};
 inline std::atomic<bool> g_back_reload{false};
+inline std::atomic<bool> g_fermi2d_dst{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -165,6 +170,7 @@ inline void ReadSwitch() {
     g_written_words.store(Parse("EDEN_NX2_PORT_WRITTEN_WORDS"), std::memory_order_relaxed);
     g_settled_ran.store(Parse("EDEN_NX2_PORT_SETTLED_RAN"), std::memory_order_relaxed);
     g_back_reload.store(Parse("EDEN_NX2_PORT_BACK_RELOAD"), std::memory_order_relaxed);
+    g_fermi2d_dst.store(Parse("EDEN_NX2_PORT_FERMI2D_DST"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -305,6 +311,11 @@ inline void ReadSwitch() {
 /// the back starts.
 [[nodiscard]] inline bool BackReload() noexcept {
     return g_back_reload.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FERMI2D_DST=1: a 2D blit's destination is a placed cache write.
+[[nodiscard]] inline bool Fermi2DDst() noexcept {
+    return g_fermi2d_dst.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

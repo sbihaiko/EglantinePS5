@@ -378,8 +378,11 @@ public:
     /// (ShadowEngineMethod): where the back's copies and uploads write.
     static constexpr size_t DmaRegisterCount = 0x800;
     static constexpr size_t InlineToMemoryRegisterCount = 0x7f;
+    static constexpr size_t Fermi2DDstRegisterCount = 10;
     std::array<u32, DmaRegisterCount> dma_registers{};
     std::array<u32, InlineToMemoryRegisterCount> inline_to_memory_registers{};
+    // The 2D engine's dst registers (Fermi2D::Surface), at their reset values.
+    std::array<u32, Fermi2DDstRegisterCount> fermi2d_dst_registers{0, 0, 0, 1};
 
     Engines::Puller puller;
     std::mutex sync_mutex;
