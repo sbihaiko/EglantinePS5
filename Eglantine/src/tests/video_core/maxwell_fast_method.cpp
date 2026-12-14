@@ -88,6 +88,18 @@ struct GpuSplitTestAccess {
         return split.hook_requested.load();
     }
 
+    static void SetRenderFlushActive(GpuSplit& split, bool active) {
+        split.render_flush_active.store(active);
+    }
+
+    static void SetBackWaiting(GpuSplit& split, bool waiting) {
+        split.back_waiting.store(waiting);
+    }
+
+    static u32 Wake(const GpuSplit& split) {
+        return split.wake.load();
+    }
+
     static void SetBackRunning(GpuSplit& split, bool running) {
         split.back_running.store(running, std::memory_order_release);
     }
@@ -1302,6 +1314,35 @@ TEST_CASE("Split asks a back that ran everything for its idle hook while the fro
     // Not running.
     Access::SetBack(split, false, false, Access::End(split));
     REQUIRE_FALSE(settled());
+}
+
+TEST_CASE("Split wakes a settled back at once for its idle hook while GPURender flushes",
+          "[video_core][gpu_split_dependencies]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    const bool back_quiet = VideoCore::PortSwitches::BackQuiet();
+    SCOPE_EXIT {
+        VideoCore::PortSwitches::g_back_quiet.store(back_quiet);
+        Access::SetRenderFlushActive(split, false);
+        Access::SetBackWaiting(split, false);
+    };
+    Access::SetRenderFlushActive(split, true);
+    Access::SetBackWaiting(split, true);
+
+    VideoCore::PortSwitches::g_back_quiet.store(false);
+    Access::SetBack(split, true, false, Access::End(split));
+    const u32 wake = Access::Wake(split);
+    split.SettleIdleBack();
+    CHECK_FALSE(Access::HookRequested(split));
+    CHECK(Access::Wake(split) == wake);
+
+    VideoCore::PortSwitches::g_back_quiet.store(true);
+    Access::SetBack(split, true, false, Access::End(split));
+    split.SettleIdleBack();
+    CHECK(Access::HookRequested(split));
+    CHECK(Access::Wake(split) == wake + 1);
 }
 
 TEST_CASE("Split drain waits for the back's idle hook",

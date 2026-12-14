@@ -70,6 +70,10 @@
 //   EDEN_NX2_RENDER_FOLLOWER still overrides it either way.
 // - EDEN_NX2_PORT_RENDER_CORE=1: on a CPU with 8 or more performance cores, GPURender gets a
 //   physical core of its own, and the guest cores keep off it. Off by default.
+// SPEC 29, #37: the back's idle hook wake (Lichii PR 3197, 12d3d766b5):
+// - EDEN_NX2_PORT_BACK_QUIET=1: a request for the back's idle hook also wakes the back while
+//   GPURender flushes, and the back runs the hook and marks back_quiet at once. Off, the request
+//   is RequestIdleHook, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -93,6 +97,7 @@ inline std::atomic<bool> g_render_payload_guard{false};
 inline std::atomic<bool> g_render_lock_order{false};
 inline std::atomic<bool> g_render_thread_off{false};
 inline std::atomic<bool> g_render_core{false};
+inline std::atomic<bool> g_back_quiet{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -133,6 +138,7 @@ inline void ReadSwitch() {
     g_render_lock_order.store(Parse("EDEN_NX2_RENDER_LOCK_ORDER"), std::memory_order_relaxed);
     g_render_thread_off.store(IsZero("EDEN_NX2_PORT_RENDER_THREAD"), std::memory_order_relaxed);
     g_render_core.store(Parse("EDEN_NX2_PORT_RENDER_CORE"), std::memory_order_relaxed);
+    g_back_quiet.store(Parse("EDEN_NX2_PORT_BACK_QUIET"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -239,6 +245,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_RENDER_CORE=1: GPURender gets a physical core of its own on a large enough CPU.
 [[nodiscard]] inline bool RenderCore() noexcept {
     return g_render_core.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_QUIET=1: a back idle hook request wakes the back while GPURender flushes.
+[[nodiscard]] inline bool BackQuiet() noexcept {
+    return g_back_quiet.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
