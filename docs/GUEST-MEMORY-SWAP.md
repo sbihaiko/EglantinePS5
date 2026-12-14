@@ -11,9 +11,9 @@ Performance (for every game) or a game's own settings turn the store off for tha
 are combined with AND. With it off, the base rule above applies.
 
 Swap here is a store on the console's storage, built the way PS5_Lichii's is: found by its
-contents, kept between sessions, never rewritten. (This branch's first design was a file per
-session with a ledger of its writes. Its numbers are kept under [Results](#results), as what the
-store is compared with.)
+contents, kept between sessions, written once per slot while its session runs. (This branch's first
+design was a file per session with a ledger of its writes. Its numbers are kept under
+[Results](#results), as what the store is compared with.)
 
 Mario Kart World's crashes turned out to have two causes, and the first is one no swap can
 cover. Both are described under [Mario Kart World](#mario-kart-world-two-causes).
@@ -54,8 +54,11 @@ reasons it is cheap on the storage are the same:
 - **Kept between sessions.** A game's own data, loaded as it was the last time, is found there
   again in every later session. (With Lichii's pass, see below: of the 501 MiB one Ocarina of
   Time session wrote, the next found 480.)
-- **Never rewritten.** A slot of the store is written once. The store only grows, up to
-  `EDEN_SWAP_MIB` (16 GiB), and what a session wrote is what the store grew by.
+- **Never rewritten while its session runs.** A slot of the store is written once. The store only
+  grows, up to `EDEN_SWAP_MIB` (16 GiB), and what a session wrote is what the store grew by. With
+  `EDEN_SWAP_REUSE=1` a full store writes a new unit into a slot an earlier session left and that no
+  page of this session holds: then it neither grows nor writes that slot again this session (see
+  [A store that starts full](#a-store-that-starts-full)).
 - **A budget.** At most `EDEN_SWAP_BURST_MIB` at once, refilled at `EDEN_SWAP_RATE_MIB_HOUR`.
 - **Room left.** The store does not grow into the last `EDEN_SWAP_KEEP_FREE_MIB` of the storage.
 
@@ -146,6 +149,7 @@ From this branch's first design, because they choose what goes:
 | `EDEN_SWAP_BURST_MIB` | 1024 | Most that may be written at once |
 | `EDEN_SWAP_RATE_MIB_HOUR` | 8192 | Refill of the burst, per hour |
 | `EDEN_SWAP_START_OVER_HOURS` | 24 | A store with less than a quarter of its size left starts over at a launch this long after it last did; `0`: never (Lichii's way) |
+| `EDEN_SWAP_REUSE` | 0 | `1`: when the store has no room for a new unit, the unit goes into a slot an earlier session left and that no page of this session holds, and that slot's bytes and hash are written again. Both swap-outs take it, the slot's own and the pack's units. A memo entry that names a store slot is dropped at the start. The content an earlier session left stays found until a reuse writes over its slot. `store.bin` and `index.bin` keep their format and their size. The start line `EDEN_SWAP_REUSE on` names `free_slots` (the slots of earlier sessions no page holds), `carried` and `cap`. See [A store that starts full](#a-store-that-starts-full). Not measured on the console yet |
 | `EDEN_SWAP_HOT_COPY` | 0 | `1`: a store that starts over keeps its hot units instead: they are copied into a new pair, most recently hit first, up to `EDEN_SWAP_MIB`, and the pair replaces the old one. Needs `EDEN_SWAP_LAST_HIT=1` |
 | `EDEN_SWAP_COPY_REPORT` | 0 | `1`: the launch copy's line also names `copy_bytes` and `copy_ms`. Needs `EDEN_SWAP_HOT_COPY=1` to print a copy |
 | `EDEN_SWAP_HIT_REPORT` | 0 | `1`: the `EDEN_SWAP now` line also names `hash_hit_pct` and `store_growth_mib` |
@@ -183,12 +187,42 @@ From this branch's first design, because they choose what goes:
 
 Deleting `cache/swap/` while no game runs is always safe: the next session starts an empty store.
 
+### A store that starts full
+
+A store that a session filled stays full when the next session starts: it starts over only when
+less than a quarter of its size is left and its day is due, and with `EDEN_SWAP_START_OVER_HOURS=0`
+it never does. Until issue #122 such a store took nothing new: every unit that was not found there
+was refused by the store's size, and a failed allocation whose recovery needed that room ended the
+session (crash `crash-20261214-001244`: 16384 MiB of 16384 held, 0 MiB written, 1386 slots refused
+by the store's size).
+
+With `EDEN_SWAP_REUSE=1` the slots an earlier session left and that no page of this session holds
+count as free. The session marks a store slot as held when its lookup finds it, and when a unit is
+written into it; a page can hold a store slot of this store only after such a lookup. A memo entry
+that names a store slot is dropped at the start, because an earlier session made it and a reuse
+since may have written over that slot; the unit is looked up again. At the start no slot is held,
+so every slot an earlier session left is free. When the store has no room for a new unit, a slot
+that only serves content reuse takes it instead of a refusal. Both ways a slot goes out take such a
+slot: the
+slot's own (`SwapOutSlot`) and the pack's units (`UnitsOut`, the way a recovery gives a slot up).
+The first unit that goes into it writes the slot's bytes and hash again, so its old content is no
+longer found, and the slots the search does not reach keep theirs for the sessions after. The data
+write still comes before the index write.
+
+The store's format does not change: a slot is 64 KiB of `store.bin` and 8 bytes of `index.bin`
+before and after. The switch also adds the `EDEN_SWAP_REUSE on` line at start, with the free
+slot count. The owner checks the two console runs of acceptance criterion 4; that check has not
+run yet.
+
 ### What that means for the storage
 
 The store is 16 GiB at most, each of its slots is written once, and it starts over once a day
 at most. So the storage takes at most 16 GiB for each time the store starts: 16 GiB a day over
 any stretch of days (32 GiB within one day when a store fills up, starts over and fills up
-again), 6.3 TB a year for a console that fills it every single day. The console's internal drive
+again), 6.3 TB a year for a console that fills it every single day. With `EDEN_SWAP_REUSE=1` a
+session writes over the slots an earlier session left, so it writes no more than its budget allows
+and the store grows by nothing then; the count of writes is no higher than the sessions that would
+otherwise have started the store over. The console's internal drive
 is 825 GB to 2 TB of flash, depending on the model. Sony does not publish its endurance;
 consumer TLC drives of about 1 TB are commonly rated near 600 TBW, of which that is about 1%
 a year.
@@ -217,8 +251,11 @@ a game ran.
   name them. With the switch on, that failure also refuses every later append of the session: their
   bytes would reach `store.bin` with no index entry. With the switch off, a direct write that fails
   refuses only its own append: the next append tries its own write, as it did before the switch.
-- No slot of the store is ever rewritten while a session runs, so what a fault handler reads is
-  never being written: it reads without any lock against the one writer. With
+- No slot of the store is rewritten while a page of the session holds it. Without
+  `EDEN_SWAP_REUSE` no slot of the store is rewritten at all; with it, only a slot that an earlier
+  session left and that no page of this session holds (the lookup that would make a page hold it has
+  not run for it) is written again, so no fault handler reads bytes that are being written. A fault
+  handler therefore reads without any lock against the one writer. With
   `EDEN_SWAP_DATA_BATCH=1` a fault handler may read a slot from the service's gather buffer
   instead, before its write. A run of the buffer starts after the slots already in it, so their
   bytes are never written again; and the writer waits for the readers in the buffer before it
@@ -786,7 +823,7 @@ holds its bytes. A fact is used only while the unit cannot have been written:
 | A freed part of a slot is cleared (`GuestMemoryFreedPart`) | It clears Own slots only, and an Own slot has no memo |
 | The fastmem window | `MakeIdle` drops the aliases, and no alias is made for an Idle or Packed slot |
 | A page of the slot comes to the GPU's caches | `eden_guest_gpu_cached` forgets the slot, and a slot with such pages gets no memo |
-| The store's files change | A store slot is never rewritten while the store is on. The store starts over only before it turns on, and the memo is not used once it is off |
+| The store's files change | No slot the memo found or appended is rewritten while the store is on (with `EDEN_SWAP_REUSE` only slots no page of the session holds are written again, and the memo never names one of those). The store starts over only before it turns on, and the memo is not used once it is off |
 | The game ends | The tables go with the packed table |
 
 A unit moved between slabs (`SlabCompact`) keeps its memo: its bytes are copied under the slot's

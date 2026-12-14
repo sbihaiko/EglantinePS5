@@ -146,7 +146,10 @@ std::uint8_t SlotState(SparseRange& range, std::size_t slot) noexcept {
 //   raw     zstd was asked and could not bring it under UnitPackMax (it is not asked again);
 //   hashed  its content hash, in unit_memo_values (it is not hashed again);
 //   found   the slot + 1 of the swap store that holds its bytes, in unit_memo_values (it is neither
-//           hashed nor looked up and compared again). A slot of the store is never rewritten.
+//           hashed nor looked up and compared again). A slot the memo found or appended is held by a
+//           page of this session, so EDEN_SWAP_REUSE never writes it again while the memo names it.
+//           (The one exception is an entry of an earlier session, which a reuse since could name
+//           wrongly: with EDEN_SWAP_REUSE the store drops every found entry at its start.)
 // A unit of the memo is one of two things, and the memo is made only under the slot's lock:
 //   - a unit of an Idle slot (no access at its address, no alias, its block mapped nowhere else).
 //     Whatever lets the slot be written first takes the slot's lock and sets another state:
@@ -382,8 +385,11 @@ void StoreRelease(void* data, std::uint32_t size) noexcept {
 //     write.
 //   - Both files stay between sessions. A game's own data, loaded as it was the last time, is found
 //     there again in every later session.
-//   - A slot is never written twice, and the store only grows, up to EDEN_SWAP_MIB (16 GiB). What a
-//     session writes is what the store grew by.
+//   - A slot is never written twice while the session that placed it runs, and the store only grows,
+//     up to EDEN_SWAP_MIB (16 GiB). What a session writes is what the store grew by. (With
+//     EDEN_SWAP_REUSE a full store writes a new unit into a slot an earlier session left and that no
+//     page of this session holds: the store then neither grows nor rewrites a slot this session
+//     found, and its format does not change.)
 //   - Writes are kept under 8 GiB an hour, with 1 GiB to start (EDEN_SWAP_RATE_MIB_HOUR,
 //     EDEN_SWAP_BURST_MIB), and the store leaves EDEN_SWAP_KEEP_FREE_MIB of the storage free.
 // Three things are not as there. A store with less than a quarter of its size left starts over at
@@ -404,8 +410,10 @@ void StoreRelease(void* data, std::uint32_t size) noexcept {
 // cut left ahead of its store can pass for a slot's data. A slot of the guest's memory is hashed
 // whole when it goes and checked when it comes back (Lichii trusts the store there); data that does
 // not come back as it was ends the session rather than reaching the game. A failed write leaves
-// the slot as it was and ends swapping. Since no slot of the store is ever rewritten, a fault
-// handler reads it without any lock against the one writer (the holder of pack_mutex).
+// the slot as it was and ends swapping. No slot of the store is rewritten while a page of the
+// session holds it: without EDEN_SWAP_REUSE no slot is rewritten at all, and with it only a slot
+// that no page of this session holds (SwapReuseFind), which no fault handler reads. So a fault
+// handler reads a slot without any lock against the one writer (the holder of pack_mutex).
 // EDEN_SWAP=0 turns it off; it is off without storage access (no EDEN_SWAP_DIR).
 constexpr std::size_t SwapUnit = 64 * 1024;                              // a slot of the store
 constexpr std::size_t SwapUnits = SparseSlot / SwapUnit;                 // of them in a slot of the guest's memory
@@ -445,6 +453,15 @@ std::uint32_t swap_count = 0, swap_carried = 0; // held now; left by earlier ses
 std::uint32_t swap_cap = 0, swap_limit = 0;     // most it may hold (EDEN_SWAP_MIB); and with the storage's free space as it is
 std::uint32_t* swap_table = nullptr;                            // slot + 1 by content hash, open addressing
 std::uint64_t* swap_hashes = nullptr;                           // each slot's content hash
+// EDEN_SWAP_REUSE (default off, read when the store starts): a slot that an earlier session left and
+// that no page of this session holds counts as free. When the store has no room for a new unit, the
+// unit takes such a slot and the slot's bytes and hash are written again; store.bin and index.bin
+// keep their format and their size. A slot kept only for content reuse therefore goes to the new
+// unit before the store refuses it, and the content an earlier session left stays found until a
+// reuse writes over its slot.
+bool swap_reuse_on = false;
+std::uint8_t* swap_held = nullptr;     // per store slot: 1 when this session found it (a page may hold it)
+std::uint32_t swap_reuse_free = 0;     // the start line's free_slots: earlier slots no page holds
 // Slots read back to be compared (SwapHeld): one, or the run after it once a second in a row is asked for.
 std::uint8_t* swap_check = nullptr;
 // A slot's new units, side by side for their one write (SwapOutSlot).
@@ -1035,6 +1052,35 @@ void SwapTableInsert(std::uint64_t hash, std::uint32_t slot) noexcept {
         if (++steps == 4096) return;
     swap_table[at] = slot + 1;
 }
+// Deletes `slot`'s entry for `hash` and closes the gap, so that a probe for a slot after it still
+// finds it (pack_mutex held). Only EDEN_SWAP_REUSE deletes: it writes over a slot of an earlier
+// session, and the hash that named the slot before names no slot then. Without the close the
+// table would keep one dead entry for each such write.
+void SwapTableRemove(std::uint64_t hash, std::uint32_t slot) noexcept {
+    const std::size_t mask = SwapTableSize - 1;
+    std::size_t at = hash & mask;
+    for (unsigned steps = 0; swap_table[at] != 0; at = (at + 1) & mask) {
+        if (swap_table[at] == slot + 1) break;
+        if (++steps == 4096) return;
+    }
+    if (swap_table[at] != slot + 1) return;
+    std::size_t hole = at;
+    for (std::size_t probe = (hole + 1) & mask; swap_table[probe] != 0; probe = (probe + 1) & mask) {
+        const std::size_t home = swap_hashes[swap_table[probe] - 1] & mask;
+        // (The entry can take the hole when its own place is not before the hole in its probe run:
+        // the hole then lies between its home and the entry, so a probe reaches it the same way.)
+        if (((probe - hole) & mask) < ((probe - home) & mask)) {
+            swap_table[hole] = swap_table[probe];
+            hole = probe;
+        }
+    }
+    swap_table[hole] = 0;
+}
+// EDEN_SWAP_REUSE: the store slot this session found (a page may hold it then, so it is never
+// reused). pack_mutex held.
+void SwapHeldMark(std::uint32_t slot) noexcept {
+    if (swap_held != nullptr) swap_held[slot] = 1;
+}
 
 // How many slots the store may hold now: its limit, and what the storage has free beyond
 // EDEN_SWAP_KEEP_FREE_MIB (looked at when it opens and once a pass).
@@ -1152,6 +1198,9 @@ bool SwapStart() noexcept {
     // (Read here, once for the store's life, EDEN_SWAP_PLAN, default off. The pure planner then
     // gives the swap-out its victim, offset and unit places; the lock keeps those three steps.)
     swap_plan_on = EnvOr("EDEN_SWAP_PLAN", 0) != 0;
+    // (Read here, once for the store's life, EDEN_SWAP_REUSE, default off. A full store then takes
+    // the slots earlier sessions left and that no page of this session holds.)
+    swap_reuse_on = EnvOr("EDEN_SWAP_REUSE", 0) != 0;
     // (Read here, once for the store's life, EDEN_SWAP_VICTIM, default off. The pack pass then orders
     // its victims as PackPass says.)
     swap_victim_on = EnvOr("EDEN_SWAP_VICTIM", 0) != 0;
@@ -1197,6 +1246,13 @@ bool SwapStart() noexcept {
     if (swap_second_hash_on && (swap_second == nullptr || swap_verified == nullptr)) {
         swap_second_hash_on = false;
         Note("EDEN_SWAP_SECOND_HASH off: no memory for its hashes\n");
+    }
+    // (256 KiB, only with EDEN_SWAP_REUSE: one byte for each store slot this session found. Without
+    // it the store runs as before, and the switch turns off.)
+    if (swap_reuse_on && swap_held == nullptr) swap_held = new (std::nothrow) std::uint8_t[SwapMaxSlots];
+    if (swap_reuse_on && swap_held == nullptr) {
+        swap_reuse_on = false;
+        Note("EDEN_SWAP_REUSE off: no memory for its free slots\n");
     }
     if (swap_table == nullptr || swap_hashes == nullptr || swap_check == nullptr || swap_gather == nullptr) return false;
     std::memset(swap_table, 0, SwapTableSize * sizeof(std::uint32_t));
@@ -1337,6 +1393,17 @@ bool SwapStart() noexcept {
         }
         if (mark >= 0) close(mark);
     }
+    // (EDEN_SWAP_REUSE: the slots earlier sessions left are free at the start, because no page of
+    // this session holds one yet. The count is what the start line reports.)
+    swap_reuse_free = swap_reuse_on ? swap_carried : 0;
+    if (swap_reuse_on && swap_held != nullptr) {
+        std::memset(swap_held, 0, SwapMaxSlots);
+        // (A memo entry that names a store slot is not this store's for certain: an earlier session
+        // made it, and a reuse since may have written over that slot. The unit is looked up again;
+        // its hash stays, as the bytes of the unit are what the memo is about.)
+        if (unit_memo != nullptr)
+            for (std::size_t slot = 0; slot < unit_memo_slots; ++slot) unit_memo[slot].found = 0;
+    }
     // (EDEN_SWAP_LAST_HIT: this session's number, and the markers earlier sessions left. The file
     // gets one 4-byte marker for every slot index.bin names, so a store from before the switch gets
     // zeros for the slots no session with it has touched yet. A slot found or appended below takes
@@ -1397,6 +1464,14 @@ bool SwapStart() noexcept {
         (unsigned long long)(std::uint64_t{swap_limit} * SwapUnit >> 20), (long long)(swap_burst >> 20),
         (long long)((swap_rate * 3600 + (1 << 19)) >> 20), SwapWriterOn() ? 1 : 0);
     if (n > 0) Report(line);
+    // (EDEN_SWAP_REUSE: what a swap-out may take when the store has no room: the slots earlier
+    // sessions left that no page of this session holds, at the start all of them.)
+    if (swap_reuse_on && swap_held != nullptr) {
+        const int m = std::snprintf(line, sizeof(line), "EDEN_SWAP_REUSE on: free_slots=%u carried=%u cap=%u\n",
+                                    static_cast<unsigned>(swap_reuse_free), static_cast<unsigned>(swap_carried),
+                                    static_cast<unsigned>(swap_cap));
+        if (m > 0) Report(line);
+    }
     return true;
 }
 
@@ -1558,6 +1633,7 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
             mark_verified(slot - 1);
         }
         swap_resolve_hits.fetch_add(1, std::memory_order_relaxed);
+        SwapHeldMark(slot - 1); // (EDEN_SWAP_REUSE: a page of this session may hold it now)
         return slot;
     }
     unsigned others = 0;
@@ -1565,10 +1641,12 @@ std::uint32_t SwapFind(const std::uint8_t* bytes, std::uint64_t hash) noexcept {
     while (const std::uint32_t slot = SwapProbeStep(hash, at, steps)) {
         if (matches_unread(slot - 1)) {
             swap_second_hash_skips.fetch_add(1, std::memory_order_relaxed);
+            SwapHeldMark(slot - 1);
             return slot;
         }
         if (SwapHeld(held, slot - 1) && std::memcmp(held, bytes, SwapUnit) == 0) {
             mark_verified(slot - 1);
+            SwapHeldMark(slot - 1);
             return slot;
         }
         // (Each of those is a read of the storage. A hash that many slots have and none matches
@@ -1790,6 +1868,68 @@ std::uint32_t SwapAppend(const std::uint8_t* bytes, const std::uint64_t* hashes,
     return first + 1;
 }
 
+// EDEN_SWAP_REUSE: `count` store slots of earlier sessions, side by side, that no page of this
+// session holds: the first + 1, or 0 when there is no such run (pack_mutex held). A slot this
+// session found ends a run: a page may hold it, and its bytes are its own. The search reads the
+// held bytes of the slots earlier sessions left (at most 256 KiB), and the write that follows marks
+// the ones it took, so the next search skips them.
+std::uint32_t SwapReuseFind(std::uint32_t count) noexcept {
+    if (!swap_reuse_on || swap_held == nullptr || count == 0) return 0;
+    for (std::uint32_t at = 0; at + count <= swap_carried; ++at) {
+        std::uint32_t free_run = 0;
+        while (free_run < count && swap_held[at + free_run] == 0) ++free_run;
+        if (free_run == count) return at + 1;
+        at += free_run; // (the slot that ended the run is held: the loop's ++ goes past it)
+    }
+    return 0;
+}
+
+// EDEN_SWAP_REUSE: `count` units into the store slots of an earlier session that begin at `first`
+// (0-based), the data in one write and then the index, as an append does (pack_mutex held). The
+// slots' old hashes go, so their content is no longer found, and their bytes and hash are the new
+// ones now. store.bin and index.bin keep their size and their format. Returns the first slot + 1,
+// or 0 when a write failed.
+std::uint32_t SwapWriteReused(const std::uint8_t* bytes, const std::uint64_t* hashes, std::size_t count,
+                              std::uint32_t first) noexcept {
+    if (!swap_reuse_on || swap_held == nullptr || count == 0) return 0;
+    if (static_cast<std::uint64_t>(first) + count > swap_carried) return 0; // (only an earlier slot goes)
+    const bool timers = SwapTimersOn();
+    const std::uint64_t start = SwapNow();
+    const bool bytes_written = SwapWriteAt(swap_store_fd, bytes, count * SwapUnit, std::uint64_t{first} * SwapUnit);
+    const std::uint64_t bytes_done = SwapNow();
+    swap_data_writes.fetch_add(1, std::memory_order_relaxed);
+    if (bytes_written) swap_data_slots_written.fetch_add(count, std::memory_order_relaxed);
+    else swap_data_slots_failed.fetch_add(count, std::memory_order_relaxed);
+    if (timers) swap_data_write_ns.fetch_add(bytes_done - start, std::memory_order_relaxed);
+    // (The data comes before the index that names it, as for an append: a crash between the two
+    // leaves the old entry, and a lookup compares bytes, so it never takes the new ones for the
+    // old content. With EDEN_SWAP_WRITER an append below this slot may still be queued.)
+    bool index_written = bytes_written;
+    if (bytes_written && SwapWriterOn()) index_written = swap_writer->WaitBelow(first, 2000);
+    if (index_written) {
+        index_written = SwapWriteAt(swap_index_fd, hashes, count * sizeof(std::uint64_t),
+                                    std::uint64_t{first} * sizeof(std::uint64_t));
+        swap_index_writes.fetch_add(1, std::memory_order_relaxed);
+    }
+    const std::uint64_t end = SwapNow();
+    swap_write_ns.fetch_add(end - start, std::memory_order_relaxed);
+    if (!bytes_written || !index_written) return 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint32_t slot = first + static_cast<std::uint32_t>(i);
+        SwapTableRemove(swap_hashes[slot], slot);
+        swap_hashes[slot] = hashes[i];
+        if (swap_second_hash_on) swap_verified[slot] = 0;
+        SwapTableInsert(hashes[i], slot);
+        swap_held[slot] = 1; // (a page of this session holds it now)
+    }
+    swap_tokens -= static_cast<std::int64_t>(count * SwapUnit);
+    swap_written.fetch_add(count * SwapUnit, std::memory_order_relaxed);
+    swap_appended.fetch_add(count, std::memory_order_relaxed);
+    swap_hashed_units.fetch_add(count, std::memory_order_relaxed);
+    swap_appends.fetch_add(1, std::memory_order_relaxed);
+    return first + 1;
+}
+
 // (pack_mutex held) The budget or the store's room refused a slot's writes: the caller stops asking for more.
 bool swap_refused = false;
 // Which of the two said no last (pack_mutex held): the store's room, or its budget. The keeper
@@ -1936,15 +2076,13 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
     }
     count_memo();
     if (fresh != 0) {
-        if (swap_count + fresh > swap_limit) {
+        // (EDEN_SWAP_REUSE: a store with no room for the new units takes the slots earlier sessions
+        // left and that no page of this session holds. They are found once the units are gathered.)
+        const bool room = swap_count + fresh <= swap_limit;
+        if (!room && !swap_reuse_on) {
             swap_full.fetch_add(1, std::memory_order_relaxed);
             swap_refused = true;
             swap_refused_room = true;
-            return false;
-        }
-        if (!SwapBudget(fresh * SwapUnit, writes == SwapWrites::Urgent)) {
-            swap_refused = true;
-            swap_refused_room = false;
             return false;
         }
         // The new units go in one write, side by side in the slot's order. Each run of them used to
@@ -1972,12 +2110,29 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
             std::memcpy(swap_gather + count * SwapUnit, bytes + unit * SwapUnit, SwapUnit);
             ++count;
         }
+        // (EDEN_SWAP_REUSE) With no room, the units go into a run of slots that earlier sessions
+        // left and that no page of this session holds; the planner is not asked then, because the
+        // offset is not the store's count.
+        const std::uint32_t reused = room ? 0 : SwapReuseFind(static_cast<std::uint32_t>(count));
+        if (!room && reused == 0) {
+            swap_full.fetch_add(1, std::memory_order_relaxed);
+            swap_refused = true;
+            swap_refused_room = true;
+            return false;
+        }
+        // (The budget comes after the room: a store with no room and no slot to reuse is refused by
+        // its size, and takes no budget token for a write it does not make.)
+        if (!SwapBudget(fresh * SwapUnit, writes == SwapWrites::Urgent)) {
+            swap_refused = true;
+            swap_refused_room = false;
+            return false;
+        }
         // EDEN_SWAP_PLAN: the slot table goes to the pure planner (src/swap_plan.h), which gives the
         // plan back: this slot as the victim, the store's offset for its new units, and each unit's
         // place. The planner runs here, under pack_mutex, and makes no console call, reads no guest's
         // memory and touches no store; the lock keeps the three steps the plan needs (issue #25).
         Eden::SwapPlan::WritePlan plan;
-        if (swap_plan_on) {
+        if (swap_plan_on && reused == 0) {
             Eden::SwapPlan::SlotEntry slot_entry;
             slot_entry.may_swap = true;
             for (std::size_t unit = 0; unit < SwapUnits; ++unit) {
@@ -1992,12 +2147,13 @@ bool SwapOutSlot(std::uintptr_t at, std::uint32_t* units, SwapWrites writes, Swa
             swap_plan_hits.fetch_add(plan.hits, std::memory_order_relaxed);
             swap_plan_new_units.fetch_add(plan.new_units, std::memory_order_relaxed);
         }
-        const std::uint32_t first = SwapAppend(swap_gather, gathered, count, deferred);
+        const std::uint32_t first = reused != 0 ? SwapWriteReused(swap_gather, gathered, count, reused - 1)
+                                                : SwapAppend(swap_gather, gathered, count, deferred);
         if (first == 0) {
             SwapOff("a write failed");
             return false;
         }
-        if (swap_plan_on) {
+        if (swap_plan_on && reused == 0) {
             // The plan reserved the offset, and the lock did not move the store's count between the
             // plan and the append: the append's first slot is the plan's own. A difference is a defect.
             if (plan.empty() || plan.offset + 1 != first || plan.new_units != count) {
@@ -2151,6 +2307,9 @@ void SwapCheckReset() noexcept {
     swap_hash_resolve_on = false;
     swap_second_hash_on = false;
     swap_plan_on = false;
+    swap_reuse_on = false;
+    swap_reuse_free = 0;
+    if (swap_held != nullptr) std::memset(swap_held, 0, SwapMaxSlots);
     swap_hot_copy_on = false;
     swap_copy_report_on = swap_hit_report_on = false;
     swap_state.store(0, std::memory_order_release);
@@ -2889,6 +3048,7 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         unlink(index);
         unlink(mark);
         unsetenv("EDEN_SWAP_REUSE");
+        unsetenv("EDEN_SWAP_DATA_BATCH"); // (default off: the steps before its own set it themselves)
         // The earlier run: 62 slots of the store's 64, from two slots of the guest's memory.
         if (!expect(session("4", "64", "0"))) return failed;                                  // 129
         expect(SwapOutSlot(at, units, SwapWrites::Urgent) && swap_count == 30);               // 130
@@ -2912,18 +3072,38 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         if (!expect(session("4", "64", "0"))) return failed;                                  // 138
         expect(swap_count == 62 && swap_carried == 62 &&
                SwapOutSlot(at, again, SwapWrites::None) && swap_written.load() == 0);         // 139
+        // The pack's units path (EDEN_CRAM_UNITS, the way a recovery gives a slot up) takes the
+        // slots the earlier run left in the same way when the store has no room.
+        setenv("EDEN_SWAP_REUSE", "1", 1);
+        if (!expect(session("4", "64", "0"))) return failed;                                  // 140
+        const std::uint32_t units_count = swap_count;
+        const std::uint64_t units_full = swap_full.load();
+        std::vector<std::uint8_t> units_slot(SparseSlot);
+        for (std::uint8_t& byte : units_slot)
+            byte = static_cast<std::uint8_t>((seed = seed * 6364136223846793005ull + 1442695040888963407ull) >> 56);
+        const auto units_at = reinterpret_cast<std::uintptr_t>(units_slot.data());
+        std::uint32_t units_units[SwapUnits];
+        std::uint16_t units_sizes[SwapUnits];
+        bool units_wrote = false;
+        UnitsOut(units_slot.data(), 0xFFFFFFFFu, units_units, units_sizes, back.data(), 0, SwapWrites::Urgent,
+                 &units_wrote);
+        expect(units_wrote && swap_count == units_count && swap_full.load() == units_full &&
+               file_size(store) == static_cast<long long>(62 * SwapUnit) &&
+               file_size(index) == 62 * 8);                                                   // 141
+        expect(SwapReadSlot(back.data(), units_units, FullHash(units_at, SparseSlot)) &&
+               std::memcmp(units_slot.data(), back.data(), SparseSlot) == 0);                  // 142
     }
     unlink(mark);
     SwapCheckReset();
     UnitMapFree(); // (EDEN_SWAP_UNIT_MAP: the table the check made, and its maps)
-    expect(unit_map_tables_freed.load() == freed_before + 2);                                 // 129
+    expect(unit_map_tables_freed.load() == freed_before + 2);                                 // 143
     unlink(store);
     unlink(index);
     rmdir(path);
     for (const char* name : {"EDEN_SWAP_DIR", "EDEN_SWAP_MIB", "EDEN_SWAP_KEEP_FREE_MIB", "EDEN_SWAP_RATE_MIB_HOUR", "EDEN_SWAP_BURST_MIB",
                              "EDEN_SWAP_START_OVER_HOURS", "EDEN_SWAP_INDEX_BATCH", "EDEN_SWAP_HASH_RESOLVE",
                              "EDEN_SWAP_DATA_BATCH", "EDEN_SWAP_WRITER", "EDEN_SWAP_HOT_COPY", "EDEN_SWAP_SECOND_HASH",
-                             "EDEN_SWAP_UNIT_MAP"})
+                             "EDEN_SWAP_UNIT_MAP", "EDEN_SWAP_REUSE"})
         unsetenv(name);
     return failed;
 }
@@ -3656,7 +3836,12 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
     swap_map_reused.fetch_add(reused, std::memory_order_relaxed);
     if (fresh != 0) {
         const std::size_t count = static_cast<std::size_t>(__builtin_popcount(fresh));
-        if (swap_count + count > swap_limit) {
+        // (EDEN_SWAP_REUSE: with no room, the units go into a run of slots that earlier sessions
+        // left and that no page of this session holds. The pack pass, and the recovery it serves,
+        // take this path, not SwapOutSlot's.)
+        const bool room = swap_count + count <= swap_limit;
+        const std::uint32_t reused_run = room ? 0 : SwapReuseFind(static_cast<std::uint32_t>(count));
+        if (!room && reused_run == 0) {
             swap_full.fetch_add(1, std::memory_order_relaxed);
             swap_refused = true;
             swap_refused_room = true;
@@ -3673,7 +3858,8 @@ std::size_t UnitsOut(const std::uint8_t* bytes, std::uint32_t mask, std::uint32_
                     std::memcpy(swap_gather + next * SwapUnit, bytes + unit * SwapUnit, SwapUnit);
                     ++next;
                 }
-            const std::uint32_t first = SwapAppend(swap_gather, gathered, count);
+            const std::uint32_t first = reused_run != 0 ? SwapWriteReused(swap_gather, gathered, count, reused_run - 1)
+                                                        : SwapAppend(swap_gather, gathered, count);
             if (first == 0) {
                 SwapOff("a write failed");
             } else {
