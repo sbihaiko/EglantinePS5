@@ -69,7 +69,7 @@
       "max_depth": 2,
       "max_children": 4,
       "max_parallel": 2,
-      "deadline": 7200,
+      "deadline": 14400,
       "join": "all",
       "allow": {
         "models": [
