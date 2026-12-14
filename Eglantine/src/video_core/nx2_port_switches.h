@@ -169,6 +169,7 @@ inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
 inline std::atomic<bool> g_stream_extend_tick{false};
+inline std::atomic<bool> g_back_light_boundary{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -233,6 +234,8 @@ inline void ReadSwitch() {
                                  std::memory_order_relaxed);
     g_stream_extend_tick.store(Parse("EDEN_NX2_PORT_STREAM_EXTEND_TICK"),
                                std::memory_order_relaxed);
+    g_back_light_boundary.store(Parse("EDEN_NX2_PORT_BACK_LIGHT_BOUNDARY"),
+                                std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -453,6 +456,12 @@ inline void ReadSwitch() {
 /// recycle them before the draw or dispatch tick completes. Off, both return without changes.
 [[nodiscard]] inline bool StreamExtendTick() noexcept {
     return g_stream_extend_tick.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_LIGHT_BOUNDARY=1: the back's light frame tick calls OnBackFrameBoundary and
+/// lands owed words, as the full tick does. Off, the light tick skips both, as before.
+[[nodiscard]] inline bool BackLightBoundary() noexcept {
+    return g_back_light_boundary.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
