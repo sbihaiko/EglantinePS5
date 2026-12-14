@@ -39,7 +39,21 @@ for lang, compiler in [('c', 'prospero-clang'), ('cpp', 'prospero-clang++')]:
     s = s.replace(plain, cached)
 p.write_text(s)
 PY
-bash "$vulkan/tools/setup-native-dependencies.sh"
+if ! bash "$vulkan/tools/setup-native-dependencies.sh"; then
+    # The setup builds a pinned zlib and refuses an archive whose hash differs. A runner that
+    # cannot reach the recorded URL saves an error page under the archive's name, so the build
+    # dies in the checksum step. Seed the bytes the script pins, then run the setup again, as
+    # tools/deps.py does for the boilerplate (#92).
+    python3 - "$root" "$vulkan" <<'PY'
+import os
+import sys
+sys.path.insert(0, os.path.join(sys.argv[1], 'tools'))
+from deps import seed_pinned_zlib
+if not seed_pinned_zlib(sys.argv[2]):
+    raise SystemExit('RADV setup: no source served the pinned zlib archive')
+PY
+    bash "$vulkan/tools/setup-native-dependencies.sh"
+fi
 # Always patch a clean export. build-radv.sh re-exports the pinned Mesa only when the tree's
 # .revision differs, and the patch scripts below are not all idempotent: run over an already
 # patched tree, patch-radv-trim.py's destroy hooks went in twice, every destroyed image was
