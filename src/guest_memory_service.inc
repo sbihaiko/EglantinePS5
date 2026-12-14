@@ -2879,6 +2879,40 @@ extern "C" int eden_swap_check(const char* folder) noexcept {
         eden_swap_session(1);
         expect(session("64", "16") && SwapOn() && !SwapOffNow() && eden_swap_numbers(numbers) == 1); // 128
     }
+    // Issue #122: a store that an earlier run filled gives a new swap-out a slot that no page of
+    // this run holds (EDEN_SWAP_REUSE). The slots an earlier run left are free at the start, a
+    // slot kept only for content reuse goes first, the units that go there are found again, and
+    // store.bin and index.bin keep their size. A run after them still finds what they left.
+    {
+        SwapCheckReset();
+        unlink(store);
+        unlink(index);
+        unlink(mark);
+        unsetenv("EDEN_SWAP_REUSE");
+        // The earlier run: 62 slots of the store's 64, from two slots of the guest's memory.
+        if (!expect(session("4", "64", "0"))) return failed;                                  // 129
+        expect(SwapOutSlot(at, units, SwapWrites::Urgent) && swap_count == 30);               // 130
+        change(); // (`other` differs from every slot of the store)
+        expect(SwapOutSlot(other_at, units, SwapWrites::Urgent) && swap_count == 62);         // 131
+        // This run: the store starts full, and what the earlier run wrote is still found.
+        setenv("EDEN_SWAP_REUSE", "1", 1);
+        if (!expect(session("4", "64", "0"))) return failed;                                  // 132
+        expect(swap_count == 62 && swap_carried == 62);                                       // 133
+        expect(SwapOutSlot(at, again, SwapWrites::None) && swap_written.load() == 0);         // 134
+        change();
+        // (No slot is free: the units go into slots of the earlier run that no page holds now.)
+        expect(SwapOutSlot(other_at, again, SwapWrites::Urgent) && swap_count == 62 &&
+               swap_full.load() == 0);                                                        // 135
+        expect(SwapReadSlot(back.data(), again, FullHash(other_at, SparseSlot)) &&
+               std::memcmp(other.data(), back.data(), SparseSlot) == 0);                      // 136
+        expect(file_size(store) == static_cast<long long>(62 * SwapUnit) &&
+               file_size(index) == 62 * 8);                                                   // 137
+        // The run after it finds the slot the reuse left alone, without a write.
+        unsetenv("EDEN_SWAP_REUSE");
+        if (!expect(session("4", "64", "0"))) return failed;                                  // 138
+        expect(swap_count == 62 && swap_carried == 62 &&
+               SwapOutSlot(at, again, SwapWrites::None) && swap_written.load() == 0);         // 139
+    }
     unlink(mark);
     SwapCheckReset();
     UnitMapFree(); // (EDEN_SWAP_UNIT_MAP: the table the check made, and its maps)
