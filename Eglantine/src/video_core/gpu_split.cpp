@@ -289,7 +289,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                           "EDEN_NX2_RENDER_POST_QUERY",       "EDEN_NX2_RENDER_POST_SIGNAL_FENCE",
                           "EDEN_NX2_RENDER_POST_WFI",         "EDEN_NX2_RENDER_POST_FENCE_REPORT",
                           "EDEN_NX2_RENDER_LIST_WORDS_E",     "EDEN_NX2_RENDER_PAYLOAD_GUARD"};
-        pending_payload_pkt = std::make_unique<u64[]>(PendingPayloadSlots);
+        pending_payload_pkt = std::make_unique<PendingPayloadSlot[]>(PendingPayloadSlots);
         max_pending_payload_pkt.store(0, std::memory_order_relaxed);
         cached_played_pkt = 0;
         for (size_t op = 0; op < posts.size(); ++op) {
@@ -1825,10 +1825,13 @@ void GpuSplit::GuardPendingPayloadSlow(DAddr device_addr, u64 size) {
         cached_played_pkt = render_follower->Played();
         return;
     }
-    const u64* const pkt = pending_payload_pkt.get();
+    const PendingPayloadSlot* const slots = pending_payload_pkt.get();
     u64 max_req = 0;
     for (u64 p = first; p <= last; ++p) {
-        max_req = (std::max)(max_req, pkt[p & PendingPayloadMask]);
+        const auto& slot = slots[p & PendingPayloadMask];
+        if (slot.packet > max_req && (slot.page == p || slot.page == ~u64{0})) {
+            max_req = slot.packet;
+        }
     }
     if (max_req <= cached_played_pkt) [[likely]] {
         return;
