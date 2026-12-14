@@ -94,6 +94,11 @@ public:
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
 
+    /// Translates `addr` and returns the contiguous mapped step (up to `max_size`, stepping by
+    /// big_page_size on big-page mappings).
+    [[nodiscard]] std::pair<std::optional<DAddr>, u64> GpuToCpuSpan(GPUVAddr addr,
+                                                                    u64 max_size) const;
+
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
 

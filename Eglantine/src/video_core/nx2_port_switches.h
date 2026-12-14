@@ -114,6 +114,10 @@
 // - EDEN_NX2_PORT_HANDLE_CACHE=1: the back's texture handle programs read their words through the
 //   page-cached read and resolve each storage buffer base once per call. Off, they read guest
 //   memory word by word, as before.
+// SPEC 29, #38: the MemoryManager hunk of Lichii cc549b0d15 (zortos293/Lichii nx2, PR 3246):
+// - EDEN_NX2_PORT_SPAN_READ=1: ReadBlockUnsafe copies multi-page ranges through GpuToCpuSpan and
+//   the page TLB, and falls back to ReadBlockImpl only for unmapped, sparse or non-continuous big
+//   pages. Off, any read outside one 4 KiB page takes ReadBlockImpl, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -151,6 +155,7 @@ inline std::atomic<bool> g_acquire_cache_only{false};
 inline std::atomic<bool> g_owed_flat{false};
 inline std::atomic<bool> g_stream_fast{false};
 inline std::atomic<bool> g_handle_cache{false};
+inline std::atomic<bool> g_span_read{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -207,6 +212,7 @@ inline void ReadSwitch() {
     g_owed_flat.store(Parse("EDEN_NX2_PORT_OWED_FLAT"), std::memory_order_relaxed);
     g_stream_fast.store(Parse("EDEN_NX2_PORT_STREAM_FAST"), std::memory_order_relaxed);
     g_handle_cache.store(Parse("EDEN_NX2_PORT_HANDLE_CACHE"), std::memory_order_relaxed);
+    g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -389,6 +395,12 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_HANDLE_CACHE=1: the back's handle programs read through the page-cached read.
 [[nodiscard]] inline bool HandleCache() noexcept {
     return g_handle_cache.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SPAN_READ=1: ReadBlockUnsafe copies multi-page ranges through the page TLB
+/// span. Off, every read outside one 4 KiB page takes ReadBlockImpl, as before.
+[[nodiscard]] inline bool SpanRead() noexcept {
+    return g_span_read.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
