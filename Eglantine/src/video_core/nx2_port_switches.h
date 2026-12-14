@@ -98,6 +98,9 @@
 // - EDEN_NX2_PORT_DIRECT_ENTRIES=1: a graphics draw with at most 24 buffer descriptors collects
 //   its update entries straight into the back half. Off, the queue collects them and the entries
 //   are copied, as before.
+// SPEC 29, #125: the video_core half of Lichii 0f13dd08c9 (zortos293/Lichii nx2, PR 3206):
+// - EDEN_NX2_PORT_SEMAPHORE_PAGE=1: an acquire on a queue semaphore first page waits only for the
+//   other writes to that page, not for shader stores. Off, shader stores count there as well.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -130,6 +133,7 @@ inline std::atomic<bool> g_back_reload{false};
 inline std::atomic<bool> g_fermi2d_dst{false};
 inline std::atomic<bool> g_pack_one_word{false};
 inline std::atomic<bool> g_direct_entries{false};
+inline std::atomic<bool> g_semaphore_page{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -180,6 +184,7 @@ inline void ReadSwitch() {
     g_fermi2d_dst.store(Parse("EDEN_NX2_PORT_FERMI2D_DST"), std::memory_order_relaxed);
     g_pack_one_word.store(Parse("EDEN_NX2_PORT_PACK_ONE_WORD"), std::memory_order_relaxed);
     g_direct_entries.store(Parse("EDEN_NX2_PORT_DIRECT_ENTRIES"), std::memory_order_relaxed);
+    g_semaphore_page.store(Parse("EDEN_NX2_PORT_SEMAPHORE_PAGE"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -335,6 +340,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_DIRECT_ENTRIES=1: a graphics draw collects its update entries into the back half.
 [[nodiscard]] inline bool DirectEntries() noexcept {
     return g_direct_entries.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SEMAPHORE_PAGE=1: an acquire on a queue semaphore first page ignores shader stores.
+[[nodiscard]] inline bool SemaphorePage() noexcept {
+    return g_semaphore_page.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

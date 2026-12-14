@@ -910,8 +910,14 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(const Tegra::Memory
     FlushState();
     // Shader stores are placed nowhere, and the back marks the pages they write GPU-written only
     // as it runs them (NoteCacheWrite): each one sent may write the word.
+    // EDEN_NX2_PORT_SEMAPHORE_PAGE: a queue semaphore first page is written by host and engine
+    // releases and the CPU, and Nx2MayBeGpuWritten below still catches a shader store to it.
+    // Off, shader stores count there.
+    const u64 other_target = OtherWritesTarget(memory, address);
     const u64 others =
-        (std::max)(OtherWritesTarget(memory, address), (std::min)(last_any_write, write_position));
+        VideoCore::PortSwitches::SemaphorePage() && Tegra::Nx2InSemaphoreFirstPage(address)
+            ? other_target
+            : (std::max)(other_target, (std::min)(last_any_write, write_position));
     auto queued = QueuedSemaphoreWriteAt(device_address);
     if (diverted) {
         if (const auto mirrored = QueuedMirrorSemaphoreWriteAt(device_address)) {
