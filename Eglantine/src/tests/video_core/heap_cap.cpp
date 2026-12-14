@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "headless/heap_recover.h"
+#include "src/guest_memory.h"
 #include "src/heap_cap.h"
 
 namespace Common {
@@ -34,7 +35,6 @@ bool CommitMemoryRangeFrom(void* address, std::size_t size, bool high) noexcept;
 int DecommitMemoryRange(void* address, std::size_t size) noexcept;
 void ReleaseMemoryRange(void* address, std::size_t size) noexcept;
 void* AllocateGuestMemoryWhereUsed(std::size_t size) noexcept;
-void CommitGuestMemory(std::uint64_t offset, std::size_t bytes) noexcept;
 void FreeGuestMemory(void* base, std::size_t size) noexcept;
 void GuestMemoryUsage(std::size_t* span, std::size_t* held) noexcept;
 } // namespace Common

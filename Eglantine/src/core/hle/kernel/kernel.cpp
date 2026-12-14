@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "core/device_memory.h"
-namespace Common { void CommitGuestMemory(std::uint64_t offset, std::size_t bytes) noexcept; }
+#include "src/guest_memory.h"
 #if defined(EDEN_DEV_PROFILE) // PS5 development build
 #include <algorithm>
 #include <chrono>

@@ -26,6 +26,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
+#include "src/guest_memory.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/gpu.h"
@@ -33,12 +34,6 @@
 #include "video_core/texture_cache/descriptor_table.h"
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/textures/decoders.h"
-
-// The guest's kernel announces each range it hands to the guest (kernel.cpp). The fixtures below
-// stand in for the kernel, so they announce the pages they map before they write them.
-namespace Common {
-void CommitGuestMemory(std::uint64_t offset, std::size_t bytes) noexcept;
-} // namespace Common
 
 namespace {
 
