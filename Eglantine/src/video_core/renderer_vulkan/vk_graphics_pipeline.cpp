@@ -1273,8 +1273,10 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     // EDEN_NX2_PORT_PHASE12: a draw whose handles and image tables match the previous one reuses
     // its descriptor updates instead of resolving every image again.
+    const bool storage_images_allowed =
+        !VideoCore::PortSwitches::RenderImageFix() || num_image_elements == num_textures;
     const bool can_cache_images = VideoCore::PortSwitches::Phase12() && !unlend_images &&
-                                  !separate_set_layout &&
+                                  !separate_set_layout && storage_images_allowed &&
                                   num_image_elements > 0 && num_image_elements <= 32 &&
                                   half.handles.size() <= 32 &&
                                   texture_cache.GetRuntime().OcarinaFsrLodBias() == 0.0f;

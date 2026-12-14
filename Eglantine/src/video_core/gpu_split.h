@@ -724,9 +724,20 @@ public:
         const u64 seq = render_follower->Pushed() + 1;
         const u64 first = device_addr >> 12;
         const u64 last = (device_addr + size - 1) >> 12;
-        u64* const pkt = pending_payload_pkt.get();
+        PendingPayloadSlot* const slots = pending_payload_pkt.get();
+        const bool tag_page = VideoCore::PortSwitches::PayloadPageTag();
         for (u64 p = first; p <= last; ++p) {
-            pkt[p & PendingPayloadMask] = seq;
+            auto& slot = slots[p & PendingPayloadMask];
+            if (tag_page) {
+                if (slot.packet > cached_played_pkt && slot.page != p) {
+                    slot.page = ~u64{0};
+                } else {
+                    slot.page = p;
+                }
+            } else {
+                slot.page = ~u64{0};
+            }
+            slot.packet = seq;
         }
         max_pending_payload_pkt.store(seq, std::memory_order_release);
     }
@@ -939,6 +950,11 @@ public:
         return on_back_thread && render_terminal_draw &&
                render_posting.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] bool CanPostRenderCallback() const {
+        return VideoCore::PortSwitches::PostRenderCallback() && on_back_thread &&
+               render_follower.has_value() &&
+               render_posting.load(std::memory_order_relaxed);
+    }
     /// Lets the debug server stop and resume posting draws to a running follower, so one scene
     /// can be timed both ways. Returns the previous state.
     bool SetRenderPosting(bool on) {
@@ -954,6 +970,15 @@ public:
     template <typename Packet>
     void PostRender(Packet&& packet) {
         ASSERT(CanPostRender());
+        if (render_follower->Post(back_entry_start, std::forward<Packet>(packet))) {
+            CheckRenderLocks();
+        }
+    }
+    /// The back, outside a terminal draw (e.g. async composite from RequestSyncOperation): posts
+    /// a callback into GPURender's follower ring in order without parking GPUBack.
+    template <typename Packet>
+    void PostRenderCallback(Packet&& packet) {
+        ASSERT(CanPostRenderCallback());
         if (render_follower->Post(back_entry_start, std::forward<Packet>(packet))) {
             CheckRenderLocks();
         }
@@ -1909,10 +1934,15 @@ private:
     /// Must be 0: lends and waits for ring room the back made holding a watched lock.
     std::atomic<u64> render_lock_parks{};
     /// EDEN_NX2_RENDER_PAYLOAD_GUARD=1: the posted payload write each page waits for (page
-    /// number masked to the slot), the newest one, and the last position the back saw play.
+    /// number masked to the slot, or the full page number with EDEN_NX2_PAYLOAD_PAGE_TAG=1), the
+    /// newest one, and the last position the back saw play.
     static constexpr size_t PendingPayloadSlots = 4096;
     static constexpr u64 PendingPayloadMask = PendingPayloadSlots - 1;
-    std::unique_ptr<u64[]> pending_payload_pkt;
+    struct PendingPayloadSlot {
+        u64 page{};
+        u64 packet{};
+    };
+    std::unique_ptr<PendingPayloadSlot[]> pending_payload_pkt;
     std::atomic<u64> max_pending_payload_pkt{};
     u64 cached_played_pkt{};
     bool two_positions{};

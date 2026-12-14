@@ -34,6 +34,7 @@
 #include <fmt/format.h>
 
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
+#include "video_core/renderer_vulkan/vertex_repack.h"
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -2504,11 +2505,10 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
     }
     // The repack layout is settled first: with the in-place ring the room wait must not hold
     // buffer_cache.mutex (SPEC 29, Phase 9).
+    bool repack_lend = false;
     const auto settle_repack_layout = [&] {
-        const u32 repack_dirty = buffer_cache_runtime.SetVertexRepackLayout(
-            maxwell3d->regs, pipeline->HasDynamicVertexInput());
-        vertex_repack_engine = maxwell3d;
-        if (repack_dirty) {
+        const bool dyn_vi = pipeline->HasDynamicVertexInput();
+        const auto apply_repack_dirty = [&](u32 repack_dirty) {
             auto& flags = maxwell3d->dirty.flags;
             flags[VideoCommon::Dirty::VertexBuffers] = true;
             flags[Dirty::VertexInput] = true;
@@ -2517,6 +2517,31 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
                     flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
                 }
             }
+        };
+        if (VideoCore::PortSwitches::VertexRepackMaskPlan()) {
+            const u32 next_mask =
+                buffer_cache_runtime.ComputeVertexRepackMask(maxwell3d->regs, dyn_vi);
+            const auto plan = PlanUnlentVertexRepackUpdate(
+                buffer_cache_runtime.VertexRepackBindingsMask(), next_mask);
+            if (plan.lend) {
+                repack_lend = true;
+                return;
+            }
+            vertex_repack_engine = maxwell3d;
+            if (plan.clear_mask) {
+                const u32 repack_dirty =
+                    buffer_cache_runtime.SetVertexRepackLayout(maxwell3d->regs, dyn_vi);
+                if (repack_dirty) {
+                    apply_repack_dirty(repack_dirty);
+                }
+            }
+            return;
+        }
+        const u32 repack_dirty =
+            buffer_cache_runtime.SetVertexRepackLayout(maxwell3d->regs, dyn_vi);
+        vertex_repack_engine = maxwell3d;
+        if (repack_dirty) {
+            apply_repack_dirty(repack_dirty);
         }
     };
     if (!VideoCore::PortSwitches::Phase11()) {
@@ -2528,7 +2553,7 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
                vertex_repack_engine != maxwell3d) {
         settle_repack_layout();
     }
-    if (buffer_cache_runtime.AnyVertexRepacked()) {
+    if (repack_lend || buffer_cache_runtime.AnyVertexRepacked()) {
         return lend(Reason::Repack);
     }
     // GPURender can submit before it plays the draw, and a new command buffer has no vertex
@@ -6906,6 +6931,11 @@ void RasterizerVulkan::TickFrameBackFull() {
 }
 
 void RasterizerVulkan::TickFrameBackLight() {
+    if (VideoCore::PortSwitches::BackLightBoundary()) {
+        OnBackFrameBoundary();
+        buffer_cache_runtime.Nx2Slots().LandDone(
+            std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
+    }
     bool need_full = VideoCore::Nx2Debug::HasRequests();
     if (!need_full) {
         std::scoped_lock lock{buffer_cache.mutex};

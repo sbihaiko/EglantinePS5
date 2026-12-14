@@ -166,6 +166,14 @@ inline std::atomic<bool> g_handle_cache{false};
 inline std::atomic<bool> g_span_read{false};
 inline std::atomic<bool> g_flush_guard{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
+inline std::atomic<bool> g_render_image_fix{false};
+inline std::atomic<bool> g_post_render_callback{false};
+inline std::atomic<bool> g_stream_extend_tick{false};
+inline std::atomic<bool> g_back_light_boundary{false};
+inline std::atomic<bool> g_uniform_keep_shrink{false};
+inline std::atomic<bool> g_payload_page_tag{false};
+inline std::atomic<bool> g_payload_cache_guard_skip{false};
+inline std::atomic<bool> g_vertex_repack_mask{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -225,6 +233,20 @@ inline void ReadSwitch() {
     g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
+    g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
+    g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
+                                 std::memory_order_relaxed);
+    g_stream_extend_tick.store(Parse("EDEN_NX2_PORT_STREAM_EXTEND_TICK"),
+                               std::memory_order_relaxed);
+    g_back_light_boundary.store(Parse("EDEN_NX2_PORT_BACK_LIGHT_BOUNDARY"),
+                                std::memory_order_relaxed);
+    g_uniform_keep_shrink.store(Parse("EDEN_NX2_PORT_UNIFORM_KEEP_SHRINK"),
+                                std::memory_order_relaxed);
+    g_payload_page_tag.store(Parse("EDEN_NX2_PAYLOAD_PAGE_TAG"), std::memory_order_relaxed);
+    g_payload_cache_guard_skip.store(Parse("EDEN_NX2_PAYLOAD_CACHE_GUARD_SKIP"),
+                                     std::memory_order_relaxed);
+    g_vertex_repack_mask.store(Parse("EDEN_NX2_PORT_VERTEX_REPACK_MASK"),
+                               std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -424,6 +446,59 @@ inline void ReadSwitch() {
 /// back's engine. Off, the clear takes both flags, as before.
 [[nodiscard]] inline bool VertexDirtyKeep() noexcept {
     return g_vertex_dirty_keep.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_RENDER_IMAGE_FIX=1: the render image cache serves only pipelines with no
+/// storage images, so a written storage image never skips FillImageViews and MarkModification.
+/// Off, a pipeline with storage images takes the cache when the count fits, as before.
+[[nodiscard]] inline bool RenderImageFix() noexcept {
+    return g_render_image_fix.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_POST_RENDER_CALLBACK=1: an async composite on the back, outside a terminal draw,
+/// posts a callback into the follower ring instead of calling PostRender. Off, it calls
+/// PostRender and trips its ASSERT, as before.
+[[nodiscard]] inline bool PostRenderCallback() noexcept {
+    return g_post_render_callback.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_STREAM_EXTEND_TICK=1: StreamRing::ExtendTick and StagingBufferPool::ExtendTick
+/// extend regions allocated before a scheduler flush to the flush's tick, so the ring cannot
+/// recycle them before the draw or dispatch tick completes. Off, both return without changes.
+[[nodiscard]] inline bool StreamExtendTick() noexcept {
+    return g_stream_extend_tick.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_LIGHT_BOUNDARY=1: the back's light frame tick calls OnBackFrameBoundary and
+/// lands owed words, as the full tick does. Off, the light tick skips both, as before.
+[[nodiscard]] inline bool BackLightBoundary() noexcept {
+    return g_back_light_boundary.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_UNIFORM_KEEP_SHRINK=1: TickFrameLight clears uniform_keep.clean when the
+/// uniform buffer skip cache size shrinks. Off, it keeps the old clean set, as before.
+[[nodiscard]] inline bool UniformKeepShrink() noexcept {
+    return g_uniform_keep_shrink.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PAYLOAD_PAGE_TAG=1: a posted payload write slot holds the device page number, and a
+/// guard matches only its page (or a colliding slot's wildcard), so a page 16 MiB away does not
+/// falsely wait. Off, every slot matches every page, as before.
+[[nodiscard]] inline bool PayloadPageTag() noexcept {
+    return g_payload_page_tag.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PAYLOAD_CACHE_GUARD_SKIP=1: BufferCache::ImmediateUploadMemory skips
+/// GuardPendingPayload, which runs under buffer_cache.mutex and can deadlock against GPURender's
+/// FenceManager::SignalOrdering. Off, the guard call stays, as before.
+[[nodiscard]] inline bool PayloadCacheGuardSkip() noexcept {
+    return g_payload_cache_guard_skip.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_VERTEX_REPACK_MASK=1: GPUBack computes the next vertex repack mask read-only
+/// and lends a repacked draw before storing any mask. Off, it stores the mask first, as before.
+[[nodiscard]] inline bool VertexRepackMaskPlan() noexcept {
+    return g_vertex_repack_mask.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

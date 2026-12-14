@@ -286,7 +286,12 @@ void BufferCache<P>::TickFrameLight() {
     AdvanceUniformCacheHistory(channel_state->uniform_cache_hits);
     AdvanceUniformCacheHistory(channel_state->uniform_cache_shots);
     const bool skip_preferred = hits * 256 < shots * 251;
-    channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
+    const u32 new_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
+    if (VideoCore::PortSwitches::UniformKeepShrink() &&
+        new_skip_cache_size < channel_state->uniform_buffer_skip_cache_size) {
+        uniform_keep.clean = {};
+    }
+    channel_state->uniform_buffer_skip_cache_size = new_skip_cache_size;
     ++frame_tick;
     WriteCompletedReadDownloads();
     if (!async_buffers_death_ring.empty()) {
@@ -5120,7 +5125,12 @@ void BufferCache<P>::ImmediateUploadMemory([[maybe_unused]] Buffer& buffer,
             const DAddr device_addr = buffer.CpuAddr() + copy.dst_offset;
             // EDEN_NX2_RENDER_PAYLOAD_GUARD=1: a posted payload write covering the range plays
             // before this upload reads it (Lichii 6fd277e6b3). Off, it is a plain read.
-            VideoCommon::GpuSplit::Get().GuardPendingPayload(device_addr, copy.size);
+            // EDEN_NX2_PAYLOAD_CACHE_GUARD_SKIP=1 skips the guard here: this runs under
+            // buffer_cache.mutex, where joining GPURender can deadlock against its ordering fence
+            // (Lichii 3c46311fd0).
+            if (!VideoCore::PortSwitches::PayloadCacheGuardSkip()) {
+                VideoCommon::GpuSplit::Get().GuardPendingPayload(device_addr, copy.size);
+            }
             if (IsRangeGranular(device_addr, copy.size)) {
                 auto* const ptr = device_memory.GetPointer<u8>(device_addr);
                 if (ptr != nullptr) {

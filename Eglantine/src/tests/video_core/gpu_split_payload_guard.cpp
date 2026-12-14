@@ -41,11 +41,16 @@ TEST_CASE("A back read waits for a posted payload write on its page",
     const char* const prev_order = std::getenv("EDEN_NX2_RENDER_LOCK_ORDER");
     const std::optional<std::string> prev_order_value =
         prev_order != nullptr ? std::optional<std::string>{prev_order} : std::nullopt;
+    const char* const prev_page_tag = std::getenv("EDEN_NX2_PAYLOAD_PAGE_TAG");
+    const std::optional<std::string> prev_page_tag_value =
+        prev_page_tag != nullptr ? std::optional<std::string>{prev_page_tag} : std::nullopt;
     setenv("EDEN_NX2_RENDER_PAYLOAD_GUARD", "1", 1);
     unsetenv("EDEN_NX2_RENDER_LOCK_ORDER");
+    setenv("EDEN_NX2_PAYLOAD_PAGE_TAG", "1", 1);
     VideoCore::PortSwitches::ReadSwitch();
     REQUIRE(VideoCore::PortSwitches::PayloadGuard());
     REQUIRE_FALSE(VideoCore::PortSwitches::RenderLockOrder());
+    REQUIRE(VideoCore::PortSwitches::PayloadPageTag());
     const auto backend = Settings::values.renderer_backend.GetValue();
     Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
     split.ConfigureRenderFollower(true, true, true);
@@ -66,6 +71,11 @@ TEST_CASE("A back read waits for a posted payload write on its page",
         } else {
             unsetenv("EDEN_NX2_RENDER_LOCK_ORDER");
         }
+        if (prev_page_tag_value) {
+            setenv("EDEN_NX2_PAYLOAD_PAGE_TAG", prev_page_tag_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_PAYLOAD_PAGE_TAG");
+        }
         VideoCore::PortSwitches::ReadSwitch();
     };
     REQUIRE(split.Active());
@@ -78,6 +88,7 @@ TEST_CASE("A back read waits for a posted payload write on its page",
     std::latch release{1};
     std::atomic<bool> played{false};
     bool other_page_played = true;
+    bool alias_page_played = true;
     bool payload_page_played = false;
     split.Run([&] {
         split.NotePendingPayloadWrite(payload_page, word);
@@ -90,12 +101,17 @@ TEST_CASE("A back read waits for a posted payload write on its page",
         // A read of another page returns while GPURender is parked in the posted write.
         split.GuardPendingPayload(other_page, word);
         other_page_played = played.load(std::memory_order_acquire);
+        // A page 16 MiB past the payload page maps to the same payload slot but is a different
+        // device page: with page tags on, it must not wait on the posted write (Lichii 3c46311fd0).
+        split.GuardPendingPayload(payload_page + (4096ULL << 12), word);
+        alias_page_played = played.load(std::memory_order_acquire);
         release.count_down();
         // A read of the page the posted write covers returns after it played.
         split.GuardPendingPayload(payload_page, word);
         payload_page_played = played.load(std::memory_order_acquire);
     });
     CHECK_FALSE(other_page_played);
+    CHECK_FALSE(alias_page_played);
     CHECK(payload_page_played);
 
     // EDEN_NX2_RENDER_LOCK_ORDER=1: a guard under a watched cache lock does not join GPURender,
