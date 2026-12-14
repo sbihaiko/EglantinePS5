@@ -74,6 +74,9 @@
 // - EDEN_NX2_PORT_BACK_QUIET=1: a request for the back's idle hook also wakes the back while
 //   GPURender flushes, and the back runs the hook and marks back_quiet at once. Off, the request
 //   is RequestIdleHook, as before.
+// - EDEN_NX2_PORT_BACK_FRAME_BOUNDARY=1: the OoT camera area and actor capture reset on GPUBack at
+//   the back's frame boundary and at each composite, not on GPURender's tick. Off, the reset
+//   stays on GPURender's tick, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -98,6 +101,7 @@ inline std::atomic<bool> g_render_lock_order{false};
 inline std::atomic<bool> g_render_thread_off{false};
 inline std::atomic<bool> g_render_core{false};
 inline std::atomic<bool> g_back_quiet{false};
+inline std::atomic<bool> g_back_frame_boundary{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -139,6 +143,8 @@ inline void ReadSwitch() {
     g_render_thread_off.store(IsZero("EDEN_NX2_PORT_RENDER_THREAD"), std::memory_order_relaxed);
     g_render_core.store(Parse("EDEN_NX2_PORT_RENDER_CORE"), std::memory_order_relaxed);
     g_back_quiet.store(Parse("EDEN_NX2_PORT_BACK_QUIET"), std::memory_order_relaxed);
+    g_back_frame_boundary.store(Parse("EDEN_NX2_PORT_BACK_FRAME_BOUNDARY"),
+                                std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -250,6 +256,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_BACK_QUIET=1: a back idle hook request wakes the back while GPURender flushes.
 [[nodiscard]] inline bool BackQuiet() noexcept {
     return g_back_quiet.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_FRAME_BOUNDARY=1: the OoT per-frame capture reset runs on GPUBack.
+[[nodiscard]] inline bool BackFrameBoundary() noexcept {
+    return g_back_frame_boundary.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

@@ -6733,8 +6733,10 @@ void RasterizerVulkan::FrameDumpPass(const Framebuffer* framebuffer) {
 
 void RasterizerVulkan::TickFrameRenderBody() {
     frame_dump.TickFrame();
-    oot_back_camera_area = 0;
-    oot_back_actor_captured = false;
+    if (!VideoCore::PortSwitches::BackFrameBoundary()) {
+        oot_back_camera_area = 0;
+        oot_back_actor_captured = false;
+    }
     ++render_trace_frame;
     render_trace_draws = 0;
     render_trace_clears = 0;
@@ -6811,7 +6813,16 @@ void RasterizerVulkan::TickFrameRender() {
     TickFrameBackQueues();
 }
 
+void RasterizerVulkan::OnBackFrameBoundary() {
+    if (!VideoCore::PortSwitches::BackFrameBoundary()) {
+        return;
+    }
+    oot_back_camera_area = 0;
+    oot_back_actor_captured = false;
+}
+
 void RasterizerVulkan::TickFrameBackPreamble() {
+    OnBackFrameBoundary();
     VideoCommon::GpuSplit::CheckParked(VideoCommon::GpuSplit::Unparked::FrameTick);
     buffer_cache_runtime.Nx2Slots().LandDone(
         std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
