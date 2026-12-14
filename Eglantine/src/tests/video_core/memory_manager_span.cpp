@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -221,4 +222,57 @@ TEST_CASE("ReadBlockUnsafe copies across mapped big and small pages behind EDEN_
     memory.ReadBlockUnsafe(gpu_base + start, out.data(), size);
     const std::vector<u8> expected(backing + start, backing + start + size);
     REQUIRE(out == expected);
+}
+
+TEST_CASE("MemoryManager reports cached writes until FlushCaching behind the guard switch",
+          "[video_core][memory_manager][flush_guard]") {
+    const char* const previous = std::getenv("EDEN_NX2_PORT_FLUSH_GUARD");
+    const auto restore_switch = [&] {
+        if (previous != nullptr) {
+            setenv("EDEN_NX2_PORT_FLUSH_GUARD", previous, 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_FLUSH_GUARD");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_FLUSH_GUARD");
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::FlushGuard());
+    setenv("EDEN_NX2_PORT_FLUSH_GUARD", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::FlushGuard());
+    SCOPE_EXIT {
+        restore_switch();
+    };
+
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+
+    VideoCommon::InvalidationAccumulator accumulator;
+    REQUIRE(accumulator.Empty());
+    accumulator.Add(0x1000, 0x20);
+    REQUIRE_FALSE(accumulator.Empty());
+    size_t ranges = 0;
+    REQUIRE(accumulator.InvalidateAll([&](GPUVAddr, size_t) { ++ranges; }));
+    REQUIRE(ranges == 1);
+    REQUIRE(accumulator.Empty());
+
+    REQUIRE_FALSE(memory.HasCachedWrites());
+    memory.AccumulateInvalidation(0x100000, 0x20);
+    REQUIRE(memory.HasCachedWrites());
+    memory.FlushCaching();
+    REQUIRE_FALSE(memory.HasCachedWrites());
+
+    const std::array<u8, 0x20> data{};
+    memory.WriteConstantBufferData(0x1000, data.data(), data.size());
+    REQUIRE(memory.HasCachedWrites());
+    memory.WriteConstantBufferData(0x1020, data.data(), data.size());
+    REQUIRE(memory.HasCachedWrites());
+    memory.FlushCaching();
+    REQUIRE_FALSE(memory.HasCachedWrites());
 }
