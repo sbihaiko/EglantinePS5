@@ -20,6 +20,7 @@
 #include "common/bit_util.h"
 #include "common/common_types.h"
 #include "common/thread.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Tegra {
 
@@ -140,6 +141,27 @@ inline void Nx2ClearGpuWrittenPages() {
     const u64 last = (device_address + size - 1) >> Nx2WrittenPageBits;
     if (last < first || last >= g_nx2_gpu_written_pages.size() * 64) {
         return true;
+    }
+    if (VideoCore::PortSwitches::WrittenWords()) {
+        const auto word = [](u64 index) {
+            return g_nx2_gpu_written_pages[index].load(std::memory_order_relaxed);
+        };
+        const u64 first_word = first / 64;
+        const u64 last_word = last / 64;
+        const u64 first_mask = ~u64{0} << (first % 64);
+        const u64 last_mask = ~u64{0} >> (63 - last % 64);
+        if (first_word == last_word) {
+            return (word(first_word) & first_mask & last_mask) != 0;
+        }
+        if ((word(first_word) & first_mask) != 0) {
+            return true;
+        }
+        for (u64 index = first_word + 1; index < last_word; ++index) {
+            if (word(index) != 0) {
+                return true;
+            }
+        }
+        return (word(last_word) & last_mask) != 0;
     }
     for (u64 page = first; page <= last; ++page) {
         if ((g_nx2_gpu_written_pages[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) {
