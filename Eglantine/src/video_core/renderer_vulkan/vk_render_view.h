@@ -17,7 +17,9 @@ struct DynamicFeatures;
 /// lookup (ShaderCache::RefreshStages) consumes Shaders on the back, and a clear runs none, so a
 /// clear keeps it. EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1 also keeps ViewportSwizzles, which
 /// FixedPipelineState::Refresh consumes at the next draw; with the switch off the clear takes it,
-/// as it did before the switch existed.
+/// as it did before the switch existed. EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1 also keeps
+/// VertexBuffers and VertexInput, which the next draw's BufferCache::UpdateVertexBuffers and
+/// pipeline lookup consume on the back; with the switch off the clear takes both, as before.
 [[nodiscard]] inline Tegra::Engines::Maxwell3D::DirtyState::Flags UnlentClearTaken() {
     static const auto taken = [] {
         auto flags = VideoCommon::Nx2RenderView::Forwarded();
@@ -29,7 +31,29 @@ struct DynamicFeatures;
         flags.reset(Dirty::ViewportSwizzles);
         return flags;
     }();
-    return VideoCore::PortSwitches::UnlentClearKeepSwizzles() ? taken_without_swizzles : taken;
+    static const auto taken_without_vertex_dirty = [] {
+        auto flags = taken;
+        flags.reset(VideoCommon::Dirty::VertexBuffers);
+        flags.reset(Dirty::VertexInput);
+        return flags;
+    }();
+    static const auto taken_without_swizzles_and_vertex_dirty = [] {
+        auto flags = taken_without_vertex_dirty;
+        flags.reset(Dirty::ViewportSwizzles);
+        return flags;
+    }();
+    const bool keep_swizzles = VideoCore::PortSwitches::UnlentClearKeepSwizzles();
+    const bool keep_vertex_dirty = VideoCore::PortSwitches::VertexDirtyKeep();
+    if (keep_swizzles && keep_vertex_dirty) {
+        return taken_without_swizzles_and_vertex_dirty;
+    }
+    if (keep_swizzles) {
+        return taken_without_swizzles;
+    }
+    if (keep_vertex_dirty) {
+        return taken_without_vertex_dirty;
+    }
+    return taken;
 }
 
 /// EDEN_NX2_RENDER_VIEW_VERIFY: what a draw builds from GPURender's view (nx2_render_view.h)

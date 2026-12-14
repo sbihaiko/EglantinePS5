@@ -121,6 +121,11 @@
 // - EDEN_NX2_PORT_FLUSH_GUARD=1: the unlent draw calls FlushCaching only when the memory manager
 //   holds cached writes or deferred CPU writes. Off, every unlent draw calls FlushCaching, as
 //   before.
+// SPEC 29, #39: the vertex dirty flags across an unlent clear (zortos293/Lichii nx2 1fcb83b331,
+// PR 3266):
+// - EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear leaves VertexBuffers and VertexInput on the
+//   back's engine for the next draw's pipeline lookup and BufferCache::UpdateVertexBuffers. Off,
+//   the clear takes both flags, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -160,6 +165,7 @@ inline std::atomic<bool> g_stream_fast{false};
 inline std::atomic<bool> g_handle_cache{false};
 inline std::atomic<bool> g_span_read{false};
 inline std::atomic<bool> g_flush_guard{false};
+inline std::atomic<bool> g_vertex_dirty_keep{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -218,6 +224,7 @@ inline void ReadSwitch() {
     g_handle_cache.store(Parse("EDEN_NX2_PORT_HANDLE_CACHE"), std::memory_order_relaxed);
     g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
+    g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -411,6 +418,12 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_FLUSH_GUARD=1: an unlent draw skips FlushCaching while no cached write waits.
 [[nodiscard]] inline bool FlushGuard() noexcept {
     return g_flush_guard.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the
+/// back's engine. Off, the clear takes both flags, as before.
+[[nodiscard]] inline bool VertexDirtyKeep() noexcept {
+    return g_vertex_dirty_keep.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
