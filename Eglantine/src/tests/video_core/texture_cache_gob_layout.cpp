@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -572,6 +573,12 @@ namespace {
 
 using Access = VideoCommon::TextureCacheTestAccess;
 
+// [DEBUG-gob119] Temporary: each marker names the last step that ran before the sparse case dies.
+void DebugMark(const char* step) {
+    std::fprintf(stderr, "[DEBUG-gob119] %s\n", step);
+    std::fflush(stderr);
+}
+
 /// A second guest memory block made while the system's first lives ends the process.
 Core::DeviceMemory& InitializeGuestMemory(Core::System& system) {
     system.Initialize();
@@ -594,36 +601,55 @@ struct Fixture {
     u8* bytes{};
 
     Fixture() {
+        DebugMark("fixture: ctor body, members built");
         process = std::make_unique<Kernel::KProcess>(system.Kernel());
+        DebugMark("fixture: KProcess");
         auto& table = process->GetPageTable().GetImpl();
         table.Resize(24, 12);
+        DebugMark("fixture: page table resized");
         bytes = physical.GetPointerFromRaw<u8>(0x10000);
+        DebugMark("fixture: guest pointer");
         std::memset(bytes, 0, 0x40000);
+        DebugMark("fixture: guest memory zeroed");
         for (u64 page = 0; page < 64; ++page) {
             table.entries.GetAndFault(0x10 + page)
                 .Store(false, Common::PageType::Memory, 1,
                        reinterpret_cast<uintptr_t>(bytes) - 0x10000);
         }
+        DebugMark("fixture: page table entries stored");
         process->GetMemory().SetCurrentPageTable(*process);
+        DebugMark("fixture: current page table set");
         asid = device.RegisterProcess(&process->GetMemory());
+        DebugMark("fixture: process registered");
         device.BindInterface(&rasterizer);
         device.Map(0x10000, 0x10000, 0x40000, asid);
+        DebugMark("fixture: device memory mapped");
         memory = std::make_shared<Tegra::MemoryManager>(system, device, 32, 1ULL << 31, 16);
+        DebugMark("fixture: memory manager built");
         memory->BindRasterizer(&rasterizer);
         memory->EnableNativeTiling();
         memory->Map(0x100000, 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+        DebugMark("fixture: big page mapped");
         state.memory_manager = memory.get();
         state.payload.emplace(system, *memory, state);
+        DebugMark("fixture: payload");
         cache = std::make_unique<Cache>(runtime, device);
+        DebugMark("fixture: cache built");
         cache->CreateChannel(state);
+        DebugMark("fixture: channel created");
         cache->BindToChannel(0);
+        DebugMark("fixture: channel bound");
     }
     ~Fixture() {
+        DebugMark("fixture: dtor start");
         cache.reset();
+        DebugMark("fixture: dtor, memory reset");
         memory.reset();
         device.Unmap(0x10000, 0x40000);
+        DebugMark("fixture: dtor, device unmapped");
         device.UnregisterProcess(asid);
         system.Kernel().UnregisterKernelObject(process.get());
+        DebugMark("fixture: dtor, done");
     }
 };
 
@@ -920,17 +946,28 @@ TEST_CASE("Deleting an image cancels only its queued unswizzle",
 
 TEST_CASE("Sparse texture iteration skips segments that cannot be translated",
           "[video_core][texture_cache][sparse_segments]") {
+    DebugMark("sparse: case start");
     Fixture f;
+    DebugMark("sparse: fixture built");
     constexpr GPUVAddr gpu_addr = 0x200000;
     constexpr size_t page_size = 0x1000;
     constexpr DAddr invalid_addr = DAddr{1} << Tegra::MaxwellDeviceMemoryManager::AS_BITS;
     constexpr DAddr valid_addr = 0x20000;
     f.memory->Map(gpu_addr, invalid_addr, page_size, Tegra::PTEKind::PITCH, false);
+    DebugMark("sparse: invalid page mapped");
     f.memory->Map(gpu_addr + page_size, valid_addr, page_size, Tegra::PTEKind::PITCH, false);
+    DebugMark("sparse: valid page mapped");
 
     VideoCommon::ImageBase image{MakeInfo(), gpu_addr, valid_addr};
-    REQUIRE(f.memory->GetSubmappedRange(gpu_addr, image.guest_size_bytes).size() == 2);
+    DebugMark("sparse: image base built");
+    const auto segments = f.memory->GetSubmappedRange(gpu_addr, image.guest_size_bytes);
+    std::fprintf(stderr, "[DEBUG-gob119] sparse: submapped segments=%zu guest_size=%#llx\n",
+                 segments.size(), static_cast<unsigned long long>(image.guest_size_bytes));
+    std::fflush(stderr);
+    REQUIRE(segments.size() == 2);
+    DebugMark("sparse: segments checked");
     REQUIRE_FALSE(f.memory->GpuToCpuAddress(gpu_addr));
+    DebugMark("sparse: translation skipped");
 
     size_t visited{};
     Access::ForEachSparseSegment(*f.cache, image, [&](GPUVAddr address, DAddr device, size_t size) {
@@ -939,7 +976,9 @@ TEST_CASE("Sparse texture iteration skips segments that cannot be translated",
         CHECK(device == valid_addr);
         CHECK(size == page_size);
     });
+    DebugMark("sparse: segments iterated");
     CHECK(visited == 1);
+    DebugMark("sparse: case end");
 }
 
 TEST_CASE("FindImage keeps GOB and native tiling images apart at one address",
