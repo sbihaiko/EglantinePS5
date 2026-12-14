@@ -697,6 +697,11 @@ GraphicsPipeline::GraphicsPipeline(
         num_image_elements += Shader::NumDescriptors(info->texture_descriptors);
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
         num_descriptor_entries += NumDescriptorEntries(*info);
+        num_buffer_entries +=
+            static_cast<u32>(std::popcount(info->constant_buffer_mask)) +
+            Shader::NumDescriptors(info->storage_buffers_descriptors) +
+            Shader::NumDescriptors(info->texture_buffer_descriptors) +
+            Shader::NumDescriptors(info->image_buffer_descriptors);
         u32& handles = handle_cbufs[stage];
         const auto add = [&handles](const auto& descriptors) {
             for (const auto& desc : descriptors) {
@@ -1203,7 +1208,15 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         buffer_cache.UpdateGraphicsBuffers(is_indexed);
         buffer_cache.BindHostGeometryBuffers(is_indexed);
     }
-    capture.BeginCapture(uses_descriptor_buffer);
+    constexpr u32 direct_entry_capacity = 24;
+    const bool direct_entries = VideoCore::PortSwitches::DirectEntries() &&
+                                num_buffer_entries <= direct_entry_capacity;
+    if (direct_entries) [[likely]] {
+        half.entries.resize(direct_entry_capacity, boost::container::default_init);
+        capture.BeginCaptureInto(half.entries.data(), uses_descriptor_buffer);
+    } else {
+        capture.BeginCapture(uses_descriptor_buffer);
+    }
     GuestDescriptorQueue* const queue = buffer_cache.runtime.SwapDescriptorQueue(&capture);
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         if (!stages_present[stage]) {
@@ -1217,7 +1230,9 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
     }
     buffer_cache.runtime.SwapDescriptorQueue(queue);
     const size_t entry_count = capture.UpdateCount();
-    if (entry_count != 0) {
+    if (direct_entries) [[likely]] {
+        half.entries.resize(entry_count, boost::container::default_init);
+    } else if (entry_count != 0) {
         static_assert(std::is_trivially_copyable_v<DescriptorUpdateEntry>);
         half.entries.resize(entry_count, boost::container::default_init);
         std::memcpy(half.entries.data(), capture.UpdateData(),

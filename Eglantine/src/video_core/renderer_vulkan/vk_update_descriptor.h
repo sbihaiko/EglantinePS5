@@ -144,6 +144,15 @@ public:
         payload_start = payload_cursor = upload_start = payload.get();
     }
 
+    /// EDEN_NX2_PORT_DIRECT_ENTRIES=1: collects into `out`, the back half's entry storage, whose
+    /// capacity the caller checks against the draw's buffer descriptors.
+    void BeginCaptureInto(DescriptorUpdateEntry* out, bool use_descriptor_buffer_) {
+        use_descriptor_buffer = supports_descriptor_buffer && use_descriptor_buffer_;
+        rejected_texel_buffer = false;
+        texel_stamps.Clear();
+        payload_start = payload_cursor = upload_start = out;
+    }
+
     /// Entries an earlier draw added (delta draws).
     void AddEntries(std::span<const DescriptorUpdateEntry> entries) {
         std::memcpy(payload_cursor, entries.data(), entries.size_bytes());
