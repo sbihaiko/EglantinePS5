@@ -17,9 +17,9 @@ using namespace std::chrono_literals;
 namespace {
 
 using Vulkan::OomSkip::Kind;
-using Vulkan::OomSkip::Window;
+using SkipWindow = Vulkan::OomSkip::Window;
 
-const Window::Clock::time_point start{};
+const SkipWindow::Clock::time_point start{};
 
 void FailingAllocation() {
     throw Vulkan::vk::Exception(VK_ERROR_OUT_OF_DEVICE_MEMORY);
@@ -29,7 +29,7 @@ void FailingAllocation() {
 
 TEST_CASE("A draw whose buffer allocation runs out of device memory is skipped",
           "[video_core][oom_skip]") {
-    Window window{true};
+    SkipWindow window{true};
     bool drawn = false;
     const bool ran = window.Run(Kind::Draw, [&] {
         FailingAllocation();
@@ -43,7 +43,7 @@ TEST_CASE("A draw whose buffer allocation runs out of device memory is skipped",
 
 TEST_CASE("An upload whose buffer allocation runs out of device memory is skipped",
           "[video_core][oom_skip]") {
-    Window window{true};
+    SkipWindow window{true};
     bool uploaded = false;
     const bool ran = window.Run(Kind::Upload, [&] {
         FailingAllocation();
@@ -57,7 +57,7 @@ TEST_CASE("An upload whose buffer allocation runs out of device memory is skippe
 
 TEST_CASE("A skip window counts until five seconds pass, then the next skip starts a new one",
           "[video_core][oom_skip]") {
-    Window window{true};
+    SkipWindow window{true};
     window.Note(Kind::Draw, start);
     window.Note(Kind::Upload, start + 1s);
     REQUIRE(window.Pending().draws == 1);
@@ -70,7 +70,7 @@ TEST_CASE("A skip window counts until five seconds pass, then the next skip star
 
 TEST_CASE("Other Vulkan errors still propagate out of a skip window",
           "[video_core][oom_skip]") {
-    Window window{true};
+    SkipWindow window{true};
     REQUIRE_THROWS_AS(window.Run(Kind::Draw, [] {
         throw Vulkan::vk::Exception(VK_ERROR_OUT_OF_HOST_MEMORY);
     }), Vulkan::vk::Exception);
@@ -78,6 +78,6 @@ TEST_CASE("Other Vulkan errors still propagate out of a skip window",
 
 TEST_CASE("With the switch off a device memory failure propagates",
           "[video_core][oom_skip]") {
-    Window window{false};
+    SkipWindow window{false};
     REQUIRE_THROWS_AS(window.Run(Kind::Draw, FailingAllocation), Vulkan::vk::Exception);
 }
