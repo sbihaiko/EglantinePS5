@@ -572,10 +572,16 @@ namespace {
 
 using Access = VideoCommon::TextureCacheTestAccess;
 
+/// A second guest memory block made while the system's first lives ends the process.
+Core::DeviceMemory& InitializeGuestMemory(Core::System& system) {
+    system.Initialize();
+    return system.DeviceMemory();
+}
+
 struct Fixture {
     ScopedSystemTestContext context;
     Core::System system;
-    Core::DeviceMemory physical;
+    Core::DeviceMemory& physical{InitializeGuestMemory(system)};
     Tegra::MaxwellDeviceMemoryManager device{physical};
     Tegra::GPU gpu{system, false, false};
     Null::RasterizerNull rasterizer{gpu};
@@ -588,7 +594,6 @@ struct Fixture {
     u8* bytes{};
 
     Fixture() {
-        system.Initialize();
         process = std::make_unique<Kernel::KProcess>(system.Kernel());
         auto& table = process->GetPageTable().GetImpl();
         table.Resize(24, 12);
