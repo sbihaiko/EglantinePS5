@@ -6,6 +6,8 @@
 #include <barrier>
 #include <cstdlib>
 #include <exception>
+#include <optional>
+#include <string>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -21,6 +23,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
@@ -223,4 +226,59 @@ TEST_CASE("Vulkan staging: with the retain switch off the next upload reuses the
         SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN is not 0: the default retain case runs instead");
     }
     CheckTranscodeRetain(false);
+}
+
+// SPEC 29, #40: a scheduler flush between a stream allocation and its draw must not let the ring
+// recycle the allocation's region before the flush's tick finishes (Lichii a4346bf5fa).
+TEST_CASE("StreamRing: ExtendTick keeps regions busy until the flush tick completes",
+          "[video_core][stream_ring_extend_tick]") {
+    const char* const saved = std::getenv("EDEN_NX2_PORT_STREAM_EXTEND_TICK");
+    const std::optional<std::string> saved_value =
+        saved != nullptr ? std::optional<std::string>{saved} : std::nullopt;
+    setenv("EDEN_NX2_PORT_STREAM_EXTEND_TICK", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::StreamExtendTick());
+    SCOPE_EXIT {
+        if (saved_value) {
+            setenv("EDEN_NX2_PORT_STREAM_EXTEND_TICK", saved_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_STREAM_EXTEND_TICK");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+
+    constexpr size_t RegionSize = 4096;
+    constexpr size_t NumRegions = 4;
+    Vulkan::StreamRing<NumRegions> ring(RegionSize * NumRegions, 256);
+    u64 gpu_done = 0;
+    const auto is_free = [&](u64 tick) { return gpu_done >= tick; };
+
+    REQUIRE(ring.Allocate(RegionSize, 1, is_free) == 0);
+    REQUIRE(ring.Allocate(RegionSize, 1, is_free) == RegionSize);
+    REQUIRE(ring.Allocate(RegionSize, 1, is_free) == RegionSize * 2);
+    REQUIRE(ring.Allocate(RegionSize - 256, 1, is_free) == RegionSize * 3);
+
+    // The draw moved to tick 2 after a scheduler flush: every region allocated at tick 1 follows.
+    ring.ExtendTick(1, 2);
+
+    gpu_done = 1;
+    REQUIRE_FALSE(ring.Allocate(256, 3, is_free).has_value());
+
+    gpu_done = 2;
+    REQUIRE(ring.Allocate(RegionSize - 256, 3, is_free) == 0);
+
+    // With the switch off ExtendTick does nothing: the ring recycles a region at tick 1.
+    setenv("EDEN_NX2_PORT_STREAM_EXTEND_TICK", "0", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::StreamExtendTick());
+    Vulkan::StreamRing<NumRegions> off_ring(RegionSize * NumRegions, 256);
+    u64 off_done = 0;
+    const auto off_free = [&](u64 tick) { return off_done >= tick; };
+    REQUIRE(off_ring.Allocate(RegionSize, 1, off_free) == 0);
+    REQUIRE(off_ring.Allocate(RegionSize, 1, off_free) == RegionSize);
+    REQUIRE(off_ring.Allocate(RegionSize, 1, off_free) == RegionSize * 2);
+    REQUIRE(off_ring.Allocate(RegionSize - 256, 1, off_free) == RegionSize * 3);
+    off_ring.ExtendTick(1, 2);
+    off_done = 1;
+    REQUIRE(off_ring.Allocate(256, 3, off_free).has_value());
 }
