@@ -171,6 +171,8 @@ inline std::atomic<bool> g_post_render_callback{false};
 inline std::atomic<bool> g_stream_extend_tick{false};
 inline std::atomic<bool> g_back_light_boundary{false};
 inline std::atomic<bool> g_uniform_keep_shrink{false};
+inline std::atomic<bool> g_payload_page_tag{false};
+inline std::atomic<bool> g_payload_cache_guard_skip{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -239,6 +241,9 @@ inline void ReadSwitch() {
                                 std::memory_order_relaxed);
     g_uniform_keep_shrink.store(Parse("EDEN_NX2_PORT_UNIFORM_KEEP_SHRINK"),
                                 std::memory_order_relaxed);
+    g_payload_page_tag.store(Parse("EDEN_NX2_PAYLOAD_PAGE_TAG"), std::memory_order_relaxed);
+    g_payload_cache_guard_skip.store(Parse("EDEN_NX2_PAYLOAD_CACHE_GUARD_SKIP"),
+                                     std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -471,6 +476,20 @@ inline void ReadSwitch() {
 /// uniform buffer skip cache size shrinks. Off, it keeps the old clean set, as before.
 [[nodiscard]] inline bool UniformKeepShrink() noexcept {
     return g_uniform_keep_shrink.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PAYLOAD_PAGE_TAG=1: a posted payload write slot holds the device page number, and a
+/// guard matches only its page (or a colliding slot's wildcard), so a page 16 MiB away does not
+/// falsely wait. Off, every slot matches every page, as before.
+[[nodiscard]] inline bool PayloadPageTag() noexcept {
+    return g_payload_page_tag.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PAYLOAD_CACHE_GUARD_SKIP=1: BufferCache::ImmediateUploadMemory skips
+/// GuardPendingPayload, which runs under buffer_cache.mutex and can deadlock against GPURender's
+/// FenceManager::SignalOrdering. Off, the guard call stays, as before.
+[[nodiscard]] inline bool PayloadCacheGuardSkip() noexcept {
+    return g_payload_cache_guard_skip.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
