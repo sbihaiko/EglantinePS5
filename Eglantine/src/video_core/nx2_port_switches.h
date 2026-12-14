@@ -77,6 +77,9 @@
 // - EDEN_NX2_PORT_BACK_FRAME_BOUNDARY=1: the OoT camera area and actor capture reset on GPUBack at
 //   the back's frame boundary and at each composite, not on GPURender's tick. Off, the reset
 //   stays on GPURender's tick, as before.
+// - EDEN_NX2_PORT_PAYLOAD_SYNC_SKIP=1: a payload sync with no GPU buffer behind any of its
+//   addresses skips the staging upload, the barriers and the copies. Off, it runs them all, as
+//   before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -102,6 +105,7 @@ inline std::atomic<bool> g_render_thread_off{false};
 inline std::atomic<bool> g_render_core{false};
 inline std::atomic<bool> g_back_quiet{false};
 inline std::atomic<bool> g_back_frame_boundary{false};
+inline std::atomic<bool> g_payload_sync_skip{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -145,6 +149,7 @@ inline void ReadSwitch() {
     g_back_quiet.store(Parse("EDEN_NX2_PORT_BACK_QUIET"), std::memory_order_relaxed);
     g_back_frame_boundary.store(Parse("EDEN_NX2_PORT_BACK_FRAME_BOUNDARY"),
                                 std::memory_order_relaxed);
+    g_payload_sync_skip.store(Parse("EDEN_NX2_PORT_PAYLOAD_SYNC_SKIP"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -261,6 +266,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_BACK_FRAME_BOUNDARY=1: the OoT per-frame capture reset runs on GPUBack.
 [[nodiscard]] inline bool BackFrameBoundary() noexcept {
     return g_back_frame_boundary.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_PAYLOAD_SYNC_SKIP=1: a payload sync with no GPU buffer target does no copy.
+[[nodiscard]] inline bool PayloadSyncSkip() noexcept {
+    return g_payload_sync_skip.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

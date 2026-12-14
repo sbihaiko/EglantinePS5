@@ -4431,6 +4431,18 @@ void RasterizerVulkan::RecordPayloadSyncs(std::span<const PayloadSync> syncs) {
                                              VideoCommon::ObtainBufferOperation::DoNothing));
         }
     });
+    if (VideoCore::PortSwitches::PayloadSyncSkip()) {
+        bool any_target = false;
+        for (const auto& [buffer, offset] : targets) {
+            if (buffer != nullptr) {
+                any_target = true;
+                break;
+            }
+        }
+        if (!any_target) {
+            return;
+        }
+    }
     u64 total_size = 0;
     for (const PayloadSync& sync : syncs) {
         total_size += sync.size;
