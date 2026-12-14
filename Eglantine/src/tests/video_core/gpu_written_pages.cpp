@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/nx2.h"
+#include "video_core/nx2_port_switches.h"
 
 TEST_CASE("Nx2MayBeGpuWritten sees every page a GPU write marked", "[video_core][nx2]") {
     constexpr u64 page = u64{1} << Tegra::Nx2WrittenPageBits;
@@ -61,5 +62,33 @@ TEST_CASE("Nx2MarkGpuWritten marks exactly the pages a range touches", "[video_c
     const u64 bitmap_pages = Tegra::g_nx2_gpu_written_pages.size() * 64;
     Tegra::Nx2MarkGpuWritten((bitmap_pages - 3) * page, 16 * page);
     CHECK(Tegra::g_nx2_gpu_written_pages.back().load() == u64{7} << 61);
+    Tegra::Nx2ClearGpuWrittenPages();
+}
+
+TEST_CASE("Nx2MayBeGpuWritten word scan agrees with the bit scan", "[video_core][nx2]") {
+    constexpr u64 page = u64{1} << Tegra::Nx2WrittenPageBits;
+    constexpr u64 base = 0x30000000;
+    auto& word_scan = VideoCore::PortSwitches::g_written_words;
+    std::mt19937_64 rng{11};
+    for (int round = 0; round < 100; ++round) {
+        Tegra::Nx2ClearGpuWrittenPages();
+        Tegra::Nx2MarkGpuWritten(base + rng() % (4 * 64 * page), 1 + rng() % (64 * page));
+        for (int query = 0; query < 200; ++query) {
+            const u64 start = base + rng() % (5 * 64 * page);
+            const u64 size = 1 + rng() % (3 * 64 * page);
+            word_scan.store(false, std::memory_order_relaxed);
+            const bool bit_answer = Tegra::Nx2MayBeGpuWritten(start, size);
+            word_scan.store(true, std::memory_order_relaxed);
+            REQUIRE(Tegra::Nx2MayBeGpuWritten(start, size) == bit_answer);
+        }
+    }
+
+    Tegra::Nx2ClearGpuWrittenPages();
+    Tegra::Nx2MarkGpuWritten(base + 64 * page, 1);
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(base, 64 * page));
+    CHECK(Tegra::Nx2MayBeGpuWritten(base + 63 * page, 2));
+    CHECK(Tegra::Nx2MayBeGpuWritten(base + 64 * page, 1));
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(base + 65 * page, 63 * page));
+    word_scan.store(false, std::memory_order_relaxed);
     Tegra::Nx2ClearGpuWrittenPages();
 }
