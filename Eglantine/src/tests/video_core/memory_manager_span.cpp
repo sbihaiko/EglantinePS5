@@ -17,6 +17,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
+#include "src/guest_memory.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_port_switches.h"
@@ -170,8 +171,10 @@ TEST_CASE("ReadBlockUnsafe copies across mapped big and small pages behind EDEN_
 
     ScopedSystemTestContext context;
     Core::System system;
-    system.Initialize();
-    Core::DeviceMemory physical;
+    REQUIRE(system.Initialize());
+    // A second guest memory block made while the system's first lives replaces the service's
+    // scanner thread and ends the process (texture_cache_gob_layout.cpp): use the system's.
+    Core::DeviceMemory& physical = system.DeviceMemory();
     Tegra::MaxwellDeviceMemoryManager device_memory{physical};
     NullRasterizer rasterizer;
 
@@ -188,6 +191,8 @@ TEST_CASE("ReadBlockUnsafe copies across mapped big and small pages behind EDEN_
     constexpr u64 small_page = 0x1000;
     constexpr u64 total_size = big_page + 2 * small_page;
     constexpr u64 pages = total_size / small_page;
+    // The guest memory starts read-only and its slots need their backing before a guest write.
+    Common::CommitGuestMemory(physical_base, total_size);
     u8* const backing = physical.GetPointerFromRaw<u8>(physical_base);
     for (u64 page = 0; page < pages; ++page) {
         u8* const host = physical.GetPointerFromRaw<u8>(physical_base + page * small_page);
