@@ -167,6 +167,7 @@ inline std::atomic<bool> g_span_read{false};
 inline std::atomic<bool> g_flush_guard{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
+inline std::atomic<bool> g_post_render_callback{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -227,6 +228,8 @@ inline void ReadSwitch() {
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
+    g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
+                                 std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -433,6 +436,13 @@ inline void ReadSwitch() {
 /// Off, a pipeline with storage images takes the cache when the count fits, as before.
 [[nodiscard]] inline bool RenderImageFix() noexcept {
     return g_render_image_fix.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_POST_RENDER_CALLBACK=1: an async composite on the back, outside a terminal draw,
+/// posts a callback into the follower ring instead of calling PostRender. Off, it calls
+/// PostRender and trips its ASSERT, as before.
+[[nodiscard]] inline bool PostRenderCallback() noexcept {
+    return g_post_render_callback.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
