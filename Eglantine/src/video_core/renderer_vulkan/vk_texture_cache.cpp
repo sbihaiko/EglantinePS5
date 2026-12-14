@@ -6766,10 +6766,11 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         const char* value = std::getenv("EDEN_PS5_TRANSCODE_LAYER_BATCH");
         return value == nullptr || value[0] != '0';
     }();
-    // EDEN_PS5_TRANSCODE_SOURCE_RETAIN=1: the source upload stays busy until the decode reads it.
+    // EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0 turns off keeping the source upload busy until the
+    // decode reads it; it is on by default.
     static const bool retain_source = [] {
         const char* value = std::getenv("EDEN_PS5_TRANSCODE_SOURCE_RETAIN");
-        return value != nullptr && std::string_view{value} == "1";
+        return value == nullptr || value[0] != '0';
     }();
     const auto bytes_of = [](const PendingTranscode& t) {
         u64 bytes = 0;
