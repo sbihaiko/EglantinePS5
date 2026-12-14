@@ -481,6 +481,27 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                 return false;
             }
         }
+        // #120: the aggressive pass keeps a depth image the GPU wrote with no guest copy. A
+        // dropped one would mark its pages stale, and the next image over the range would take
+        // the stale-page skip with zeros (#117): a shadow depth map then shadows everything.
+        // Other collector passes keep their behaviour, and the switch is off by default.
+        if (aggressive_mode && WritebackSwitches::KeepGpuDepth()) {
+            const Image& image = slot_images[image_id];
+            const SurfaceType type = GetFormatType(image.info.format);
+            if (True(image.flags & ImageFlagBits::GpuModified) &&
+                False(image.flags & ImageFlagBits::CpuModified) &&
+                (type == SurfaceType::Depth || type == SurfaceType::DepthStencil)) {
+                if (TextureCacheTrace()) {
+                    LOG_WARNING(HW_GPU,
+                                "TCTRACE keep-gpu-depth gpu={:#x} fmt={} {}x{}x{} guest={}KiB "
+                                "frame={}",
+                                image.gpu_addr, static_cast<u32>(image.info.format),
+                                image.info.size.width, image.info.size.height,
+                                image.info.size.depth, image.guest_size_bytes / 1024, frame_tick);
+                }
+                return false;
+            }
+        }
         --num_iterations;
         if (must_download) {
             QueueWriteBack(slot_images[image_id], image_id);

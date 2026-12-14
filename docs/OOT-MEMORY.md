@@ -903,6 +903,34 @@ Market. The dark square around the player must not appear. With `EDEN_NX2_TC_GPU
 unset the square is expected as before. The host test `A dropped GPU-written image is written back
 so its next image keeps the contents` drops and re-creates a GPU-written BadOverlap image.
 
+A console run with `EDEN_NX2_TC_GPU_DROP_WRITEBACK=1` and `EDEN_NX2_TC_TRACE=1` showed the 4096x4096
+D32_FLOAT and 12288x12288 D16_UNORM shadow depth maps dropped by `gc-aggressive` with
+`downloaded=false`. Those images are not downloadable, so the write-back above does not cover them.
+The next image over each range took the stale-page skip with `fill=zero` (#117). The owner decided
+that the aggressive collector keeps a GPU-written depth image that has no guest copy instead of
+dropping it. The accepted cost is about 350 MiB more device memory in the castle.
+
+`EDEN_NX2_TC_KEEP_GPU_DEPTH`:
+
+| Value | Effect |
+|---|---|
+| unset or `0` | Off: the aggressive pass drops the image and marks its pages stale, as before |
+| `1` | On: the aggressive pass skips a GPU-written depth image with no guest copy |
+
+The switch is off by default until a console test shows no slowdown. The other collector passes
+(normal, high priority and bad overlap) keep their behaviour. The trace keeps its `delete` lines,
+and a skipped image logs one `TCTRACE keep-gpu-depth gpu=... fmt=... WxHxD guest=...KiB frame=...`
+line with its address and size. The host test `The aggressive collector keeps a GPU-written depth
+image behind its switch` runs an aggressive pass over a GPU-written depth image and a GPU-written
+colour image: with the switch on the depth image stays and the colour image goes; with the switch
+off the depth image is dropped and the next image over the range gets zeros from the stale-page
+skip.
+
+Console check: set `EDEN_NX2_TC_KEEP_GPU_DEPTH=1` and `EDEN_NX2_TC_TRACE=1`. Open and close the map
+in Castle Town Market five times. The shadows must stay correct, and the trace must show no
+`gc-aggressive` delete for gpu `0x8172fd0000` or `0x8180fa0000`. Compare with
+`EDEN_NX2_TC_KEEP_GPU_DEPTH=0` for the frame rate.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB
