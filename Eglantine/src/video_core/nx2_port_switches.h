@@ -168,6 +168,7 @@ inline std::atomic<bool> g_flush_guard{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
+inline std::atomic<bool> g_stream_extend_tick{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -230,6 +231,8 @@ inline void ReadSwitch() {
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
     g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
                                  std::memory_order_relaxed);
+    g_stream_extend_tick.store(Parse("EDEN_NX2_PORT_STREAM_EXTEND_TICK"),
+                               std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -443,6 +446,13 @@ inline void ReadSwitch() {
 /// PostRender and trips its ASSERT, as before.
 [[nodiscard]] inline bool PostRenderCallback() noexcept {
     return g_post_render_callback.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_STREAM_EXTEND_TICK=1: StreamRing::ExtendTick and StagingBufferPool::ExtendTick
+/// extend regions allocated before a scheduler flush to the flush's tick, so the ring cannot
+/// recycle them before the draw or dispatch tick completes. Off, both return without changes.
+[[nodiscard]] inline bool StreamExtendTick() noexcept {
+    return g_stream_extend_tick.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
