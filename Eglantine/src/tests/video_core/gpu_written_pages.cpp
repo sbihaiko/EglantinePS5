@@ -113,8 +113,7 @@ TEST_CASE("Nx2MayBeGpuWritten word scan agrees with the bit scan", "[video_core]
     Tegra::Nx2ClearGpuWrittenPages();
 }
 
-TEST_CASE("ReadSwitch reads EDEN_NX2_PORT_WRITTEN_WORDS into WrittenWords",
-          "[video_core][nx2]") {
+TEST_CASE("ReadSwitch reads EDEN_NX2_PORT_WRITTEN_WORDS into WrittenWords", "[video_core][nx2]") {
     // The switch is process-wide: put the environment back and read it again at the end, even
     // after a failed requirement, so the next case starts where this one found the switch.
     const char* const previous = std::getenv("EDEN_NX2_PORT_WRITTEN_WORDS");

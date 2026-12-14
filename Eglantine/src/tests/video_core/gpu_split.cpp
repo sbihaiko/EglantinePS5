@@ -13,28 +13,31 @@
 
 namespace {
 
-/// Puts an environment variable back when the case ends, even after a failed requirement: a
-/// switch read is process-wide, so a case that leaves it set changes the next case.
-class ScopedEnv {
+/// Arms EDEN_NX2_PORT_BACK_RELOAD the way a user does, through the environment and the central
+/// switch read, and puts both back when the case ends, even after a failed requirement: a switch
+/// read is process-wide, so a case that leaves it set changes the next case.
+class ScopedBackReload {
 public:
-    ScopedEnv(const char* name, const char* value) : name{name} {
-        if (const char* const previous = std::getenv(name); previous != nullptr) {
+    ScopedBackReload() {
+        if (const char* const previous = std::getenv("EDEN_NX2_PORT_BACK_RELOAD");
+            previous != nullptr) {
             saved = previous;
         }
-        setenv(name, value, 1);
+        setenv("EDEN_NX2_PORT_BACK_RELOAD", "1", 1);
+        VideoCore::PortSwitches::ReadSwitch();
     }
-    ~ScopedEnv() {
+    ~ScopedBackReload() {
         if (saved) {
-            setenv(name, saved->c_str(), 1);
+            setenv("EDEN_NX2_PORT_BACK_RELOAD", saved->c_str(), 1);
         } else {
-            unsetenv(name);
+            unsetenv("EDEN_NX2_PORT_BACK_RELOAD");
         }
+        VideoCore::PortSwitches::ReadSwitch();
     }
-    ScopedEnv(const ScopedEnv&) = delete;
-    ScopedEnv& operator=(const ScopedEnv&) = delete;
+    ScopedBackReload(const ScopedBackReload&) = delete;
+    ScopedBackReload& operator=(const ScopedBackReload&) = delete;
 
 private:
-    const char* name;
     std::optional<std::string> saved;
 };
 
@@ -46,8 +49,7 @@ private:
 // path after the loop seals and stores the final position.
 TEST_CASE("A caught-up back reloads the published position behind EDEN_NX2_PORT_BACK_RELOAD",
           "[video_core][gpu_split][back_reload]") {
-    ScopedEnv env{"EDEN_NX2_PORT_BACK_RELOAD", "1"};
-    VideoCore::PortSwitches::ReadSwitch();
+    const ScopedBackReload armed;
     REQUIRE(VideoCore::PortSwitches::BackReload());
     const bool back_reload = VideoCore::PortSwitches::BackReload();
 
@@ -63,8 +65,7 @@ TEST_CASE("A caught-up back reloads the published position behind EDEN_NX2_PORT_
 
 TEST_CASE("A reloaded position feeds the ring-space handback over a caught-up ring",
           "[video_core][gpu_split][back_reload]") {
-    ScopedEnv env{"EDEN_NX2_PORT_BACK_RELOAD", "1"};
-    VideoCore::PortSwitches::ReadSwitch();
+    const ScopedBackReload armed;
     REQUIRE(VideoCore::PortSwitches::BackReload());
     const bool back_reload = VideoCore::PortSwitches::BackReload();
     // The front never waits in this trace: the 4096-word stride alone makes the handback due.
@@ -81,7 +82,8 @@ TEST_CASE("A reloaded position feeds the ring-space handback over a caught-up ri
     available = read_position + 64;
     // The reloaded position feeds the same test: the handback is due and the batch still has
     // entries, so the back stores 4096 and keeps going to 4160.
-    REQUIRE(VideoCore::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
+    REQUIRE(
+        VideoCore::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
     stored = read_position;
     last_store = read_position;
 
@@ -90,8 +92,8 @@ TEST_CASE("A reloaded position feeds the ring-space handback over a caught-up ri
     read_position = available;
     REQUIRE(VideoCore::Nx2BackReloadsCaughtUp(back_reload, read_position, available));
     available = read_position;
-    CHECK_FALSE(VideoCore::Nx2BackHandsBackRingSpace(read_position, available, last_store,
-                                                     wait_target));
+    CHECK_FALSE(
+        VideoCore::Nx2BackHandsBackRingSpace(read_position, available, last_store, wait_target));
 
     CHECK(stored == 4096);
     CHECK(last_store == 4096);
