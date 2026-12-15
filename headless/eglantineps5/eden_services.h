@@ -86,6 +86,16 @@ public:
     bool cancel_download(const std::string& file) override;
     std::vector<pe::ui::Download> downloads() override;
     bool delete_game(const pe::ui::Game& game, std::string* message) override;
+    bool source_editing() override;
+    std::vector<pe::ui::SourceTypeEntry> source_types() override;
+    pe::ui::SourceForm source_form(const std::string& type, int index) override;
+    pe::ui::SourceSaveResult save_source(const pe::ui::SourceForm& form) override;
+    bool remove_source(int index) override;
+    bool move_source(int index, int delta) override;
+    std::optional<std::string> edit_source_field(const std::string& title, const std::string& initial, bool secret,
+                                                 bool numeric, const std::atomic<bool>& stop) override;
+    bool start_source_test(int index) override;
+    pe::ui::SourceTest source_test() override;
 
     bool save_sync_wanted(const std::string& file) override;
     void start_save_sync(const std::string& file, bool before) override;
@@ -156,4 +166,10 @@ private:
     pe::ui::PairingStatus pair_;
     std::chrono::steady_clock::time_point pair_until_;
     std::atomic<bool> pair_stop_{false};
+
+    // A source's game list read by Settings > Downloads' Test (#170), on a thread of its own.
+    std::thread source_test_thread_;
+    std::mutex source_test_lock_;
+    pe::ui::SourceTest source_test_;
+    std::atomic<bool> source_test_stop_{false};
 };

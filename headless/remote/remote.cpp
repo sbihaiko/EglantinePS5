@@ -66,6 +66,7 @@ struct Entry {
 struct SourceState {
     std::string key;
     std::string name;
+    std::string type;
     std::string signature;           // its entry in sources.json, to see a change
     std::shared_ptr<Source> source;  // nullptr when the entry is not usable
     std::string error;
@@ -419,6 +420,7 @@ void ReadSources(Shared& s) {
                 auto state = std::make_shared<SourceState>();
                 state->key = key;
                 state->name = name;
+                state->type = type;
                 state->signature = std::to_string(std::hash<std::string>{}(entry.dump()));
                 if (const auto before = FindSource(s, key); before && before->signature == state->signature) {
                     sources.push_back(before);
@@ -1057,6 +1059,13 @@ void Changed() {
     ++s.generation;
 }
 
+void Reload() {
+    Shared& s = State_();
+    std::unique_lock lock(s.lock);
+    ReadSources(s);
+    s.wake.notify_all();
+}
+
 Status Current() {
     Shared& s = State_();
     const std::lock_guard lock(s.lock);
@@ -1069,6 +1078,7 @@ Status Current() {
         SourceStatus source;
         source.key = state->key;
         source.name = state->name;
+        source.type = state->type;
         source.address = state->source ? state->source->address() : std::string{};
         source.refreshing = state->refreshing || state->refresh_wanted;
         source.online = state->online;

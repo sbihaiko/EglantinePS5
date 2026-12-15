@@ -88,6 +88,8 @@ class Launcher
         download,     // a game from a download source, started once it is downloaded (remote.cpp)
         source,       // which source a game is downloaded from, when several have it (remote.cpp)
         sources,      // Settings > Downloads: the download sources and the queue (remote.cpp)
+        source_add,   // Settings > Downloads: the list of source types to add (remote.cpp)
+        source_form,  // Settings > Downloads: the fields of a source being added or edited (remote.cpp)
         save_sync,    // a game's save data synced before it starts, or a conflict after (save_sync.cpp)
         sync_setup,   // Settings > Save sync: the profiles and their servers (pairing.cpp)
         pairing,      // a profile paired with a server by a QR code (pairing.cpp)
@@ -256,6 +258,17 @@ class Launcher
     void open_sources();
     void press_sources(Key key);
     void draw_sources(Canvas &c, float open);
+    void read_lists_again();
+    void open_source_add();
+    void press_source_add(Key key);
+    void draw_source_add(Canvas &c, float open);
+    void open_source_form(const std::string &type, int index);
+    void press_source_form(Key key);
+    void draw_source_form(Canvas &c, float open);
+    void edit_source_field();
+    void save_source_form();
+    void update_source_form();
+    void back_to_sources(int selected);
 
     // ---- save sync (save_sync.cpp) ----
     // Looks at the sync a few times a second: the game starts once its save data is in step, a
@@ -471,7 +484,16 @@ class Launcher
     ListView choice_rows_;
     tween::Spring download_fraction_;
     float download_time_ = 0.0f;
-    ListView source_rows_; // Settings > Downloads: the sources, then the downloads
+    ListView source_rows_; // Settings > Downloads: the sources, the add row, then the downloads
+    std::vector<SourceTypeEntry> source_types_;
+    ListView source_add_rows_; // the kinds of source the player can add
+    SourceForm source_form_;
+    ListView source_form_rows_; // the name, then the source's fields
+    bool source_form_remove_armed_ = false;
+    std::atomic<bool> source_keyboard_stop_{false};
+    std::future<std::optional<std::string>> source_keyboard_;
+    int source_keyboard_row_ = 0;
+    bool source_test_waiting_ = false;
 
     // save sync
     SaveSync save_sync_;            // as last looked at

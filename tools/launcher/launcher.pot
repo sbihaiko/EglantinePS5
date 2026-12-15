@@ -88,8 +88,16 @@ msgstr ""
 msgid "ACCESSIBILITY"
 msgstr ""
 
-#: pe/ui/profiles.cpp
+#: pe/ui/profiles.cpp, pe/ui/remote.cpp
 msgid "Add"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Add a source"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Add source"
 msgstr ""
 
 #. Label: a game's updates, DLC and mods.
@@ -110,6 +118,10 @@ msgstr ""
 msgid "Added. Cross plays as this profile; left and right change its name."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Address"
+msgstr ""
+
 #: pe/ui/settings.cpp
 msgid "Adjust the essentials without leaving your library behind."
 msgstr ""
@@ -126,8 +138,16 @@ msgstr ""
 msgid "AMD FSR 3"
 msgstr ""
 
+#: pe/ui/settings.cpp
+msgid "AMD FSR 3.1"
+msgstr ""
+
 #: eden_services.cpp
 msgid "Another language"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Another source is named {0}."
 msgstr ""
 
 #. The button mapping has not been changed.
@@ -301,6 +321,10 @@ msgstr ""
 msgid "Choose the folder that holds your keys, firmware and games"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Choose the kind of source to add."
+msgstr ""
+
 #: pe/ui/browse.cpp
 msgid "Choose the language games use"
 msgstr ""
@@ -395,6 +419,10 @@ msgstr ""
 msgid "Could not delete {0}."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Could not remove the source."
+msgstr ""
+
 #: pe/ui/library.cpp
 msgid "Could not save console mode. Please try again."
 msgstr ""
@@ -407,12 +435,20 @@ msgstr ""
 msgid "Could not save the folder. Please try again."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Could not save the source."
+msgstr ""
+
 #: eden_services.cpp, pe/ui/browse.cpp, pe/ui/game_options.cpp, pe/ui/library.cpp, pe/ui/profiles.cpp
 msgid "Could not save. Please try again."
 msgstr ""
 
 #: pe/ui/multiplayer.cpp
 msgid "Could not start the connection or save its settings."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Could not write sources.json."
 msgstr ""
 
 #. The DualSense button labelled CREATE: keep the label if the language's players do.
@@ -441,6 +477,10 @@ msgstr ""
 
 #: pe/ui/theme.cpp
 msgid "Dark rose glass and petal pink."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Default"
 msgstr ""
 
 #. A per-game setting that follows the general setting; {0} is its value.
@@ -596,8 +636,12 @@ msgid "Eden's debug messages in the logs of a game."
 msgstr ""
 
 #. A button hint: opens the keyboard to type a number. One short word, and not the word used for Change.
-#: pe/ui/game_options.cpp
+#: pe/ui/game_options.cpp, pe/ui/remote.cpp
 msgid "Edit"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Edit source"
 msgstr ""
 
 #: pe/ui/home.cpp
@@ -612,7 +656,7 @@ msgstr ""
 msgid "EglantinePS5 closes to finish the update."
 msgstr ""
 
-#: eden_services.cpp
+#: eden_services.cpp, host/fake_services.cpp
 msgid "EglantinePS5 could not get access to the console's storage, so it cannot read your settings, saves and games. Nothing was changed. Close EglantinePS5 and open it again. (Code {0})"
 msgstr ""
 
@@ -627,6 +671,10 @@ msgstr ""
 
 #: pe/ui/update.cpp
 msgid "EglantinePS5 was not changed."
+msgstr ""
+
+#: eden_services.cpp
+msgid "Encrypted game: needs keys and firmware"
 msgstr ""
 
 #. Label of the shortcut that ends the running game.
@@ -715,6 +763,10 @@ msgstr ""
 #. What a mod is made of: files that replace the game's own.
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Files"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Fill in {0} before you save."
 msgstr ""
 
 #: pe/ui/settings.cpp
@@ -999,6 +1051,10 @@ msgstr ""
 msgid "Keys and firmware: startup checks passed. Game-specific compatibility is checked at launch."
 msgstr ""
 
+#: eden_services.cpp, host/fake_services.cpp
+msgid "Keys or firmware missing: {0} Unencrypted games (.nup files, extracted game folders) start without them. For .nsp and .xci games, open Settings, Game files to choose the folder that holds your keys, firmware and roms folders (or add the files to {1}), then reopen EglantinePS5."
+msgstr ""
+
 #: eden_services.cpp
 msgid "Korea"
 msgstr ""
@@ -1123,7 +1179,7 @@ msgstr ""
 msgid "Menu sounds"
 msgstr ""
 
-#: eden_services.cpp, host/fake_services.cpp
+#: eden_services.cpp, host/fake_services.cpp, host/fake_services.hpp
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr ""
 
@@ -1135,6 +1191,14 @@ msgstr ""
 #. Changes to a game that the player added: patches, replaced files, cheats. Keep the word 'mod' if the language uses it.
 #: pe/ui/library.cpp
 msgid "Mods"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Move down"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Move up"
 msgstr ""
 
 #: pe/ui/home.cpp, pe/ui/multiplayer.cpp, pe/ui/settings.cpp
@@ -1155,6 +1219,10 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "Muted"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Name"
 msgstr ""
 
 #. Button hint: move the highlight.
@@ -1307,6 +1375,10 @@ msgstr ""
 msgid "No server to pair with: add a RomM server to sources.json, or set save-sync.json up over FTP."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "No source types are installed."
+msgstr ""
+
 #: pe/ui/pairing.cpp
 msgid "Nobody approved the code in time."
 msgstr ""
@@ -1346,6 +1418,10 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "Not readable"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Not set"
 msgstr ""
 
 #: pe/ui/settings.cpp
@@ -1485,7 +1561,7 @@ msgstr ""
 msgid "Parent folder"
 msgstr ""
 
-#: pe/ui/multiplayer.cpp
+#: pe/ui/multiplayer.cpp, pe/ui/remote.cpp
 msgid "Password"
 msgstr ""
 
@@ -1501,6 +1577,10 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "PERFORMANCE"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Platform"
 msgstr ""
 
 #: pe/ui/save_sync.cpp
@@ -1571,6 +1651,10 @@ msgstr ""
 #. Asked before a save is imported over the one in use.
 #: pe/ui/library.cpp
 msgid "Press again to replace this game's save. The current one is backed up."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Press Square again to remove this source."
 msgstr ""
 
 #: pe/ui/multiplayer.cpp
@@ -1657,6 +1741,10 @@ msgid "Read the lists again"
 msgstr ""
 
 #: pe/ui/remote.cpp
+msgid "Reading the game list of {0}..."
+msgstr ""
+
+#: pe/ui/remote.cpp
 msgid "Reading the game lists..."
 msgstr ""
 
@@ -1699,6 +1787,10 @@ msgstr ""
 msgid "REFRESH RATE"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Refused"
+msgstr ""
+
 #: pe/ui/browse.cpp, pe/ui/settings.cpp
 msgid "REGION"
 msgstr ""
@@ -1707,7 +1799,7 @@ msgstr ""
 msgid "Regular"
 msgstr ""
 
-#: pe/ui/profiles.cpp
+#: pe/ui/profiles.cpp, pe/ui/remote.cpp
 msgid "Remove"
 msgstr ""
 
@@ -1776,6 +1868,10 @@ msgstr ""
 #. The app can read only its own folder; {0} is a number.
 #: pe/ui/browse.cpp
 msgid "Sandboxed (code {0}): app folder only"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Save"
 msgstr ""
 
 #. A row of a game's settings: the game's saved progress, which can be copied in or out.
@@ -1910,10 +2006,6 @@ msgstr ""
 msgid "Setup required"
 msgstr ""
 
-#: eden_services.cpp, host/fake_services.cpp
-msgid "Setup required: {0} Open Settings, Game files to choose the folder that holds your keys, firmware and roms folders (or add the files to {1}), then reopen EglantinePS5."
-msgstr ""
-
 #: pe/ui/settings.cpp
 msgid "Setup status and detailed logs."
 msgstr ""
@@ -1973,10 +2065,6 @@ msgid "Skip game anti-aliasing"
 msgstr ""
 
 #: pe/ui/settings.cpp
-msgid "AMD FSR 3.1"
-msgstr ""
-
-#: pe/ui/settings.cpp
 msgid "Skips some checks when a game changes memory the GPU uses: faster, and textures can be stale."
 msgstr ""
 
@@ -1986,6 +2074,22 @@ msgstr ""
 
 #: pe/ui/library.cpp
 msgid "SOURCE"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Source moved down."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Source moved up."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Source removed."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Source saved."
 msgstr ""
 
 #: pe/ui/library.cpp, pe/ui/settings.cpp
@@ -2072,6 +2176,10 @@ msgstr ""
 msgid "Taken off the list. Its save data stays on the console."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Test"
+msgstr ""
+
 #: settings_store.h
 msgid "Thai"
 msgstr ""
@@ -2126,7 +2234,7 @@ msgstr ""
 msgid "The highlight and accent color of the theme in use."
 msgstr ""
 
-#: pe/ui/game_options.cpp, pe/ui/multiplayer.cpp, pe/ui/settings.cpp
+#: pe/ui/game_options.cpp, pe/ui/multiplayer.cpp, pe/ui/remote.cpp, pe/ui/settings.cpp
 msgid "The keyboard could not be opened."
 msgstr ""
 
@@ -2205,6 +2313,10 @@ msgstr ""
 msgid "This game has no save to export yet."
 msgstr ""
 
+#: eden_services.cpp, host/fake_services.hpp
+msgid "This game is encrypted and needs keys and firmware: {0}"
+msgstr ""
+
 #: pe/ui/library.cpp
 msgid "This game's settings cannot be saved (no title ID)."
 msgstr ""
@@ -2216,6 +2328,10 @@ msgstr ""
 #. ryujinx/, save-import/ and roms/ are folder names (unchanged); {0} is the game's ID.
 #: eden_services.cpp
 msgid "To import, copy a Ryujinx folder to ryujinx/ or a save to save-import/{0}/, next to roms/."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Token"
 msgstr ""
 
 #: pe/ui/settings.cpp
@@ -2253,6 +2369,10 @@ msgstr ""
 msgid "Turn on or off"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Type a name for the source."
+msgstr ""
+
 #: pe/ui/multiplayer.cpp
 msgid "UDP port"
 msgstr ""
@@ -2263,6 +2383,14 @@ msgstr ""
 
 #: pe/ui/save_sync.cpp
 msgid "Understood"
+msgstr ""
+
+#: eden_services.cpp, host/fake_services.cpp
+msgid "Unencrypted games (.nup files, extracted game folders) start without keys and firmware."
+msgstr ""
+
+#: eden_services.cpp, host/fake_services.cpp, pe/ui/settings.cpp
+msgid "Unencrypted games only"
 msgstr ""
 
 #: pe/ui/pairing.cpp
@@ -2324,6 +2452,10 @@ msgstr ""
 
 #: pe/ui/browse.cpp
 msgid "Use this folder"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "User name"
 msgstr ""
 
 #. {0} is the app's new version number, for example 1.000.060.
@@ -2450,6 +2582,10 @@ msgstr ""
 msgid "Your save data is checked against the server's."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Your sources, in priority order. A game downloads from the first source that has it."
+msgstr ""
+
 #. How many settings of a kind this game has of its own; {0} is a number.
 #: pe/ui/library.cpp
 msgid "{0} changed"
@@ -2562,6 +2698,10 @@ msgstr ""
 msgid "{0}%"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "{0}. {1}"
+msgstr ""
+
 #. {0} is a folder; NSP and XCI are file types.
 #: pe/ui/browse.cpp
 msgid "{0}/ (NSP or XCI)"
@@ -2570,4 +2710,16 @@ msgstr ""
 #. {0} is the mods folder; inside it each game has a folder named after its ID (16 letters and digits).
 #: pe/ui/browse.cpp
 msgid "{0}/ (one folder per game ID)"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "{0}: {1}"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "{0}: {1} game"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "{0}: {1} games"
 msgstr ""
