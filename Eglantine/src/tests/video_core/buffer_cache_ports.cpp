@@ -35,6 +35,7 @@
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/gpu.h"
+#include "video_core/macro.h"
 #include "video_core/nx2_owed_words.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/renderer_null/null_rasterizer.h"
@@ -348,9 +349,9 @@ namespace VideoCommon {
 struct BufferCacheTestAccess {
     static Binding Bind(Cache& cache, Tegra::MemoryManager& memory, GPUVAddr descriptor,
                         bool written = false, bool native = false, bool table = false,
-                        bool compute = false, bool sized = false) {
+                        bool compute = false) {
         cache.gpu_memory = &memory;
-        return cache.StorageBufferBinding(descriptor, 0, written, native, table, compute, sized);
+        return cache.StorageBufferBinding(descriptor, 0, written, native, table, compute);
     }
     template <class C>
     static BufferId Add(C& cache, DAddr address, u32 size, bool mapped = false) {
@@ -440,6 +441,19 @@ struct BufferCacheTestAccess {
         channel.native_compute_storage_buffers |= u64{native ? 1U : 0U} << index;
         channel.compute_storage_buffers[index] = binding;
         channel.compute_storage_write_marks[index] = write_mark;
+    }
+    static void UseCompute(Cache& cache, Tegra::Engines::KeplerCompute& compute) {
+        cache.kepler_compute = &compute;
+    }
+    static void SetDlssEvaluation(Tegra::Engines::KeplerCompute& compute, bool active) {
+        compute.dlss_chain.active = active;
+    }
+    /// A dispatch binds compute storage buffer 0 of `channel` at a direct pointer from cbuf 0.
+    static VideoCommon::Binding BindCompute(Cache& cache, BufferCacheChannelInfo& channel,
+                                            bool written) {
+        UseChannel(cache, channel);
+        cache.BindComputeStorageBuffer(0, 0, 0, written, ~0U, Shader::StorageWriteExtent{});
+        return channel.compute_storage_buffers[0];
     }
     static void NextFrame(Cache& cache) {
         cache.ResetNativeUniformUploadHistory();
@@ -564,8 +578,8 @@ struct BasicFixture {
         std::memcpy(bytes + 8, &size, sizeof(size));
     }
     VideoCommon::Binding Bind(bool written = false, bool native = false, bool table = false,
-                              bool compute = false, bool sized = false) {
-        return Access::Bind(*cache, *memory, 0x100000, written, native, table, compute, sized);
+                              bool compute = false) {
+        return Access::Bind(*cache, *memory, 0x100000, written, native, table, compute);
     }
 };
 
@@ -764,39 +778,80 @@ TEST_CASE("Storage binding cache preserves native and table size policies", "[bu
     REQUIRE(f.Bind(false, false, true).size == 1 << 20);
 }
 
-TEST_CASE("Written native compute bindings take a smaller stated size only behind the switch",
-          "[buffer_ports]") {
-    Fixture f;
-    constexpr GPUVAddr base = 0x4000000;
-    f.memory->Map(base, 0x10000000, 80 << 20, Tegra::PTEKind::PITCH, true);
+/// Holds EDEN_NX2_SSBO_WRITES_SIZED at `on` for its scope. The switch is read on entry and exit.
+struct SsboWritesSizedScope {
+    static constexpr const char* Name = "EDEN_NX2_SSBO_WRITES_SIZED";
+    explicit SsboWritesSizedScope(bool on) {
+        SetEnv(Name, on ? "1" : nullptr);
+        VideoCore::PortSwitches::ReadSwitch();
+    }
+    ~SsboWritesSizedScope() {
+        SetEnv(Name, nullptr);
+        VideoCore::PortSwitches::ReadSwitch();
+    }
+};
 
-    SECTION("with the switch off, binding sizes do not change") {
-        f.Descriptor(base, 256);
-        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(false, true, true, false, false);
-        REQUIRE_FALSE(sized);
-        REQUIRE(f.Bind(true, true, false, true, sized).size == 8 << 20);
-        REQUIRE(f.Bind(false, true, false, true, sized).size == 8 << 20);
+/// A channel with a native compute dispatch. Its cbuf 0 points at the descriptor at GPU 0x100000.
+struct NativeSsboFixture : Fixture {
+    static constexpr GPUVAddr Base = 0x4000000;
+
+    NativeSsboFixture() {
+        memory->Map(Base, 0x10000000, 80 << 20, Tegra::PTEKind::PITCH, true);
+        state.memory_manager = &*memory;
+        state.payload.emplace(system, *memory, state);
+        channel.emplace(state);
+        Engine().SetNativeMacroMode(&macros, {});
+        auto& launch = Engine().launch_description;
+        launch.const_buffer_enable_mask.Assign(1);
+        launch.const_buffer_config[0].address_low = 0x100000;
+        launch.const_buffer_config[0].size.Assign(0x1000);
+        Access::UseCompute(*cache, Engine());
+    }
+    Tegra::Engines::KeplerCompute& Engine() {
+        return state.payload->kepler_compute;
+    }
+    void SetDlss(bool active) {
+        Access::SetDlssEvaluation(Engine(), active);
+    }
+    VideoCommon::Binding BindCompute(bool written) {
+        return Access::BindCompute(*cache, *channel, written);
     }
 
-    SECTION("with the switch on, a written binding is bound at its smaller stated size") {
-        f.Descriptor(base, 256);
-        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(true, true, true, false, false);
-        REQUIRE(sized);
-        REQUIRE(f.Bind(true, true, false, true, sized).size == 256);
+    Tegra::Control::ChannelState state{0};
+    std::optional<VideoCommon::BufferCacheChannelInfo> channel;
+    Tegra::MacroEngine macros{true};
+};
+
+TEST_CASE("Native compute SSBO sizes follow EDEN_NX2_SSBO_WRITES_SIZED", "[buffer_ports]") {
+    constexpr u32 bare = 8 << 20;
+    const auto bound = [](bool switch_on, bool dlss, u64 word, bool written) {
+        const SsboWritesSizedScope scope{switch_on};
+        NativeSsboFixture f;
+        f.SetDlss(dlss);
+        f.Descriptor(NativeSsboFixture::Base, word);
+        return f.BindCompute(written).size;
+    };
+
+    SECTION("with the switch off, a written binding keeps the bare range") {
+        REQUIRE(bound(false, false, 256, true) == bare);
     }
 
-    SECTION("with the switch on, reads keep their mapping") {
-        f.Descriptor(base, 256);
-        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(true, false, true, false, false);
-        REQUIRE_FALSE(sized);
-        REQUIRE(f.Bind(false, true, false, true, sized).size == 8 << 20);
+    SECTION("with the switch on, a written binding is bound at its stated size") {
+        REQUIRE(bound(true, false, 256, true) == 256);
     }
 
-    SECTION("with the switch on, DLSS bindings keep their full range") {
-        f.Descriptor(base, 266);
-        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(true, true, true, false, true);
-        REQUIRE_FALSE(sized);
-        REQUIRE(f.Bind(true, true, false, true, sized).size == 8 << 20);
+    SECTION("with the switch on, a read binding keeps the bare range") {
+        REQUIRE(bound(true, false, 256, false) == bare);
+    }
+
+    SECTION("with the switch on, a DLSS binding keeps the bare range") {
+        REQUIRE(bound(true, true, 266, true) == bare);
+    }
+
+    SECTION("a size word above 8 MiB binds the same with the switch on or off") {
+        for (const bool dlss : {false, true}) {
+            REQUIRE(bound(false, dlss, 40 << 20, true) == bound(true, dlss, 40 << 20, true));
+        }
     }
 }
 
