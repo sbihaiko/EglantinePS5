@@ -36,6 +36,17 @@ namespace VideoCore::AsyncReadback {
 inline std::atomic<u64> g_read_check_every{ParseReadCheck(std::getenv("EDEN_NX2_READ_CHECK"))};
 inline std::atomic<bool> g_dma_read_verify{std::getenv("EDEN_NX2_DMA_READ_VERIFY") != nullptr};
 
+/// EDEN_UP_COND_BACK: 1 has the back evaluate NVN's conditional render macro, 2 also verifies
+/// that against the front's read. Any other value is off.
+[[nodiscard]] inline int ParseUpCondBack(const char* value) {
+    return value != nullptr && value[0] != '\0' && value[1] == '\0' &&
+                   (value[0] == '1' || value[0] == '2')
+               ? value[0] - '0'
+               : 0;
+}
+
+inline std::atomic<int> g_up_cond_back{ParseUpCondBack(std::getenv("EDEN_UP_COND_BACK"))};
+
 /// Called by VideoCore::CreateGPU: static initialization runs before the frontend loads
 /// nx2_switches.txt, so a switch set only there takes effect from that point on.
 inline void ReadSwitch() {
@@ -43,6 +54,8 @@ inline void ReadSwitch() {
                              std::memory_order_relaxed);
     g_dma_read_verify.store(std::getenv("EDEN_NX2_DMA_READ_VERIFY") != nullptr,
                             std::memory_order_relaxed);
+    g_up_cond_back.store(ParseUpCondBack(std::getenv("EDEN_UP_COND_BACK")),
+                         std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_READ_CHECK: check 1 in this many read downloads, 0 for none.
@@ -52,6 +65,10 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool DmaReadVerify() {
     return g_dma_read_verify.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline int UpCondBack() {
+    return g_up_cond_back.load(std::memory_order_relaxed);
 }
 
 /// Who wrote a read download to guest memory, named by the read check's mismatch lines.

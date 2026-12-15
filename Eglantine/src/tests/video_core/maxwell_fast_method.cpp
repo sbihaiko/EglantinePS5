@@ -305,6 +305,16 @@ struct DmaReadVerifyScope {
     bool previous;
 };
 
+/// EDEN_UP_COND_BACK for a test, restored after it.
+struct UpCondBackScope {
+    explicit UpCondBackScope(int value)
+        : previous{VideoCore::AsyncReadback::g_up_cond_back.exchange(value)} {}
+    ~UpCondBackScope() {
+        VideoCore::AsyncReadback::g_up_cond_back = previous;
+    }
+    int previous;
+};
+
 /// A Turing MME instruction from its fields (TuringMacroInterpreter::Decode); a lane left alone
 /// adds the zero register to itself.
 struct Mme {
@@ -1974,6 +1984,82 @@ public:
 };
 
 } // Anonymous namespace
+
+TEST_CASE("Split front leaves NVN's conditional render macro to the back under EDEN_UP_COND_BACK",
+          "[video_core][gpu_split_dependencies]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    auto& counters = VideoCore::AsyncReadback::g_counters;
+    counters.window_start = VideoCore::AsyncReadback::Now();
+    const UpCondBackScope up_cond_back{1};
+    Fixture f;
+    f.system.Initialize();
+    auto& engine = f.fast;
+    engine.SetNativeTuringMacroMode(true);
+    VideoCommon::GpuSplit split;
+    Access::Start(split, f.system);
+    SCOPE_EXIT {
+        split.Stop();
+    };
+    // The macro takes the report address, DMA-reads its six Compare words and sets
+    // render_enable.mode from them. Its words 0 and 4 and words 1 and 5 decide the mode.
+    constexpr u32 address_high = 0x21;
+    constexpr u32 address_low = 0x13d60da0;
+    constexpr u32 mode = MAXWELL3D_REG_INDEX(render_enable.mode);
+    const auto emit_parameter = [](u32 method) {
+        return Mme{.src_a = {28, 24},
+                   .imm = {method, 0},
+                   .out_method = {5, 0},
+                   .out_emit = {1, 0}};
+    };
+    const std::vector<Mme> macro{
+        Mme{.src_a = {28, 24}},
+        emit_parameter(0x154),
+        emit_parameter(0x155),
+        Mme{.dst = {3, 24}, .src_a = {25, 24}, .imm = {6, 0}},
+        Mme{.src_a = {3, 24}, .imm = {0x158, 0}, .out_method = {5, 0}, .out_emit = {1, 0}},
+        Mme{.dst = {4, 24}, .src_a = {28, 24}},
+        Mme{.dst = {5, 24}, .src_a = {28, 24}},
+        Mme{.dst = {6, 24}, .src_a = {28, 24}},
+        Mme{.dst = {6, 24}, .src_a = {28, 24}},
+        Mme{.dst = {7, 24}, .src_a = {28, 24}},
+        Mme{.dst = {8, 24}, .src_a = {28, 24}},
+        Mme{.op = {15, 0}, .dst = {9, 24}, .src_a = {4, 24}, .src_b = {7, 24}},
+        Mme{.op = {15, 0}, .dst = {10, 24}, .src_a = {5, 24}, .src_b = {8, 24}},
+        Mme{.op = {14, 0}, .dst = {11, 24}, .src_a = {9, 24}, .src_b = {10, 24}},
+        Mme{.op = {21, 0}, .dst = {12, 24}, .src_a = {11, 24}},
+        Mme{.op = {12, 0}, .dst = {13, 24}, .src_a = {12, 24}, .src_b = {25, 24}, .imm = {1, 0}},
+        Mme{.op = {15, 0}, .dst = {14, 24}, .src_a = {13, 24}, .src_b = {25, 24}, .imm = {1, 0}},
+        Mme{.end = true,
+            .src_a = {14, 24},
+            .imm = {mode, 0},
+            .out_method = {5, 0},
+            .out_emit = {1, 0}},
+    };
+    std::vector<u32> code;
+    for (const Mme& instruction : macro) {
+        const auto encoded = Encode(instruction);
+        code.insert(code.end(), encoded.begin(), encoded.end());
+    }
+    const auto front = [&](u32 method, u32 argument) {
+        engine.FrontCallMethod(f.system, split, method, argument, true);
+    };
+    front(MAXWELL3D_REG_INDEX(load_mme.instruction_ptr), 0);
+    engine.FrontCallMultiMethod(f.system, split, MAXWELL3D_REG_INDEX(load_mme.instruction),
+                                code.data(), static_cast<u32>(code.size()),
+                                static_cast<u32>(code.size()));
+    front(MAXWELL3D_REG_INDEX(load_mme.start_address_ptr), 0);
+    front(MAXWELL3D_REG_INDEX(load_mme.start_address), 0);
+
+    const u64 dma_reads = counters.dma_reads;
+    engine.FrontCallMethod(f.system, split, 0xe00, 0, false);
+    engine.FrontCallMethod(f.system, split, 0xe01, address_high, false);
+    engine.FrontCallMethod(f.system, split, 0xe01, address_low, true);
+    split.Drain(VideoCommon::DrainSite::Other);
+    CHECK(counters.dma_reads == dma_reads);
+    CHECK(engine.regs.reg_array[mode] ==
+          static_cast<u32>(Maxwell3D::Regs::RenderEnable::Mode::IfNotEqual));
+    CHECK(engine.regs.reg_array[MAXWELL3D_REG_INDEX(render_enable.address_low)] == address_low);
+}
 
 TEST_CASE("Split tells guest memory writes from what only the GPU caches hold",
           "[video_core][gpu_split_dependencies]") {
