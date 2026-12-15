@@ -312,6 +312,44 @@ std::size_t store_current = StoreBlocks;
 std::atomic<std::size_t> store_held{0};
 
 #ifdef PS5_NATIVE
+// EDEN_UP_PACK_SPARE_BLOCKS=<n> (0 to 32, read once at start, default off): 2 MiB blocks kept for
+// the packed store. StoreAlloc takes one only after the pool refuses a destination block, and
+// the packed slot's source block replaces the spare it used. ServiceStop gives the bank back.
+constexpr std::size_t PackSpareBlocks = 32;
+std::int64_t pack_spares[PackSpareBlocks];
+std::size_t pack_spares_held = 0;
+std::size_t PackSpareGoal() noexcept {
+    static const std::size_t goal = [] {
+        const char* value = std::getenv("EDEN_UP_PACK_SPARE_BLOCKS");
+        if (value == nullptr || value[0] == '\0') return std::size_t{0};
+        char* end = nullptr;
+        const unsigned long asked = std::strtoul(value, &end, 10);
+        if (end == nullptr || *end != '\0') return std::size_t{0};
+        return std::min<std::size_t>(static_cast<std::size_t>(asked), PackSpareBlocks);
+    }();
+    return goal;
+}
+void FillPackSpares() noexcept {
+    const std::size_t goal = PackSpareGoal();
+    while (pack_spares_held < goal) {
+        std::int64_t block = -1;
+        if (eden_direct_low(StoreBlock, StoreBlock, 12, &block) != 0) break;
+        pack_spares[pack_spares_held++] = block;
+    }
+    if (goal != 0) {
+        char line[128];
+        const int length = std::snprintf(line, sizeof(line),
+            "EDEN_UP_PACK_SPARE_BLOCKS target=%zu held=%zu block_bytes=%zu\n",
+            goal, pack_spares_held, StoreBlock);
+        if (length > 0) Report(line);
+    }
+}
+void EmptyPackSpares() noexcept {
+    while (pack_spares_held != 0) {
+        const std::int64_t block = pack_spares[--pack_spares_held];
+        if (sceKernelReleaseDirectMemory(block, StoreBlock) != 0) std::abort();
+    }
+}
 bool StoreStart() noexcept {
     if (store_base != 0) return true;
     void* address = reinterpret_cast<void*>(cpu_mapping_hint);
@@ -333,13 +371,40 @@ void* StoreAlloc(std::size_t size, std::int64_t* donate) noexcept {
     while (index < StoreBlocks && store_physical[index] >= 0) ++index;
     if (index == StoreBlocks) return nullptr;
     std::int64_t physical = -1;
+    bool spare_taken = false;
+    std::int64_t swapped_source = -1;
     if (eden_direct_low(StoreBlock, StoreBlock, 12, &physical) != 0) {
-        if (donate == nullptr || *donate < 0) return nullptr;
-        physical = std::exchange(*donate, -1);
+        if (pack_spares_held != 0) {
+            physical = pack_spares[--pack_spares_held];
+            spare_taken = true;
+            if (donate != nullptr && *donate >= 0) {
+                // The packed slot's source block replaces the spare it used.
+                swapped_source = *donate;
+                pack_spares[pack_spares_held++] = std::exchange(*donate, -1);
+            }
+        } else if (donate == nullptr || *donate < 0) {
+            return nullptr;
+        } else {
+            physical = std::exchange(*donate, -1);
+        }
     }
     if (!MapSlot(store_base + index * StoreBlock, PROT_READ | PROT_WRITE, physical)) {
-        if (donate != nullptr && *donate < 0) *donate = physical;
-        else (void)sceKernelReleaseDirectMemory(physical, StoreBlock);
+        if (spare_taken) {
+            if (swapped_source >= 0) {
+                pack_spares[pack_spares_held - 1] = physical;
+                *donate = swapped_source;
+            } else if (donate != nullptr && *donate < 0) {
+                *donate = physical;
+            } else if (donate == nullptr) {
+                pack_spares[pack_spares_held++] = physical;
+            } else {
+                (void)sceKernelReleaseDirectMemory(physical, StoreBlock);
+            }
+        } else if (donate != nullptr && *donate < 0) {
+            *donate = physical;
+        } else {
+            (void)sceKernelReleaseDirectMemory(physical, StoreBlock);
+        }
         return nullptr;
     }
     store_physical[index] = physical;
@@ -6643,7 +6708,10 @@ void ScannerLoop(SparseRange* range) {
         }
         if (scanner_stop) break;
         lock.unlock();
-        if (scan_requested.load(std::memory_order_relaxed)) ScanPass(*range);
+        const auto gate = ::Eden::GuestMemory::ResolveScannerGate(
+            service_range.load(std::memory_order_acquire) != nullptr,
+            scan_requested.load(std::memory_order_relaxed), ScannerOff());
+        if (gate.scan_pass) ScanPass(*range);
         if (std::chrono::steady_clock::now() >= next_report) {
             ServiceReport(*range, "now");
             next_report = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -6780,11 +6848,24 @@ bool ServiceAvailable() noexcept {
     return ok;
 }
 
+// EDEN_CRAM_SCAN_OFF=1 stops only the scanner thread's pass (ScanPass); the guest memory service
+// stays on and answers faults. Read once at start; off unless it is 1.
+bool ScannerOff() noexcept {
+    static const bool off = [] {
+        const char* value = std::getenv("EDEN_CRAM_SCAN_OFF");
+        return value != nullptr && value[0] == '1' && value[1] == '\0';
+    }();
+    return off;
+}
+
 // The guest range starts being a service (when the platform passed the check).
 void ServiceStart(SparseRange& range) noexcept {
     // A refusal belongs to the session it ended: a later crash must not report it again.
     refused_address.store(0, std::memory_order_relaxed);
-    if (!service_requested.load(std::memory_order_relaxed) || !ServiceAvailable() || !AddStates(range)) {
+    const auto gate = ::Eden::GuestMemory::ResolveScannerGate(
+        service_requested.load(std::memory_order_relaxed),
+        scan_requested.load(std::memory_order_relaxed), ScannerOff());
+    if (!gate.service || !ServiceAvailable() || !AddStates(range)) {
         char line[96];
         const int length = std::snprintf(line, sizeof(line), "EDEN_CRAM off: %s\n",
                                          !service_requested.load() ? "switched-off" : service_refused);
@@ -6795,6 +6876,7 @@ void ServiceStart(SparseRange& range) noexcept {
     range.promote = true;
 #ifdef PS5_NATIVE
     FillReserve(ReserveAtStart);
+    FillPackSpares();
 #endif
     service_range.store(&range, std::memory_order_release);
     Eden::Fastmem::guest_write_fault.store(&HandleGuestWriteFault, std::memory_order_release);
@@ -6808,7 +6890,7 @@ void ServiceStart(SparseRange& range) noexcept {
 #endif
     char line[128];
     const int length = std::snprintf(line, sizeof(line), "EDEN_CRAM on: scan=%d dedup=%d fine=%d reserve=%zuMiB\n",
-                                     scan_requested.load() ? 1 : 0, dedup_requested.load() ? 1 : 0,
+                                     gate.scan_pass ? 1 : 0, dedup_requested.load() ? 1 : 0,
                                      fine_requested.load() ? 1 : 0,
                                      reserve_count.load() * (SparseSlot >> 20));
     if (length > 0) Report(line);
@@ -6837,6 +6919,7 @@ void ServiceStop(SparseRange& range) noexcept {
     // Packed data goes with the range (ReleaseServiceBlocks drops what is still packed after this).
 #ifdef PS5_NATIVE
     EmptyReserve();
+    EmptyPackSpares();
 #endif
 }
 
