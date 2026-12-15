@@ -450,6 +450,9 @@ jobs:
           cmake --build "$RUNNER_TEMP/build-host" --target video_core_tests -j "$JOBS"
           "$RUNNER_TEMP/build-host/bin/video_core_tests"
 
+      - name: Run the tools Python tests
+        run: python3 -m unittest tools/test_deps_seed.py
+
       # The posted map half of issue #61 exists only with the two switches GpuSplit::MaybeStart
       # reads once at start (nx2_map_consume.cpp); the case skips without them. Run its tag again
       # with both on, so the gate cannot pass while the case skips. A skip exits 0 in Catch2, so

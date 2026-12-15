@@ -83,5 +83,48 @@ class PinnedZlib(unittest.TestCase):
         self.assertFalse(deps.seed_pinned_zlib(root, opener=answer(BYTES)))
 
 
+class RadvZlib(unittest.TestCase):
+    def boilerplate(self, digest=GOOD):
+        root = pathlib.Path(tempfile.mkdtemp())
+        (root / "tools").mkdir()
+        (root / "tools" / "setup-native-dependencies.sh").write_text(
+            SCRIPT.replace("REPLACED", digest))
+        return root
+
+    def archive(self, root):
+        return root / ".deps" / "native" / "zlib" / "zlib-9.9.9.tar.gz"
+
+    def test_a_ready_archive_is_not_downloaded_again(self):
+        root = self.boilerplate()
+        archive = self.archive(root)
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(BYTES)
+        self.assertTrue(deps.seed_radv_zlib(root, opener=refuse))
+        self.assertEqual(archive.read_bytes(), BYTES)
+
+    def test_a_missing_archive_is_seeded_before_setup(self):
+        root = self.boilerplate()
+        self.assertTrue(deps.seed_radv_zlib(root, opener=answer(BYTES)))
+        self.assertEqual(self.archive(root).read_bytes(), BYTES)
+
+    def test_an_archive_with_a_wrong_hash_is_replaced(self):
+        root = self.boilerplate()
+        archive = self.archive(root)
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"an error page")
+        self.assertTrue(deps.seed_radv_zlib(root, opener=answer(BYTES)))
+        self.assertEqual(archive.read_bytes(), BYTES)
+
+    def test_a_missing_archive_with_no_source_fails(self):
+        root = self.boilerplate()
+        self.assertFalse(deps.seed_radv_zlib(root, opener=refuse))
+        self.assertFalse(self.archive(root).exists())
+
+    def test_no_pin_needs_no_seed(self):
+        root = self.boilerplate()
+        (root / "tools" / "setup-native-dependencies.sh").write_text("#!/bin/sh\n")
+        self.assertTrue(deps.seed_radv_zlib(root, opener=refuse))
+
+
 if __name__ == "__main__":
     unittest.main()

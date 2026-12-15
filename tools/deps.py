@@ -209,6 +209,24 @@ def seed_pinned_zlib(path, opener=urllib.request.urlopen):
     return False
 
 
+def seed_radv_zlib(path, opener=urllib.request.urlopen):
+    """Make the RADV dependency's pinned zlib archive ready before its setup runs once.
+
+    A missing or wrong-hash archive is replaced with the pinned bytes; a setup script with no
+    pin needs no seed. Answers True when the archive is ready or there is no pin to seed.
+    """
+    vulkan = pathlib.Path(path)
+    pin = pinned_zlib(vulkan / SETUP_SCRIPT)
+    if not pin:
+        return True
+    version, expected, _ = pin
+    archive = vulkan / '.deps' / 'native' / 'zlib' / f'zlib-{version}.tar.gz'
+    if archive.is_file() and digest(archive, 'sha256') == expected:
+        return True
+    archive.unlink(missing_ok=True)
+    return seed_pinned_zlib(vulkan, opener=opener)
+
+
 def fetch_git(item):
     path = location(item)
     if not path.exists():
