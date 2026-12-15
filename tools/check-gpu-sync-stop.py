@@ -24,8 +24,9 @@ namespace detail {struct GuardOnExit{};template <typename F> struct Guard{F f;~G
 using u64=unsigned long long;
 // TickWork ends a fast draw chain (video_core/nx2_fast_draw.h); nothing to chain here.
 namespace VideoCommon::Nx2FastDraw {enum class Reason{TickWork};inline void Break(Reason){}}
-// EDEN_NX2_PORT_PERF_GPU is off here: the base wait and notify path is the one under test.
-namespace VideoCore::PortSwitches {inline bool PerfGpu(){return false;}}
+// EDEN_NX2_PORT_PERF_GPU and EDEN_NX2_PORT_SYNC_FAST are off here: the base wait and notify
+// path is the one under test.
+namespace VideoCore::PortSwitches {inline bool PerfGpu(){return false;}inline bool SyncFast(){return false;}}
 // The split and the trace sit above this fixture: no front/back pair, no map log to close.
 namespace VideoCommon {
 struct GpuSplit {static GpuSplit& Get(){static GpuSplit split;return split;}static bool OnBackThread(){return false;}bool Active()const{return false;}void WaitRender(){}};
