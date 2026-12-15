@@ -25,6 +25,26 @@ The differences from the upstream EglantinePS5:
 - **A pipeline is built again after the driver runs out of memory.** The build waits two seconds and keeps what it made.
 - **The CI keeps the driver's build tree out of its cache**, so a cached driver always brings its Mesa tree.
 
+### Features of this fork (15 December 2026)
+
+These work only on this fork, and each switch is off unless `env.txt` sets it:
+
+- **Per-game switch files.** Set `EDEN_ENV_GAME_FILE=1` and give a game its own switch values in `/data/eglantineps5/config/games/<TITLE_ID>.env`. The app applies the file over `env.txt` when that game starts, and restores the `env.txt` values when the game ends. The file has one `NAME=VALUE` line per switch, as `env.txt` does. A switch that the app reads once at start cannot change. See [docs/GAME-ENV-FILE.md](docs/GAME-ENV-FILE.md).
+- **Home screen shortcut.** The **Home screen shortcut** row in a game's settings adds a tile to the PS5 home screen. The tile starts EglantinePS5 straight into that game; set the row to Off to remove the tile. See [docs/FORWARDER.md](docs/FORWARDER.md).
+- **PS5 microphone input.** Games receive audio from the console's microphone input instead of silence. It is on by default; `EDEN_PS5_MIC=0` gives games silence.
+- **Sources in the Downloads screen.** With `EDEN_SOURCE_EDITING=1`, **Settings > Downloads** adds, edits, removes, tests and orders sources, and writes `sources.json` for you.
+- **Download queue controls.** Each of these is a separate switch in `env.txt`:
+  - `EDEN_QUEUE_PICKED_FILES=1` queues only the picked files of a game, not all of them.
+  - `EDEN_QUEUE_UPDATE_ALONE=1` queues an update of an installed game by itself.
+  - `EDEN_QUEUE_DEFAULT_SOURCE=1` takes the first source with the game's title when an item has no source.
+  - `EDEN_QUEUE_PAUSE_RESUME=1` pauses and resumes an item, and the Paused state survives a restart.
+  - `EDEN_QUEUE_REORDER=1` moves a waiting item in the queue.
+  - `EDEN_QUEUE_SOURCE_CHANGE=1` changes an item's source and restarts it from byte 0.
+  - `EDEN_QUEUE_FINISHED=1` keeps the last 50 finished items in a Finished list.
+  - `EDEN_QUEUE_SPACE_CHECK=1` checks free space before the queue takes an item.
+  - `EDEN_QUEUE_SOURCE_REMOVED=1` marks the items of a removed source as Failed with "source removed".
+- **Catalog sources.** With `EDEN_CATALOG_SOURCES=1`, the app reads `/data/eglantineps5/catalogs/<id>/manifest.json` and offers each valid catalog as a `catalog:<id>` source. `EDEN_REMOTE_HASH_CHECK=1` checks each downloaded file against its source's hash (SHA-256 or CRC32).
+
 ## The current build (14 December 2026)
 
 The current build is `main` at `3b8472b757`, CI gate run [49397636800](https://github.com/sbihaiko/EglantinePS5/actions/runs/49397636800). It is installed on a retail PS5 and passed a smoke test: Ocarina of Time started, ran 4 minutes with no crash file, and held 60 FPS on the title screen (322 to 323 frames in each 5.38 s window, `gpuback` 3.3 to 3.4 ms).
@@ -326,7 +346,7 @@ EglantinePS5 does not include or download mods.
 
 A download source is a server in your network that has games, such as a [RomM](https://github.com/rommapp/romm) server. Its games show up in the Library without taking space on the console, and a game is downloaded to the game files folder when you want it. Nothing is streamed. **Downloads need an FTP server running on the console** (port 2121): it writes the downloaded files.
 
-Save `/data/eglantineps5/config/remote/sources.json` on the console and open **Settings > Downloads**:
+With `EDEN_SOURCE_EDITING=1` in `env.txt`, **Settings > Downloads** adds, edits, removes, tests and orders sources. To write the file instead, save `/data/eglantineps5/config/remote/sources.json` on the console and open **Settings > Downloads**:
 
 ```json
 { "sources": [
