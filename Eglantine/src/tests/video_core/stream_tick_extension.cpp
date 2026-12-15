@@ -93,6 +93,19 @@ TEST_CASE("RasterizerVulkan: every configure call extends the stream tick",
     }
 }
 
+// #140: the scope check fails once the guard's block closes, and holds while the guard stays open.
+TEST_CASE("RasterizerVulkan: the scope check tracks the guard's block",
+          "[video_core][stream_ring_extend_tick]") {
+    CHECK_FALSE(ScopedBefore("{\nStreamTickExtension extend_tick x;\n}\npipeline->Configure(a);\n",
+                             "pipeline->Configure(a)"));
+    CHECK(ScopedBefore("const auto r = [&] {\nStreamTickExtension extend_tick x;\n"
+                       "return pipeline->Configure(a);\n}();",
+                       "pipeline->Configure(a)"));
+    CHECK(ScopedBefore("{\nStreamTickExtension extend_tick x;\nif (c) { y(); }\n"
+                       "pipeline->Configure(a);\n}\n",
+                       "pipeline->Configure(a)"));
+}
+
 // #140: the early exit of StagingBufferPool::ExtendTick takes no pool lock.
 TEST_CASE("StagingBufferPool::ExtendTick: the early exit runs before the pool lock",
           "[video_core][stream_ring_extend_tick]") {
