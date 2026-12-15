@@ -139,6 +139,9 @@ int scePadRead(int, ps5::pad::Data* data, int capacity) {
     return static_cast<int>(count);
 }
 int sceAudioOutInit() { return 0; }
+// The host has no audio input module, so the microphone falls back to the null stream.
+int sceKernelLoadStartModule(const char*, std::size_t, const void*, unsigned, void*, void*) { return -1; }
+int sceKernelDlsym(int, const char*, void**) { return -1; }
 // The pad's vibration port: S16 (1) or F32 (4) stereo, 256 frames at 48 kHz, for a signed-in user.
 constexpr int kHapticPortType = 10, kHapticHandles = 300;
 int sceAudioOutOpen(int user, int type, int index, std::uint32_t grain,
