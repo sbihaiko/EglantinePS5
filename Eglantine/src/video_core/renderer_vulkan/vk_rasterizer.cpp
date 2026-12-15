@@ -2010,7 +2010,7 @@ void RasterizerVulkan::PrepareDrawBody(bool is_indexed, Func&& draw_func, bool i
         if (size && size <= 16 * 1024 * 1024) {
             if (const auto address = gpu_memory->GpuToCpuAddress(rt.Address(), size)) {
                 LOG_INFO(HW_GPU, "Native draw {} render target physical address={:#x}", capture, *address);
-                texture_cache.DownloadMemory(*address, size);
+                texture_cache.DownloadMemory(*address, size, false);
                 dump("-rt0", rt.Address(), size);
             }
         }
@@ -4869,6 +4869,15 @@ void RasterizerVulkan::FlushGpuWrittenCommandListPages(std::span<const DAddr> pa
 }
 
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    FlushRegionImpl(addr, size, which, true);
+}
+
+void RasterizerVulkan::FlushRegionForReader(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    FlushRegionImpl(addr, size, which, false);
+}
+
+void RasterizerVulkan::FlushRegionImpl(DAddr addr, u64 size, VideoCommon::CacheType which,
+                                       bool guest_writes) {
     using VideoCommon::CacheType;
     using VideoCommon::GpuSplit;
     if (GpuSplit::FlushesOnBack()) {
@@ -4905,7 +4914,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
             return;
         }
     }
-    RENDER_LEND(FlushRegion(addr, size, which))
+    RENDER_LEND(FlushRegionImpl(addr, size, which, guest_writes))
     if (addr == 0 || size == 0) {
         return;
     }
@@ -4919,7 +4928,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         }
         if (True(which & VideoCommon::CacheType::TextureCache)) {
             std::scoped_lock lock{texture_cache.mutex};
-            texture_cache.DownloadMemory(addr, size);
+            texture_cache.DownloadMemory(addr, size, guest_writes);
         }
         if (True(which & VideoCommon::CacheType::QueryCache)) {
             query_cache.FlushRegion(addr, size);
@@ -4942,7 +4951,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     }
     if (True(which & VideoCommon::CacheType::TextureCache)) {
         std::scoped_lock lock{texture_cache.mutex};
-        texture_cache.DownloadMemory(addr, size);
+        texture_cache.DownloadMemory(addr, size, guest_writes);
     }
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         std::scoped_lock lock{buffer_cache.mutex};
@@ -4976,7 +4985,7 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
                          [this, addr, size, unlent = std::move(unlent)] {
                              if (texture_cache.page_filter.Any(addr, size)) {
                                  std::scoped_lock lock{texture_cache.mutex};
-                                 texture_cache.DownloadMemory(addr, size);
+                                 texture_cache.DownloadMemory(addr, size, false);
                              }
                              if (query_cache.page_filter.Any(addr, size)) {
                                  query_cache.FlushRegion(addr, size);
@@ -4999,7 +5008,7 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
     gpu.InvalidateGPUCache();
     {
         std::scoped_lock lock{texture_cache.mutex};
-        texture_cache.DownloadMemory(addr, size);
+        texture_cache.DownloadMemory(addr, size, false);
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};

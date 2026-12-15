@@ -525,7 +525,7 @@ void SwizzlePitchLinearImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr
     const u32 guest_offset_x = copy.image_offset.x * bytes_per_block;
 
     for (u32 line = 0; line < copy.image_extent.height; ++line) {
-        const u32 host_offset_y = line * info.pitch;
+        const size_t host_offset_y = copy.buffer_offset + static_cast<size_t>(line) * info.pitch;
         const u32 guest_offset_y = (copy.image_offset.y + line) * info.pitch;
         const u32 guest_offset = guest_offset_x + guest_offset_y;
         gpu_memory.WriteBlockUnsafe(gpu_addr + guest_offset, memory.data() + host_offset_y,
@@ -548,13 +548,30 @@ void SwizzleBlockLinearImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr
     const u32 host_bytes_per_layer = num_blocks_per_layer * bytes_per_block;
 
     UNIMPLEMENTED_IF(copy.image_offset.x != 0);
-    UNIMPLEMENTED_IF(copy.image_offset.y != 0);
     UNIMPLEMENTED_IF(copy.image_offset.z != 0);
-    UNIMPLEMENTED_IF(copy.image_extent != level_size);
 
     const Extent3D num_tiles = AdjustTileSize(level_size, tile_size);
     const Extent3D block =
         AdjustMipBlockSize(num_tiles, level_info.block, level, level_info.num_levels);
+
+    if (copy.image_offset.y != 0 || copy.image_extent != level_size) {
+        // A band: whole GOB row groups, packed at the staging buffer's start.
+        const size_t guest_offset = CalculateLevelBytes(sizes, level);
+        const size_t subresource_size = sizes[level];
+        u8* dst = direct ? direct + guest_offset
+                         : gpu_memory.GetSpan(gpu_addr + guest_offset, subresource_size);
+        const bool copied = dst == nullptr;
+        if (copied) {
+            tmp_buffer.resize_destructive(subresource_size);
+            dst = tmp_buffer.data();
+            gpu_memory.ReadBlockUnsafe(gpu_addr + guest_offset, dst, subresource_size);
+        }
+        SwizzleDownloadBand(std::span{dst, subresource_size}, input, info, copy);
+        if (copied) {
+            gpu_memory.WriteBlockUnsafe(gpu_addr + guest_offset, dst, subresource_size);
+        }
+        return;
+    }
 
     size_t host_offset = copy.buffer_offset;
 
@@ -585,6 +602,27 @@ void SwizzleBlockLinearImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr
 }
 
 } // Anonymous namespace
+
+void SwizzleDownloadBand(std::span<u8> level, std::span<const u8> input, const ImageInfo& info,
+                         const BufferImageCopy& copy) {
+    const LevelInfo level_info = MakeLevelInfo(info);
+    const Extent3D level_size = AdjustMipSize(info.size, copy.image_subresource.base_level);
+    const Extent3D num_tiles = AdjustTileSize(level_size, level_info.tile_size);
+    const Extent3D block = AdjustMipBlockSize(num_tiles, level_info.block,
+                                              copy.image_subresource.base_level,
+                                              level_info.num_levels);
+    ASSERT(copy.image_offset.x == 0 && copy.image_offset.z == 0);
+    ASSERT(copy.image_extent.width == level_size.width);
+    ASSERT(copy.image_offset.y + copy.image_extent.height <= level_size.height);
+    Tegra::Texture::SwizzleSubrect(level, input.subspan(copy.buffer_offset),
+                                   BytesPerBlock(info.format), level_size.width,
+                                   level_size.height, 1, 0, static_cast<u32>(copy.image_offset.y),
+                                   copy.image_extent.width, copy.image_extent.height,
+                                   block.height, block.depth,
+                                   static_cast<u32>(copy.buffer_row_length) *
+                                       BytesPerBlock(info.format),
+                                   info.native_tiling);
+}
 
 u64 CalculateGuestSizeInBytes(const ImageInfo& info) noexcept {
     if (info.type == ImageType::Buffer) {
@@ -2073,6 +2111,96 @@ boost::container::small_vector<BufferImageCopy, 16> FullDownloadCopies(const Ima
         host_offset += host_bytes_per_level;
     }
     return copies;
+}
+
+std::optional<DownloadBand> MakeDownloadBand(const ImageInfo& info, DAddr cpu_addr, DAddr begin,
+                                               DAddr end) {
+    const u32 bytes_per_block = BytesPerBlock(info.format);
+    // A compressed image's rows are block rows, and its texel extent is not what its layout
+    // strides. Those keep whole-image downloads.
+    if (DefaultBlockWidth(info.format) != 1 || DefaultBlockHeight(info.format) != 1) {
+        return std::nullopt;
+    }
+    if (info.resources.levels != 1 || info.resources.layers != 1 || info.size.depth != 1 ||
+        info.is_sparse || info.tile_width_spacing > 0 || info.num_samples != 1) {
+        return std::nullopt;
+    }
+    if (begin >= end) {
+        return std::nullopt;
+    }
+    const DAddr image_end = cpu_addr + CalculateGuestSizeInBytes(info);
+    if (end <= cpu_addr || begin >= image_end) {
+        return std::nullopt;
+    }
+    begin = (std::max)(begin, cpu_addr);
+    end = (std::min)(end, image_end);
+    if (begin == cpu_addr && end == image_end) {
+        return std::nullopt;
+    }
+
+    BufferImageCopy copy{
+        .buffer_offset = 0,
+        .buffer_size = 0,
+        .buffer_row_length = info.size.width,
+        .buffer_image_height = info.size.height,
+        .image_subresource =
+            {
+                .base_level = 0,
+                .base_layer = 0,
+                .num_layers = 1,
+            },
+        .image_offset = {0, 0, 0},
+        .image_extent = info.size,
+    };
+    DAddr band_begin = cpu_addr;
+    DAddr band_end = image_end;
+    if (info.type == ImageType::Linear) {
+        // Rows sit at the pitch the guest gave them, so the band is a run of them.
+        if (info.pitch == 0 || info.pitch != u64{info.size.width} * bytes_per_block) {
+            return std::nullopt;
+        }
+        const DAddr first_row = (begin - cpu_addr) / info.pitch;
+        const DAddr last_row = (end - 1 - cpu_addr) / info.pitch;
+        const u32 row_count = static_cast<u32>(last_row - first_row + 1);
+        if (row_count >= info.size.height) {
+            return std::nullopt;
+        }
+        copy.image_offset.y = static_cast<s32>(first_row);
+        copy.image_extent.height = row_count;
+        copy.buffer_row_length = info.pitch / bytes_per_block;
+        copy.buffer_size = static_cast<size_t>(info.pitch) * row_count;
+        band_begin = cpu_addr + first_row * info.pitch;
+        band_end = (std::min)(image_end, cpu_addr + (last_row + 1) * info.pitch);
+    } else if (info.type == ImageType::e2D) {
+        // A block-linear band is whole GOB row groups of GOB_SIZE_Y << block.height rows each.
+        const u64 row_bytes = u64{info.size.width} * bytes_per_block;
+        if (info.block.depth != 0 || info.block.width != 0 || row_bytes == 0 ||
+            row_bytes % GOB_SIZE_X != 0) {
+            return std::nullopt;
+        }
+        const u32 group_rows = GOB_SIZE_Y << MipBlockSize(info, 0).height;
+        const u64 group_bytes = row_bytes * group_rows;
+        const DAddr first_group = (begin - cpu_addr) / group_bytes;
+        const DAddr last_group = (end - 1 - cpu_addr) / group_bytes;
+        const u64 first_row = first_group * group_rows;
+        const u64 row_count = (last_group - first_group + 1) * group_rows;
+        if (first_row + row_count > info.size.height || row_count >= info.size.height) {
+            return std::nullopt;
+        }
+        copy.image_offset.y = static_cast<s32>(first_row);
+        copy.image_extent.height = static_cast<u32>(row_count);
+        copy.buffer_size = static_cast<size_t>(row_count) * info.size.width * bytes_per_block;
+        band_begin = cpu_addr + first_group * group_bytes;
+        band_end = (std::min)(image_end, cpu_addr + (last_group + 1) * group_bytes);
+    } else {
+        return std::nullopt;
+    }
+    copy.buffer_image_height = copy.image_extent.height;
+    return DownloadBand{
+        .copy = copy,
+        .guest_begin = band_begin,
+        .guest_end = band_end,
+    };
 }
 
 Extent3D MipSize(Extent3D size, u32 level) {

@@ -72,6 +72,11 @@ inline std::atomic<bool> g_keep_gpu_depth{false};
 /// EDEN_NX2_TC_DOWNLOAD_COVERS=1 turns it on; read once at start.
 inline std::atomic<bool> g_download_covers{false};
 
+/// A guest read of part of an image downloads only the rows of the image that hold the read
+/// (Lichii PR 3411). Off, every download copies the whole image. EDEN_NX2_TC_DOWNLOAD_BAND=1
+/// turns it on; read once at start.
+inline std::atomic<bool> g_download_band{false};
+
 inline void ReadSwitch() {
     const char* const drop_value = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
     g_gpu_drop_writeback.store(drop_value != nullptr && drop_value[0] == '1',
@@ -82,6 +87,9 @@ inline void ReadSwitch() {
     const char* const covers_value = std::getenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
     g_download_covers.store(covers_value != nullptr && covers_value[0] == '1',
                             std::memory_order_relaxed);
+    const char* const band_value = std::getenv("EDEN_NX2_TC_DOWNLOAD_BAND");
+    g_download_band.store(band_value != nullptr && band_value[0] == '1',
+                          std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool GpuDropWriteback() noexcept {
@@ -94,6 +102,10 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool SkipCoveredDownloads() noexcept {
     return g_download_covers.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool BandDownloads() noexcept {
+    return g_download_band.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCommon::WritebackSwitches
