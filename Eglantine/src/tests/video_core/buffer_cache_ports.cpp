@@ -36,6 +36,7 @@
 #include "video_core/control/channel_state.h"
 #include "video_core/gpu.h"
 #include "video_core/nx2_owed_words.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/renderer_null/null_rasterizer.h"
 
 namespace {
@@ -347,9 +348,9 @@ namespace VideoCommon {
 struct BufferCacheTestAccess {
     static Binding Bind(Cache& cache, Tegra::MemoryManager& memory, GPUVAddr descriptor,
                         bool written = false, bool native = false, bool table = false,
-                        bool compute = false) {
+                        bool compute = false, bool sized = false) {
         cache.gpu_memory = &memory;
-        return cache.StorageBufferBinding(descriptor, 0, written, native, table, compute);
+        return cache.StorageBufferBinding(descriptor, 0, written, native, table, compute, sized);
     }
     template <class C>
     static BufferId Add(C& cache, DAddr address, u32 size, bool mapped = false) {
@@ -563,8 +564,8 @@ struct BasicFixture {
         std::memcpy(bytes + 8, &size, sizeof(size));
     }
     VideoCommon::Binding Bind(bool written = false, bool native = false, bool table = false,
-                              bool compute = false) {
-        return Access::Bind(*cache, *memory, 0x100000, written, native, table, compute);
+                              bool compute = false, bool sized = false) {
+        return Access::Bind(*cache, *memory, 0x100000, written, native, table, compute, sized);
     }
 };
 
@@ -761,6 +762,42 @@ TEST_CASE("Storage binding cache preserves native and table size policies", "[bu
     REQUIRE(f.Bind(false, false, true).size == 80 << 20);
     f.Descriptor(base + (79 << 20), 0);
     REQUIRE(f.Bind(false, false, true).size == 1 << 20);
+}
+
+TEST_CASE("Written native compute bindings take a smaller stated size only behind the switch",
+          "[buffer_ports]") {
+    Fixture f;
+    constexpr GPUVAddr base = 0x4000000;
+    f.memory->Map(base, 0x10000000, 80 << 20, Tegra::PTEKind::PITCH, true);
+
+    SECTION("with the switch off, binding sizes do not change") {
+        f.Descriptor(base, 256);
+        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(false, true, true, false, false);
+        REQUIRE_FALSE(sized);
+        REQUIRE(f.Bind(true, true, false, true, sized).size == 8 << 20);
+        REQUIRE(f.Bind(false, true, false, true, sized).size == 8 << 20);
+    }
+
+    SECTION("with the switch on, a written binding is bound at its smaller stated size") {
+        f.Descriptor(base, 256);
+        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(true, true, true, false, false);
+        REQUIRE(sized);
+        REQUIRE(f.Bind(true, true, false, true, sized).size == 256);
+    }
+
+    SECTION("with the switch on, reads keep their mapping") {
+        f.Descriptor(base, 256);
+        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(true, false, true, false, false);
+        REQUIRE_FALSE(sized);
+        REQUIRE(f.Bind(false, true, false, true, sized).size == 8 << 20);
+    }
+
+    SECTION("with the switch on, DLSS bindings keep their full range") {
+        f.Descriptor(base, 266);
+        const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(true, true, true, false, true);
+        REQUIRE_FALSE(sized);
+        REQUIRE(f.Bind(true, true, false, true, sized).size == 8 << 20);
+    }
 }
 
 TEST_CASE("Storage binding cache does not reuse a destroyed address space", "[buffer_ports]") {
