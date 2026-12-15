@@ -193,6 +193,14 @@ inline constexpr std::array<const char*, static_cast<size_t>(DrainSite::Count)> 
            read_position != available;
 }
 
+/// Whether SettledWordAt must consult Nx2MayBeGpuWritten. When another write is already
+/// unsettled and no cache-only value can use the answer, the code already takes the Writes path
+/// and the scan changes nothing.
+[[nodiscard]] inline bool Nx2AcquireChecksGpuWritten(bool others_unsettled,
+                                                     bool wants_cache_only) noexcept {
+    return !others_unsettled || wants_cache_only;
+}
+
 // Splits the GPU thread in two (NX2_GPU_THREAD_SPLIT.md). The GPU thread (the front) takes the
 // CPU's commands, parses command lists and runs the puller; engine method calls and everything
 // behind them (register state, macros, draws, the rasterizer and its caches) run in order on a
