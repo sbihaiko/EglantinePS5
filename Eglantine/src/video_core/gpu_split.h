@@ -25,6 +25,7 @@
 #include "common/container/unordered_map.h"
 #include "common/spin_recursive_mutex.h"
 #include "video_core/eden_profile.h"
+#include "video_core/front_skip_same.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_render_follower.h"
@@ -1046,6 +1047,10 @@ public:
     /// `segment`: the engine's current_dma_segment for the call, when the engine reads it.
     void Method(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument, bool is_last,
                 const GPUVAddr* segment, Writes writes = Writes::Anywhere) {
+        if (VideoCore::PortSwitches::FrontSkipSame() &&
+            FrontSkipSameDrop(engine, method, argument)) {
+            return;
+        }
         SelectEngine(engine);
         const size_t words = segment != nullptr ? 2 : 1;
         u64* const entry = Reserve(words);
@@ -1061,9 +1066,16 @@ public:
     void MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                      u32 amount, u32 methods_pending, const GPUVAddr* segment,
                      Writes writes = Writes::Anywhere);
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: forget the tracked plain-register values of `engine` when a
+    /// back-side macro may have written them without a front method entry.
+    void InvalidateFrontSameValue(const Tegra::Engines::EngineInterface* engine);
     /// A write made by a macro: CallMethod without the method sink, as the engines' macros do.
     void MacroWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument,
                     Writes writes = Writes::Anywhere) {
+        if (VideoCore::PortSwitches::FrontSkipSame() &&
+            FrontSkipSameDrop(engine, method, argument)) {
+            return;
+        }
         SelectEngine(engine);
         u64* const entry = Reserve(1);
         entry[0] = static_cast<u64>(Kind::Method) | IsLast | Direct | (u64{method & 0xffff} << 8) |
@@ -1090,6 +1102,10 @@ public:
     /// anywhere. Port of Damfortx's state blocks (76548f0bf1), after #717's StateDelta.
     void StateWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 value,
                     std::array<u8, 2> flags, bool breaks, bool anywhere) {
+        if (VideoCore::PortSwitches::FrontSkipSame() &&
+            FrontSkipSameDrop(engine, method, value)) {
+            return;
+        }
         if (engine != state_engine || state_count == MaxStateWrites) {
             FlushState();
             state_engine = engine;
@@ -1725,6 +1741,19 @@ private:
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: the last plain value written to each register of each engine.
+    struct FrontSameValueSlot {
+        const Tegra::Engines::EngineInterface* engine{};
+        std::array<u32, 0xE00> values{};
+        std::array<u64, (0xE00 + 63) / 64> known{};
+        u32 control{};
+    };
+    static constexpr size_t FrontSameValueSlots = 6;
+    std::array<FrontSameValueSlot, FrontSameValueSlots> front_same_value_slots{};
+    size_t front_same_value_slot{};
+    FrontSkipSameWindow front_same_value_window{};
+    FrontSameValueSlot& FrontSameValueFor(const Tegra::Engines::EngineInterface* engine);
+    bool FrontSkipSameDrop(Tegra::Engines::EngineInterface* engine, u32 method, u32 value);
     /// The state writes being gathered (StateWrite).
     Tegra::Engines::EngineInterface* state_engine{};
     u32 state_count{};

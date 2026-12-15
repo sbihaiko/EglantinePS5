@@ -7,6 +7,7 @@
 
 #include <bitset>
 #include <limits>
+#include <span>
 #include <vector>
 
 #include "common/common_types.h"
@@ -35,6 +36,38 @@ public:
 
     /// Write multiple values to the register identified by method.
     virtual void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) = 0;
+
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: true when a write to `method` that repeats the value the
+    /// register already holds has no side effect, so the front may drop it. Methods that trigger
+    /// an action (draw, clear, launch, semaphore, macro, query and similar) return false.
+    [[nodiscard]] virtual bool FrontSameValueHarmless(u32 method) const {
+        return method < 0xE00 && method < execution_mask.size() && !execution_mask[method];
+    }
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: the register whose value selects the shadow RAM mode, or ~0u
+    /// when the engine has none.
+    [[nodiscard]] virtual u32 FrontSameValueControlMethod() const {
+        return ~u32{0};
+    }
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: true when a repeated plain write has no side effect under the
+    /// shadow RAM mode `control`. False for Replay, where the back writes the shadow value.
+    [[nodiscard]] virtual bool FrontSameValueControlTracks(u32) const {
+        return true;
+    }
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: the engine's current shadow RAM control value, used when the
+    /// front first tracks the engine.
+    [[nodiscard]] virtual u32 FrontSameValueCurrentControl() const {
+        return 0;
+    }
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: true when a write to `method` may change any plain register on
+    /// the back (a macro may write arbitrary registers).
+    [[nodiscard]] virtual bool FrontSameValueInvalidatesAll(u32 method) const {
+        return method >= 0xE00;
+    }
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: plain registers a write to `method` may change on the back
+    /// besides its own register.
+    [[nodiscard]] virtual std::span<const u32> FrontSameValueChangedMethods(u32) const {
+        return {};
+    }
 
     void ConsumeSink(Core::System& system) {
         if (!method_sink.empty()) {

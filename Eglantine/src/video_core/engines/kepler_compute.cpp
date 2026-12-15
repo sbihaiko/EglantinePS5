@@ -593,6 +593,24 @@ void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32*
     }
 }
 
+bool KeplerCompute::FrontSameValueHarmless(u32 method) const {
+    return method < 0xe00 && !MayWriteMemory(method);
+}
+
+std::span<const u32> KeplerCompute::FrontSameValueChangedMethods(u32 method) const {
+    // A native QMD launch loads code_loc from the descriptor.
+    static constexpr u32 kCodeLoc[] = {KEPLER_COMPUTE_REG_INDEX(code_loc),
+                                       KEPLER_COMPUTE_REG_INDEX(code_loc) + 1};
+    switch (method) {
+    case 0xae:
+    case 0xaf:
+    case 0xb0:
+        return kCodeLoc;
+    default:
+        return {};
+    }
+}
+
 /// Set up the compute registers from the native descriptor and submit the dispatch.
 /// Returns true if the dispatch was submitted, skipped, or replaced.
 bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& descriptor) {

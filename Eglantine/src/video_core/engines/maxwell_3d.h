@@ -3234,6 +3234,15 @@ public:
     /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: plain state registers are those outside execution_mask below
+    /// the macro registers.
+    [[nodiscard]] bool FrontSameValueHarmless(u32 method) const override;
+    [[nodiscard]] u32 FrontSameValueControlMethod() const override;
+    [[nodiscard]] bool FrontSameValueControlTracks(u32 control) const override;
+    [[nodiscard]] u32 FrontSameValueCurrentControl() const override;
+    [[nodiscard]] bool FrontSameValueInvalidatesAll(u32 method) const override;
+    [[nodiscard]] std::span<const u32> FrontSameValueChangedMethods(u32 method) const override;
+
     /// GpuSplit's back (fast_maxwell3d): CallMethod for each of up to 64 single writes to the
     /// constant buffer data registers, uploaded in one memory write within a device page.
     void CallConstBufferWords(Core::System& system, const u32* methods, const u32* arguments,

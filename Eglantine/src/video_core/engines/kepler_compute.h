@@ -85,6 +85,11 @@ public:
         return native_mode ? !native_plain_methods[method] : execution_mask[method];
     }
 
+    /// EDEN_NX2_FRONT_SKIP_SAME=1: plain compute registers are those below the macro registers
+    /// that MayWriteMemory does not claim.
+    [[nodiscard]] bool FrontSameValueHarmless(u32 method) const override;
+    [[nodiscard]] std::span<const u32> FrontSameValueChangedMethods(u32 method) const override;
+
     /// The channel's MME data RAM, shared with its 3D engine.
     void SetNativeDataRam(std::array<u32, 0xc00>* data_ram) { native_data_ram = data_ram; }
     void SetNativeMacroMode(MacroEngine* shared_macro, std::span<u32> positions, NativeMacroContext* context = nullptr) {

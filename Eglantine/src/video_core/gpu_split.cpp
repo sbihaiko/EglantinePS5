@@ -9,6 +9,7 @@
 #include <optional>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -585,6 +586,9 @@ void GpuSplit::Stop() {
     consumed_cache = 0;
     publish_every = VideoCore::PortSwitches::PerfGpu() ? PerfPublishEvery : PublishEvery;
     front_engine = nullptr;
+    front_same_value_slots.fill(FrontSameValueSlot{});
+    front_same_value_slot = 0;
+    front_same_value_window = FrontSkipSameWindow{};
     state_engine = nullptr;
     state_count = 0;
     state_breaks = false;
@@ -1431,9 +1435,113 @@ void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     Commit(2);
 }
 
+GpuSplit::FrontSameValueSlot& GpuSplit::FrontSameValueFor(
+    const Tegra::Engines::EngineInterface* engine) {
+    auto& current = front_same_value_slots[front_same_value_slot];
+    if (current.engine == engine) {
+        return current;
+    }
+    for (size_t i = 0; i < FrontSameValueSlots; ++i) {
+        if (front_same_value_slots[i].engine == engine) {
+            front_same_value_slot = i;
+            return front_same_value_slots[i];
+        }
+    }
+    size_t index = (front_same_value_slot + 1) % FrontSameValueSlots;
+    for (size_t i = 0; i < FrontSameValueSlots; ++i) {
+        if (front_same_value_slots[i].engine == nullptr) {
+            index = i;
+            break;
+        }
+    }
+    auto& slot = front_same_value_slots[index];
+    slot = FrontSameValueSlot{};
+    slot.engine = engine;
+    slot.control = engine->FrontSameValueCurrentControl();
+    front_same_value_slot = index;
+    return slot;
+}
+
+bool GpuSplit::FrontSkipSameDrop(Tegra::Engines::EngineInterface* engine, u32 method, u32 value) {
+    if (engine == nullptr) {
+        return false;
+    }
+    auto& slot = FrontSameValueFor(engine);
+    const u32 control_method = engine->FrontSameValueControlMethod();
+    if (control_method != ~u32{0} && method == control_method) {
+        slot.known.fill(0);
+        slot.control = value;
+        return false;
+    }
+    if (engine->FrontSameValueInvalidatesAll(method)) {
+        slot.known.fill(0);
+        return false;
+    }
+    const bool harmless = engine->FrontSameValueHarmless(method);
+    if (!harmless) {
+        for (const u32 changed : engine->FrontSameValueChangedMethods(method)) {
+            if (changed < slot.values.size()) {
+                slot.known[changed / 64] &= ~(u64{1} << (changed % 64));
+            }
+        }
+    }
+    if (!harmless || method >= slot.values.size()) {
+        return false;
+    }
+    const u64 bit = u64{1} << (method % 64);
+    auto& word = slot.known[method / 64];
+    if (control_method != ~u32{0} && !engine->FrontSameValueControlTracks(slot.control)) {
+        word &= ~bit;
+        return false;
+    }
+    if ((word & bit) != 0 && slot.values[method] == value) {
+        front_same_value_window.Note(FrontSkipSameWindow::Clock::now());
+        return true;
+    }
+    word |= bit;
+    slot.values[method] = value;
+    return false;
+}
+
+void GpuSplit::InvalidateFrontSameValue(const Tegra::Engines::EngineInterface* engine) {
+    if (engine == nullptr) {
+        return;
+    }
+    for (auto& slot : front_same_value_slots) {
+        if (slot.engine == engine) {
+            slot.known.fill(0);
+            return;
+        }
+    }
+}
+
 void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                            u32 amount, u32 methods_pending, const GPUVAddr* segment,
                            Writes writes) {
+    std::vector<u32> kept;
+    if (VideoCore::PortSwitches::FrontSkipSame() && engine != nullptr) {
+        if (engine->FrontSameValueHarmless(method)) {
+            kept.reserve(amount);
+            u32 dropped = 0;
+            for (u32 i = 0; i < amount; ++i) {
+                if (FrontSkipSameDrop(engine, method, words[i])) {
+                    ++dropped;
+                } else {
+                    kept.push_back(words[i]);
+                }
+            }
+            if (dropped != 0) {
+                if (kept.empty()) {
+                    return;
+                }
+                words = kept.data();
+                amount = static_cast<u32>(kept.size());
+                methods_pending = methods_pending > dropped ? methods_pending - dropped : 0;
+            }
+        } else if (amount != 0) {
+            FrontSkipSameDrop(engine, method, words[amount - 1]);
+        }
+    }
     SelectEngine(engine);
     // Long runs (constant buffer and inline uploads) go in pieces, as when a method's data
     // continues in the next GPFIFO entry.

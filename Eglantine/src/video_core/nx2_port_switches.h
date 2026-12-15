@@ -188,6 +188,7 @@ inline std::atomic<bool> g_vertex_repack_mask{false};
 inline std::atomic<bool> g_depth_only_history{false};
 inline std::atomic<bool> g_paced_image_destroy{false};
 inline std::atomic<bool> g_ssbo_writes_sized{false};
+inline std::atomic<bool> g_front_skip_same{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -266,6 +267,7 @@ inline void ReadSwitch() {
     g_paced_image_destroy.store(Parse("EDEN_NX2_PORT_PACED_IMAGE_DESTROY"),
                                 std::memory_order_relaxed);
     g_ssbo_writes_sized.store(Parse("EDEN_NX2_SSBO_WRITES_SIZED"), std::memory_order_relaxed);
+    g_front_skip_same.store(Parse("EDEN_NX2_FRONT_SKIP_SAME"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -547,6 +549,13 @@ inline void ReadSwitch() {
 [[nodiscard]] inline bool PerfCommon() noexcept {
     static const bool enabled = Parse("EDEN_NX2_PORT_PERF_COMMON");
     return enabled;
+}
+
+/// EDEN_NX2_FRONT_SKIP_SAME=1: the split front drops a plain state register write whose value
+/// equals the value the register already holds. Side-effect registers always pass. Off by default,
+/// so every register write reaches the back as before.
+[[nodiscard]] inline bool FrontSkipSame() noexcept {
+    return g_front_skip_same.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCore::PortSwitches

@@ -2887,6 +2887,9 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         // The macro's own writes end fast draw reuse where a write sent directly would: the
         // call itself changes nothing a draw resolves to (EDEN_NX2_FAST_DRAW_MORE).
         VideoCommon::Nx2FastDraw::More() ? VideoCommon::GpuSplit::FastDrawNeutral : 0);
+    // The back macro writes plain registers without a method entry; the front's same-value
+    // tracker must not hold the old values.
+    split.InvalidateFrontSameValue(this);
     const u64 position = split.Position();
     fs.back_last = position;
     const bool tracked = fs.control == Regs::ShadowRamControl::Track ||
@@ -2901,6 +2904,63 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         FrontSyncFastMasks(fs, written);
     }
     return true;
+}
+
+bool Maxwell3D::FrontSameValueHarmless(u32 method) const {
+    return method < Regs::NUM_REGS && !execution_mask[method];
+}
+
+u32 Maxwell3D::FrontSameValueControlMethod() const {
+    return MAXWELL3D_REG_INDEX(shadow_ram_control);
+}
+
+bool Maxwell3D::FrontSameValueControlTracks(u32 control) const {
+    switch (static_cast<Regs::ShadowRamControl>(control)) {
+    case Regs::ShadowRamControl::Track:
+    case Regs::ShadowRamControl::TrackWithFilter:
+    case Regs::ShadowRamControl::Passthrough:
+        return true;
+    default:
+        return false;
+    }
+}
+
+u32 Maxwell3D::FrontSameValueCurrentControl() const {
+    return front ? static_cast<u32>(front->control)
+                 : static_cast<u32>(shadow_state.shadow_ram_control);
+}
+
+bool Maxwell3D::FrontSameValueInvalidatesAll(u32 method) const {
+    return method >= Regs::NUM_REGS;
+}
+
+// Plain registers the back changes besides the written one, or the register a draw workaround may
+// change: invalidating logic_op.enable for every executable method is cheap and covers a deferred
+// draw issued by any of them.
+std::span<const u32> Maxwell3D::FrontSameValueChangedMethods(u32 method) const {
+    constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+    static constexpr u32 kLogicOp[] = {MAXWELL3D_REG_INDEX(logic_op.enable)};
+    static constexpr u32 kCb[] = {MAXWELL3D_REG_INDEX(const_buffer.offset),
+                                  MAXWELL3D_REG_INDEX(logic_op.enable)};
+    static constexpr u32 kMmeInstruction[] = {MAXWELL3D_REG_INDEX(load_mme.instruction_ptr),
+                                              MAXWELL3D_REG_INDEX(logic_op.enable)};
+    static constexpr u32 kMmeStart[] = {MAXWELL3D_REG_INDEX(load_mme.start_address_ptr),
+                                        MAXWELL3D_REG_INDEX(logic_op.enable)};
+    static constexpr u32 kFalcon[] = {MAXWELL3D_REG_INDEX(shadow_scratch),
+                                      MAXWELL3D_REG_INDEX(logic_op.enable)};
+    if (method - cb_data < Regs::NumCBData) {
+        return kCb;
+    }
+    switch (method) {
+    case MAXWELL3D_REG_INDEX(load_mme.instruction):
+        return kMmeInstruction;
+    case MAXWELL3D_REG_INDEX(load_mme.start_address):
+        return kMmeStart;
+    case MAXWELL3D_REG_INDEX(falcon[4]):
+        return kFalcon;
+    default:
+        return kLogicOp;
+    }
 }
 
 // A register as the back holds it once it ran what the front sent: the front's copy, or the
