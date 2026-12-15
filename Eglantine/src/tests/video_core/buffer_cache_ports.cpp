@@ -47,6 +47,10 @@ struct Buffer : VideoCommon::BufferBase {
     Buffer(Runtime&, DAddr address, u32 size, bool mapped)
         : BufferBase{address, size}, bytes(size), host_mapped{mapped} {}
 
+    Buffer* Handle() {
+        return this;
+    }
+
     void MarkUsage(u64 offset, u64 size) {
         REQUIRE(offset + size <= bytes.size());
     }
