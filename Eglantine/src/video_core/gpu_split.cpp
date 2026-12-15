@@ -1009,7 +1009,11 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(
                    : (queued ? queued->position < target : !Ran(target));
     };
     const bool others_unsettled = unsettled_at(others);
-    const bool gpu_written = Tegra::Nx2MayBeGpuWritten(device_address, sizeof(u32));
+    const bool cache_only_usable = cache_only_value != nullptr &&
+                                   !unsettled_at(other_target) && (!queued || !queued->fenced);
+    const bool gpu_written =
+        VideoCommon::Nx2AcquireChecksGpuWritten(others_unsettled, cache_only_usable) &&
+        Tegra::Nx2MayBeGpuWritten(device_address, sizeof(u32));
     if (others_unsettled || gpu_written) {
         // EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE (#158): the target to wait for, and the word a
         // queued release leaves or the guest word, for the puller's on-engine re-check.
@@ -1040,8 +1044,7 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(
         }
         // EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY: only shader stores hold the word back, so the value the
         // acquire reads is the one a queued release leaves, or the guest word. Off, it stays null.
-        if (cache_only_value != nullptr && !gpu_written && !unsettled_at(other_target) &&
-            (!queued || !queued->fenced)) {
+        if (cache_only_usable && !gpu_written) {
             if (queued) {
                 *cache_only_value = queued->payload;
             } else {

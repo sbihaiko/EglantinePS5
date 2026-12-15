@@ -112,3 +112,15 @@ TEST_CASE("The ring-space handback keeps the base rule", "[video_core][gpu_split
     // Caught up: the batch ends here, and the path after the loop stores the final position.
     CHECK_FALSE(VideoCommon::Nx2BackHandsBackRingSpace(4160, 4160, 0, wait_target));
 }
+
+TEST_CASE("SettledWordAt scans GPU-written pages only when its answer is used",
+          "[video_core][gpu_split][acquire]") {
+    using VideoCommon::Nx2AcquireChecksGpuWritten;
+    // No other write is unsettled: the scan decides whether the word settled.
+    CHECK(Nx2AcquireChecksGpuWritten(false, false));
+    CHECK(Nx2AcquireChecksGpuWritten(false, true));
+    // Another write is unsettled and the caller asks for a cache-only value: the answer is used.
+    CHECK(Nx2AcquireChecksGpuWritten(true, true));
+    // Another write is unsettled and no cache-only value is wanted: the result changes nothing.
+    CHECK_FALSE(Nx2AcquireChecksGpuWritten(true, false));
+}
