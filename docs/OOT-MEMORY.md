@@ -773,13 +773,13 @@ If the other threads' `EDEN_WORKER_PLACED` lines show mask `10aa` and not `1a00`
 
 ### Pipeline memory: kept limit, prebuild limit, failure memo
 
-Three switches. All are off by default. None is measured on the console. Unset, each leaves the code as it was. Branch `perf3/pipelines`, head `4c7ce5cc`. Nothing was compiled: CI's PS5 build is the first compile of `vk_pipeline_cache.cpp` and `vk_graphics_pipeline.cpp`.
+Three switches. `EDEN_PIPELINE_PREBUILD` and `EDEN_PIPELINE_FAIL_MEMO` are off by default; `EDEN_PIPELINE_KEEP` defaults to 5,000 since #144. None is measured on the console. Branch `perf3/pipelines`, head `4c7ce5cc`. Nothing was compiled: CI's PS5 build is the first compile of `vk_pipeline_cache.cpp` and `vk_graphics_pipeline.cpp`.
 
 Evidence (build 48279184, Ocarina of Time). The boot load built 828 compute and 1,883 of 1,885 graphics pipelines. The background prebuild then built 4,243 more, and no draw had taken them. Host heap in use went from 294 to 1,618 MiB during that load, and driver memory rose 445 MiB. The kept limit was 55,978 (prebuild limit 54,093 plus 1,885 boot builds), so the console never evicted a pipeline. Two graphics pipelines failed at every try. The boot logged 10 such failures.
 
 #### `EDEN_PIPELINE_KEEP=<n>`
 
-- Default: unset (off). `0` or a value that does not start with a digit is off. The most is 1,000,000.
+- Default: 5000. Unset or a value that does not start with a digit gives 5000. `0` is off: the limit the memory gives. The most is 1,000,000.
 - It replaces the kept limit that `KeptPipelines()` returns.
 - The prebuild limit follows it: `n` minus the boot builds. Example: `3000` with 1,885 boot builds gives 1,115.
 - `EvictUnusedPipelines` evicts when more than `n` pipelines are built in the cache. It takes the least recently used first. It takes only pipelines unused for 9,000 frames. It checks every 600 frames, and never before frame 9,000. At 30 FPS, 9,000 frames are 5 minutes. At a lower frame rate the wait is longer.

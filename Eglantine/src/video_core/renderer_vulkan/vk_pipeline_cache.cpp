@@ -1055,19 +1055,20 @@ u64 IrBytes(std::span<const Shader::IR::Program> programs) {
 // A graphics pipeline unused for this many frames (~2.5 min at 60 FPS) may be destroyed.
 constexpr u64 EvictAfterFrames = 9000;
 
-// (EglantinePS5) EDEN_PIPELINE_KEEP=<n> (unset, 0 or not a number: off), read once: the kept limit
-// below, in place of the one the RAM gives. On the console that one was 55,978 (a boot log of
-// 2026-12-08: prebuild limit 54,093 past 1,885 boot builds), so no pipeline was ever evicted there
-// and the prebuild admitted every cached one (4,243 at that boot of Ocarina of Time), while the
-// guest's memory, the heap and the driver share one pool. A lower limit lowers the prebuild limit
-// with it (PrebuildLimit) and has EvictUnusedPipelines evict past it. An evicted pipeline used
-// again is built again (see EvictUnusedPipelines for what that costs).
+// (EglantinePS5) EDEN_PIPELINE_KEEP=<n> (unset or not a number: 5000; 0: off), read once: the
+// kept limit below, in place of the one the RAM gives. On the console that one was 55,978 (a boot
+// log of 2026-12-08: prebuild limit 54,093 past 1,885 boot builds), so no pipeline was ever
+// evicted there and the prebuild admitted every cached one (4,243 at that boot of Ocarina of
+// Time), while the guest's memory, the heap and the driver share one pool. The 5,000 default
+// (DefaultKeptPipelinesSwitch) bounds the pipelines kept and lowers the prebuild limit with it
+// (PrebuildLimit); EvictUnusedPipelines evicts past it. An evicted pipeline used again is built
+// again (see EvictUnusedPipelines for what that costs).
 size_t KeptPipelinesSwitch() {
 #ifdef __ANDROID__
     return 0; // No kept limit there (KeptPipelines)
 #else
     static const size_t asked = [] {
-        const size_t value = PipelineSwitchValue(std::getenv("EDEN_PIPELINE_KEEP")).value_or(0);
+        const size_t value = KeptPipelinesSwitchValue(std::getenv("EDEN_PIPELINE_KEEP"));
         if (value != 0) {
             std::fprintf(stderr,
                          "EDEN_PIPELINE_KEEP=%zu: unused graphics pipelines are evicted past %zu "
