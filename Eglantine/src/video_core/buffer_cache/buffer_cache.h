@@ -2775,7 +2775,7 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
         table_pointer && holder == 0
             ? NULL_BINDING
             : StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
-                                   table_pointer, true, false, shrink);
+                                   table_pointer, true, true, shrink);
     // EDEN_NX2_PORT_PERF_CACHES (#57): keep the buffer when the binding did not change. Off,
     // StorageBufferBinding's own answer is used, as before.
     const Binding& prev = channel_state->compute_storage_buffers[ssbo_index];
