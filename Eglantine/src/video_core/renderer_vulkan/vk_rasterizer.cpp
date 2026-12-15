@@ -2647,6 +2647,8 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     GraphicsPipeline& pipeline = *draw.pipeline;
     bool configured;
     {
+        const Vulkan::StreamTickExtension extend_tick{staging_pool,
+                                                     VideoCore::PortSwitches::StreamExtendTick()};
         Profile::Scope scope{Profile::Zone::Configure};
         VideoCommon::GpuSplit::NoteRenderSite(Site::PipelineConfigure);
         configured = pipeline.ConfigureRender(draw.half, view);
@@ -4077,6 +4079,8 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     ComputePipeline::BindCommand deferred_bind;
     bool configured;
     {
+        const Vulkan::StreamTickExtension extend_tick{staging_pool,
+                                                     VideoCore::PortSwitches::StreamExtendTick()};
         Profile::Scope scope{Profile::Zone::Configure};
         VideoCommon::GpuSplit::NoteRenderSite(Site::PipelineConfigure);
         configured = pipeline->ConfigureRender(dispatch.half, dispatch.pools, scheduler,

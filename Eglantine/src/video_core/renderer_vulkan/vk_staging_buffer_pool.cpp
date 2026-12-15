@@ -268,14 +268,11 @@ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool
 }
 
 void StagingBufferPool::ExtendTick(u64 from_tick) noexcept {
-    if (!VideoCore::PortSwitches::StreamExtendTick()) {
+    if (!VideoCore::PortSwitches::StreamExtendTick() || Now() <= from_tick) {
         return;
     }
     const auto lock = LockSharedPool();
     const u64 now = Now();
-    if (now <= from_tick) {
-        return;
-    }
     stream_ring.ExtendTick(from_tick, now);
     for (StagingBuffers& level : upload_cache) {
         for (StagingBuffer& entry : level.entries) {
