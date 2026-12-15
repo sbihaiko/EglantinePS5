@@ -6,6 +6,23 @@
 
 #include "video_core/renderer_vulkan/async_draw_policy.h"
 
+/// EDEN_NX2_PORT_DEPTH_ONLY_HISTORY=1: a shadow map (no color output) has history from its depth
+/// target. Off, it has none, as before.
+TEST_CASE("Depth-only native draws take history from the depth target",
+          "[video_core][async_draw]") {
+    const auto map = [](u32 i) { return i; };
+    const auto no_writes = [](u32) { return false; };
+    const auto writes_rt0 = [](u32 i) { return i == 0; };
+    const auto history_none = [](u32) { return false; };
+    const auto history_all = [](u32) { return true; };
+    REQUIRE(Vulkan::NativeDrawHasHistory(1, map, no_writes, history_none, true, true));
+    REQUIRE_FALSE(Vulkan::NativeDrawHasHistory(1, map, no_writes, history_none, false, true));
+    REQUIRE_FALSE(Vulkan::NativeDrawHasHistory(1, map, no_writes, history_none, true, false));
+    REQUIRE_FALSE(Vulkan::ColorWritesHaveHistory(1, map, no_writes, history_all));
+    REQUIRE(Vulkan::NativeDrawHasHistory(1, map, writes_rt0, history_all, false, false));
+    REQUIRE_FALSE(Vulkan::NativeDrawHasHistory(1, map, writes_rt0, history_none, true, true));
+}
+
 TEST_CASE("Native pending draws are never discarded", "[video_core][async_draw]") {
     constexpr std::array<u32, 6> counts{0, 1, 6, 7, 4096, std::numeric_limits<u32>::max()};
     for (const bool depth : {false, true}) {
