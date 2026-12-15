@@ -172,6 +172,10 @@ struct ImageBase {
     u64 load_tick = 0;
     /// frame_tick + 1 of the first frame a render pass other than a clear wrote it, or 0.
     u64 first_written_frame = 0;
+    /// Frame the image was made in, and whether an image at the same GPU address, format and
+    /// size was noted within RecreatedWindowFrames before it (#138).
+    u64 creation_frame = 0;
+    bool recreated = false;
     bool xenoblade_gob_view = false;
     /// The GPU wrote this image (MarkModification). Unlike GpuModified, a flush back to guest
     /// memory keeps it: those bytes stay in this image's GOB order.

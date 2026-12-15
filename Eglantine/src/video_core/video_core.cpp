@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_depth_stencil_download.h"
 #endif
+#include "video_core/texture_cache/recreated_images.h"
 #include "video_core/texture_cache/writeback_switches.h"
 #include "video_core/video_core.h"
 
@@ -97,6 +98,7 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     VideoCommon::GpuTrace::ReadSwitch();
     VideoCore::PortSwitches::ReadSwitch();
     VideoCommon::WritebackSwitches::ReadSwitch();
+    VideoCommon::RecreatedImageSwitches::ReadSwitch();
     VideoCommon::Nx2DrainStamp::ReadSwitch();
 
     const auto nvdec_value = Settings::values.nvdec_emulation.GetValue();

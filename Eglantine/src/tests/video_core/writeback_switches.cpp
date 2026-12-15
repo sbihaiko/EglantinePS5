@@ -9,6 +9,7 @@
 
 #include "common/scope_exit.h"
 #include "video_core/texture_cache/writeback_switches.h"
+#include "video_core/texture_cache/recreated_images.h"
 
 TEST_CASE("Overlap write-backs stay on only for the tested titles",
           "[video_core][texture_cache][writeback]") {
@@ -133,4 +134,34 @@ TEST_CASE("The download cover switch is off by default and read at start",
     REQUIRE_FALSE(SkipCoveredDownloads());
     ReadSwitch();
     REQUIRE(SkipCoveredDownloads());
+}
+
+TEST_CASE("The keep-recreated switch is off by default and read at start",
+          "[video_core][texture_cache][writeback]") {
+    using namespace VideoCommon::RecreatedImageSwitches;
+    const char* const previous = std::getenv("EDEN_NX2_TC_KEEP_RECREATED");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_TC_KEEP_RECREATED", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_KEEP_RECREATED");
+        }
+        ReadSwitch();
+    };
+
+    unsetenv("EDEN_NX2_TC_KEEP_RECREATED");
+    ReadSwitch();
+    REQUIRE_FALSE(KeepRecreated());
+
+    setenv("EDEN_NX2_TC_KEEP_RECREATED", "0", 1);
+    ReadSwitch();
+    REQUIRE_FALSE(KeepRecreated());
+
+    // Set after the read: the switch keeps what it read until the next ReadSwitch.
+    setenv("EDEN_NX2_TC_KEEP_RECREATED", "1", 1);
+    REQUIRE_FALSE(KeepRecreated());
+    ReadSwitch();
+    REQUIRE(KeepRecreated());
 }

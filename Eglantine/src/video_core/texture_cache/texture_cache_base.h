@@ -49,6 +49,7 @@
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/image_view_slots.h"
+#include "video_core/texture_cache/recreated_images.h"
 #include "video_core/texture_cache/render_targets.h"
 #include "video_core/texture_cache/sampled_views.h"
 #include "video_core/texture_cache/stale_pages.h"
@@ -1176,6 +1177,8 @@ private:
     /// TextureCacheRuntime::DefineRecycledContents), otherwise only its layout (Left).
     RecycledFill LeaveWithoutContents(Image& image, bool recycled, RecycledCase what,
                                       bool may_allocate);
+    /// Notes a new image for the re-created image keeper (#138). Does nothing with the switch off.
+    void NoteImageCreated(ImageBase& image);
 
     /// The CPU address an image at gpu_addr is keyed by: its backing, or a fixed stand-in.
     [[nodiscard]] std::optional<DAddr> ImageCpuAddress(GPUVAddr gpu_addr, size_t size) const;
@@ -1298,6 +1301,7 @@ private:
 
     u64 modification_tick = 0;
     u64 frame_tick = 0;
+    RecreatedImageTracker recreated_images;
 
     struct KeptViewRange {
         std::vector<u32> indices;

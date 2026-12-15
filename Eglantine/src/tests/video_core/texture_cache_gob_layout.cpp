@@ -34,6 +34,7 @@
 #include "video_core/gpu.h"
 #include "video_core/renderer_null/null_rasterizer.h"
 #include "video_core/texture_cache/descriptor_table.h"
+#include "video_core/texture_cache/recreated_images.h"
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/texture_cache/writeback_switches.h"
 #include "video_core/textures/decoders.h"
@@ -434,8 +435,13 @@ struct TextureCacheTestAccess {
     template <class C>
     static ImageId Insert(C& cache, const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr) {
         const auto id = cache.slot_images.insert(cache.runtime, info, gpu_addr, cpu_addr);
+        cache.NoteImageCreated(cache.slot_images[id]);
         cache.RegisterImage(id);
         return id;
+    }
+    template <class C>
+    static void AdvanceFrames(C& cache, u64 frames) {
+        cache.frame_tick += frames;
     }
     template <class C>
     static ImageId Find(C& cache, const ImageInfo& info, GPUVAddr gpu_addr) {
@@ -2018,4 +2024,131 @@ TEST_CASE("The aggressive collector keeps a GPU-written depth image behind its s
         CHECK(f.runtime.transitions == 0);
         CHECK(f.runtime.uploaded.empty());
     }
+}
+
+TEST_CASE("The aggressive collector keeps a re-created image behind its switch",
+          "[video_core][texture_cache][collector_recreated]") {
+    // #138: Castle Town's texture cache made and dropped 4 to 7 images a frame, and the
+    // aggressive collector made most of the deletes. With EDEN_NX2_TC_KEEP_RECREATED=1 the
+    // aggressive pass keeps an image made again at the same GPU address, format and size within
+    // a short window. An image that was not made again still goes.
+    using VideoCommon::ImageFlagBits;
+    using VideoCommon::RecreatedWindowFrames;
+    using VideoCore::Surface::PixelFormat;
+    Fixture f;
+    Cache& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    auto info = MakeInfo();
+    info.native_tiling = true;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    const char* const previous = std::getenv("EDEN_NX2_TC_KEEP_RECREATED");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_TC_KEEP_RECREATED", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_KEEP_RECREATED");
+        }
+        VideoCommon::RecreatedImageSwitches::ReadSwitch();
+    };
+    const auto insert_deleted = [&](const VideoCommon::ImageInfo& made) {
+        const auto original = Access::Insert(cache, info, gpu_addr, cpu_addr);
+        Access::Delete(cache, original);
+        const auto recreated = Access::Insert(cache, made, gpu_addr, cpu_addr);
+        Access::Image(cache, recreated).flags |= ImageFlagBits::TrimmedLevels;
+        return recreated;
+    };
+
+    SECTION("Switch on keeps a re-created image and evicts a fresh one") {
+        setenv("EDEN_NX2_TC_KEEP_RECREATED", "1", 1);
+        VideoCommon::RecreatedImageSwitches::ReadSwitch();
+        const auto recreated = insert_deleted(info);
+        const size_t guest_size = Access::Image(cache, recreated).guest_size_bytes;
+        const auto fresh = Access::Insert(cache, info, 0x104000, 0x14000);
+        Access::Image(cache, fresh).flags |= ImageFlagBits::TrimmedLevels;
+        const size_t fresh_guest_size = Access::Image(cache, fresh).guest_size_bytes;
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 1);
+        CHECK(Access::ImagesIn(cache, 0x14000, fresh_guest_size) == 0);
+        CHECK(Access::Find(cache, info, gpu_addr) == recreated);
+    }
+    SECTION("Switch off evicts a re-created image as before") {
+        unsetenv("EDEN_NX2_TC_KEEP_RECREATED");
+        VideoCommon::RecreatedImageSwitches::ReadSwitch();
+        const auto recreated = insert_deleted(info);
+        const size_t guest_size = Access::Image(cache, recreated).guest_size_bytes;
+        const auto fresh = Access::Insert(cache, info, 0x104000, 0x14000);
+        Access::Image(cache, fresh).flags |= ImageFlagBits::TrimmedLevels;
+        const size_t fresh_guest_size = Access::Image(cache, fresh).guest_size_bytes;
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+        CHECK(Access::ImagesIn(cache, 0x14000, fresh_guest_size) == 0);
+    }
+    SECTION("Switch on evicts an image with another format at the same address") {
+        setenv("EDEN_NX2_TC_KEEP_RECREATED", "1", 1);
+        VideoCommon::RecreatedImageSwitches::ReadSwitch();
+        auto different_format = info;
+        different_format.format = PixelFormat::D32_FLOAT;
+        const auto different = insert_deleted(different_format);
+        const size_t guest_size = Access::Image(cache, different).guest_size_bytes;
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+    }
+    SECTION("Switch on evicts an image with another size at the same address") {
+        setenv("EDEN_NX2_TC_KEEP_RECREATED", "1", 1);
+        VideoCommon::RecreatedImageSwitches::ReadSwitch();
+        auto different_size = info;
+        different_size.size.width = 32;
+        const auto different = insert_deleted(different_size);
+        const size_t guest_size = Access::Image(cache, different).guest_size_bytes;
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+    }
+    SECTION("Switch on evicts an image made again after the window") {
+        setenv("EDEN_NX2_TC_KEEP_RECREATED", "1", 1);
+        VideoCommon::RecreatedImageSwitches::ReadSwitch();
+        const auto original = Access::Insert(cache, info, gpu_addr, cpu_addr);
+        Access::Delete(cache, original);
+        Access::AdvanceFrames(cache, RecreatedWindowFrames + 1);
+        const auto recreated = Access::Insert(cache, info, gpu_addr, cpu_addr);
+        Access::Image(cache, recreated).flags |= ImageFlagBits::TrimmedLevels;
+        const size_t guest_size = Access::Image(cache, recreated).guest_size_bytes;
+        Access::CollectAggressive(cache);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+    }
+}
+
+TEST_CASE("The re-created image tracker counts kept images and logs once per window",
+          "[video_core][texture_cache][collector_recreated]") {
+    using VideoCommon::RecreatedImageKey;
+    using VideoCommon::RecreatedImageTracker;
+    using VideoCommon::RecreatedLogWindowFrames;
+    using VideoCommon::RecreatedWindowFrames;
+    const RecreatedImageKey key{0x100000, 5, 64, 64, 1};
+    RecreatedImageTracker tracker;
+    CHECK_FALSE(tracker.NoteCreated(key, 10));
+    CHECK(tracker.NoteCreated(key, 10 + RecreatedWindowFrames));
+    CHECK_FALSE(tracker.NoteCreated(key, 10 + 2 * RecreatedWindowFrames + 1));
+    tracker.NoteDeleted(key, 100);
+    CHECK(tracker.NoteCreated(key, 100 + RecreatedWindowFrames));
+
+    CHECK(RecreatedImageTracker::Keeps(true, 20, 20 + RecreatedWindowFrames));
+    CHECK_FALSE(RecreatedImageTracker::Keeps(true, 20, 21 + RecreatedWindowFrames));
+    CHECK_FALSE(RecreatedImageTracker::Keeps(false, 20, 20));
+
+    tracker.NoteKept();
+    tracker.NoteKept();
+    CHECK_FALSE(tracker.TakeKeptLog(RecreatedLogWindowFrames - 1).has_value());
+    const auto first = tracker.TakeKeptLog(RecreatedLogWindowFrames);
+    REQUIRE(first.has_value());
+    CHECK(*first == 2);
+    CHECK_FALSE(tracker.TakeKeptLog(RecreatedLogWindowFrames).has_value());
+    tracker.NoteKept();
+    CHECK_FALSE(tracker.TakeKeptLog(2 * RecreatedLogWindowFrames - 1).has_value());
+    const auto second = tracker.TakeKeptLog(2 * RecreatedLogWindowFrames);
+    REQUIRE(second.has_value());
+    CHECK(*second == 1);
+    CHECK_FALSE(tracker.TakeKeptLog(2 * RecreatedLogWindowFrames).has_value());
 }

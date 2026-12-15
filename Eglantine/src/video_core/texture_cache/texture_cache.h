@@ -274,6 +274,14 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
             (!high_priority_mode && must_download)) {
             return false;
         }
+        // #138: the aggressive pass keeps an image made again at the same GPU address, format
+        // and size within RecreatedWindowFrames. Other collector passes keep their behaviour, and
+        // the switch is off by default.
+        if (aggressive_mode && RecreatedImageSwitches::KeepRecreated() &&
+            RecreatedImageTracker::Keeps(image.recreated, image.creation_frame, frame_tick)) {
+            recreated_images.NoteKept();
+            return false;
+        }
         return true;
     };
     // Images the GPU wrote are downloaded before the collector drops them. Each used to wait for the
@@ -2214,6 +2222,13 @@ void TextureCache<P>::TickFrame() {
                       Common::Log::IsLevelEnabled(Common::Log::Class::HW_GPU, Common::Log::Level::Debug);
         gc_deletes = gc_costly_deletes = gc_download_deletes = async_decodes_queued = 0;
         images_created = images_deleted = 0;
+    }
+    if (RecreatedImageSwitches::KeepRecreated()) {
+        if (const std::optional<u64> kept = recreated_images.TakeKeptLog(frame_tick)) {
+            LOG_INFO(HW_GPU,
+                     "Texture cache last {} frames: aggressive collector kept {} re-created images",
+                     RecreatedLogWindowFrames, *kept);
+        }
     }
     // An image that could not be made at all: the driver is out of memory whatever the counts
     // say, so collect as at the critical threshold.
@@ -6608,6 +6623,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     }
 
     new_image.allocation_tick = frame_tick;
+    NoteImageCreated(new_image);
     {
         // Which shapes are being created (periodic log): format, type, levels, layers, size.
         const u64 key = (u64{static_cast<u32>(new_info.format)} << 56) |
@@ -7670,6 +7686,19 @@ void TextureCache<P>::UntrackImage(ImageBase& image, ImageId image_id) {
 }
 
 template <class P>
+void TextureCache<P>::NoteImageCreated(ImageBase& image) {
+    if (!RecreatedImageSwitches::KeepRecreated()) {
+        return;
+    }
+    image.creation_frame = frame_tick;
+    image.recreated = recreated_images.NoteCreated(
+        MakeRecreatedImageKey(image.gpu_addr, static_cast<u32>(image.info.format),
+                              image.info.size.width, image.info.size.height,
+                              image.info.size.depth),
+        frame_tick);
+}
+
+template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     ++image_structure_serial;
     const StutterTrace::SiteScope site{StutterTrace::Site::ImageDelete};
@@ -7818,6 +7847,13 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     };
     erase_views(image.image_view_ids);
     erase_views(image.alternate_image_view_ids);
+    if (RecreatedImageSwitches::KeepRecreated()) {
+        recreated_images.NoteDeleted(
+            MakeRecreatedImageKey(image.gpu_addr, static_cast<u32>(image.info.format),
+                                  image.info.size.width, image.info.size.height,
+                                  image.info.size.depth),
+            frame_tick);
+    }
     u64 delete_tick = 0;
     if constexpr (requires { runtime.CurrentTick(); }) {
         delete_tick = runtime.CurrentTick();
