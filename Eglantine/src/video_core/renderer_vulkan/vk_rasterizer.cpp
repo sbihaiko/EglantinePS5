@@ -74,6 +74,7 @@
 #include "video_core/nx2_backx.h"
 #include "video_core/nx2_debug_control.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_inline_collect.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_render_view.h"
@@ -7287,7 +7288,8 @@ void RasterizerVulkan::TraceInlineToMemory(GPUVAddr address, size_t copy_size,
 }
 
 bool RasterizerVulkan::InlineBufferHalf(DAddr cpu_addr, size_t copy_size,
-                                        std::span<const u8> memory, bool defer) {
+                                        std::span<const u8> memory, bool defer,
+                                        VideoCommon::CommandArena* collect_arena) {
     bool uploaded = false;
     // One cache at a time: holding both while waiting for either (std::lock) waited longer, the
     // fencing thread and CPU write traps holding one of them most of the time.
@@ -7314,6 +7316,14 @@ bool RasterizerVulkan::InlineBufferHalf(DAddr cpu_addr, size_t copy_size,
     const bool lock_free = defer && Tegra::g_nx2_ampere.load(std::memory_order_relaxed) &&
                            !Tegra::Nx2MayBeGpuWritten(page_begin, page_end - page_begin) &&
                            !reaches_list_page();
+    // EDEN_NX2_PORT_INLINE_COLLECT (#154): the collector opens only in the buffer-cache paths
+    // that record, so the lock-free path touches no arena word.
+    std::optional<BufferArena::Collect> collect;
+    if (VideoCommon::Nx2InlineCollects(VideoCore::PortSwitches::InlineCollect(),
+                                       collect_arena != nullptr, lock_free,
+                                       VideoCommon::BackX::g_verify)) {
+        collect.emplace(*collect_arena);
+    }
     if (lock_free) {
         if (VideoCommon::BackX::g_verify) {
             std::scoped_lock lock{buffer_cache.mutex};
@@ -7356,7 +7366,10 @@ bool RasterizerVulkan::PostInlineToMemory(GPUVAddr address, size_t copy_size,
         gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
     }
     bool uploaded;
-    {
+    if (VideoCore::PortSwitches::InlineCollect()) {
+        // Uploads into GPU-written buffer data go in the op, played where the lent call ran.
+        uploaded = InlineBufferHalf(*cpu_addr, copy_size, memory, true, &inline_commands);
+    } else {
         // Uploads into GPU-written buffer data go in the op, played where the lent call ran.
         const BufferArena::Collect collect{inline_commands};
         uploaded = InlineBufferHalf(*cpu_addr, copy_size, memory, true);

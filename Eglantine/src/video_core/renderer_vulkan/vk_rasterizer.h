@@ -675,8 +675,9 @@ private:
     bool Nx2LandOwedWord(DAddr device_addr, u32 value, u32 real);
 
     /// The buffer half of an inline upload: uploads into GPU-written buffer data. Whether it
-    /// uploaded.
-    bool InlineBufferHalf(DAddr cpu_addr, size_t copy_size, std::span<const u8> memory, bool defer);
+    /// uploaded. EDEN_NX2_PORT_INLINE_COLLECT: the arena to open a collector into, or null.
+    bool InlineBufferHalf(DAddr cpu_addr, size_t copy_size, std::span<const u8> memory, bool defer,
+                          VideoCommon::CommandArena* collect_arena = nullptr);
     /// EDEN_NX2_PORT_FRAMEPACING unset: the base whole-frame tick, unchanged.
     void TickFrameBase();
     /// EDEN_NX2_PORT_FRAMEPACING (#46): the frame tick, split into GPURender's half and the

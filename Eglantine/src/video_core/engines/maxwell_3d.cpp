@@ -35,6 +35,7 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_cmdpage_diag.h"
+#include "video_core/nx2_constant_buffer_match.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_list_indirect_stats.h"
@@ -1648,6 +1649,10 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     // translation changes. With the switch off the fast path keys on MapSerial(), as before.
     const bool phase12 = VideoCore::PortSwitches::Phase12();
     const bool cb_page = VideoCore::PortSwitches::CbPage();
+    // EDEN_NX2_PORT_CB_SAME_PAGE (#154): a write that stays inside one cached device page
+    // compares against that page and skips an unchanged write before any page walk.
+    const bool same_page = VideoCore::PortSwitches::CbSamePage();
+    const bool track_page = cb_page || same_page;
     const bool full_fast_draw = FastDraw::Enabled();
     const u64 serial = phase12 ? memory_manager.HostPointerSerial() : memory_manager.MapSerial();
     const u64 host_serial = memory_manager.HostPointerSerial();
@@ -1662,7 +1667,7 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
             : bound.tic != tic || bound.tic_size != tic_size || bound.tsc != tsc ||
                   bound.tsc_size != tsc_size;
     if (bound.address != address || bound.size != size || bound.serial != serial ||
-        header_miss || (cb_page && bound.host_serial != host_serial)) {
+        header_miss || (track_page && bound.host_serial != host_serial)) {
         if (cb_page) {
             bound = {};
             bound.address = address;
@@ -1676,6 +1681,9 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
             bound.checked_headers = full_fast_draw;
         } else {
             bound = {address, size, serial, tic, tic_size, tsc, tsc_size, 0};
+            if (same_page) {
+                bound.host_serial = host_serial;
+            }
         }
         const GPUVAddr end = address + size;
         const std::optional<DAddr> device =
@@ -1708,6 +1716,49 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         return false;
     }
     const DAddr device = bound.device + offset;
+    if (same_page) {
+        u8* single_page_ptr = nullptr;
+        const DAddr page_offset = device & Core::DEVICE_PAGEMASK;
+        if (bytes <= Core::DEVICE_PAGESIZE - page_offset) [[likely]] {
+            const DAddr page = device >> Core::DEVICE_PAGEBITS;
+            if (bound.cached_page != page) {
+                bound.cached_page = page;
+                bound.cached_page_ptr =
+                    memory_manager.GetDevicePointer(page << Core::DEVICE_PAGEBITS);
+            }
+            if (bound.cached_page_ptr != nullptr) {
+                single_page_ptr = bound.cached_page_ptr + page_offset;
+            }
+        }
+        const auto single_page_matches = [single_page_ptr, data, bytes]() noexcept -> bool {
+            return VideoCommon::Nx2ConstantBufferMatches(single_page_ptr, data, bytes);
+        };
+        const bool cached_unchanged =
+            !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
+            (single_page_ptr != nullptr
+                 ? single_page_matches()
+                 : memory_manager.ConstantBufferDataMatches(device, data, bytes)) &&
+            memory_manager.IsDeviceRangeCached(device, bytes);
+        const bool skip_delta =
+            cached_unchanged && (!full_fast_draw || FastDraw::HandleMemoryUnchanged());
+        if (!skip_delta) {
+            if (full_fast_draw) {
+                FastDraw::NoteConstantData(begin, begin + bytes);
+            }
+            if (cb_page) {
+                FastDraw::NoteDeviceData(device, device + bytes);
+            } else {
+                // The delta is on: WriteBoundConstantBuffer returned early otherwise.
+                FastDraw::NoteDeviceDataUnchecked(device, device + bytes);
+            }
+        }
+        if (cached_unchanged &&
+            VideoCore::g_read_downloads.load(std::memory_order_relaxed) == 0) [[likely]] {
+            return true;
+        }
+        memory_manager.WriteConstantBufferData(device, data, bytes, single_page_ptr);
+        return true;
+    }
     // Data memory already holds changes neither the texture handles nor the uniforms a delta draw
     // keeps from the draw before (Donkey Kong Bananza writes most of its handles again unchanged).
     // GPU-written pages can be newer than memory, and memory can be newer than what the last full

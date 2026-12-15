@@ -54,6 +54,7 @@ add_executable(video_core_tests
     nx2_draw_state_stats.cpp
     nx2_map_consume.cpp
     nx2_pack_dirty_word.cpp
+    nx2_port_3190.cpp
     nx2_render_flush.cpp
     nx2_render_follower.cpp
     nx2_split_wait.cpp

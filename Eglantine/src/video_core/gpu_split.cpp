@@ -41,6 +41,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_back_idle_batch.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
@@ -2493,6 +2494,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     const bool back_loop = VideoCore::PortSwitches::BackLoop();
     // EDEN_NX2_PORT_BACK_RELOAD (#123): read once at the back's start, like BACKLOOP.
     const bool back_reload = VideoCore::PortSwitches::BackReload();
+    // EDEN_NX2_PORT_BACK_IDLE_BATCH (#154): read once at the back's start, like BACKLOOP.
+    const bool idle_batch = VideoCore::PortSwitches::BackIdleBatch();
     const bool idle_trace = BackIdleTrace::Enabled();
     bool is_quiet = back_quiet.load(std::memory_order_relaxed);
     u64 idle_since = 0;
@@ -2510,9 +2513,11 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             const auto spin_start = g_acquire_counting ? std::chrono::steady_clock::now()
                                                        : std::chrono::steady_clock::time_point{};
             // The front usually sends more within microseconds: spin briefly before sleeping.
-            for (u32 spins = 0; spins < 8192 && available == read_position &&
-                                !hook_requested.load(std::memory_order_relaxed);
-                 ++spins) {
+            for (u32 spins = 0; spins < 8192 && available == read_position; ++spins) {
+                if (Nx2BackIdleHookCheckWhileSpinning(idle_batch, spins) &&
+                    hook_requested.load(std::memory_order_relaxed)) {
+                    break;
+                }
                 Pause();
                 available = published.load(std::memory_order_acquire);
             }
@@ -2572,6 +2577,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         if (RenderPending()) {
             ++render_overlap_entries;
         }
+        u32 batch_entries = 0;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             // A draw packet records beside every entry: the scheduler joins it (JoinRender).
@@ -2618,7 +2624,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             }
 #endif
             read_position += size != 0 ? size : RingWords - index;
-            if (hook_requested.load(std::memory_order_relaxed) &&
+            if (Nx2BackIdleHookCheckDue(idle_batch, ++batch_entries) &&
+                hook_requested.load(std::memory_order_relaxed) &&
                 idle_hook != nullptr) [[unlikely]] {
                 if (!Posts(PostedOp::IdleHook)) {
                     WaitRender();
@@ -2646,6 +2653,15 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 last_store = read_position;
                 NotifyFront();
             }
+        }
+        if (Nx2BackRunsIdleHookAfterBatch(idle_batch,
+                                          hook_requested.load(std::memory_order_relaxed),
+                                          idle_hook != nullptr)) [[unlikely]] {
+            if (!Posts(PostedOp::IdleHook)) {
+                WaitRender();
+            }
+            hook_requested.store(false, std::memory_order_seq_cst);
+            idle_hook(idle_argument);
         }
         // No join: the front's waits read "played" with EDEN_NX2_RENDER_PLAYED=1 (FrontPosition),
         // and it takes the scheduler only once the back is quiet (above, after its join).

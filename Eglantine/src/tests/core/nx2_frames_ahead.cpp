@@ -52,7 +52,8 @@ TEST_CASE("NX2 Mario Kart World runs ahead only with EDEN_NX2_PORT_FRAMEPACING",
 TEST_CASE("NX2 EDEN_NX2_FRAMES_AHEAD overrides every title", "[core][nx2_frames_ahead]") {
     for (const u64 title :
          {Titles::FireEmblemFortunesWeave, Titles::OcarinaOfTime, Titles::DonkeyKongBananza,
-          Titles::SplatoonRaiders, Titles::DuskbloodsNetworkTest, OtherTitle}) {
+          Titles::SplatoonRaiders, Titles::DuskbloodsNetworkTest, Titles::MarioKartWorld,
+          OtherTitle}) {
         REQUIRE(Nx2FramesAhead(0, title) == 0);
         REQUIRE(Nx2FramesAhead(1, title) == 1);
     }

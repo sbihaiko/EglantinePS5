@@ -230,6 +230,17 @@ inline std::atomic<bool> g_cb_data{false};
 inline std::atomic<bool> g_dynamic_states_fast{false};
 inline std::atomic<bool> g_back_macro_kind{false};
 inline std::atomic<bool> g_rt_failed_cache{false};
+// SPEC 29, #154: the rest of Lichii b3a4dd6cf4 (PR 3190). Each behaviour keeps its own switch,
+// off by default, and ReadSwitch reads all of them at start:
+// - EDEN_NX2_PORT_BACK_IDLE_BATCH=1: the back checks for an idle hook request every 16 entries of
+//   a batch and once after it, and every 32 spin iterations while it waits.
+// - EDEN_NX2_PORT_INLINE_COLLECT=1: an inline upload opens its arena collector only in the paths
+//   that touch the buffer cache.
+// - EDEN_NX2_PORT_CB_SAME_PAGE=1: a constant buffer write inside one cached device page compares
+//   against that page and skips an unchanged write.
+inline std::atomic<bool> g_back_idle_batch{false};
+inline std::atomic<bool> g_inline_collect{false};
+inline std::atomic<bool> g_cb_same_page{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -340,6 +351,10 @@ inline void ReadSwitch() {
                                 std::memory_order_relaxed);
     g_back_macro_kind.store(Parse("EDEN_NX2_PORT_BACK_MACRO_KIND"), std::memory_order_relaxed);
     g_rt_failed_cache.store(Parse("EDEN_NX2_PORT_RT_FAILED_CACHE"), std::memory_order_relaxed);
+    g_back_idle_batch.store(Parse("EDEN_NX2_PORT_BACK_IDLE_BATCH"),
+                            std::memory_order_relaxed);
+    g_inline_collect.store(Parse("EDEN_NX2_PORT_INLINE_COLLECT"), std::memory_order_relaxed);
+    g_cb_same_page.store(Parse("EDEN_NX2_PORT_CB_SAME_PAGE"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -753,6 +768,27 @@ inline void ReadSwitch() {
 /// before.
 [[nodiscard]] inline bool RtFailedCache() noexcept {
     return g_rt_failed_cache.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_IDLE_BATCH=1: the back checks for an idle hook request every 16 entries of
+/// a batch and once after it, and every 32 spin iterations while it waits. Off, it checks after
+/// every entry and every spin, as before.
+[[nodiscard]] inline bool BackIdleBatch() noexcept {
+    return g_back_idle_batch.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_INLINE_COLLECT=1: an inline upload on the back opens its arena collector only in
+/// the buffer-cache paths that record, not around the lock-free path. Off, the collector stays
+/// open around the whole upload, as before.
+[[nodiscard]] inline bool InlineCollect() noexcept {
+    return g_inline_collect.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CB_SAME_PAGE=1: a constant buffer write inside one cached device page compares
+/// against that page and skips an unchanged write without a page walk. Off, the write takes the
+/// memory manager match and pointer translation, as before.
+[[nodiscard]] inline bool CbSamePage() noexcept {
+    return g_cb_same_page.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
