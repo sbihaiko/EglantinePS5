@@ -76,7 +76,7 @@ Frame-rate work found in other forks, now open as ports:
 | `EDEN_UP_COND_BACK`: the back thread evaluates the conditional render macro | GrowingBlackBeans/PS5S2-source `7597362889` | the front drained in 16% of its samples in Ocarina of Time | [#135](https://github.com/sbihaiko/EglantinePS5/issues/135) |
 | Fewer freezes on a cold pipeline cache | conongnang/Lichii `0a108b0b5a` | frames over 100 ms from 26 to 12 in Ocarina of Time | [#136](https://github.com/sbihaiko/EglantinePS5/issues/136) |
 
-Other candidates, not open yet: Lichii PR 3408 and PR 3411 (fewer texture downloads), Lichii `199eb1d242` (D24S8 readback packed on the GPU), and a 5,000-pipeline default for `EDEN_PIPELINE_KEEP` (Reiixan/Lichii `b16a8601f7`).
+Other candidates, not open yet: Lichii PR 3408 and PR 3411 (fewer texture downloads), and Lichii `199eb1d242` (D24S8 readback packed on the GPU).
 
 ### Open work
 
@@ -459,7 +459,7 @@ The switches that bound memory and frame work:
 
 | Switch | Default | Meaning |
 |---|---|---|
-| `EDEN_PIPELINE_KEEP` | off | 1 to 1000000: most built graphics pipelines a session keeps; past it the least recently used are evicted. The boot builds are not limited |
+| `EDEN_PIPELINE_KEEP` | 5000 | 0 to 1000000: most built graphics pipelines a session keeps; past it the least recently used are evicted. `0`: off, the limit the memory gives. The boot builds are not limited |
 | `EDEN_PIPELINE_PREBUILD` | off | 0 to 1000000: most cached pipelines a boot load admits to the background prebuild; `0` builds each at its first draw |
 | `EDEN_PIPELINE_FAIL_MEMO` | off | `1`: a pipeline whose build fails with 256 MiB free in one block is remembered and not built again |
 | `EDEN_STAGING_KEEP_FRAMES` | off | Number of recent frames whose staging buffers the cap does not free |

@@ -11,8 +11,9 @@
 # uncache, recache and unmap, the render-lock park a split join reports, the dirty flags an
 # unlent clear leaves on the back, the tracker count a batched upload owes for every page it
 # untracks, the write-back switches, with the #117 stale-page zero switch (writeback_switches.cpp),
-# the texture cache's GOB layout cases (texture_cache_gob_layout.cpp), and the covered-download
-# selection cases (#141, texture_cache_download_select.cpp).
+# the texture cache's GOB layout cases (texture_cache_gob_layout.cpp), the covered-download
+# selection cases (#141, texture_cache_download_select.cpp), and the pipeline eviction policy with
+# the EDEN_PIPELINE_KEEP default (pipeline_eviction_policy.cpp).
 # The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
 # target. That target stays off in the release build.
 #
@@ -54,6 +55,7 @@ add_executable(video_core_tests
     nx2_render_flush.cpp
     nx2_render_follower.cpp
     nx2_split_wait.cpp
+    pipeline_eviction_policy.cpp
     spirv_image_query_levels.cpp
     spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
