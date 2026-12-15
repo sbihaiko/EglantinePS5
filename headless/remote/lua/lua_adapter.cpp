@@ -3,8 +3,10 @@
 #include "remote/lua/lua_adapter.h"
 
 #include "remote/catalog.h"
+#include "remote/ftp_read.h"
 #include "remote/http.h"
 #include "remote/source.h"
+#include "remote/switches.h"
 
 #include <lua.hpp>
 #include <nlohmann/json.hpp>
@@ -921,6 +923,133 @@ int HttpHead(lua_State* L) {
     return 2;
 }
 
+struct FtpCallOptions {
+    FtpLogin login{"anonymous", "anonymous@"};
+    std::uint64_t offset = 0;
+    DownloadOut* out = nullptr;
+};
+
+std::string ScrubPassword(std::string text, const std::string& password) {
+    if (password.empty()) return text;
+    std::size_t at = 0;
+    while ((at = text.find(password, at)) != std::string::npos) {
+        text.replace(at, password.size(), "***");
+        at += 3;
+    }
+    return text;
+}
+
+int FtpFail(lua_State* L, const CallContext* ctx, const FtpCallOptions& options, const std::string& message) {
+    return FailText(L, ctx, ScrubPassword(message, options.login.password));
+}
+
+bool ReadTextOption(lua_State* L, int table, const char* key, std::string* value, std::string* error) {
+    RawField(L, table, key);
+    bool ok = true;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        ReadStringValue(L, -1, value);
+    } else if (!lua_isnil(L, -1)) {
+        *error = std::string(key) + " must be text";
+        ok = false;
+    }
+    lua_pop(L, 1);
+    return ok;
+}
+
+bool ReadFtpOptions(lua_State* L, int options_index, CallContext* ctx, FtpCallOptions* options, std::string* error) {
+    if (lua_isnoneornil(L, options_index)) return true;
+    if (!lua_istable(L, options_index)) {
+        *error = "the options must be a table";
+        return false;
+    }
+    const int table = lua_absindex(L, options_index);
+    if (!ReadTextOption(L, table, "user", &options->login.user, error)) return false;
+    if (!ReadTextOption(L, table, "password", &options->login.password, error)) return false;
+    RawField(L, table, "offset");
+    if (!lua_isnil(L, -1)) {
+        int is_number = 0;
+        const lua_Integer value = lua_tointegerx(L, -1, &is_number);
+        if (!is_number || value < 0) {
+            lua_pop(L, 1);
+            *error = "offset must be a whole number, not negative";
+            return false;
+        }
+        options->offset = static_cast<std::uint64_t>(value);
+    }
+    lua_pop(L, 1);
+    RawField(L, table, "to");
+    if (!lua_isnil(L, -1)) {
+        void* data = luaL_testudata(L, -1, kOutMeta);
+        DownloadOut* handle = data != nullptr ? *static_cast<DownloadOut**>(data) : nullptr;
+        if (handle == nullptr || handle->ctx != ctx) {
+            lua_pop(L, 1);
+            *error = "the download handle is not valid";
+            return false;
+        }
+        options->out = handle;
+    }
+    lua_pop(L, 1);
+    return true;
+}
+
+int FtpListCall(lua_State* L) {
+    CallContext* ctx = ContextOf(L);
+    if (lua_type(L, 1) != LUA_TSTRING) return FailText(L, ctx, "ftp.list needs a URL");
+    size_t url_size = 0;
+    const char* url_text = lua_tolstring(L, 1, &url_size);
+    const std::string url(url_text, url_size);
+    FtpCallOptions options;
+    std::string error;
+    if (!ReadFtpOptions(L, 2, ctx, &options, &error)) return FailText(L, ctx, error);
+    const FtpTick tick = [ctx](std::string* reason) { return TickCall(*ctx, reason); };
+    std::vector<FtpEntry> entries;
+    if (!FtpListFolder(url, options.login, tick, &entries, &error)) return FtpFail(L, ctx, options, error);
+    if (!ctx->failure.empty()) return FtpFail(L, ctx, options, ctx->failure);
+    lua_createtable(L, static_cast<int>(entries.size()), 0);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        lua_createtable(L, 0, 3);
+        lua_pushlstring(L, entries[i].name.data(), entries[i].name.size());
+        lua_setfield(L, -2, "name");
+        lua_pushinteger(L, static_cast<lua_Integer>(entries[i].size));
+        lua_setfield(L, -2, "size");
+        lua_pushboolean(L, entries[i].dir ? 1 : 0);
+        lua_setfield(L, -2, "dir");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+int FtpReadCall(lua_State* L) {
+    CallContext* ctx = ContextOf(L);
+    if (lua_type(L, 1) != LUA_TSTRING) return FailText(L, ctx, "ftp.read needs a URL");
+    size_t url_size = 0;
+    const char* url_text = lua_tolstring(L, 1, &url_size);
+    const std::string url(url_text, url_size);
+    FtpCallOptions options;
+    std::string error;
+    if (!ReadFtpOptions(L, 2, ctx, &options, &error)) return FailText(L, ctx, error);
+    const FtpTick tick = [ctx](std::string* reason) { return TickCall(*ctx, reason); };
+    std::string body;
+    const FtpSink sink = [ctx, &options, &body](const void* data, std::size_t size, std::string* sink_error) {
+        if (options.out != nullptr) return DeliverToOut(*options.out, false, data, size, sink_error);
+        if (size > kMaxResponse || body.size() > kMaxResponse - size) {
+            *sink_error = "the answer is larger than the memory limit";
+            return false;
+        }
+        body.append(static_cast<const char*>(data), size);
+        if (ctx->op == CallContext::Op::Fetch) ctx->last_progress = Clock::now();
+        return true;
+    };
+    if (!FtpReadFile(url, options.login, options.offset, tick, sink, &error)) return FtpFail(L, ctx, options, error);
+    if (!ctx->failure.empty()) return FtpFail(L, ctx, options, ctx->failure);
+    if (options.out != nullptr) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushlstring(L, body.data(), body.size());
+    return 1;
+}
+
 int JsonEncode(lua_State* L) {
     CallContext* ctx = ContextOf(L);
     nlohmann::json value;
@@ -1033,6 +1162,14 @@ void OpenSandbox(lua_State* L) {
     lua_pushcfunction(L, HttpHead);
     lua_setfield(L, -2, "head");
     lua_setglobal(L, "http");
+    if (CatalogFtpReadEnabled()) {
+        lua_newtable(L);
+        lua_pushcfunction(L, FtpListCall);
+        lua_setfield(L, -2, "list");
+        lua_pushcfunction(L, FtpReadCall);
+        lua_setfield(L, -2, "read");
+        lua_setglobal(L, "ftp");
+    }
     lua_newtable(L);
     lua_pushcfunction(L, JsonEncode);
     lua_setfield(L, -2, "encode");

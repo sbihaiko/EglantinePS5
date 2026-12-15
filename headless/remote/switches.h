@@ -30,5 +30,7 @@ bool QueueSourceRemovedEnabled();
 bool SourceEditingEnabled();
 // EDEN_CATALOG_LUA_ADAPTER: registers the lua catalog adapter at start.
 bool CatalogLuaAdapterEnabled();
+// EDEN_CATALOG_FTP_READ: the catalog Lua runtime offers ftp.list and ftp.read.
+bool CatalogFtpReadEnabled();
 
 } // namespace Eden::Remote

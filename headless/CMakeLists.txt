@@ -603,6 +603,7 @@ endif()
                 "${EDEN_PORT_DIR}/remote/file_hash.cpp"
                 "${EDEN_PORT_DIR}/remote/switches.cpp"
                 "${EDEN_PORT_DIR}/remote/ftp.cpp"
+                "${EDEN_PORT_DIR}/remote/ftp_read.cpp"
                 "${EDEN_PORT_DIR}/remote/stream_check.cpp"
                 "${EDEN_PORT_DIR}/remote/save_archive.cpp"
                 "${EDEN_PORT_DIR}/remote/save_sync.cpp"

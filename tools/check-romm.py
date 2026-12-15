@@ -203,7 +203,7 @@ def build(work):
         subprocess.run([c_compiler, "-std=c99", "-O1", "-w", f"-I{lua}", "-c", str(lua / name), "-o", str(objects[-1])],
                        check=True)
     sources = ["romm_live_check.cpp", "remote/remote.cpp", "remote/backends.cpp", "remote/ftp.cpp",
-               "remote/stream_check.cpp", "remote/catalog.cpp", "remote/file_hash.cpp", "remote/switches.cpp",
+               "remote/ftp_read.cpp", "remote/stream_check.cpp", "remote/catalog.cpp", "remote/file_hash.cpp", "remote/switches.cpp",
                "remote/lua/lua_adapter.cpp", "remote/save_archive.cpp", "remote/save_sync.cpp",
                "remote/romm/romm_client.cpp", "remote/romm/romm_source.cpp", "remote/romm/romm_saves.cpp"]
     binary = work / "romm_live_check"

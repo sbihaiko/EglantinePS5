@@ -108,7 +108,7 @@ def main():
         subprocess.run([compiler, "-std=c++20", *flags, "-fno-rtti", *includes,
                         str(HEADLESS / "remote_check.cpp"), str(HEADLESS / "remote/remote.cpp"),
                         str(HEADLESS / "remote/backends.cpp"), str(HEADLESS / "remote/ftp.cpp"),
-                        str(HEADLESS / "remote/stream_check.cpp"),
+                        str(HEADLESS / "remote/ftp_read.cpp"), str(HEADLESS / "remote/stream_check.cpp"),
                         str(HEADLESS / "remote/catalog.cpp"), str(HEADLESS / "remote/file_hash.cpp"),
                         str(HEADLESS / "remote/switches.cpp"),
                         str(HEADLESS / "remote/lua/lua_adapter.cpp"),
