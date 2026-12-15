@@ -6691,6 +6691,16 @@ void MeasureFinePages(SparseRange& range) noexcept {
     if (length > 0) Report(line);
 }
 
+// EDEN_CRAM_SCAN_OFF=1 stops only the scanner thread's pass (ScanPass); the guest memory service
+// stays on and answers faults. Read once at start; off unless it is 1.
+bool ScannerOff() noexcept {
+    static const bool off = [] {
+        const char* value = std::getenv("EDEN_CRAM_SCAN_OFF");
+        return value != nullptr && value[0] == '1' && value[1] == '\0';
+    }();
+    return off;
+}
+
 void ScannerLoop(SparseRange* range) {
     auto next_report = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     std::unique_lock lock{scanner_mutex};
@@ -6846,16 +6856,6 @@ bool ServiceAvailable() noexcept {
     if (length > 0) Report(line);
     service_state.store(ok ? 1 : 2, std::memory_order_release);
     return ok;
-}
-
-// EDEN_CRAM_SCAN_OFF=1 stops only the scanner thread's pass (ScanPass); the guest memory service
-// stays on and answers faults. Read once at start; off unless it is 1.
-bool ScannerOff() noexcept {
-    static const bool off = [] {
-        const char* value = std::getenv("EDEN_CRAM_SCAN_OFF");
-        return value != nullptr && value[0] == '1' && value[1] == '\0';
-    }();
-    return off;
 }
 
 // The guest range starts being a service (when the platform passed the check).
