@@ -1658,6 +1658,13 @@ std::optional<size_t> GpuSplit::ExecuteFastKind(const u64* entry) {
         return ExecuteStateEntry(entry);
     case Kind::CbData:
         return ExecuteCbDataEntry(entry);
+    case Kind::CbBind: {
+        const u32 stage = static_cast<u32>((entry[0] >> 8) & 0xff);
+        const u32 value = static_cast<u32>(entry[0] >> 32);
+        static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
+            ->BindConstBufferFast(*system, stage, value);
+        return 1;
+    }
     default:
         return std::nullopt;
     }

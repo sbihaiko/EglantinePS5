@@ -3263,6 +3263,8 @@ public:
     /// This tree's front records no CbData ring entry yet, so no entry reaches it.
     void WriteConstBufferBlock(Core::System& system, u16 slot_mask,
                                const std::array<u8, 16>& slot_last, const u32* words, u32 count);
+    /// GpuSplit's back (Kind::CbBind): one bind_groups[stage].raw_config write, as CallMethod does it.
+    void BindConstBufferFast(Core::System& system, u32 stage, u32 value);
 
     /// GPU thread split with macros on its front half (gpu_split.h, EDEN_NX2_SPLIT=2), called by
     /// the front instead of CallMethod: runs macros and macro uploads against a copy of the
@@ -3586,6 +3588,7 @@ private:
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
     bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state,
                         const MacroEngine& engine, u32 start);
+    void FrontCbBind(VideoCommon::GpuSplit& split, FrontState& state, u32 address, u32 value);
     u32 FrontRegister(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
     bool FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
     void FrontTrackInstanceLoop(FrontState& state, u32 method, u32 value);

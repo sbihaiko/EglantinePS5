@@ -1127,6 +1127,29 @@ void Maxwell3D::StoreStateRegisters(std::span<const u64, 4> flags, std::span<con
     }
 }
 
+void Maxwell3D::BindConstBufferFast(Core::System& system, u32 stage, u32 value) {
+    ConsumeSink(system);
+    if (draw_manager.HasDeferredDraw()) [[unlikely]] {
+        draw_manager.DrawDeferred(*this, true);
+    }
+    constexpr u32 bind_base = MAXWELL3D_REG_INDEX(bind_groups[0].raw_config);
+    constexpr u32 bind_stride = MAXWELL3D_REG_INDEX(bind_groups[1].raw_config) - bind_base;
+    static_assert(bind_stride == 8);
+    const u32 method = bind_base + stage * bind_stride;
+    const auto control = shadow_state.shadow_ram_control;
+    if (control == Regs::ShadowRamControl::Track ||
+        control == Regs::ShadowRamControl::TrackWithFilter) [[likely]] {
+        shadow_state.reg_array[method] = value;
+    }
+    regs.reg_array[method] = value;
+    dirty.flags[dirty.tables[0][method]] = true;
+    dirty.flags[dirty.tables[1][method]] = true;
+    if (render_view_writes) {
+        VideoCommon::Nx2RenderView::NoteWrite(*render_view_writes, method);
+    }
+    ProcessCBBind(stage);
+}
+
 void Maxwell3D::VerifyStateRegisters(Core::System& system, std::span<const u64, 4> flags,
                                      std::span<const u64> writes, u32 last_break, bool changes) {
     namespace FastDraw = VideoCommon::Nx2FastDraw;
@@ -1846,16 +1869,46 @@ struct Maxwell3D::FrontState {
         bool loop_method : 1;
         bool fast_state : 1;
         bool fast_cb_data : 1;
+        bool fast_cb_bind : 1;
     };
     std::array<MethodFlags, Regs::NUM_REGS> method_flags{};
+    /// EDEN_NX2_PORT_CB_BIND, read once in Front(): front bind_groups writes go to CbBind.
+    bool cb_bind{};
+    struct BoundCbState {
+        GPUVAddr address{};
+        u64 map_serial{};
+        u32 size{};
+        bool enabled{};
+        bool known{};
+    };
+    std::array<std::array<BoundCbState, Regs::MaxConstBuffers>, Regs::MaxShaderStage> bound_cb{};
+    /// Forgets the bound constant buffers of every bind_groups config word in [first, first + count).
+    void ForgetBoundCb(u32 first, u32 count) noexcept {
+        for (u32 stage = 0; stage < Regs::MaxShaderStage; ++stage) {
+            const u32 config = BindGroupBase + stage * BindGroupStride;
+            if (config >= first && config < first + count) {
+                bound_cb[stage] = {};
+            }
+        }
+    }
     static constexpr u32 CbDataBase = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+    static constexpr u32 BindGroupBase = MAXWELL3D_REG_INDEX(bind_groups[0].raw_config);
+    static constexpr u32 BindGroupStride =
+        MAXWELL3D_REG_INDEX(bind_groups[1].raw_config) - BindGroupBase;
+    static_assert(BindGroupStride == 8);
     static constexpr u32 DmaRead = 0x157;
     static constexpr u32 DmaReadFifoed = 0x158;
+    static constexpr bool IsBindGroupConfig(u32 method) noexcept {
+        return method >= BindGroupBase &&
+               method < BindGroupBase + Regs::MaxShaderStage * BindGroupStride &&
+               (method - BindGroupBase) % BindGroupStride == 0;
+    }
     void UpdateFastFlags(u32 method) noexcept {
         auto& f = method_flags[method];
         f.fast_state = !f.executable && !f.back_owned && !f.loop_method &&
                        method != DmaRead && method != DmaReadFifoed;
         f.fast_cb_data = !f.back_owned && method >= CbDataBase && method < CbDataBase + 16;
+        f.fast_cb_bind = cb_bind && !f.back_owned && IsBindGroupConfig(method);
     }
     /// EDEN_NX2_PORT_PERF_GPU: the method-flag fast write, the x64 macro fast path and the
     /// coalesced instance increments. Read once in Front().
@@ -2090,6 +2143,10 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         std::memcpy(front->regs.data(), regs.reg_array.data(), sizeof(front->regs));
         std::memcpy(front->shadow.data(), shadow_state.reg_array.data(), sizeof(front->shadow));
         front->control = shadow_state.shadow_ram_control;
+        front->cb_bind = VideoCore::PortSwitches::CbBind();
+        if (front->cb_bind) {
+            front->draw_pending = draw_manager.HasDeferredDraw();
+        }
         front->skip_same = SkipSameValueWrites() && FrontSkipSame();
         front->state_blocks = front->skip_same && fast_maxwell3d && !perf_verify;
         front->split_start = split.Starts();
@@ -2191,33 +2248,84 @@ void Maxwell3D::FrontCaptureMmeWrite(const FrontState& fs, u32 method, u32 value
     }
 }
 
+void Maxwell3D::FrontCbBind(VideoCommon::GpuSplit& split, FrontState& fs, u32 address,
+                            u32 value) {
+    const u32 stage = (address - FrontState::BindGroupBase) / FrontState::BindGroupStride;
+    const u32 slot = (value >> 4) & 0x1fu;
+    const bool enabled = (value & 1u) != 0;
+    const bool cb_regs_owned =
+        !fs.method_flags[MAXWELL3D_REG_INDEX(const_buffer.size)].back_owned &&
+        !fs.method_flags[MAXWELL3D_REG_INDEX(const_buffer.address_high)].back_owned &&
+        !fs.method_flags[MAXWELL3D_REG_INDEX(const_buffer.address_low)].back_owned;
+    const GPUVAddr gpu_addr =
+        (GPUVAddr{fs.regs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |
+        fs.regs[MAXWELL3D_REG_INDEX(const_buffer.address_low)];
+    const u32 size = fs.regs[MAXWELL3D_REG_INDEX(const_buffer.size)];
+    const u64 map_serial = memory_manager.MapSerial();
+    const auto flags = fs.method_flags[address];
+    if (cb_regs_owned && !fs.draw_pending && !VideoCommon::ListMacroTrace::g_enabled &&
+        flags.dirty0 == 0 && flags.dirty1 == 0 && slot < Regs::MaxConstBuffers) [[likely]] {
+        const auto& cur = fs.bound_cb[stage][slot];
+        if (cur.known && cur.enabled == enabled &&
+            (!enabled || (cur.address == gpu_addr && cur.size == size)) &&
+            cur.map_serial == map_serial && fs.regs[address] == value &&
+            fs.shadow[address] == value) {
+            return;
+        }
+    }
+    if (fs.pending_instances != 0) [[unlikely]] {
+        FrontFlushInstances(split, fs);
+    }
+    fs.instance_coalesce_ready = false;
+    fs.shadow[address] = value;
+    fs.regs[address] = value;
+    if (slot < Regs::MaxConstBuffers) [[likely]] {
+        if (cb_regs_owned) {
+            fs.bound_cb[stage][slot] = {gpu_addr, map_serial, size, enabled, true};
+        } else {
+            fs.bound_cb[stage][slot].known = false;
+        }
+    }
+    split.CbBind(this, stage, value, fs.draw_pending);
+    fs.sink_pending = false;
+}
+
 void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
                            u32 argument, bool is_last_call, bool from_macro) {
     namespace Profile = VideoCommon::Nx2Profile;
     const auto flags = fs.method_flags[method];
-    if (flags.fast_state && fs.perf_gpu && fs.state_blocks && fs.skip_same && !fs.verify &&
+    if (fs.state_blocks && fs.skip_same && !fs.verify &&
         (fs.control == Regs::ShadowRamControl::Track ||
          fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
         !Profile::Enabled() && !VideoCommon::MmeCapture::active) [[likely]] {
-        if (fs.regs[method] == argument && fs.shadow[method] == argument) [[likely]] {
+        if (flags.fast_cb_bind) {
+            FrontCbBind(split, fs, method, argument);
             return;
         }
-        if (fs.pending_instances != 0) [[unlikely]] {
-            FrontFlushInstances(split, fs);
+        if (flags.fast_state && fs.perf_gpu) [[likely]] {
+            if (fs.regs[method] == argument && fs.shadow[method] == argument) [[likely]] {
+                return;
+            }
+            if (fs.pending_instances != 0) [[unlikely]] {
+                FrontFlushInstances(split, fs);
+            }
+            if (method != MAXWELL3D_REG_INDEX(draw.end) &&
+                method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
+                method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
+                method != MAXWELL3D_REG_INDEX(index_buffer.first) &&
+                method != MAXWELL3D_REG_INDEX(index_buffer.count)) {
+                fs.instance_coalesce_ready = false;
+            }
+            fs.shadow[method] = argument;
+            fs.regs[method] = argument;
+            split.StateWrite(this, method, argument, {flags.dirty0, flags.dirty1},
+                             !FastDrawParameter(fs, method), fs.draw_pending);
+            fs.sink_pending = false;
+            return;
         }
-        if (method != MAXWELL3D_REG_INDEX(draw.end) &&
-            method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
-            method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
-            method != MAXWELL3D_REG_INDEX(index_buffer.first) &&
-            method != MAXWELL3D_REG_INDEX(index_buffer.count)) {
-            fs.instance_coalesce_ready = false;
-        }
-        fs.shadow[method] = argument;
-        fs.regs[method] = argument;
-        split.StateWrite(this, method, argument, {flags.dirty0, flags.dirty1},
-                         !FastDrawParameter(fs, method), fs.draw_pending);
-        fs.sink_pending = false;
-        return;
+    }
+    if (fs.cb_bind) {
+        fs.ForgetBoundCb(method, 1);
     }
     // As ProcessShadowRam does on the back. A register a macro the back ran may have written is
     // the front's again, and its write is sent even if the front's copies hold the value.
@@ -2414,6 +2522,9 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     // (sent whatever the front's copies hold).
     FrontFlushInstances(split, fs);
     fs.instance_coalesce_ready = false;
+    if (fs.cb_bind) {
+        fs.ForgetBoundCb(method, amount);
+    }
     if (fs.method_flags[method].back_owned) {
         FrontTakeOver(split, fs, method);
     }
@@ -2674,6 +2785,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             }
             const auto flags = fs.method_flags[address];
             if (fast_track) [[likely]] {
+                if (flags.fast_cb_bind) {
+                    FrontCbBind(split, fs, address, value);
+                    return Emit::Accepted;
+                }
                 if (flags.fast_state) [[likely]] {
                     if (fs.regs[address] == value && fs.shadow[address] == value) [[likely]] {
                         return Emit::Accepted;
@@ -2900,6 +3015,9 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
             fs.back_shadow[written] = position;
         }
         fs.method_flags[written].back_owned = true;
+        if (fs.cb_bind) {
+            fs.ForgetBoundCb(written, 1);
+        }
         fs.UpdateFastFlags(written);
         FrontSyncFastMasks(fs, written);
     }
@@ -2997,6 +3115,9 @@ bool Maxwell3D::FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& fs, u32 
         fs.back_shadow[method] = 0;
     }
     fs.method_flags[method].back_owned = fs.back_shadow[method] != 0;
+    if (fs.cb_bind) {
+        fs.ForgetBoundCb(method, 1);
+    }
     fs.UpdateFastFlags(method);
     FrontSyncFastMasks(fs, method);
     return differs;
