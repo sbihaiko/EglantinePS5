@@ -1902,8 +1902,6 @@ void GpuSplit::RenderLoop() {
     Common::LogGpuRenderThread(pin_gpu_threads);
     system->RegisterHostThread();
     on_render_thread = true;
-    VideoCore::AsyncReadback::t_plays_read_downloads =
-        VideoCore::PortSwitches::PlaysReadDownloads();
     // The deferred flush's server: EDEN_NX2_PORT_PHASE12, or the follower owning the scheduler.
     const bool serve_flush = render_flush_served;
     render_flush_active.store(serve_flush, std::memory_order_release);

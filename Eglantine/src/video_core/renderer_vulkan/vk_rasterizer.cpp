@@ -4962,22 +4962,16 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
             unlent = buffer_cache.PrepareUnlentReadDownload<VkBuffer>(addr, size);
         }
         if (!unlent.copies.empty()) {
-            const bool play_first = VideoCore::PortSwitches::PlaysReadDownloads();
             PostRenderOp(VideoCommon::GpuSplit::PostedOp::FlushCommands,
-                         [this, addr, size, play_first, unlent = std::move(unlent)] {
+                         [this, addr, size, unlent = std::move(unlent)] {
                              if (texture_cache.page_filter.Any(addr, size)) {
                                  std::scoped_lock lock{texture_cache.mutex};
                                  texture_cache.DownloadMemory(addr, size);
                              }
-                             if (play_first) {
-                                 buffer_cache.PlayUnlentReadDownload(unlent);
-                             }
                              if (query_cache.page_filter.Any(addr, size)) {
                                  query_cache.FlushRegion(addr, size);
                              }
-                             if (!play_first) {
-                                 buffer_cache.PlayUnlentReadDownload(unlent);
-                             }
+                             buffer_cache.PlayUnlentReadDownload(unlent);
                          });
             return;
         }
