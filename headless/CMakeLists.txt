@@ -406,6 +406,10 @@ else()
     add_executable(eden-update-files-check
         "${EDEN_PORT_DIR}/self_update_files_check.cpp" "${EDEN_PORT_DIR}/self_update_helper/files.cpp")
     target_include_directories(eden-update-files-check PRIVATE "${EDEN_PORT_DIR}")
+    # The home screen tile's forwarder files (forwarder_tile.h), written with assert().
+    add_executable(eden-forwarder-tile-check
+        "${EDEN_PORT_DIR}/forwarder_tile_check.cpp" "${EDEN_PORT_DIR}/forwarder_tile.cpp")
+    target_compile_options(eden-forwarder-tile-check PRIVATE -UNDEBUG)
 endif()
 target_include_directories(eden-headless PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # The app version has one home, sce_sys/param.json (contentVersion), which the package carries as
@@ -556,6 +560,7 @@ endif()
                 "${EDEN_PORT_DIR}/multiplayer_directory.cpp"
                 "${launcher_dir}/frontend.cpp"
                 "${launcher_dir}/eden_services.cpp"
+                "${EDEN_PORT_DIR}/forwarder_tile.cpp"
                 "${launcher_dir}/pe/audio/mixer.cpp"
                 "${launcher_dir}/pe/audio/sounds.cpp"
                 "${launcher_dir}/pe/audio/wav.cpp"

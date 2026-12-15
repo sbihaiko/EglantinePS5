@@ -125,6 +125,8 @@ jobs:
           /tmp/eden-game-language-check
           clang++-18 -std=c++20 -I headless headless/audio_in_check.cpp -o /tmp/eden-audio-in-check
           /tmp/eden-audio-in-check
+          clang++-18 -std=c++20 -Wall -Wextra -I headless headless/forwarder_tile_check.cpp headless/forwarder_tile.cpp -o /tmp/eden-forwarder-tile-check
+          /tmp/eden-forwarder-tile-check
           python3 -B tools/check-ps5-sysmix-ready.py
 
       # A pull request's artifact is named by its number and its own commit (github.sha is a
