@@ -537,6 +537,8 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: the sentenced image backlog is destroyed in paced frames.
 [[nodiscard]] inline bool PacedImageDestroy() noexcept {
     return g_paced_image_destroy.load(std::memory_order_relaxed);
+}
+
 /// EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS=0: GPURender skips the read downloads it plays later, and an
 /// unlent read plays its download before its query flush. Off, both wait and flush as before.
 [[nodiscard]] inline bool PlaysReadDownloads() noexcept {
