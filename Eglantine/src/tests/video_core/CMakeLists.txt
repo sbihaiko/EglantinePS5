@@ -56,6 +56,7 @@ add_executable(video_core_tests
     spirv_image_query_levels.cpp
     spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
+    stream_tick_extension.cpp
     submit_sites.cpp
     submit_ticks.cpp
     texture_cache_cube_gob_order.cpp
