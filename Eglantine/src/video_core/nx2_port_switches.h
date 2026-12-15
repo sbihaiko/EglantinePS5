@@ -133,6 +133,10 @@
 // - EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: a frame destroys an eighth of the sentenced image backlog,
 //   at least 256 MiB, and all of it under memory pressure. Off, every free sentenced image is
 //   destroyed in the frame, as before.
+// SPEC 29, #134: the written native bindings of danueecitizen's patch 0338:
+// - EDEN_NX2_SSBO_WRITES_SIZED=1: a written native compute binding takes the size its pointer's
+//   word states, so fewer bytes count as GPU-written. DLSS passes keep their full range. Off, the
+//   bare range, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -183,6 +187,7 @@ inline std::atomic<bool> g_payload_cache_guard_skip{false};
 inline std::atomic<bool> g_vertex_repack_mask{false};
 inline std::atomic<bool> g_depth_only_history{false};
 inline std::atomic<bool> g_paced_image_destroy{false};
+inline std::atomic<bool> g_ssbo_writes_sized{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -260,6 +265,7 @@ inline void ReadSwitch() {
                                std::memory_order_relaxed);
     g_paced_image_destroy.store(Parse("EDEN_NX2_PORT_PACED_IMAGE_DESTROY"),
                                 std::memory_order_relaxed);
+    g_ssbo_writes_sized.store(Parse("EDEN_NX2_SSBO_WRITES_SIZED"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -522,6 +528,19 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: the sentenced image backlog is destroyed in paced frames.
 [[nodiscard]] inline bool PacedImageDestroy() noexcept {
     return g_paced_image_destroy.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_SSBO_WRITES_SIZED=1: a written native compute binding takes the size the word after
+/// its pointer states, not the 8 MiB bare range. Read once at start. Off, it keeps the bare range.
+[[nodiscard]] inline bool SsboWritesSized() noexcept {
+    return g_ssbo_writes_sized.load(std::memory_order_relaxed);
+}
+
+/// Whether a storage binding takes its stated size. DLSS passes keep their full range: the word
+/// after their pointers is a parameter, not a size.
+[[nodiscard]] constexpr bool SsboWritesSizedFor(bool switch_on, bool written, bool native,
+                                                bool table, bool dlss) noexcept {
+    return switch_on && written && native && !table && !dlss;
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
