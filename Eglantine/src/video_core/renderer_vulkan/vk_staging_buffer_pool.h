@@ -56,6 +56,10 @@ public:
         return *stream_buffer;
     }
 
+    [[nodiscard]] size_t StreamRegionSize() const noexcept {
+        return stream_ring.RegionSize();
+    }
+
     void TickFrame();
     void ReleaseCompleted();
 

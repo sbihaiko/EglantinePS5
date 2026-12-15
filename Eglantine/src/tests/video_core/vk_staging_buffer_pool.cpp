@@ -205,6 +205,56 @@ void CheckTranscodeRetain(bool retain) {
     REQUIRE(reused == expected);
 }
 
+// The same retain check with a source below the stream ring's region size: the upload comes
+// from the stream buffer, whose ring marks its regions by tick. With the retain the source's
+// region stays busy until the decode completes, so the next wrapping request cannot take it;
+// without it the ring hands the source region to that request.
+void CheckTranscodeRetainSmall(bool retain) {
+    TranscodeHarness h;
+    REQUIRE_FALSE(h.test.device->IsOptimalAstcSupported());
+    const VideoCommon::ImageInfo info = TranscodeInfo();
+    Vulkan::Image image(h.runtime, info, 0x200000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+    SCOPE_EXIT {
+        h.scheduler.Finish();
+    };
+
+    constexpr auto usage = Vulkan::MemoryUsage::Upload;
+    const size_t guest_size = VideoCommon::CalculateGuestSizeInBytes(info);
+    const size_t region = h.staging.StreamRegionSize();
+    REQUIRE(guest_size > 0);
+    REQUIRE(guest_size <= region);
+    const u64 requested_tick = h.scheduler.CurrentTick();
+    const Vulkan::StagingBufferRef source = h.staging.Request(guest_size, usage);
+    REQUIRE(source.buffer == h.staging.StreamBuf());
+    // Fill the rest of the ring until a request cannot fit before the end and cannot wrap
+    // while the source's tick is still in flight. It falls back to a cached staging buffer.
+    bool wrapped_blocked = false;
+    for (size_t attempt = 0; attempt < 2 * Vulkan::StagingBufferPool::NUM_SYNCS; ++attempt) {
+        const Vulkan::StagingBufferRef filler = h.staging.Request(region, usage);
+        REQUIRE(filler.buffer != VK_NULL_HANDLE);
+        if (filler.buffer != h.staging.StreamBuf()) {
+            wrapped_blocked = true;
+            break;
+        }
+    }
+    REQUIRE(wrapped_blocked);
+    // The submission that the source was requested in ends before the decode is recorded.
+    h.scheduler.Flush();
+    const auto swizzles = VideoCommon::FullUploadSwizzles(info);
+    h.runtime.AccelerateImageUpload(image, source, swizzles, 0, 0);
+
+    h.scheduler.Wait(requested_tick);
+    const Vulkan::StagingBufferRef next = h.staging.Request(region, usage);
+    REQUIRE(next.buffer != VK_NULL_HANDLE);
+    if (!retain) {
+        REQUIRE(next.buffer == source.buffer);
+        REQUIRE(next.offset == source.offset);
+        return;
+    }
+    REQUIRE((next.buffer != source.buffer || next.offset != source.offset));
+}
+
 } // Anonymous namespace
 
 // #127: the ASTC decode reads the upload buffer after a submit the request tick does not carry,
@@ -218,6 +268,7 @@ TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode
         SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0: the retain-off case runs instead");
     }
     CheckTranscodeRetain(true);
+    CheckTranscodeRetainSmall(true);
 }
 
 TEST_CASE("Vulkan staging: with the retain switch off the next upload reuses the transcode source",
@@ -226,6 +277,7 @@ TEST_CASE("Vulkan staging: with the retain switch off the next upload reuses the
         SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN is not 0: the default retain case runs instead");
     }
     CheckTranscodeRetain(false);
+    CheckTranscodeRetainSmall(false);
 }
 
 // SPEC 29, #40: a scheduler flush between a stream allocation and its draw must not let the ring

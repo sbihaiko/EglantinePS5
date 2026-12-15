@@ -80,6 +80,21 @@ public:
         return offset;
     }
 
+    /// Keeps the regions of [offset, offset + bytes) busy through `tick`, as a direct request
+    /// that wrote them would. Used by Retain for a stream allocation whose work was recorded
+    /// after its request tick.
+    void Retain(size_t offset, size_t bytes, u64 tick) noexcept {
+        if (bytes == 0 || offset >= size) {
+            return;
+        }
+        const size_t end = (std::min)(offset + bytes, size);
+        const size_t first = Region(offset);
+        const size_t last = Region(end - 1);
+        for (size_t region = first; region <= last; ++region) {
+            sync_ticks[region] = (std::max)(sync_ticks[region], tick);
+        }
+    }
+
     /// Out of memory for a separate buffer: `bytes` (any size) at the cursor, without wrapping, if
     /// they fit before the end and the regions they cover are free. The submitted ticks are done,
     /// so the ring after its last range is free unless the open tick wrapped into it; the ranges
