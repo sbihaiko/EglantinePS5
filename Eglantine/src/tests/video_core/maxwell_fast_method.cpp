@@ -3301,17 +3301,16 @@ TEST_CASE("EDEN_NX2_PORT_RECHECK_GEN is read once at start and is off by default
 
 TEST_CASE("EDEN_NX2_PORT_CB_DATA is read once at start and is off by default",
           "[video_core][maxwell_fast_method][nx2]") {
-    using namespace VideoCore::PortSwitches;
     SCOPE_EXIT {
         unsetenv("EDEN_NX2_PORT_CB_DATA");
-        ReadSwitch();
+        VideoCore::PortSwitches::ReadSwitch();
     };
     unsetenv("EDEN_NX2_PORT_CB_DATA");
-    ReadSwitch();
-    REQUIRE_FALSE(CbData());
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::CbData());
     setenv("EDEN_NX2_PORT_CB_DATA", "1", 1);
-    ReadSwitch();
-    REQUIRE(CbData());
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::CbData());
 }
 
 TEST_CASE("EDEN_NX2_PORT_DYNAMIC_STATES_FAST is read once at start and is off by default",
