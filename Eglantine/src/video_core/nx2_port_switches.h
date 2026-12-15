@@ -137,6 +137,10 @@
 // - EDEN_NX2_SSBO_WRITES_SIZED=1: a written native compute binding takes the size its pointer's
 //   word states, so fewer bytes count as GPU-written. DLSS passes keep their full range. Off, the
 //   bare range, as before.
+// SPEC 29, #133: the read download wait of GPURender (Lichii PR 3330, 224d7c0558):
+// - EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS=0: a kill switch. GPURender waits for a read download it
+//   plays itself, and an unlent read plays its download after its query flush, as before. Unset or
+//   1, GPURender skips such a download and an unlent read plays its download first.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -189,6 +193,7 @@ inline std::atomic<bool> g_depth_only_history{false};
 inline std::atomic<bool> g_paced_image_destroy{false};
 inline std::atomic<bool> g_ssbo_writes_sized{false};
 inline std::atomic<bool> g_front_skip_same{false};
+inline std::atomic<bool> g_plays_read_downloads{true};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -268,6 +273,8 @@ inline void ReadSwitch() {
                                 std::memory_order_relaxed);
     g_ssbo_writes_sized.store(Parse("EDEN_NX2_SSBO_WRITES_SIZED"), std::memory_order_relaxed);
     g_front_skip_same.store(Parse("EDEN_NX2_FRONT_SKIP_SAME"), std::memory_order_relaxed);
+    g_plays_read_downloads.store(!IsZero("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS"),
+                                 std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -530,6 +537,10 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: the sentenced image backlog is destroyed in paced frames.
 [[nodiscard]] inline bool PacedImageDestroy() noexcept {
     return g_paced_image_destroy.load(std::memory_order_relaxed);
+/// EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS=0: GPURender skips the read downloads it plays later, and an
+/// unlent read plays its download before its query flush. Off, both wait and flush as before.
+[[nodiscard]] inline bool PlaysReadDownloads() noexcept {
+    return g_plays_read_downloads.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_SSBO_WRITES_SIZED=1: a written native compute binding takes the size the word after
