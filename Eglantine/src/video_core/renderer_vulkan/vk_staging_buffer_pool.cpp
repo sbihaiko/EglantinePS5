@@ -223,11 +223,11 @@ bool StagingBufferPool::IsFree(u64 tick) const noexcept {
 }
 
 void StagingBufferPool::Retain(const StagingBufferRef& ref) {
-    // Stream ring regions keep the tick of their own allocation.
+    const auto lock = LockSharedPool();
     if (ref.buffer == StreamBuf()) {
+        stream_ring.Retain(static_cast<size_t>(ref.offset), ref.mapped_span.size(), Now());
         return;
     }
-    const auto lock = LockSharedPool();
     if (ref.log2_level < NUM_LEVELS) {
         for (StagingBuffer& entry : GetCache(ref.usage)[ref.log2_level].entries) {
             if (entry.index == ref.index) {
