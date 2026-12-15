@@ -2768,11 +2768,14 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     channel_state->native_compute_storage_buffers =
         (channel_state->native_compute_storage_buffers & ~(u64{1} << ssbo_index)) |
         (u64{native_pointer ? 1U : 0U} << ssbo_index);
+    const bool shrink = VideoCore::PortSwitches::SsboWritesSizedFor(
+        VideoCore::PortSwitches::SsboWritesSized(), is_written, native_pointer, table_pointer,
+        kepler_compute->InDlssEvaluation());
     Binding binding =
         table_pointer && holder == 0
             ? NULL_BINDING
             : StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
-                                   table_pointer, true);
+                                   table_pointer, true, true, shrink);
     // EDEN_NX2_PORT_PERF_CACHES (#57): keep the buffer when the binding did not change. Off,
     // StorageBufferBinding's own answer is used, as before.
     const Binding& prev = channel_state->compute_storage_buffers[ssbo_index];
@@ -5722,7 +5725,7 @@ void BufferCache<P>::TraceTablePointer(bool compute, size_t stage, size_t ssbo_i
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                              bool native_pointer, bool table_pointer,
-                                             bool compute, bool sized) const {
+                                             bool compute, bool sized, bool shrink) const {
     const bool reads_size_word =
         !(table_pointer && !is_written) && (!native_pointer || sized || compute);
     GPUVAddr gpu_addr{};
@@ -5771,7 +5774,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     thread_local std::array<std::array<CachedBinding, ways>, 512> binding_cache{};
     const u32 flags =
         (is_written ? 1U : 0U) | (native_pointer ? 2U : 0U) | (table_pointer ? 4U : 0U) |
-        (compute ? 8U : 0U) | (sized ? 16U : 0U);
+        (compute ? 8U : 0U) | (sized ? 16U : 0U) | (shrink ? 32U : 0U);
     const size_t owner = gpu_memory->GetID() + 1;
     const u64 serial = gpu_memory->MapSerial();
     auto& set = binding_cache[((gpu_addr ^ next_qword ^ flags) * 0x9E3779B97F4A7C15ULL) >> 55];
@@ -5812,8 +5815,12 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             // bound Fortune's Weave's DLSS input features to 266 bytes and dropped the rest.
             if (native_pointer) {
                 const u32 bare = (std::min)(memory_layout_size, static_cast<u32>(8_MiB));
-                // A declared size only extends the binding: a smaller one keeps the bare range, as
-                // the word after a bare pointer is not always a size.
+                // A declared size above the bare range extends the binding. A smaller one keeps
+                // the bare range, as the word after a bare pointer is not always a size. Only a
+                // written binding under EDEN_NX2_SSBO_WRITES_SIZED (shrink) takes a smaller one.
+                if (shrink && is_written && next_qword_is_size && packed_size < bare) {
+                    return packed_size;
+                }
                 if (sized && next_qword_is_size && packed_size > bare) {
                     return (std::min)(packed_size, limit);
                 }
