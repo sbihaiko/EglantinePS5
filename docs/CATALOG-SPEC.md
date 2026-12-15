@@ -27,6 +27,12 @@ Orbit Store (https://github.com/saawant12/orbit-store-ps5) is the visual referen
 6. The Lua host API in release 1 has HTTP and HTTPS, FTP, and SMB. NFS is later.
 7. The example catalog reads an HTTP directory listing.
 8. The project ships no catalog of any site.
+9. One press on "Download" downloads from the source with the highest priority. Square opens the "Download options" panel, which picks another source. This changes the behaviour of today, where a dialog asks each time.
+10. "Play when downloaded" stays in the Library. The Store title page has "Download and play" beside "Download".
+11. Each operation call of a catalog has its own Lua state.
+12. Each Lua state has a memory limit of 32 MB.
+13. An update or a DLC is offered by its file name. No version number is compared.
+14. The Finished list keeps the last 50 finished items.
 
 ## User Stories
 
@@ -61,7 +67,7 @@ Orbit Store (https://github.com/saawant12/orbit-store-ps5) is the visual referen
 29. As a player, I want a failed item to show its reason and a "Retry" button, so that I can try again.
 30. As a player, I want to retry a failed item from another source that has the title, so that one broken source does not block me.
 31. As a player, I want the Library row of a game in the queue to show its state and percent, so that I see progress from the Library.
-32. As a player, I want a game that is not installed to open the Downloads screen and not start, so that I never start a partial file.
+32. As a player, I want a game that is not installed never to start before its download ends, so that I never start a partial file.
 33. As a player, I want a finished file to be checked by size, and by hash when the catalog gives one, so that a broken file does not install.
 34. As a player, I want a finished file to move into the game files folder in one step, so that a partial file never shows as a game.
 35. As a player, I want a catalog that fails or hangs to show an error on its source, so that the emulator keeps running.
@@ -80,6 +86,7 @@ Orbit Store (https://github.com/saawant12/orbit-store-ps5) is the visual referen
 48. As a maintainer, I want an instruction limit and a memory limit per Lua call, so that a catalog cannot hang the launcher or use all the memory.
 49. As a maintainer, I want a contract version in each manifest, so that the contract can change without breaking old catalogs silently.
 50. As a player, I want to edit and remove a source in Settings, so that I do not edit `sources.json` by hand.
+51. As a player, I want "Download and play" on the title page and "Play when downloaded" in the Library, so that the game starts when its download ends.
 
 ## Implementation Decisions
 
@@ -108,7 +115,7 @@ These facts come from the code. The decisions below build on them.
 - **Lua adapter (new):** an embedded Lua 5.4 runtime. Each operation call runs in its own Lua state, because a list and a fetch of one source can run at the same time on two threads. A script keeps no data between calls.
 - **Lua host API (new):** the calls that the adapter gives a script. HTTP and HTTPS use the existing HTTP client, which gains custom headers. The FTP read client and the SMB client are new.
 - **Remote (existing, extended):** the backends table learns the `catalog:<id>` type. The merge of titles across sources (`SameGame`) and the install step stay as they are. The queue changes: a queue item holds the files that the player picked, and the queue gains pause, resume, reorder, a source change, a Finished list, and a hash check. A source file gains an optional hash.
-- **Launcher (existing, extended):** the existing download flow stays the base. New: the Store tab with the store grid, search, filters, and the title page; the Downloads screen, which takes the queue out of Settings > Downloads and adds tabs, pause, and reorder; the space check before the queue. Changed: the Library lists only installed games and games in the queue, and the "Download from" dialog becomes the "Download options" panel with a default source. Settings > Downloads keeps its source list and errors, and gains add, edit, remove, test, and order.
+- **Launcher (existing, extended):** the existing download flow stays the base. New: the Store tab with the store grid, search, filters, and the title page; the Downloads screen, which takes the queue out of Settings > Downloads and adds tabs, pause, and reorder; the space check before the queue. Changed: the Library lists only installed games and games in the queue, one press downloads from the default source, and the "Download from" dialog becomes the "Download options" panel. The download dialog stays for "Download and play" and "Play when downloaded". Settings > Downloads keeps its source list and errors, and gains add, edit, remove, test, and order.
 - **catalog-check tool (new):** runs a `lua` catalog on the Mac against the contract with the same host API.
 
 ### Manifest (schema)
@@ -187,7 +194,7 @@ The calls are `http.get`, `http.head`, `ftp.list`, `ftp.read`, `smb.list`, `smb.
 - The sandbox removes `io`, `os`, `package`, `debug`, `require`, `dofile`, `loadfile`, and the load of binary chunks.
 - An instruction hook checks the stop request and the time limit of the operation. After the limit passes, every later hook stops the script again, so that a script cannot catch the error and continue.
 - Each host call has its own timeout and asks the stop request at least one time per second, because the instruction hook does not run during a host call.
-- Each Lua state has a memory limit. The first value is 32 MB. This value is not yet measured on the console.
+- Each Lua state has a memory limit of 32 MB. This value is not yet measured on the console.
 - The sandbox does not limit the hosts that a catalog reaches. A catalog can send its settings, with the password, to any host. The player must trust a catalog as the player trusts any program.
 
 ### One store
@@ -213,7 +220,9 @@ States of a title: `Available` → `Queued` → `Downloading` → `Installed`; a
 - A file that fails a check is deleted, and the item is `Failed` with the reason.
 - All finished files of an item move into the game files folder and the updates folder in one step, the updates and DLC first.
 - A change of the source of an item deletes its partial files, and the download starts from byte 0.
-- A title that is not `Installed` does not start. Its row opens the Downloads screen.
+- A title that is not `Installed` does not start.
+- "Download and play" and "Play when downloaded" put the item first in the queue and open the existing download dialog. The game starts when the download ends.
+- The Finished list keeps the last 50 finished items, and it survives a restart.
 - The space check runs before an item enters the queue. It counts the free space, the bytes that the queue still needs, and a spare of 256 MB. An item with an unknown size enters the queue with a warning.
 
 ## Testing Decisions
@@ -221,13 +230,14 @@ States of a title: `Available` → `Queued` → `Downloading` → `Installed`; a
 - A good test drives the feature from outside, through the same seam the launcher uses, and checks what the player sees: the titles listed, the bytes on disk, the state, and the error text. It does not check internal calls.
 - **Seam 1, the download sources facade.** The host check of the download sources (prior art: the existing host check that runs a RomM source against `tools/romm-mock-server.py` and writes through `tools/ftp-mock-server.py`) gains these cases, each owned by one ticket:
   - #161, with a fake adapter: a refused manifest, two catalogs merged into one list, an adapter error, a hidden secret, and a hash mismatch.
-  - #163, with test scripts: each sandbox rule, the instruction limit, the memory limit, each time limit, a stop request, and each host call against a local test server.
+  - #163, with test scripts: each sandbox rule, the instruction limit, the memory limit, each time limit, a stop request, and the HTTP calls against a local test server.
+  - #168: the FTP calls and the SMB calls against local test servers.
   - #165: the example catalog against a local HTTP directory listing, with a full download and a resume from an offset.
-  - #166, with the RomM mock server or a fake adapter: pause, resume, reorder, a source change, the picked files, and the space check.
-- The FTP mock server of today only takes writes. The FTP read test needs a test server that lists and sends files. The SMB test needs an SMB test server. The SMB test server is not chosen yet.
-- **Seam 2, the launcher preview.** The host preview of the launcher (prior art: `tools/launcher/preview.sh`, which draws every screen with sample data) gains the Store, title, Downloads, space check, and Settings > Downloads screens, and a Library row in each download state. A reviewer compares the pictures with the prototypes.
+  - #169, with the RomM mock server or a fake adapter: pause, resume, reorder, a source change, the picked files, the Finished list, and the space check.
+- The FTP mock server of today only takes writes. The FTP read test of #168 needs a test server that lists and sends files. The SMB test needs an SMB test server. The SMB test server is not chosen yet.
+- **Seam 2, the launcher preview.** The host preview of the launcher (prior art: `tools/launcher/preview.sh`, which draws every screen with sample data) gains the Store, title, Downloads, and space check screens and a Library row in each download state (#166), and the Settings > Downloads screens (#170). A reviewer compares the pictures with the prototypes.
 - **catalog-check** has its own test: the example catalog passes, and a broken catalog fails on the named operation.
-- On the console: one manual run that downloads a small file from the example catalog, with a screenshot of each new screen attached to the ticket. This run needs #161, #163, #165, and #166. It is the last step of the spec and belongs to no single ticket.
+- On the console: one manual run that downloads a small file from the example catalog, with a screenshot of each new screen attached to the ticket. This run needs #161, #163, #165, #166, #169, and #170. It is the last step of the spec and belongs to no single ticket.
 
 ## Out of Scope
 
@@ -244,36 +254,25 @@ States of a title: `Available` → `Queued` → `Downloading` → `Installed`; a
 
 - The contract mirrors the existing `Source` interface, so a later adapter is one more class with no adapter code in the download manager. The file hash is the only field that the interface does not have today.
 - The `sprx` adapter would run native code in the emulator process with no isolation. It stays out of release 1 for that reason.
-- Tickets under this spec: #161 (registry, manifest, source type, adapter interface, hash check), #163 (Lua adapter, sandbox, and host API), #165 (catalog-check and the example catalog), #166 (queue changes, Settings > Downloads, Store and Downloads screens). Later: #162 (`http` adapter), #164 (`sprx` adapter).
-- Order: #161 first. #163 and #166 need only #161. #165 needs #163.
-- Story groups and their tickets: stories 1, 4, 5, 11, 33, 35, 36, 37, 39, 46, 49 are in #161. Stories 40, 41, 44, 45, 47, 48 are in #163. Stories 38, 42, 43 are in #165. Stories 2, 3, 6 to 10, 12 to 32, 34, 50 are in #166.
+- Tickets under this spec: #161 (registry, manifest, source type, adapter interface, hash check), #163 (Lua adapter, sandbox, and HTTP host calls), #168 (FTP read client and SMB client), #165 (catalog-check and the example catalog), #169 (queue changes), #170 (Settings > Downloads screens), #166 (Store, title page, Downloads screen, and Library). Later: #162 (`http` adapter), #164 (`sprx` adapter).
+- Order: #161 first. #163, #169, and #170 need only #161. #165 and #168 need #163. #166 needs #161 and #169.
+- Story groups and their tickets: stories 1, 4, 5, 11, 33, 35, 36, 37, 39, 46, 49 are in #161. Stories 41, 44, 45, 47, 48 are in #163. Story 40 is in #163 (HTTP) and #168 (FTP and SMB). Stories 38, 42, 43 are in #165. Stories 13, 20 to 22, 25 to 28, 30, 34 are in #169. Stories 2, 3, 6, 7, 8, 50 are in #170. Stories 9, 10, 12, 14 to 19, 23, 24, 29, 31, 32, 51 are in #166.
 - The full draft document is also on the branch `spec/catalog` as `docs/CATALOG-SPEC.md`.
-
-### Tickets that this spec needs and that do not exist yet
-
-The review of 2026-12-15 found work that is too large for its ticket. The acceptance criteria stay in the named ticket until the owner splits it.
-
-1. The FTP read client and the SMB client for the Lua host API. Both are new code, and the SMB client needs a library that builds for the PS5. Today this work is inside #163.
-2. The queue changes (picked files, pause, resume, reorder, source change, Finished list, space check). Today this work is inside #166.
-3. The Settings > Downloads screens (add, edit, remove, test, and order a source). Today this work is inside #166.
 
 ### Decisions that the review added, for the owner to confirm
 
-1. Each operation call has its own Lua state. The draft had one Lua state per source, which two threads cannot share.
-2. `fetch` in Lua sends the bytes through a download handle, because a game file does not fit in the Lua memory.
-3. The host API has `http.head`. A directory listing of `python3 -m http.server` gives no file size, and the example catalog needs the size.
-4. The contract has the optional field `identified`. Without it, two games match by name only through their file names.
-5. Each Lua state has a memory limit of 32 MB.
-6. An update or a DLC is offered by its file name. No version number is compared.
-7. The Finished list keeps the last 50 finished items and survives a restart.
-8. The "kind" filter of the Store has the values game, update, and DLC. "Update" shows the titles that have an offered update file.
-9. The "format" filter of the Store is the extension of the game file: NSP or XCI.
+1. `fetch` in Lua sends the bytes through a download handle, because a game file does not fit in the Lua memory.
+2. The host API has `http.head`. A directory listing of `python3 -m http.server` gives no file size, and the example catalog needs the size.
+3. The contract has the optional field `identified`. Without it, two games match by name only through their file names.
+4. The "kind" filter of the Store has the values game, update, and DLC. "Update" shows the titles that have an offered update file.
+5. The "format" filter of the Store is the extension of the game file: NSP or XCI.
+6. Triangle on a queued Library row opens the Downloads screen. Cross stays "Play when downloaded".
 
 ### Open points for the owner
 
-1. Today the download dialog starts the game when the download ends ("Download and play", "Play when downloaded"). The Store has no such flow in this spec. The owner must say whether "download and play" stays, and where.
-2. `sources.json` holds each password as plain text, and the FTP server of the console can serve this file to the home network.
-3. The hash check needs SHA-256, SHA-1, MD5, and CRC32 code in the console build. It is not yet checked which library gives them there.
+1. `sources.json` holds each password as plain text, and the FTP server of the console can serve this file to the home network.
+2. The hash check needs SHA-256, SHA-1, MD5, and CRC32 code in the console build. It is not yet checked which library gives them there.
+3. The SMB library for the PS5 and the SMB test server are not chosen (#168).
 
 ## Prototypes
 
@@ -320,4 +319,6 @@ Library: only the games on the console and the games in the queue, with their st
 Settings > Downloads: the sources in priority order, the catalog of each, Test, and the last error.
 
 ![7-settings-sources](catalog-spec/7-settings-sources.png)
+
+
 
