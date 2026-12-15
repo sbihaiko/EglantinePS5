@@ -177,11 +177,14 @@ inline void Nx2ClearGpuWrittenPages() {
 /// False only when no page of [device_address, device_address + size) has been GPU-written.
 /// Every range the buffer cache records as GPU-modified also marks its pages here, under its
 /// lock, so this answers MustFlushRegion without taking it. Ranges past the bitmap answer true.
+[[nodiscard]] inline bool Nx2MayBeGpuWrittenWordScan() noexcept {
+    // EDEN_NX2_PORT_WRITTEN_WORDS (#123/#132): read through the switch after ReadSwitch runs in
+    // CreateGPU, before any GPU work reaches this.
+    return VideoCore::PortSwitches::WrittenWords();
+}
+
 [[nodiscard]] inline bool Nx2MayBeGpuWritten(u64 device_address, u64 size) {
-    // EDEN_NX2_PORT_WRITTEN_WORDS (#123): read once, at the first call, as PerfCommon does.
-    // ReadSwitch runs in CreateGPU, before any GPU work reaches this, and the hot path then
-    // tests a cached bool instead of loading the atomic on every call.
-    static const bool word_scan = VideoCore::PortSwitches::WrittenWords();
+    const bool word_scan = Nx2MayBeGpuWrittenWordScan();
     return Nx2MayBeGpuWrittenWithScan(device_address, size, word_scan);
 }
 
