@@ -8,5 +8,23 @@ namespace Eden::Remote {
 bool CatalogSourcesEnabled();
 // EDEN_REMOTE_HASH_CHECK: checks a downloaded file against its source's hash (sha256, crc32).
 bool RemoteHashCheckEnabled();
+// EDEN_QUEUE_PICKED_FILES: a queue item is the picked files of a game, not all of them.
+bool QueuePickedFilesEnabled();
+// EDEN_QUEUE_UPDATE_ALONE: an update file of an installed game is queued alone.
+bool QueueUpdateAloneEnabled();
+// EDEN_QUEUE_DEFAULT_SOURCE: an item without a source uses the first source with its title.
+bool QueueDefaultSourceEnabled();
+// EDEN_QUEUE_PAUSE_RESUME: an item can pause and resume, and the Paused state survives a restart.
+bool QueuePauseResumeEnabled();
+// EDEN_QUEUE_REORDER: a waiting item can move in the queue.
+bool QueueReorderEnabled();
+// EDEN_QUEUE_SOURCE_CHANGE: an item can change source and restart from byte 0.
+bool QueueSourceChangeEnabled();
+// EDEN_QUEUE_FINISHED: the Finished list keeps the last 50 finished items.
+bool QueueFinishedEnabled();
+// EDEN_QUEUE_SPACE_CHECK: the queue checks free space before it takes an item.
+bool QueueSpaceCheckEnabled();
+// EDEN_QUEUE_SOURCE_REMOVED: items of a removed source become Failed with "source removed".
+bool QueueSourceRemovedEnabled();
 
 } // namespace Eden::Remote

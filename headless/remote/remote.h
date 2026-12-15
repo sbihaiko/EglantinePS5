@@ -12,13 +12,15 @@
 //   { "sources": [ { "type": "<type>", "name": "Home", ... } ] }
 //
 // What is kept, in config/remote/: queue.json (the download queue, one for all sources, so it goes
-// on after the app was closed) and <source>/catalog.json (each source's game list, so the Library
-// shows it at once and without a network); the covers go with the others (covers/remote-...tga).
+// on after the app was closed, with each item's picked files, order and Paused state),
+// finished.json (the last 50 finished items) and <source>/catalog.json (each source's game list,
+// so the Library shows it at once and without a network); the covers go with the others
+// (covers/remote-...tga).
 //
 // A download is written to the game files folder's .remote-downloads/<source>/<game>/, its
-// contents checked as they come (stream_check.h; a damaged file is deleted), and, once all of the
-// game's files are complete, moved to their places: the game's file to roms/, its
-// updates and DLC to updates/, so those only ever hold whole files of whole games. One that stopped (the app closed, a game started, the network went
+// contents and hash checked as they come (stream_check.h, file_hash.h; a damaged file is deleted),
+// and, once all of the item's picked files are complete, moved to their places: the game's file to
+// roms/, its updates and DLC to updates/, so those only ever hold whole files of whole games. One that stopped (the app closed, a game started, the network went
 // away) goes on from where it was, its last 4 MB fetched again in case of a power cut;
 // .remote-downloads/ keeps nothing else (a cancel deletes a game's folder, the next start whatever
 // is not queued). Everything runs on two threads of this file's own; the menu only reads their
@@ -106,7 +108,8 @@ std::string TitleKey(const Game& game);
 
 // verifying: a download that goes on from where it was reads what its file has so far first, for
 // the check of its contents (stream_check.h); done goes up to where the download goes on.
-enum class State : std::uint8_t { queued, downloading, verifying, failed };
+// paused: the item keeps its partial file until Resume.
+enum class State : std::uint8_t { queued, downloading, verifying, failed, paused };
 struct Download {
     std::string source;
     std::string id;
@@ -158,10 +161,41 @@ std::vector<Title> Titles();
 bool Find(const std::string& source, const std::string& id, Game* game);
 std::vector<Download> Downloads();
 
+// Which files of a game a queue item takes: its game file, everything, or one named file.
+enum class Pick : std::uint8_t { game, everything, file };
+
+struct QueueItem {
+    std::string title;  // a title's key (Title::key); with no source, the first source that has it
+    std::string source; // the source's key; empty with a title uses sources.json order
+    std::string id;     // the source's game id; optional with a title
+    Pick pick = Pick::game;
+    std::string file;   // the file's name when pick is file
+    bool first = false; // ahead of every waiting item
+};
+
+struct FinishedItem {
+    std::string source;
+    std::string id;
+    std::string name;
+    std::uint64_t size = 0;
+};
+
 // Puts a game in the download queue: first (it is played as soon as it is there) or last. A game
 // whose download failed is tried again. False when the source has no such game, or when the same
 // game (SameGame) is already queued from another source.
 bool Enqueue(const std::string& source, const std::string& id, bool first);
+// Puts an item, with its picked files, in the queue; error says why it was refused.
+bool Enqueue(const QueueItem& item, std::string* error = nullptr);
+// Pauses an item (it keeps its partial file) or resumes it from there.
+bool Pause(const std::string& source, const std::string& id);
+bool Resume(const std::string& source, const std::string& id);
+// Moves a waiting item to a position in the queue.
+bool Move(const std::string& source, const std::string& id, std::size_t position);
+// Changes an item's source: its partial files are deleted and it restarts from byte 0 there.
+bool ChangeSource(const std::string& source, const std::string& id, const std::string& new_source,
+                  std::string* error = nullptr);
+// The last finished items, oldest first (at most 50).
+std::vector<FinishedItem> Finished();
 // Takes a game out of the queue; what it had downloaded is deleted.
 bool Cancel(const std::string& source, const std::string& id);
 // The files of a game that are on the console, as full paths.

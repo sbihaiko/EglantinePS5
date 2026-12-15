@@ -61,6 +61,15 @@ struct Entry {
     std::uint64_t done = 0;
     std::uint64_t total = 0;
     std::string error;
+    Pick pick = Pick::everything; // an old queue entry kept all of its game's files
+    std::string pick_file;        // the file's name when pick is file
+};
+
+// A source change asked for while its item is downloading: it applies when the transfer stops.
+struct Change {
+    std::uint64_t serial = 0;
+    std::string source;
+    std::string id;
 };
 
 struct SourceState {
@@ -97,6 +106,9 @@ struct Shared {
     // Deleted by the download thread without the lock (a file of gigabytes takes a while), and
     // before it begins another download: one of the same game finds nothing of the old one.
     std::vector<Discard> discards;
+    std::vector<Change> changes; // source changes waiting for the transfer to stop
+    std::vector<FinishedItem> finished; // the last finished items, oldest first
+    bool finished_read = false;
     FtpServer ftp; // where the downloads are written (sources.json's "ftp_port" and sign-in)
     // The covers on the console (CoverPath), known without asking the drive: the menu asks for
     // them often, and a drive busy with a download can keep it waiting.
@@ -110,6 +122,8 @@ struct Shared {
     // Read by the transfers' stop questions, without the lock.
     std::atomic<bool> halt{true};
     std::atomic<std::uint64_t> cancel{0};
+    std::atomic<std::uint64_t> pause{0};
+    std::atomic<std::uint64_t> change{0};
     std::atomic<std::uint64_t> current{0};
     std::atomic<std::uint64_t> current_done{0};
     std::atomic<std::uint64_t> current_rate{0}; // bytes a second, smoothed; 0 until a second went by
@@ -234,6 +248,29 @@ const Game* FindGame(const Shared& s, const std::string& source, const std::stri
         for (const Game& game : state->games)
             if (game.id == id) return &game;
     return nullptr;
+}
+
+// The files an entry downloads: all of a game's files for an old entry, its game file alone for
+// the common Download, or the one file it picked.
+std::vector<Part> SelectedParts(const Game& game, const Entry& entry) {
+    if (game.parts.empty()) return {};
+    if (entry.pick == Pick::everything) return game.parts;
+    if (entry.pick == Pick::game) return {game.parts.front()};
+    for (const Part& part : game.parts)
+        if (part.name == entry.pick_file) return {part};
+    return {};
+}
+
+std::uint64_t SelectedSize(const std::vector<Part>& parts) {
+    std::uint64_t bytes = 0;
+    for (const Part& part : parts) bytes += part.size;
+    return bytes;
+}
+
+std::vector<std::string> PartNames(const std::vector<Part>& parts) {
+    std::vector<std::string> names;
+    for (const Part& part : parts) names.push_back(part.name);
+    return names;
 }
 
 // A title ID as 16 capital hex digits; empty when it is none.
@@ -364,7 +401,15 @@ void LoadCatalog(Shared& s, SourceState& state) {
 
 void SaveQueue(Shared& s) {
     Json entries = Json::array();
-    for (const Entry& entry : s.queue) entries.push_back({{"source", entry.source}, {"id", entry.id}});
+    for (const Entry& entry : s.queue) {
+        Json saved = {{"source", entry.source}, {"id", entry.id}};
+        if (QueuePickedFilesEnabled()) {
+            saved["pick"] = entry.pick == Pick::everything ? "everything" : entry.pick == Pick::game ? "game" : "file";
+            if (entry.pick == Pick::file) saved["pick_file"] = entry.pick_file;
+        }
+        if (QueuePauseResumeEnabled() && entry.state == State::paused) saved["paused"] = true;
+        entries.push_back(std::move(saved));
+    }
     if (!WriteFile(s.paths.config + "/queue.json", entries.dump())) Log("could not write queue.json");
 }
 
@@ -377,8 +422,58 @@ void LoadQueue(Shared& s) {
         entry.serial = ++s.serials;
         entry.source = Text(item, "source");
         entry.id = Text(item, "id");
+        // An old queue file has no pick: each item keeps all files of its game.
+        entry.pick = Pick::everything;
+        if (QueuePickedFilesEnabled()) {
+            const std::string pick = Text(item, "pick");
+            if (pick == "game") entry.pick = Pick::game;
+            else if (pick == "file") {
+                entry.pick = Pick::file;
+                entry.pick_file = Text(item, "pick_file");
+            }
+        }
+        if (QueuePauseResumeEnabled()) {
+            const auto paused = item.find("paused");
+            if (paused != item.end() && paused->is_boolean() && paused->get<bool>()) entry.state = State::paused;
+        }
         s.queue.push_back(entry);
     }
+}
+
+void PruneFinished(Shared& s) {
+    constexpr std::size_t kKeep = 50;
+    if (s.finished.size() > kKeep) s.finished.erase(s.finished.begin(), s.finished.end() - kKeep);
+}
+
+void SaveFinished(Shared& s) {
+    if (!QueueFinishedEnabled()) return;
+    Json entries = Json::array();
+    for (const FinishedItem& item : s.finished)
+        entries.push_back({{"source", item.source}, {"id", item.id}, {"name", item.name}, {"size", item.size}});
+    if (!WriteFile(s.paths.config + "/finished.json", entries.dump())) Log("could not write finished.json");
+}
+
+void LoadFinished(Shared& s) {
+    if (!QueueFinishedEnabled()) return;
+    const Json entries = Json::parse(ReadFile(s.paths.config + "/finished.json"), nullptr, false);
+    if (!entries.is_array()) return;
+    for (const Json& item : entries) {
+        if (!item.is_object()) continue;
+        FinishedItem finished;
+        finished.source = Text(item, "source");
+        finished.id = Text(item, "id");
+        finished.name = Text(item, "name");
+        finished.size = Unsigned(item, "size");
+        if (!finished.name.empty()) s.finished.push_back(std::move(finished));
+    }
+    PruneFinished(s);
+}
+
+void AddFinished(Shared& s, const FinishedItem& item) {
+    if (!QueueFinishedEnabled()) return;
+    s.finished.push_back(item);
+    PruneFinished(s);
+    SaveFinished(s);
 }
 
 // ---- sources.json ----
@@ -453,6 +548,17 @@ std::string FinalPath(const Paths& paths, const Part& part) {
     return (part.update ? paths.updates : paths.roms) + "/" + part.name;
 }
 
+// Whether the transfer of the current entry must stop: the app stops, it is cancelled, paused, or
+// it changes source.
+bool TransferStopped(const Shared& s) {
+    const std::uint64_t current = s.current.load();
+    const auto asked = [&](const std::atomic<std::uint64_t>& flag) {
+        const std::uint64_t serial = flag.load();
+        return serial != 0 && serial == current;
+    };
+    return s.halt.load() || asked(s.cancel) || asked(s.pause) || asked(s.change);
+}
+
 // The bytes of a download, to its file in .remote-downloads/ through the console's FTP server
 // (ftp.h): the app does not write it itself. Its contents are checked as they go by (StreamCheck).
 
@@ -504,10 +610,7 @@ class FileReceiver final : public Receiver {
         }
         return true;
     }
-    bool stopped() override {
-        const Shared& s = State_();
-        return s.halt.load() || (s.cancel.load() != 0 && s.cancel.load() == s.current.load());
-    }
+    bool stopped() override { return TransferStopped(State_()); }
     // Why the server did not take the file; empty when it did.
     const std::string& error() const { return error_; }
 
@@ -547,7 +650,7 @@ bool FeedFromDrive(StreamCheck& check, FileHash& hash, const std::string& path, 
     std::vector<char> buffer(1u << 20);
     bool stopped = false;
     for (std::uint64_t done = 0; done < start;) {
-        if (s.halt.load() || (s.cancel.load() != 0 && s.cancel.load() == s.current.load())) {
+        if (TransferStopped(s)) {
             stopped = true;
             break;
         }
@@ -641,8 +744,7 @@ Outcome DownloadPart(Source& source, const Paths& paths, const FtpServer& ftp, c
 
 // A game whose files are all downloaded: they go to their places, its updates and DLC first, so
 // the game appears in the Library with all of it. A file that was there already stays as it was.
-bool PlaceParts(const Paths& paths, const Game& game, std::string* error) {
-    std::vector<Part> parts = game.parts;
+bool PlaceParts(const Paths& paths, const Game& game, std::vector<Part> parts, std::string* error) {
     std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.update && !b.update; });
     for (const Part& part : parts) {
         const std::string staged = StagedPath(paths, game, part);
@@ -674,13 +776,11 @@ void RemoveStaged(const Paths& paths, const std::string& source, const std::stri
 
 // What a cancelled download leaves: its folder in .remote-downloads/. Nothing of it is in roms/
 // or updates/ yet (PlaceParts), so nothing there is touched. The download thread deletes it.
-void DiscardParts(Shared& s, const std::string& source, const std::string& id, const Game* game) {
-    Discard discard{source, id, {}};
-    if (game != nullptr)
-        for (const Part& part : game->parts) discard.names.push_back(part.name);
-    s.discards.push_back(std::move(discard));
+void DiscardParts(Shared& s, const std::string& source, const std::string& id, const std::vector<std::string>& names) {
+    s.discards.push_back(Discard{source, id, names});
     s.wake.notify_all();
 }
+
 
 // What of a file is on the console: all of it, or what its download has so far.
 std::uint64_t PresentOf(const Paths& paths, const Game& game, const Part& part) {
@@ -689,9 +789,10 @@ std::uint64_t PresentOf(const Paths& paths, const Game& game, const Part& part) 
     return static_cast<std::uint64_t>(whole >= 0 ? whole : std::max<std::int64_t>(started, 0));
 }
 
-std::uint64_t Present(const Paths& paths, const Game& game) {
+
+std::uint64_t PresentParts(const Paths& paths, const Game& game, const std::vector<Part>& parts) {
     std::uint64_t bytes = 0;
-    for (const Part& part : game.parts) bytes += PresentOf(paths, game, part);
+    for (const Part& part : parts) bytes += PresentOf(paths, game, part);
     return bytes;
 }
 
@@ -849,37 +950,44 @@ void DownloadThread() {
         const Game* found = FindGame(s, entry.source, entry.id);
         if (state == nullptr || state->source == nullptr || found == nullptr) {
             entry.state = State::failed;
-            entry.error = state == nullptr ? "Its source is no longer in sources.json" :
+            entry.error = state == nullptr ? (QueueSourceRemovedEnabled() ? "source removed" : "Its source is no longer in sources.json") :
                           state->source == nullptr ? state->error : "Its source no longer has this game";
             continue;
         }
         const std::uint64_t serial = entry.serial;
         const Game game = *found;
+        const Entry selection = entry;
+        const std::vector<Part> selected = SelectedParts(game, selection);
+        if (selected.empty()) {
+            entry.state = State::failed;
+            entry.error = "Its source no longer has the picked file";
+            continue;
+        }
         const std::shared_ptr<Source> source = state->source;
         const Paths paths = s.paths;
         const FtpServer ftp = s.ftp;
         entry.state = State::downloading;
         entry.error.clear();
-        entry.total = game.size;
+        entry.total = SelectedSize(selected);
         s.current.store(serial);
-        s.current_done.store(Present(paths, game));
+        s.current_done.store(PresentParts(paths, game, selected));
         s.current_rate.store(0);
         s.transferring = true;
         lock.unlock();
 
-        // Each file to .remote-downloads/, then all of them to their places (PlaceParts).
-        std::vector<Part> parts = game.parts;
+        // Each picked file to .remote-downloads/, then all of them to their places (PlaceParts).
+        std::vector<Part> parts = selected;
         std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.update && !b.update; });
         Outcome outcome = Outcome::done;
         std::string error;
         try {
             for (const Part& part : parts) {
-                // What the game's other files have on the console, for the progress.
-                const std::uint64_t base = Present(paths, game) - PresentOf(paths, game, part);
+                // What the game's other picked files have on the console, for the progress.
+                const std::uint64_t base = PresentParts(paths, game, selected) - PresentOf(paths, game, part);
                 outcome = DownloadPart(*source, paths, ftp, game, part, base, &error);
                 if (outcome != Outcome::done) break;
             }
-            if (outcome == Outcome::done && !PlaceParts(paths, game, &error)) outcome = Outcome::failed;
+            if (outcome == Outcome::done && !PlaceParts(paths, game, selected, &error)) outcome = Outcome::failed;
         } catch (const std::exception& problem) {
             // Nothing a server sends ends the app: the download fails, and stays out of the way
             // until the player tries it again.
@@ -891,20 +999,64 @@ void DownloadThread() {
         s.transferring = false;
         s.current.store(0);
         const bool cancelled = s.cancel.load() == serial;
+        const bool paused = s.pause.load() == serial;
+        const bool changed = s.change.load() == serial;
         if (cancelled) s.cancel.store(0);
+        if (paused) s.pause.store(0);
+        if (changed) s.change.store(0);
         const auto at = std::find_if(s.queue.begin(), s.queue.end(), [&](const Entry& e) { return e.serial == serial; });
         // Cancelled once it was all in place already: it is done, and on the console.
         if (cancelled && outcome != Outcome::done) {
-            DiscardParts(s, game.source, game.id, &game);
+            DiscardParts(s, game.source, game.id, PartNames(selected));
             if (at != s.queue.end()) s.queue.erase(at);
             SaveQueue(s);
         } else if (outcome == Outcome::done) {
             RemoveStaged(paths, game.source, game.id, {});
-            if (at != s.queue.end()) s.queue.erase(at);
+            if (at != s.queue.end()) {
+                std::uint64_t size = 0;
+                for (const Part& part : selected) {
+                    const std::int64_t bytes = FileSize(FinalPath(paths, part));
+                    if (bytes >= 0) size += static_cast<std::uint64_t>(bytes);
+                }
+                if (size == 0) size = SelectedSize(selected);
+                AddFinished(s, {at->source, at->id, game.name.empty() ? game.file : game.name, size});
+                s.queue.erase(at);
+            }
             SaveQueue(s);
             ++s.generation;
+        } else if (changed && at != s.queue.end()) {
+            const auto pending = std::find_if(s.changes.begin(), s.changes.end(),
+                                              [&](const Change& change) { return change.serial == serial; });
+            if (pending != s.changes.end()) {
+                const Change change = *pending;
+                s.changes.erase(pending);
+                // The old files go, and the new source starts from byte 0.
+                RemoveStaged(paths, game.source, game.id, PartNames(selected));
+                Entry switched = *at;
+                switched.source = change.source;
+                switched.id = change.id;
+                if (const Game* target = FindGame(s, change.source, change.id)) {
+                    const std::vector<Part> target_parts = SelectedParts(*target, switched);
+                    RemoveStaged(paths, change.source, change.id, PartNames(target_parts));
+                    at->source = change.source;
+                    at->id = change.id;
+                    at->state = State::queued;
+                    at->error.clear();
+                    at->done = PresentParts(paths, *target, target_parts);
+                    at->total = SelectedSize(target_parts);
+                    SaveQueue(s);
+                    ++s.generation;
+                } else {
+                    at->state = State::failed;
+                    at->error = "Its source no longer has this game";
+                }
+            }
+        } else if (paused && outcome != Outcome::done && at != s.queue.end()) {
+            at->state = State::paused;
+            at->done = PresentParts(paths, game, selected);
+            SaveQueue(s);
         } else if (at != s.queue.end()) {
-            at->done = Present(paths, game);
+            at->done = PresentParts(paths, game, selected);
             if (outcome == Outcome::stopped) {
                 at->state = State::queued; // goes on when the menu is back
             } else {
@@ -915,6 +1067,68 @@ void DownloadThread() {
         }
         s.wake.notify_all();
     }
+}
+
+// Every source's games, grouped as titles, without locking (the caller holds the lock).
+std::vector<Title> GroupedTitles(const Shared& s) {
+    std::vector<Title> titles;
+    for (const auto& state : s.sources)
+        for (const Game& game : state->games) {
+            Title* title = nullptr;
+            for (Title& other : titles)
+                if (std::none_of(other.games.begin(), other.games.end(),
+                                 [&](const Game& g) { return g.source == game.source; }) &&
+                    SameGame(other.games.front(), game)) {
+                    title = &other;
+                    break;
+                }
+            if (title == nullptr) {
+                std::string key = TitleKey(game);
+                for (int n = 2; std::any_of(titles.begin(), titles.end(), [&](const Title& t) { return t.key == key; }); ++n)
+                    key = TitleKey(game) + "#" + std::to_string(n);
+                titles.push_back({key, {}});
+                title = &titles.back();
+            }
+            title->games.push_back(game);
+        }
+    return titles;
+}
+
+// What the queue still has to download, for the space check.
+std::uint64_t QueueNeed(const Shared& s) {
+    std::uint64_t total = 0;
+    for (const Entry& entry : s.queue) {
+        if (entry.state == State::failed) continue;
+        const Game* game = FindGame(s, entry.source, entry.id);
+        if (game == nullptr) continue;
+        const std::vector<Part> parts = SelectedParts(*game, entry);
+        const std::uint64_t full = SelectedSize(parts);
+        const std::uint64_t have = PresentParts(s.paths, *game, parts);
+        if (full > have) total += full - have;
+    }
+    return total;
+}
+
+bool HasPickedFile(const Entry& entry, const Game& game) {
+    if (entry.pick != Pick::file) return true;
+    return std::any_of(game.parts.begin(), game.parts.end(), [&](const Part& part) { return part.name == entry.pick_file; });
+}
+
+// Changes an entry's source right away (the entry is not transferring): its old partial files go,
+// and the new source starts from byte 0.
+void SwitchSourceNow(Shared& s, Entry& entry, const Game& old_game, const Game& new_game) {
+    RemoveStaged(s.paths, old_game.source, old_game.id, PartNames(SelectedParts(old_game, entry)));
+    Entry switched = entry;
+    switched.source = new_game.source;
+    switched.id = new_game.id;
+    const std::vector<Part> new_parts = SelectedParts(new_game, switched);
+    RemoveStaged(s.paths, new_game.source, new_game.id, PartNames(new_parts));
+    entry.source = new_game.source;
+    entry.id = new_game.id;
+    entry.state = State::queued;
+    entry.error.clear();
+    entry.total = SelectedSize(new_parts);
+    entry.done = PresentParts(s.paths, new_game, new_parts);
 }
 
 } // namespace
@@ -999,6 +1213,21 @@ std::string TitleKey(const Game& game) {
 void Start(const Paths& paths, CoverWriter writer, FolderLister lister) {
     Shared& s = State_();
     std::unique_lock lock(s.lock);
+    if (!s.paths.config.empty() && s.paths.config != paths.config) {
+        // Another console's folders: nothing of the old queue or Finished list belongs to them.
+        s.queue.clear();
+        s.finished.clear();
+        s.discards.clear();
+        s.changes.clear();
+        s.sources.clear();
+        s.covers.clear();
+        s.ftp = FtpServer{};
+        s.queue_read = false;
+        s.finished_read = false;
+        s.cancel.store(0);
+        s.pause.store(0);
+        s.change.store(0);
+    }
     s.paths = paths;
     s.writer = writer;
     s.lister = lister;
@@ -1008,12 +1237,27 @@ void Start(const Paths& paths, CoverWriter writer, FolderLister lister) {
     if (!s.queue_read) {
         s.queue_read = true;
         LoadQueue(s);
-        // What each one has on the console already, before its download goes on.
+    }
+    if (!s.finished_read) {
+        s.finished_read = true;
+        LoadFinished(s);
+    }
+    // What each one has on the console already, before its download goes on.
+    for (Entry& entry : s.queue)
+        if (const Game* game = FindGame(s, entry.source, entry.id)) {
+            const std::vector<Part> parts = SelectedParts(*game, entry);
+            entry.total = SelectedSize(parts);
+            entry.done = PresentParts(s.paths, *game, parts);
+        }
+    if (QueueSourceRemovedEnabled()) {
+        bool changed = false;
         for (Entry& entry : s.queue)
-            if (const Game* game = FindGame(s, entry.source, entry.id)) {
-                entry.total = game->size;
-                entry.done = Present(s.paths, *game);
+            if (FindSource(s, entry.source) == nullptr) {
+                if (entry.state != State::failed || entry.error != "source removed") changed = true;
+                entry.state = State::failed;
+                entry.error = "source removed";
             }
+        if (changed) SaveQueue(s);
     }
     RemoveLeftovers(s);
     for (Entry& entry : s.queue)
@@ -1142,53 +1386,278 @@ std::vector<Download> Downloads() {
         download.rate = entry.state == State::downloading ? s.current_rate.load() : 0;
         download.total = entry.total;
         if (download.total == 0)
-            if (const Game* game = FindGame(s, entry.source, entry.id)) download.total = game->size;
+            if (const Game* game = FindGame(s, entry.source, entry.id))
+                download.total = SelectedSize(SelectedParts(*game, entry));
         download.error = entry.error;
         list.push_back(std::move(download));
     }
     return list;
 }
 
-bool Enqueue(const std::string& source, const std::string& id, bool first) {
+bool Enqueue(const QueueItem& item, std::string* error) {
     Shared& s = State_();
     const std::lock_guard lock(s.lock);
-    const Game* game = FindGame(s, source, id);
-    if (game == nullptr) return false;
+    const auto fail = [&](const std::string& why) {
+        if (error != nullptr) *error = why;
+        return false;
+    };
+    Game targetGame;
+    std::string source = item.source;
+    std::string id = item.id;
+    if (!item.title.empty()) {
+        const std::vector<Title> titles = GroupedTitles(s);
+        const Title* title = nullptr;
+        for (const Title& t : titles)
+            if (t.key == item.title) {
+                title = &t;
+                break;
+            }
+        if (title == nullptr || title->games.empty()) return fail("There is no such title");
+        const Game* chosen = nullptr;
+        if (!source.empty()) {
+            for (const Game& game : title->games)
+                if (game.source == source && (id.empty() || game.id == id)) {
+                    chosen = &game;
+                    break;
+                }
+        } else {
+            if (!QueueDefaultSourceEnabled()) return fail("A source is required");
+            if (id.empty()) chosen = &title->games.front();
+            else
+                for (const Game& game : title->games)
+                    if (game.id == id) {
+                        chosen = &game;
+                        break;
+                    }
+        }
+        if (chosen == nullptr) return fail("The source does not have this title");
+        targetGame = *chosen;
+        source = chosen->source;
+        id = chosen->id;
+    } else if (source.empty()) {
+        if (!QueueDefaultSourceEnabled()) return fail("A source is required");
+        for (const auto& state : s.sources)
+            for (const Game& game : state->games)
+                if (game.id == id) {
+                    targetGame = game;
+                    source = state->key;
+                    break;
+                }
+        if (source.empty()) return fail("There is no such game");
+        id = targetGame.id;
+    } else {
+        const Game* found = FindGame(s, source, id);
+        if (found == nullptr) return fail("The source does not have this game");
+        targetGame = *found;
+    }
+
+    Pick pick = item.pick;
+    std::string pick_file = item.file;
+    if (!QueuePickedFilesEnabled()) {
+        pick = Pick::everything;
+        pick_file.clear();
+    }
+    if (pick == Pick::file) {
+        if (!QueueUpdateAloneEnabled()) return fail("Single-file picks are off");
+        const auto part = std::find_if(targetGame.parts.begin(), targetGame.parts.end(),
+                                       [&](const Part& p) { return p.name == pick_file; });
+        if (pick_file.empty() || part == targetGame.parts.end()) return fail("The game has no such file");
+        if (part->update && FileSize(s.paths.updates + "/" + part->name) >= 0)
+            return fail("That update file is already in the updates folder");
+    }
+    Entry candidate;
+    candidate.pick = pick;
+    candidate.pick_file = pick_file;
+    const std::vector<Part> parts = SelectedParts(targetGame, candidate);
+    if (parts.empty()) return fail("The game has no such file");
+
     auto at = std::find_if(s.queue.begin(), s.queue.end(),
                            [&](const Entry& entry) { return entry.source == source && entry.id == id; });
-    if (at == s.queue.end()) {
-        // The same game from another source is already coming.
-        for (const Entry& entry : s.queue)
-            if (const Game* other = FindGame(s, entry.source, entry.id); other && SameGame(*other, *game)) return false;
-        Entry entry;
-        entry.serial = ++s.serials;
-        entry.source = source;
-        entry.id = id;
-        entry.total = game->size;
-        entry.done = Present(s.paths, *game);
-        if (first) s.queue.push_front(entry);
-        else s.queue.push_back(entry);
-    } else {
+    if (at != s.queue.end()) {
         if (at->state == State::failed) {
             at->state = State::queued;
             at->error.clear();
+            if (const Game* game = FindGame(s, at->source, at->id)) {
+                const std::vector<Part> picked = SelectedParts(*game, *at);
+                at->total = SelectedSize(picked);
+                at->done = PresentParts(s.paths, *game, picked);
+            }
         }
-        // Cancelled while it downloads, and wanted again before the download stopped: it goes on.
         if (s.cancel.load() == at->serial) s.cancel.store(0);
-        // Played now: it comes before the others (the one downloading goes on first).
-        if (first && at->state == State::queued && at != s.queue.begin()) {
+        if (item.first && at->state == State::queued) {
             Entry entry = *at;
             s.queue.erase(at);
-            const auto after = std::find_if(s.queue.begin(), s.queue.end(),
-                                            [](const Entry& e) {
-                                                return e.state != State::downloading && e.state != State::verifying;
-                                            });
-            s.queue.insert(after, entry);
+            const auto before = std::find_if(s.queue.begin(), s.queue.end(),
+                                             [](const Entry& e) { return e.state == State::queued; });
+            s.queue.insert(before, entry);
         }
+        SaveQueue(s);
+        s.wake.notify_all();
+        return true;
+    }
+
+    // The same game from another source is already queued; a failed one may try that source.
+    for (auto other = s.queue.begin(); other != s.queue.end(); ++other) {
+        const Game* queuedGame = FindGame(s, other->source, other->id);
+        if (queuedGame == nullptr || !SameGame(*queuedGame, targetGame)) continue;
+        if (other->state == State::failed && QueueSourceChangeEnabled()) {
+            if (!HasPickedFile(*other, targetGame)) return fail("The new source does not have the picked file");
+            SwitchSourceNow(s, *other, *queuedGame, targetGame);
+            if (item.first) {
+                Entry entry = *other;
+                s.queue.erase(other);
+                const auto before = std::find_if(s.queue.begin(), s.queue.end(),
+                                                 [](const Entry& e) { return e.state == State::queued; });
+                s.queue.insert(before, entry);
+            }
+            SaveQueue(s);
+            s.wake.notify_all();
+            return true;
+        }
+        return fail("The game is already in the queue");
+    }
+
+    const std::uint64_t full = SelectedSize(parts);
+    const std::uint64_t present = PresentParts(s.paths, targetGame, parts);
+    const std::uint64_t need = full > present ? full - present : 0;
+    if (QueueSpaceCheckEnabled() && need > 0) {
+        std::uint64_t space = 0;
+        if (FreeSpace(s.paths.roms, &space)) {
+            const std::uint64_t required = QueueNeed(s) + need + kSpare;
+            if (space < required)
+                return fail("Not enough free space: " + Size(space) + " free, " + Size(required - space) + " missing");
+        }
+    }
+    Entry entry;
+    entry.serial = ++s.serials;
+    entry.source = source;
+    entry.id = id;
+    entry.pick = pick;
+    entry.pick_file = pick_file;
+    entry.total = full;
+    entry.done = present;
+    if (item.first) {
+        const auto before = std::find_if(s.queue.begin(), s.queue.end(),
+                                         [](const Entry& e) { return e.state == State::queued; });
+        s.queue.insert(before, entry);
+    } else {
+        s.queue.push_back(entry);
     }
     SaveQueue(s);
     s.wake.notify_all();
     return true;
+}
+
+bool Enqueue(const std::string& source, const std::string& id, bool first) {
+    QueueItem item;
+    item.source = source;
+    item.id = id;
+    item.first = first;
+    item.pick = QueuePickedFilesEnabled() ? Pick::game : Pick::everything;
+    return Enqueue(item, nullptr);
+}
+
+bool Pause(const std::string& source, const std::string& id) {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    if (!QueuePauseResumeEnabled()) return false;
+    const auto at = std::find_if(s.queue.begin(), s.queue.end(),
+                                 [&](const Entry& entry) { return entry.source == source && entry.id == id; });
+    if (at == s.queue.end()) return false;
+    if (at->state == State::paused) return true;
+    if (at->state == State::queued) {
+        at->state = State::paused;
+        SaveQueue(s);
+        s.wake.notify_all();
+        return true;
+    }
+    if (at->state == State::downloading || at->state == State::verifying) {
+        s.pause.store(at->serial);
+        s.wake.notify_all();
+        return true;
+    }
+    return false;
+}
+
+bool Resume(const std::string& source, const std::string& id) {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    if (!QueuePauseResumeEnabled()) return false;
+    const auto at = std::find_if(s.queue.begin(), s.queue.end(),
+                                 [&](const Entry& entry) { return entry.source == source && entry.id == id; });
+    if (at == s.queue.end() || at->state != State::paused) return false;
+    at->state = State::queued;
+    at->error.clear();
+    if (const Game* game = FindGame(s, at->source, at->id)) {
+        const std::vector<Part> parts = SelectedParts(*game, *at);
+        at->done = PresentParts(s.paths, *game, parts);
+    }
+    SaveQueue(s);
+    s.wake.notify_all();
+    return true;
+}
+
+bool Move(const std::string& source, const std::string& id, std::size_t position) {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    if (!QueueReorderEnabled()) return false;
+    const auto at = std::find_if(s.queue.begin(), s.queue.end(),
+                                 [&](const Entry& entry) { return entry.source == source && entry.id == id; });
+    if (at == s.queue.end() || at->state != State::queued) return false;
+    Entry entry = *at;
+    s.queue.erase(at);
+    if (position > s.queue.size()) position = s.queue.size();
+    s.queue.insert(s.queue.begin() + static_cast<std::ptrdiff_t>(position), entry);
+    SaveQueue(s);
+    s.wake.notify_all();
+    return true;
+}
+
+bool ChangeSource(const std::string& source, const std::string& id, const std::string& new_source,
+                  std::string* error) {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    const auto fail = [&](const std::string& why) {
+        if (error != nullptr) *error = why;
+        return false;
+    };
+    if (!QueueSourceChangeEnabled()) return fail("Source change is off");
+    const auto at = std::find_if(s.queue.begin(), s.queue.end(),
+                                 [&](const Entry& entry) { return entry.source == source && entry.id == id; });
+    if (at == s.queue.end()) return fail("The game is not in the queue");
+    const Game* oldGame = FindGame(s, source, id);
+    if (oldGame == nullptr) return fail("Its source no longer has this game");
+    const auto state = FindSource(s, new_source);
+    if (state == nullptr) return fail("There is no such source");
+    if (state->source == nullptr) return fail(state->error.empty() ? "The source is not usable" : state->error);
+    const Game* target = nullptr;
+    for (const Game& game : state->games)
+        if (SameGame(*oldGame, game)) {
+            target = &game;
+            break;
+        }
+    if (target == nullptr) return fail("The new source does not have this title");
+    if (!HasPickedFile(*at, *target)) return fail("The new source does not have the picked file");
+    if (at->state == State::downloading || at->state == State::verifying) {
+        s.changes.erase(std::remove_if(s.changes.begin(), s.changes.end(),
+                                       [&](const Change& change) { return change.serial == at->serial; }),
+                        s.changes.end());
+        s.changes.push_back(Change{at->serial, target->source, target->id});
+        s.change.store(at->serial);
+        s.wake.notify_all();
+        return true;
+    }
+    SwitchSourceNow(s, *at, *oldGame, *target);
+    SaveQueue(s);
+    s.wake.notify_all();
+    return true;
+}
+
+std::vector<FinishedItem> Finished() {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    if (!QueueFinishedEnabled()) return {};
+    return s.finished;
 }
 
 bool Cancel(const std::string& source, const std::string& id) {
@@ -1201,7 +1670,8 @@ bool Cancel(const std::string& source, const std::string& id) {
         s.cancel.store(at->serial); // the download thread removes it and its files
         return true;
     }
-    DiscardParts(s, source, id, FindGame(s, source, id));
+    if (const Game* game = FindGame(s, source, id)) DiscardParts(s, source, id, PartNames(SelectedParts(*game, *at)));
+    else DiscardParts(s, source, id, std::vector<std::string>{});
     s.queue.erase(at);
     SaveQueue(s);
     return true;

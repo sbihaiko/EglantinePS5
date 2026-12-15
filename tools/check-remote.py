@@ -100,7 +100,12 @@ def main():
             files = work / "files"
             files.mkdir()
             url = f"http://127.0.0.1:{port_file.read_text()}"
-            env = {**os.environ, "EDEN_CATALOG_SOURCES": "1", "EDEN_REMOTE_HASH_CHECK": "1"}
+            env = {**os.environ, "EDEN_CATALOG_SOURCES": "1", "EDEN_REMOTE_HASH_CHECK": "1",
+                   "EDEN_QUEUE_PICKED_FILES": "1", "EDEN_QUEUE_UPDATE_ALONE": "1",
+                   "EDEN_QUEUE_DEFAULT_SOURCE": "1", "EDEN_QUEUE_PAUSE_RESUME": "1",
+                   "EDEN_QUEUE_REORDER": "1", "EDEN_QUEUE_SOURCE_CHANGE": "1",
+                   "EDEN_QUEUE_FINISHED": "1", "EDEN_QUEUE_SPACE_CHECK": "1",
+                   "EDEN_QUEUE_SOURCE_REMOVED": "1"}
             return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text()], timeout=180,
                                   env=env).returncode
         finally:

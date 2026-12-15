@@ -1709,7 +1709,10 @@ std::vector<pe::ui::Download> EdenServices::downloads() {
         pe::ui::Download download;
         static_assert(static_cast<int>(pe::ui::DownloadState::verifying) == static_cast<int>(Eden::Remote::State::verifying) &&
                       static_cast<int>(pe::ui::DownloadState::failed) == static_cast<int>(Eden::Remote::State::failed));
-        download.state = static_cast<pe::ui::DownloadState>(entry.state); // the same order
+        // The launcher's current download row has no Paused state yet; #166 draws the queue.
+        download.state = entry.state == Eden::Remote::State::paused
+                             ? pe::ui::DownloadState::queued
+                             : static_cast<pe::ui::DownloadState>(entry.state); // the same order
         download.done = entry.done;
         download.total = entry.total;
         download.rate = entry.rate;

@@ -12,10 +12,28 @@ namespace {
 // Read once, at start: a game's env file cannot change them.
 const bool kCatalogSources = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_SOURCES"));
 const bool kRemoteHashCheck = Eden::EnvFile::Truthy(std::getenv("EDEN_REMOTE_HASH_CHECK"));
+const bool kQueuePickedFiles = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_PICKED_FILES"));
+const bool kQueueUpdateAlone = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_UPDATE_ALONE"));
+const bool kQueueDefaultSource = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_DEFAULT_SOURCE"));
+const bool kQueuePauseResume = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_PAUSE_RESUME"));
+const bool kQueueReorder = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_REORDER"));
+const bool kQueueSourceChange = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SOURCE_CHANGE"));
+const bool kQueueFinished = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_FINISHED"));
+const bool kQueueSpaceCheck = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SPACE_CHECK"));
+const bool kQueueSourceRemoved = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SOURCE_REMOVED"));
 
 } // namespace
 
 bool CatalogSourcesEnabled() { return kCatalogSources; }
 bool RemoteHashCheckEnabled() { return kRemoteHashCheck; }
+bool QueuePickedFilesEnabled() { return kQueuePickedFiles; }
+bool QueueUpdateAloneEnabled() { return kQueueUpdateAlone; }
+bool QueueDefaultSourceEnabled() { return kQueueDefaultSource; }
+bool QueuePauseResumeEnabled() { return kQueuePauseResume; }
+bool QueueReorderEnabled() { return kQueueReorder; }
+bool QueueSourceChangeEnabled() { return kQueueSourceChange; }
+bool QueueFinishedEnabled() { return kQueueFinished; }
+bool QueueSpaceCheckEnabled() { return kQueueSpaceCheck; }
+bool QueueSourceRemovedEnabled() { return kQueueSourceRemoved; }
 
 } // namespace Eden::Remote

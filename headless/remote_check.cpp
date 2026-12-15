@@ -46,6 +46,11 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/vfs.h>
+#else
+#include <sys/mount.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace Eden::Remote;
@@ -271,6 +276,14 @@ void MockSpecials(const std::string& url, const fs::path& root, const std::strin
     const Paths paths{config.string(), (root / "covers").string(), roms.string(), updates.string(), downloads.string(),
                       (root / "catalogs").string()};
     const auto start = [&] { Eden::Remote::Start(paths, CopyCover, ListFolder); };
+    const auto enqueue_all = [](const std::string& source, const std::string& id, bool first) {
+        QueueItem item;
+        item.source = source;
+        item.id = id;
+        item.pick = Pick::everything;
+        item.first = first;
+        return Enqueue(item);
+    };
     const std::string token = "\"token\":\"rmm_test\"";
     const auto romm = [&](const std::string& name, const std::string& address) {
         return "{\"type\":\"romm\",\"name\":\"" + name + "\",\"url\":\"" + address + "\"," + token + "}";
@@ -320,7 +333,7 @@ void MockSpecials(const std::string& url, const fs::path& root, const std::strin
            "the game file first, an update larger than it after it; the mod is left out");
     fs::create_directories(downloads / "home" / "14");
     Write(downloads / "home" / "14" / "ftp-full", "");
-    Expect(Enqueue("home", "14", false), "a game is queued for a full drive");
+    Expect(enqueue_all("home", "14", false), "a game is queued for a full drive");
     Expect(WaitFor([] { return Find(Downloads(), "home", "14").state == State::failed; }), "its download fails");
     Expect(Find(Downloads(), "home", "14").error.find("No space left on device") != std::string::npos,
            "and says the drive is full, as the FTP server said");
@@ -343,7 +356,7 @@ void MockSpecials(const std::string& url, const fs::path& root, const std::strin
     // A server that sends a game file whole although part of it is there: it starts again.
     fs::create_directories(downloads / "home" / "11");
     Write(downloads / "home" / "11" / "Beta Racer.xci", std::string(5000000, 'x'));
-    Expect(Enqueue("home", "11", false) && WaitFor([] { return !Queued("home", "11"); }), "a game from such a server");
+    Expect(enqueue_all("home", "11", false) && WaitFor([] { return !Queued("home", "11"); }), "a game from such a server");
     Expect(Read(roms / "Beta Racer.xci") == Pattern(110, 6000000) &&
                Read(updates / "Beta Racer [UPD][v65536].nsp") == Pattern(111, 100000),
            "a download that could not resume starts again, and every byte is right");
@@ -603,6 +616,17 @@ std::mutex g_plans_lock;
 std::map<std::string, FakeBehavior> g_plans;
 std::atomic<int> g_fake_list_success{0};
 std::atomic<std::uint64_t> g_fake_last_offset{0};
+std::mutex g_fetch_log_lock;
+std::vector<std::string> g_fetch_log;
+
+void ClearFetchLog() {
+    const std::lock_guard lock(g_fetch_log_lock);
+    g_fetch_log.clear();
+}
+std::vector<std::string> FetchLog() {
+    const std::lock_guard lock(g_fetch_log_lock);
+    return g_fetch_log;
+}
 
 std::string PlanKey(const std::string& id, const std::string& url) { return id + "|" + url; }
 
@@ -645,6 +669,10 @@ class FakeSource final : public Source {
                std::string* error) override {
         const int call = fetch_calls_.fetch_add(1);
         g_fake_last_offset.store(offset);
+        {
+            const std::lock_guard lock(g_fetch_log_lock);
+            g_fetch_log.push_back(manifest_.id + "|" + url_ + "|" + file.id + "@" + std::to_string(offset));
+        }
         const auto found = behavior_.data.find(file.id);
         if (found == behavior_.data.end()) {
             *error = "no fake data for " + file.id;
@@ -1345,6 +1373,640 @@ void HashResumeCheck(const fs::path& base, const std::string& ftp_port) {
     Eden::Remote::Stop();
     ClearPlans();
 }
+std::uint64_t FreeAt(const fs::path& path) {
+    struct statfs info {};
+    if (statfs(path.c_str(), &info) != 0) return 0;
+    return static_cast<std::uint64_t>(info.f_bavail) * static_cast<std::uint64_t>(info.f_bsize);
+}
+
+void QueueChecks(const fs::path& base, const std::string& ftp_port) {
+    const fs::path work = base / "queue-checks";
+    const std::string settings = R"([{"key":"url","label":"URL","type":"url","required":true}])";
+    const auto wait_online = [](const std::string& key) {
+        return WaitFor([key] {
+            const SourceStatus source = SourceOf(key);
+            return source.online && !source.refreshing;
+        }, 5);
+    };
+    const auto reload = [&](const Paths& paths, const fs::path& dummy_root) {
+        Eden::Remote::Stop();
+        const Paths dummy = MakePaths(dummy_root);
+        WriteSources(dummy, ftp_port, "");
+        Eden::Remote::Start(dummy, CopyCover, ListFolder);
+        Eden::Remote::Stop();
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+    };
+    const auto enqueue_all = [](const std::string& source, const std::string& id, bool first) {
+        QueueItem item;
+        item.source = source;
+        item.id = id;
+        item.pick = Pick::everything;
+        item.first = first;
+        return Enqueue(item);
+    };
+
+    // AC1 and AC2: Download queues the game file alone; Get everything queues every file.
+    {
+        const fs::path root = work / "picked";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "g", "Picked Game", "fg", "Picked Game.nsp", Pattern(1, 4096));
+        behavior.games.back().files.push_back({"fu", "Picked [UPD].nsp", 2048, FileKind::update, HashAlgorithm::none, ""});
+        behavior.data["fu"] = Pattern(2, 2048);
+        behavior.games.back().files.push_back({"fd", "Picked [DLC].nsp", 1024, FileKind::dlc, HashAlgorithm::none, ""});
+        behavior.data["fd"] = Pattern(3, 1024);
+        SetPlan("pickcat", "", behavior);
+        AddCatalog(root / "catalogs", "pickcat", Manifest("pickcat", "Pick Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:pickcat\",\"name\":\"Pick\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("pick"), "AC1: the picked-files source lists its game");
+        Expect(Enqueue("pick", "g", false) && WaitFor([] { return !Queued("pick", "g"); }, 10),
+               "AC1: Download queues the game");
+        Expect(Read(fs::path(paths.roms) / "Picked Game.nsp") == Pattern(1, 4096) &&
+                   !fs::exists(fs::path(paths.updates) / "Picked [UPD].nsp") &&
+                   !fs::exists(fs::path(paths.updates) / "Picked [DLC].nsp"),
+               "AC1: Download queues only the game file");
+        Expect(Enqueue(QueueItem{"", "pick", "g", Pick::everything, "", false}) &&
+                   WaitFor([] { return !Queued("pick", "g"); }, 10),
+               "AC2: Get everything queues the game");
+        Expect(Read(fs::path(paths.roms) / "Picked Game.nsp") == Pattern(1, 4096) &&
+                   Read(fs::path(paths.updates) / "Picked [UPD].nsp") == Pattern(2, 2048) &&
+                   Read(fs::path(paths.updates) / "Picked [DLC].nsp") == Pattern(3, 1024),
+               "AC2: Get everything queues the game plus each update and DLC file");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC3: an update file of an installed game is queued alone by its file name.
+    {
+        const fs::path root = work / "update-alone";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "g1", "Installed Game", "fg1", "Installed Game.nsp", Pattern(4, 2000));
+        AddGame(behavior, "g2", "Other Game", "fg2", "Other Game.nsp", Pattern(5, 2000));
+        behavior.games[0].files.push_back({"u1", "Patch [v1].nsp", 500, FileKind::update, HashAlgorithm::none, ""});
+        behavior.data["u1"] = Pattern(6, 500);
+        behavior.games[1].files.push_back({"u2", "Patch [v2].nsp", 600, FileKind::update, HashAlgorithm::none, ""});
+        behavior.data["u2"] = Pattern(7, 600);
+        SetPlan("addoncat", "", behavior);
+        AddCatalog(root / "catalogs", "addoncat", Manifest("addoncat", "Addon Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:addoncat\",\"name\":\"Addon\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("addon"), "AC3: the update-alone source lists its games");
+        Write(fs::path(paths.roms) / "Installed Game.nsp", "installed");
+        QueueItem one;
+        one.source = "addon";
+        one.id = "g1";
+        one.pick = Pick::file;
+        one.file = "Patch [v1].nsp";
+        Expect(Enqueue(one) && WaitFor([] { return !Queued("addon", "g1"); }, 10),
+               "AC3: an update file of an installed game is queued alone");
+        Expect(Read(fs::path(paths.updates) / "Patch [v1].nsp") == Pattern(6, 500) &&
+                   !fs::exists(fs::path(paths.downloads) / "addon" / "g1" / "Installed Game.nsp"),
+               "AC3: the update alone downloads, not the game file");
+        std::string error;
+        Expect(!Enqueue(one, &error) && error.find("updates") != std::string::npos,
+               "AC3: an update file whose name is in the updates folder is refused");
+        QueueItem other;
+        other.source = "addon";
+        other.id = "g2";
+        other.pick = Pick::file;
+        other.file = "Patch [v2].nsp";
+        Expect(Enqueue(other, nullptr) && WaitFor([] { return !Queued("addon", "g2"); }, 10) &&
+                   Read(fs::path(paths.updates) / "Patch [v2].nsp") == Pattern(7, 600) &&
+                   !fs::exists(fs::path(paths.downloads) / "addon" / "g2" / "Other Game.nsp"),
+               "AC3: another update file name is compared by name only");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC4: an item with no named source downloads from the first source in sources.json order.
+    {
+        const fs::path root = work / "default-source";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "cata", Manifest("cata", "Catalog A", settings));
+        AddCatalog(root / "catalogs", "catb", Manifest("catb", "Catalog B", settings));
+        FakeBehavior first;
+        AddGame(first, "ga", "Shared Title", "fa", "First Copy.nsp", Pattern(8, 3000), "010000000001DD00");
+        SetPlan("cata", "one", first);
+        FakeBehavior second;
+        AddGame(second, "gb", "Shared Title", "fb", "Second Copy.nsp", Pattern(9, 4000), "010000000001DD00");
+        SetPlan("catb", "two", second);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:cata\",\"name\":\"Zeta\",\"url\":\"one\"},"
+                     "{\"type\":\"catalog:catb\",\"name\":\"Alpha\",\"url\":\"two\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("zeta") && wait_online("alpha"), "AC4: both sources list their games");
+        QueueItem item;
+        item.title = "title:010000000001DD00";
+        item.pick = Pick::game;
+        Expect(Enqueue(item) && WaitFor([] { return !Queued("zeta", "ga"); }, 10),
+               "AC4: an item with no named source uses the first source that has the title");
+        Expect(Read(fs::path(paths.roms) / "First Copy.nsp") == Pattern(8, 3000) &&
+                   !fs::exists(fs::path(paths.roms) / "Second Copy.nsp") &&
+                   Find(Downloads(), "alpha", "gb").id.empty(),
+               "AC4: it downloads from the first source in sources.json order");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC5: Download and play puts the item ahead of every waiting item.
+    {
+        const fs::path root = work / "first-waiting";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "a", "Alpha", "fa", "Alpha.nsp", Pattern(10, 1000));
+        AddGame(behavior, "b", "Beta", "fb", "Beta.nsp", Pattern(11, 1000));
+        AddGame(behavior, "c", "Gamma", "fc", "Gamma.nsp", Pattern(12, 1000));
+        SetPlan("ordercat", "", behavior);
+        AddCatalog(root / "catalogs", "ordercat", Manifest("ordercat", "Order Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:ordercat\",\"name\":\"Order\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("order"), "AC5: the order source lists its games");
+        Eden::Remote::Stop();
+        Expect(Enqueue("order", "a", false) && Enqueue("order", "b", false), "AC5: two items wait");
+        QueueItem first;
+        first.source = "order";
+        first.id = "c";
+        first.first = true;
+        Expect(Enqueue(first), "AC5: Download and play queues its item");
+        const std::vector<Download> waiting = Downloads();
+        Expect(waiting.size() == 3 && waiting[0].id == "c" && waiting[1].id == "a" && waiting[2].id == "b",
+               "AC5: Download and play puts the item ahead of every waiting item");
+        ClearFetchLog();
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] { return !Queued("order", "a") && !Queued("order", "b") && !Queued("order", "c"); }, 10),
+               "AC5: the queued items finish");
+        const std::vector<std::string> log = FetchLog();
+        Expect(log.size() >= 3 && log[0].find("|fc@") != std::string::npos,
+               "AC5: the first waiting item downloads first");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC6 to AC9: pause, the next waiting item starts, pause survives restart, resume continues.
+    {
+        const fs::path root = work / "pause-resume";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        const std::string big = Pattern(21, 12u << 20);
+        AddGame(behavior, "big", "Big Game", "fbig", "Big Game.nsp", big);
+        AddGame(behavior, "small", "Small Game", "fsmall", "Small Game.nsp", Pattern(22, 1000));
+        behavior.fetch_stall = true;
+        behavior.fetch_stall_after = 6u << 20;
+        behavior.fetch_stall_first_only = true;
+        SetPlan("pausecat", "", behavior);
+        AddCatalog(root / "catalogs", "pausecat", Manifest("pausecat", "Pause Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:pausecat\",\"name\":\"Pause\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("pause"), "AC6: the pause source lists its games");
+        Expect(Enqueue("pause", "big", false), "AC6: the big game is queued");
+        Expect(WaitFor([] {
+                   const Download d = Find(Downloads(), "pause", "big");
+                   return d.state == State::downloading && d.done >= 6u * 1024u * 1024u;
+               }, 10),
+               "AC6: the big game is downloading");
+        Expect(Enqueue("pause", "small", false), "AC6: a second item waits");
+        Expect(Pause("pause", "big"), "AC6: Pause takes the active item");
+        Expect(WaitFor([] { return Find(Downloads(), "pause", "big").state == State::paused; }, 10),
+               "AC6: Pause sets the item to Paused");
+        Expect(WaitFor([] { return !Queued("pause", "small"); }, 10) &&
+                   Read(fs::path(paths.roms) / "Small Game.nsp") == Pattern(22, 1000),
+               "AC6: Pause starts the next waiting item");
+        Eden::Remote::Stop();
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(Find(Downloads(), "pause", "big").state == State::paused,
+               "AC7: a Paused item stays Paused when the download sources stop and start");
+        g_fake_last_offset.store(0);
+        Expect(Resume("pause", "big"), "AC8: Resume puts the item back to Queued");
+        Expect(WaitFor([] { return !Queued("pause", "big"); }, 20),
+               "AC8: the resumed item finishes");
+        Expect(g_fake_last_offset.load() > 0, "AC8: Resume continues from the partial file");
+        Expect(Read(fs::path(paths.roms) / "Big Game.nsp") == big,
+               "AC9: after pause and resume the file equals the server file");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC10: Stop because a game starts puts the active item back to Queued and it continues.
+    {
+        const fs::path root = work / "stop-resume";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        const std::string data = Pattern(31, 12u << 20);
+        AddGame(behavior, "g", "Stop Game", "f1", "Stop Game.nsp", data);
+        behavior.fetch_stall = true;
+        behavior.fetch_stall_after = 6u << 20;
+        behavior.fetch_stall_first_only = true;
+        SetPlan("stopcat", "", behavior);
+        AddCatalog(root / "catalogs", "stopcat", Manifest("stopcat", "Stop Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:stopcat\",\"name\":\"Stop\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("stop"), "AC10: the stop source lists its game");
+        Expect(Enqueue("stop", "g", false), "AC10: the game is queued");
+        Expect(WaitFor([] {
+                   const Download d = Find(Downloads(), "stop", "g");
+                   return d.state == State::downloading && d.done >= 6u * 1024u * 1024u;
+               }, 10),
+               "AC10: the game is downloading");
+        Eden::Remote::Stop();
+        Expect(Find(Downloads(), "stop", "g").state == State::queued,
+               "AC10: stopping for a game puts the active item back to Queued");
+        g_fake_last_offset.store(0);
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] { return !Queued("stop", "g"); }, 20), "AC10: the item continues on the next start");
+        Expect(g_fake_last_offset.load() > 0 && Read(fs::path(paths.roms) / "Stop Game.nsp") == data,
+               "AC10: it continues from its partial file and finishes");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC11: moving a waiting item changes the download order.
+    {
+        const fs::path root = work / "reorder";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "a", "Move A", "fa", "Move A.nsp", Pattern(41, 1000));
+        AddGame(behavior, "b", "Move B", "fb", "Move B.nsp", Pattern(42, 1000));
+        AddGame(behavior, "c", "Move C", "fc", "Move C.nsp", Pattern(43, 1000));
+        SetPlan("movecat", "", behavior);
+        AddCatalog(root / "catalogs", "movecat", Manifest("movecat", "Move Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:movecat\",\"name\":\"Move\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("move"), "AC11: the move source lists its games");
+        Eden::Remote::Stop();
+        Expect(Enqueue("move", "a", false) && Enqueue("move", "b", false) && Enqueue("move", "c", false),
+               "AC11: three items wait");
+        Expect(Move("move", "c", 0), "AC11: Move moves a waiting item");
+        const std::vector<Download> order = Downloads();
+        Expect(order.size() == 3 && order[0].id == "c" && order[1].id == "a" && order[2].id == "b",
+               "AC11: moving a waiting item changes the queue order");
+        ClearFetchLog();
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] { return !Queued("move", "a") && !Queued("move", "b") && !Queued("move", "c"); }, 10),
+               "AC11: the reordered items finish");
+        const std::vector<std::string> log = FetchLog();
+        Expect(log.size() >= 3 && log[0].find("|fc@") != std::string::npos,
+               "AC11: moving a waiting item changes the download order");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC12: queue order and Paused state survive a restart.
+    {
+        const fs::path root = work / "queue-restart";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "a", "Keep A", "fa", "Keep A.nsp", Pattern(51, 1000));
+        AddGame(behavior, "b", "Keep B", "fb", "Keep B.nsp", Pattern(52, 1000));
+        AddGame(behavior, "c", "Keep C", "fc", "Keep C.nsp", Pattern(53, 1000));
+        behavior.fetch_stall = true;
+        behavior.fetch_stall_after = 0;
+        SetPlan("keepcat", "", behavior);
+        AddCatalog(root / "catalogs", "keepcat", Manifest("keepcat", "Keep Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:keepcat\",\"name\":\"Persist\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("persist"), "AC12: the restart source lists its games");
+        Eden::Remote::Stop();
+        Expect(Enqueue("persist", "a", false) && Enqueue("persist", "b", false) && Enqueue("persist", "c", false),
+               "AC12: three items enter the queue");
+        Expect(Pause("persist", "b") && Move("persist", "c", 0), "AC12: pause and move the queue");
+        reload(paths, work / "queue-restart-dummy");
+        const std::vector<Download> list = Downloads();
+        Expect(list.size() == 3 && list[0].id == "c" && list[1].id == "a" && list[2].id == "b",
+               "AC12: the queue order survives a restart");
+        Expect(!list.empty() && list.back().state == State::paused, "AC12: each Paused state survives a restart");
+        Eden::Remote::Stop();
+        Cancel("persist", "a");
+        Cancel("persist", "b");
+        Cancel("persist", "c");
+        (void)WaitFor([] { return Downloads().empty(); }, 5);
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC13: an old queue file loads, and each item keeps all files of its game.
+    {
+        const fs::path root = work / "old-queue";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "g", "Old Queue Game", "fg", "Old Queue Game.nsp", Pattern(61, 3000));
+        behavior.games.back().files.push_back({"fu", "Old Queue [UPD].nsp", 1500, FileKind::update, HashAlgorithm::none, ""});
+        behavior.data["fu"] = Pattern(62, 1500);
+        SetPlan("oldqcat", "", behavior);
+        AddCatalog(root / "catalogs", "oldqcat", Manifest("oldqcat", "Old Queue Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:oldqcat\",\"name\":\"OldQueue\"}");
+        Write(fs::path(paths.config) / "queue.json", "[{\"source\":\"oldqueue\",\"id\":\"g\"}]");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] { return !Queued("oldqueue", "g"); }, 10),
+               "AC13: an old queue file still loads");
+        Expect(Read(fs::path(paths.roms) / "Old Queue Game.nsp") == Pattern(61, 3000) &&
+                   Read(fs::path(paths.updates) / "Old Queue [UPD].nsp") == Pattern(62, 1500),
+               "AC13: each item from an old queue file keeps all files of its game");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC14: a source change deletes partial files and restarts from byte 0 on the new source.
+    {
+        const fs::path root = work / "source-change";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "cata", Manifest("cata", "Catalog A", settings));
+        AddCatalog(root / "catalogs", "catb", Manifest("catb", "Catalog B", settings));
+        FakeBehavior first;
+        first.fetch_stall = true;
+        first.fetch_stall_after = 2u << 20;
+        AddGame(first, "ga", "Changed Title", "fa", "Changed Title.nsp", Pattern(71, 9u << 20), "010000000001EE00");
+        SetPlan("cata", "one", first);
+        FakeBehavior second;
+        const std::string data_b = Pattern(72, 9u << 20);
+        AddGame(second, "gb", "Changed Title", "fb", "Changed Title.nsp", data_b, "010000000001EE00");
+        SetPlan("catb", "two", second);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:cata\",\"name\":\"Zeta\",\"url\":\"one\"},"
+                     "{\"type\":\"catalog:catb\",\"name\":\"Alpha\",\"url\":\"two\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("zeta") && wait_online("alpha"), "AC14: both sources list the title");
+        Expect(Enqueue("zeta", "ga", false), "AC14: the item enters from the first source");
+        Expect(WaitFor([] {
+                   const Download d = Find(Downloads(), "zeta", "ga");
+                   return d.state == State::downloading && d.done >= 2u * 1024u * 1024u;
+               }, 10),
+               "AC14: the item has a partial file");
+        const fs::path old_staged = fs::path(paths.downloads) / "zeta" / "ga" / "Changed Title.nsp";
+        Expect(fs::exists(old_staged), "AC14: the partial file is in .remote-downloads");
+        ClearFetchLog();
+        std::string error;
+        Expect(ChangeSource("zeta", "ga", "alpha", &error), "AC14: ChangeSource accepts the new source");
+        const fs::path final_path = fs::path(paths.roms) / "Changed Title.nsp";
+        Expect(WaitFor([&] { return fs::exists(final_path) && fs::file_size(final_path) == data_b.size(); }, 20),
+               "AC14: the item downloads from the new source");
+        Expect(Read(final_path) == data_b && !fs::exists(old_staged),
+               "AC14: the partial files are deleted and the new source is used");
+        const std::vector<std::string> log = FetchLog();
+        const bool from_zero = std::any_of(log.begin(), log.end(),
+                                           [](const std::string& line) { return line.find("catb|two|fb@0") != std::string::npos; });
+        Expect(from_zero, "AC14: the download restarts from byte 0 on the new source");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC15: a retry of a Failed item from another source downloads the title from that source.
+    {
+        const fs::path root = work / "retry-source";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "cata", Manifest("cata", "Catalog A", settings));
+        AddCatalog(root / "catalogs", "catb", Manifest("catb", "Catalog B", settings));
+        FakeBehavior first;
+        first.fetch_error = "the link is down";
+        first.fetch_fail_after = 4000;
+        AddGame(first, "ga", "Retry Title", "fa", "Retry Title.nsp", Pattern(81, 10000), "010000000001FF00");
+        SetPlan("cata", "one", first);
+        FakeBehavior second;
+        const std::string data_b = Pattern(82, 12000);
+        AddGame(second, "gb", "Retry Title", "fb", "Retry Title.nsp", data_b, "010000000001FF00");
+        SetPlan("catb", "two", second);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:cata\",\"name\":\"Zeta\",\"url\":\"one\"},"
+                     "{\"type\":\"catalog:catb\",\"name\":\"Alpha\",\"url\":\"two\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("zeta") && wait_online("alpha"), "AC15: both sources list the title");
+        Expect(Enqueue("zeta", "ga", false) &&
+                   WaitFor([] { return Find(Downloads(), "zeta", "ga").state == State::failed; }, 10),
+               "AC15: the first source fails the item");
+        const fs::path old_staged = fs::path(paths.downloads) / "zeta" / "ga" / "Retry Title.nsp";
+        Expect(fs::exists(old_staged), "AC15: the failed item has a partial file");
+        ClearFetchLog();
+        QueueItem retry;
+        retry.source = "alpha";
+        retry.id = "gb";
+        retry.pick = Pick::game;
+        std::string error;
+        Expect(Enqueue(retry, &error), "AC15: the Failed item retries from another source");
+        const fs::path final_path = fs::path(paths.roms) / "Retry Title.nsp";
+        Expect(WaitFor([&] { return fs::exists(final_path) && fs::file_size(final_path) == data_b.size(); }, 10) &&
+                   Read(final_path) == data_b && !fs::exists(old_staged),
+               "AC15: the title downloads from the other source");
+        const std::vector<std::string> log = FetchLog();
+        Expect(std::any_of(log.begin(), log.end(),
+                           [](const std::string& line) { return line.find("catb|two|fb@0") != std::string::npos; }),
+               "AC15: the retry downloads from byte 0 of the other source");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC16: Cancel deletes the item's partial files.
+    {
+        const fs::path root = work / "cancel-partial";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "g", "Cancel Game", "fg", "Cancel Game.nsp", Pattern(91, 6u << 20));
+        behavior.fetch_stall = true;
+        behavior.fetch_stall_after = 1u << 20;
+        SetPlan("cancelcat", "", behavior);
+        AddCatalog(root / "catalogs", "cancelcat", Manifest("cancelcat", "Cancel Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:cancelcat\",\"name\":\"Cancel\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("cancel"), "AC16: the cancel source lists its game");
+        Expect(Enqueue("cancel", "g", false), "AC16: the game is queued");
+        const fs::path staged = fs::path(paths.downloads) / "cancel" / "g" / "Cancel Game.nsp";
+        Expect(WaitFor([&] { return fs::exists(staged); }, 10), "AC16: the partial file exists");
+        Expect(Cancel("cancel", "g"), "AC16: Cancel takes the item out of the queue");
+        Expect(WaitFor([&] { return !fs::exists(staged) && !Queued("cancel", "g"); }, 10),
+               "AC16: Cancel deletes the partial files");
+        Expect(!fs::exists(fs::path(paths.roms) / "Cancel Game.nsp"), "AC16: nothing is moved to roms/");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC17 and AC18: the Finished list shows name, size and source, keeps the last 50, survives restart.
+    {
+        const fs::path root = work / "finished";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        for (int i = 0; i <= 50; ++i) {
+            char id[8], name[32], file[32];
+            std::snprintf(id, sizeof(id), "g%02d", i);
+            std::snprintf(name, sizeof(name), "Finish Game %02d", i);
+            std::snprintf(file, sizeof(file), "Finish Game %02d.nsp", i);
+            AddGame(behavior, id, name, std::string("f") + id, file, std::string(1, static_cast<char>('A' + (i % 26))));
+        }
+        SetPlan("finishcat", "", behavior);
+        AddCatalog(root / "catalogs", "finishcat", Manifest("finishcat", "Finish Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:finishcat\",\"name\":\"Finish\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("finish"), "AC17: the finish source lists its games");
+        Expect(Enqueue("finish", "g00", false) &&
+                   WaitFor([] { return !Queued("finish", "g00"); }, 10),
+               "AC17: an item finishes");
+        {
+            const std::vector<FinishedItem> list = Finished();
+            Expect(list.size() == 1 && list[0].name == "Finish Game 00" && list[0].size == 1 &&
+                       list[0].source == "finish",
+                   "AC17: the Finished list shows its name, size and source");
+        }
+        bool all_done = true;
+        for (int i = 1; i <= 50; ++i) {
+            char id[8];
+            std::snprintf(id, sizeof(id), "g%02d", i);
+            all_done = Enqueue("finish", id, false) &&
+                       WaitFor([&] { return !Queued("finish", id); }, 10) && all_done;
+        }
+        Expect(all_done, "AC18: 50 more items finish");
+        {
+            const std::vector<FinishedItem> list = Finished();
+            Expect(list.size() == 50 && list.front().name == "Finish Game 01" &&
+                       list.back().name == "Finish Game 50",
+                   "AC18: the Finished list keeps the last 50 items");
+        }
+        reload(paths, work / "finished-dummy");
+        {
+            const std::vector<FinishedItem> list = Finished();
+            Expect(list.size() == 50 && list.front().name == "Finish Game 01" &&
+                       list.back().name == "Finish Game 50",
+                   "AC18: the Finished list survives a restart");
+        }
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC19 to AC21: the space check refuses with free and missing space; a size 0 item enters.
+    {
+        const fs::path root = work / "space-check";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        const std::uint64_t free = FreeAt(fs::path(paths.roms));
+        const std::uint64_t mib = 1u << 20;
+        FakeBehavior behavior;
+        AddGame(behavior, "first", "First Big", "f1", "First Big.nsp", "");
+        const std::uint64_t size1 = free > (600 * mib) ? free - (600 * mib) : free / 2;
+        behavior.games.back().files[0].size = size1;
+        AddGame(behavior, "second", "Second Big", "f2", "Second Big.nsp", "");
+        const std::uint64_t size2 = free > (600 * mib) ? (400 * mib) : (free / 2 + mib);
+        behavior.games.back().files[0].size = size2;
+        AddGame(behavior, "huge", "Huge Game", "f3", "Huge Game.nsp", "");
+        behavior.games.back().files[0].size = 1ull << 50;
+        AddGame(behavior, "zero", "Zero Size", "f4", "Zero Size.nsp", "abcd");
+        behavior.games.back().files[0].size = 0;
+        SetPlan("spacecat", "", behavior);
+        AddCatalog(root / "catalogs", "spacecat", Manifest("spacecat", "Space Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:spacecat\",\"name\":\"Space\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("space"), "AC19: the space source lists its games");
+        Eden::Remote::Stop();
+        Expect(Enqueue("space", "first", false), "AC19: the first item enters the queue");
+        QueueItem second;
+        second.source = "space";
+        second.id = "second";
+        second.pick = Pick::game;
+        std::string error;
+        Expect(!Enqueue(second, &error),
+               "AC19: the space check refuses an item when free space is below queue needs plus 256 MB");
+        Expect(error.find("free") != std::string::npos && error.find("missing") != std::string::npos,
+               "AC20: the refusal reports the free space and the missing space");
+        QueueItem huge;
+        huge.source = "space";
+        huge.id = "huge";
+        huge.pick = Pick::game;
+        std::string huge_error;
+        Expect(!Enqueue(huge, &huge_error) && huge_error.find("free") != std::string::npos &&
+                   huge_error.find("missing") != std::string::npos,
+               "AC20: an item larger than free space is refused with free and missing space");
+        Expect(Cancel("space", "first"), "AC19: the first item is cancelled");
+        Expect(Enqueue("space", "zero", false), "AC21: an item with size 0 enters the queue");
+        {
+            const Download download = Find(Downloads(), "space", "zero");
+            Expect(download.state == State::queued && download.total == 0,
+                   "AC21: the size 0 item has its size marked as unknown (0)");
+        }
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] { return !Queued("space", "zero"); }, 10) &&
+                   Read(fs::path(paths.roms) / "Zero Size.nsp") == "abcd",
+               "AC21: the size 0 item downloads");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC22: files move to roms/ and updates/ only after each passes its hash check.
+    {
+        const fs::path root = work / "hash-before-move";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior behavior;
+        AddGame(behavior, "g", "Move Game", "fg", "Move Game.nsp", Pattern(101, 1000), "",
+                HashAlgorithm::sha256, std::string(64, '0'));
+        const std::string update = Pattern(102, 2000);
+        behavior.games.back().files.push_back(
+            {"fu", "Move Game [UPD].nsp", 2000, FileKind::update, HashAlgorithm::sha256, Sha256Hex(update)});
+        behavior.data["fu"] = update;
+        SetPlan("hmcat", "", behavior);
+        AddCatalog(root / "catalogs", "hmcat", Manifest("hmcat", "Hash Move Catalog"));
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:hmcat\",\"name\":\"HashMove\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("hashmove"), "AC22: the hash move source lists its game");
+        Expect(enqueue_all("hashmove", "g", false) &&
+                   WaitFor([] { return Find(Downloads(), "hashmove", "g").state == State::failed; }, 10),
+               "AC22: a file with a bad hash fails the item");
+        const fs::path staged_update = fs::path(paths.downloads) / "hashmove" / "g" / "Move Game [UPD].nsp";
+        Expect(!fs::exists(fs::path(paths.roms) / "Move Game.nsp") &&
+                   !fs::exists(fs::path(paths.updates) / "Move Game [UPD].nsp") && fs::exists(staged_update),
+               "AC22: no file moves until every file passes its hash check");
+        Cancel("hashmove", "g");
+        (void)WaitFor([&] { return !fs::exists(staged_update); }, 5);
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC23: when a source is removed from sources.json its queue items become Failed "source removed".
+    {
+        const fs::path root = work / "source-removed";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        FakeBehavior keep;
+        AddGame(keep, "k1", "Keep Game", "fk", "Keep Game.nsp", Pattern(111, 1000));
+        SetPlan("keepcat", "", keep);
+        FakeBehavior gone;
+        AddGame(gone, "g1", "Gone One", "fg1", "Gone One.nsp", Pattern(112, 1000));
+        AddGame(gone, "g2", "Gone Two", "fg2", "Gone Two.nsp", Pattern(113, 1000));
+        SetPlan("gonecat", "", gone);
+        AddCatalog(root / "catalogs", "keepcat", Manifest("keepcat", "Keep Catalog"));
+        AddCatalog(root / "catalogs", "gonecat", Manifest("gonecat", "Gone Catalog"));
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:keepcat\",\"name\":\"Keep\"},"
+                     "{\"type\":\"catalog:gonecat\",\"name\":\"Gone\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(wait_online("keep") && wait_online("gone"), "AC23: both sources list their games");
+        Eden::Remote::Stop();
+        Expect(Enqueue("gone", "g1", false) && Enqueue("gone", "g2", false), "AC23: items of the removed source wait");
+        Expect(Pause("gone", "g2"), "AC23: one item is Paused");
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:keepcat\",\"name\":\"Keep\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        const Download first = Find(Downloads(), "gone", "g1");
+        const Download second = Find(Downloads(), "gone", "g2");
+        Expect(first.state == State::failed && first.error == "source removed" &&
+                   second.state == State::failed && second.error == "source removed",
+               "AC23: items of a removed source become Failed with reason source removed");
+        Eden::Remote::Stop();
+        Cancel("gone", "g1");
+        Cancel("gone", "g2");
+        (void)WaitFor([] { return Downloads().empty(); }, 5);
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1359,6 +2021,7 @@ int main(int argc, char** argv) {
     if (argc >= 4) CatalogDownloadChecks(fs::path(argv[2]), argv[3]);
     if (argc >= 4) HashChecks(fs::path(argv[2]), argv[3]);
     if (argc >= 4) HashResumeCheck(fs::path(argv[2]), argv[3]);
+    if (argc >= 4) QueueChecks(fs::path(argv[2]), argv[3]);
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;
