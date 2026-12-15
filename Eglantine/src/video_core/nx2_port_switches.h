@@ -133,6 +133,10 @@
 // - EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: a frame destroys an eighth of the sentenced image backlog,
 //   at least 256 MiB, and all of it under memory pressure. Off, every free sentenced image is
 //   destroyed in the frame, as before.
+// SPEC 29, #133: the read download wait of GPURender (Lichii PR 3330, 224d7c0558):
+// - EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS=0: a kill switch. GPURender waits for a read download it
+//   plays itself, and an unlent read plays its download after its query flush, as before. Unset or
+//   1, GPURender skips such a download and an unlent read plays its download first.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -183,6 +187,7 @@ inline std::atomic<bool> g_payload_cache_guard_skip{false};
 inline std::atomic<bool> g_vertex_repack_mask{false};
 inline std::atomic<bool> g_depth_only_history{false};
 inline std::atomic<bool> g_paced_image_destroy{false};
+inline std::atomic<bool> g_plays_read_downloads{true};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -260,6 +265,8 @@ inline void ReadSwitch() {
                                std::memory_order_relaxed);
     g_paced_image_destroy.store(Parse("EDEN_NX2_PORT_PACED_IMAGE_DESTROY"),
                                 std::memory_order_relaxed);
+    g_plays_read_downloads.store(!IsZero("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS"),
+                                 std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -522,6 +529,10 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: the sentenced image backlog is destroyed in paced frames.
 [[nodiscard]] inline bool PacedImageDestroy() noexcept {
     return g_paced_image_destroy.load(std::memory_order_relaxed);
+/// EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS=0: GPURender skips the read downloads it plays later, and an
+/// unlent read plays its download before its query flush. Off, both wait and flush as before.
+[[nodiscard]] inline bool PlaysReadDownloads() noexcept {
+    return g_plays_read_downloads.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

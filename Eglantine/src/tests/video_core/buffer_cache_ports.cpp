@@ -1818,6 +1818,15 @@ TEST_CASE("GPURender's writes don't wait for the read downloads it plays later",
     REQUIRE(VideoCore::g_read_downloads == 0);
 }
 
+TEST_CASE("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS=0 is read at start", "[buffer_ports]") {
+    SetEnv("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS", "0");
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::PlaysReadDownloads());
+    SetEnv("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS", nullptr);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::PlaysReadDownloads());
+}
+
 TEST_CASE("Read download check finds an earlier read's bytes the GPU changed unrecorded",
           "[buffer_ports]") {
     Fixture f;
