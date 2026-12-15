@@ -16,6 +16,7 @@
 
 #include "common/logging.h"
 #include "src/guest_recovery_plan.h"
+#include "src/refusal_fit.h"
 #include "video_core/huge_image_failures.h"
 
 namespace Eden::Recovery {
@@ -149,6 +150,7 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
         return result;
     }
     const bool pieces = RecoverPieces();
+    const bool fit = Eden::RefusalFit::Enabled();
     const auto index = static_cast<unsigned>(site);
     const auto start = std::chrono::steady_clock::now();
     const std::size_t run_before = Eden::GuestMemory::LargestRunBytes();
@@ -174,6 +176,11 @@ VkResult Retry(VkResult result, std::uint64_t needed, Site site,
         // (The recovery gives back the whole ask now: it must hold all the allocation needs.)
         if (pieces) {
             want = std::max(want, needed);
+        }
+        // (EDEN_UP_PACK_REFUSAL_FIT=1, src/refusal_fit.h: ask for twice the refused size, rounded
+        // up to 2 MiB, with a floor of 8 MiB. Off by default: the ask above is unchanged.)
+        if (fit) {
+            want = std::max<std::uint64_t>(Eden::RefusalFit::RoundedAsk(needed), needed);
         }
         if (attempt == 0 && FirstHeadroomBytes() != 0) {
             want = std::max(want, std::min<std::uint64_t>(needed, std::uint64_t{1} << 30) +

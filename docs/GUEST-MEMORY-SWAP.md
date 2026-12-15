@@ -184,6 +184,9 @@ From this branch's first design, because they choose what goes:
 | `EDEN_CRAM_KEEP_FREE_MIB` | 512 | Free pool the keeper holds; `0`: no keeper |
 | `EDEN_CRAM_IDLE` | 1 | `0`: no Idle slots (packing chooses by writes, and no swap) |
 | `EDEN_CRAM_RECOVER_PIECES` | 0 | `1`: a recovery takes the whole ask, in any pieces, and goes on to the store when packing falls short; the failed allocation is retried at most three times (`issue #18`) |
+| `EDEN_CRAM_SCAN_OFF` | 0 | `1`: stops only the scanner thread's 20 s pass (`ScanPass`); the guest memory service stays on and answers faults |
+| `EDEN_UP_PACK_REFUSAL_FIT` | 0 | `1`: after a refused allocation, the recovery asks for twice the refused size, rounded up to 2 MiB, with a floor of 8 MiB |
+| `EDEN_UP_PACK_SPARE_BLOCKS` | 0 | 0 to 32: 2 MiB spare blocks kept for the packed store at service start, used only after the pool refuses a destination block; the packed slot's source block refills the bank, and service stop gives it back |
 
 Deleting `cache/swap/` while no game runs is always safe: the next session starts an empty store.
 
