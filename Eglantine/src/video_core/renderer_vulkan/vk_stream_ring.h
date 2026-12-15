@@ -142,7 +142,22 @@ private:
 template <typename Pool>
 class StreamTickExtension {
 public:
-    StreamTickExtension(Pool&, bool) noexcept {}
+    StreamTickExtension(Pool& pool_, bool enabled_) noexcept
+        : pool{pool_}, enabled{enabled_}, from_tick{enabled_ ? pool_.CurrentTick() : 0} {}
+
+    ~StreamTickExtension() {
+        if (enabled) {
+            pool.ExtendTick(from_tick);
+        }
+    }
+
+    StreamTickExtension(const StreamTickExtension&) = delete;
+    StreamTickExtension& operator=(const StreamTickExtension&) = delete;
+
+private:
+    Pool& pool;
+    bool enabled;
+    u64 from_tick;
 };
 
 } // namespace Vulkan

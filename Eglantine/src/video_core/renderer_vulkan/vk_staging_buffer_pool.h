@@ -48,6 +48,10 @@ public:
     /// Extends stream and staging allocations made at or after `from_tick` to now when a
     /// scheduler flush happened while recording.
     void ExtendTick(u64 from_tick) noexcept;
+    /// The tick the next allocation is tagged with.
+    [[nodiscard]] u64 CurrentTick() const noexcept {
+        return Now();
+    }
 
     /// Keeps a buffer that recorded work still reads busy until the work recorded so far completes.
     void Retain(const StagingBufferRef& ref);

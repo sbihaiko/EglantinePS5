@@ -1815,33 +1815,38 @@ void RasterizerVulkan::PrepareDrawBody(bool is_indexed, Func&& draw_func, bool i
             output = &prepared;
         }
     }
-    if (path == DrawPath::Delta) {
-        if (Profile::Scope scope{Profile::Zone::Configure};
-            !pipeline->ConfigureDelta(is_indexed, output)) {
-            report_failure("configure failed");
-            TraceRenderState(is_indexed, "configure-failed", nullptr);
-            return;
-        }
-        ++fast_draw_stats.delta;
-    } else {
-        // What the delta draw would have kept: the texture buffer bindings.
-        const u64 kept_bindings =
-            verify_kept ? buffer_cache.KeptGraphicsBindingsHash(false, false, true) : 0;
-        if (fast_draw_on) {
-            pipeline->CaptureNextDelta(verify_kept);
-            FastDraw::NoteHandlesRead();
-        }
-        if (Profile::Scope scope{Profile::Zone::Configure}; !pipeline->Configure(is_indexed, output)) {
-            report_failure("configure failed");
-            TraceRenderState(is_indexed, "configure-failed", nullptr);
-            return;
-        }
-        if (verify_kept && pipeline->DeltaMismatch()) {
-            ++fast_draw_stats.view_mismatches;
-        }
-        if (verify_kept &&
-            kept_bindings != buffer_cache.KeptGraphicsBindingsHash(false, false, true)) {
-            ++fast_draw_stats.binding_mismatches;
+    {
+        const Vulkan::StreamTickExtension extend_tick{staging_pool,
+                                                     VideoCore::PortSwitches::StreamExtendTick()};
+        if (path == DrawPath::Delta) {
+            if (Profile::Scope scope{Profile::Zone::Configure};
+                !pipeline->ConfigureDelta(is_indexed, output)) {
+                report_failure("configure failed");
+                TraceRenderState(is_indexed, "configure-failed", nullptr);
+                return;
+            }
+            ++fast_draw_stats.delta;
+        } else {
+            // What the delta draw would have kept: the texture buffer bindings.
+            const u64 kept_bindings =
+                verify_kept ? buffer_cache.KeptGraphicsBindingsHash(false, false, true) : 0;
+            if (fast_draw_on) {
+                pipeline->CaptureNextDelta(verify_kept);
+                FastDraw::NoteHandlesRead();
+            }
+            if (Profile::Scope scope{Profile::Zone::Configure};
+                !pipeline->Configure(is_indexed, output)) {
+                report_failure("configure failed");
+                TraceRenderState(is_indexed, "configure-failed", nullptr);
+                return;
+            }
+            if (verify_kept && pipeline->DeltaMismatch()) {
+                ++fast_draw_stats.view_mismatches;
+            }
+            if (verify_kept &&
+                kept_bindings != buffer_cache.KeptGraphicsBindingsHash(false, false, true)) {
+                ++fast_draw_stats.binding_mismatches;
+            }
         }
     }
     // EDEN_NX2_DRAW_STATE_STATS: one flag test per draw when off. The draw's resources are bound
@@ -4219,10 +4224,15 @@ void RasterizerVulkan::DispatchCompute() {
                                  OcarinaTemporalEnabled() && !indirect_address && !list_slot &&
                                  !frame_dump.Capturing();
     ComputePipeline::BindCommand deferred_bind;
-    switch (pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
-                                texture_cache, texture_cache_runtime, pipeline_cache,
-                                byte_addressed_shadow,
-                                can_replace || marking_effects ? &deferred_bind : nullptr)) {
+    const auto configure_result = [&] {
+        const Vulkan::StreamTickExtension extend_tick{staging_pool,
+                                                     VideoCore::PortSwitches::StreamExtendTick()};
+        return pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
+                                   texture_cache, texture_cache_runtime, pipeline_cache,
+                                   byte_addressed_shadow,
+                                   can_replace || marking_effects ? &deferred_bind : nullptr);
+    }();
+    switch (configure_result) {
     case ComputePipeline::ConfigureResult::Ready:
         break;
     case ComputePipeline::ConfigureResult::Failed:
