@@ -2,9 +2,9 @@
 // PS5 microphone capture (EDEN_PS5_MIC): the console exposes libSceAudioIn.sprx, which the
 // payload SDK does not stub. The stream loads it at run time and resolves sceAudioInOpen,
 // sceAudioInInput and sceAudioInClose. The capture sits behind EDEN_PS5_MIC (on unless "0"),
-// read once at start. A load, symbol or open failure logs one line and falls back to the null
-// stream. This header holds the pure decisions, channel conversion and resampling so host tests
-// can reach them.
+// read once at start. A load, symbol, open or stream-start failure logs one line and falls back
+// to the null stream. This header holds the pure decisions, channel conversion and resampling so
+// host tests can reach them.
 #pragma once
 #include <algorithm>
 #include <cstddef>
@@ -17,6 +17,7 @@
 namespace Eden::AudioIn {
 
 inline constexpr const char* kSwitch = "EDEN_PS5_MIC";
+inline constexpr const char* kWorkerStep = "worker";
 inline constexpr const char* kModulePath = "/system/common/lib/libSceAudioIn.sprx";
 inline constexpr std::int32_t kSystemUserId = 0xff;
 inline constexpr std::uint32_t kTypeGeneral = 1;
@@ -32,10 +33,10 @@ inline bool CaptureEnabled(const char* value) noexcept {
     return value == nullptr || std::string_view{value} != "0";
 }
 
-// Signatures from OpenOrbis-PS4-Toolchain include/orbis/libkernel.h (sceKernelLoadStartModule,
-// sceKernelDlsym), shadPS4 src/core/libraries/audio/audioin.h and PS4Recomp
-// pkg/runtime/modules/libSceAudioIn/ps4_audioin.h (sceAudioInOpen, sceAudioInInput,
-// sceAudioInClose).
+// Signatures: sceKernelLoadStartModule and sceKernelDlsym from OpenOrbis-PS4-Toolchain
+// include/orbis/libkernel.h at commit 4b9810b4a6c91da00882540c088b3ff0c0bfce43; sceAudioInOpen,
+// sceAudioInInput and sceAudioInClose from shadPS4 src/core/libraries/audio/audioin.h at commit
+// 798e787baa7b2887d57aa2061306613051e67929 (parameter rules in audioin.cpp at the same commit).
 using LoadModuleFn = std::int32_t (*)(const char*, std::size_t, const void*, std::uint32_t, void*,
                                       void*);
 using DlsymFn = std::int32_t (*)(std::int32_t, const char*, void**);
@@ -54,8 +55,8 @@ struct Api {
     CloseFn close = nullptr;
 };
 
-// One failure step: "load", "symbol" or "open", with the missing symbol when applicable and the
-// return code from the API call that failed.
+// One failure step: "load", "symbol", "open" or "worker", with the missing symbol when
+// applicable and the return code from the API call that failed.
 struct Failure {
     std::string_view step{};
     std::string_view symbol{};
@@ -226,6 +227,8 @@ public:
             const std::uint64_t fraction = pos_num_ % out_rate;
             const std::uint64_t needed = frame_index + (fraction == 0 ? 1 : 2);
             if (needed > received_frames_) {
+                // Keep the un-emitted tail in pending_. pos_num_ advanced only for the frames
+                // emitted above, so the next grain resumes at this same position.
                 break;
             }
             const std::size_t offset =

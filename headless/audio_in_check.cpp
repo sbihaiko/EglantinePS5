@@ -159,6 +159,39 @@ int main() {
         assert(down.Process(ramp) == (std::vector<std::int16_t>{0, 300, 600}));
     }
 
+    // One-frame grains across interpolation boundaries keep the un-emitted tail in pending_
+    // and advance only for frames emitted: a ramp has no repeated or skipped samples.
+    {
+        Converter up(16000, 1, 48000, 1);
+        std::vector<std::int16_t> got;
+        for (int i = 0; i < 6; ++i) {
+            const std::array<std::int16_t, 1> grain{static_cast<std::int16_t>(300 * i)};
+            const auto out = up.Process(grain);
+            got.insert(got.end(), out.begin(), out.end());
+        }
+        std::vector<std::int16_t> expected;
+        for (int i = 0; i < 16; ++i)
+            expected.push_back(static_cast<std::int16_t>(100 * i));
+        assert(got == expected);
+
+        Converter down(48000, 1, 16000, 1);
+        std::vector<std::int16_t> down_got;
+        for (int i = 0; i < 9; ++i) {
+            const std::array<std::int16_t, 1> grain{static_cast<std::int16_t>(100 * i)};
+            const auto out = down.Process(grain);
+            down_got.insert(down_got.end(), out.begin(), out.end());
+        }
+        assert(down_got == (std::vector<std::int16_t>{0, 300, 600}));
+
+        // Mono capture upsampled to stereo, one mono frame per grain.
+        Converter to_stereo(16000, 1, 48000, 2);
+        const std::array<std::int16_t, 1> first{0};
+        assert(to_stereo.Process(first) == (std::vector<std::int16_t>{0, 0}));
+        const std::array<std::int16_t, 1> second{300};
+        assert(to_stereo.Process(second) ==
+               (std::vector<std::int16_t>{100, 100, 200, 200, 300, 300}));
+    }
+
     // Resolving libSceAudioIn loads it once and resolves the three entry points by name.
     Loader loader{&FakeLoad, &FakeSymbol};
     {
@@ -230,6 +263,13 @@ int main() {
         assert(UseNullStream(true, resolved.failure));
         assert(FailureLine(resolved.failure) ==
                "EDEN_PS5_MIC fallback step=symbol symbol=sceAudioInInput rc=-2");
+    }
+
+    // A capture thread that cannot start falls back with its own step and return code.
+    {
+        const Failure failure{kWorkerStep, {}, -1};
+        assert(UseNullStream(true, failure));
+        assert(FailureLine(failure) == "EDEN_PS5_MIC fallback step=worker rc=-1");
     }
     return 0;
 }

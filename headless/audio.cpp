@@ -43,7 +43,10 @@ const AudioIn::Resolved& CaptureApi() {
 }
 
 // PS5 microphone capture through libSceAudioIn: one blocking grain read per worker pass, then
-// channel conversion and resampling to Eden's 48 kHz guest format (audio_in_capture.h).
+// channel conversion and resampling to Eden's 48 kHz guest format (audio_in_capture.h). An
+// opened port logs EDEN_MIC_PORT_OPENED once and closes with EDEN_MIC_PORT_CLOSED once. On an
+// input error the worker closes the port and marks the stream failed: Start() then keeps it
+// silent until Finalize, like the null stream.
 class AudioInStream final : public SinkStream {
 public:
     AudioInStream(Core::System& system, u32 channels, const std::string& name_, StreamType type,
@@ -54,43 +57,41 @@ public:
         system_channels = channels;
         device_channels = channels;
         SetRingSize(4);
-        try {
-            worker = std::jthread([this](std::stop_token stop) {
-                std::array<s16, AudioIn::kGrainFrames * 2> raw{};
-                std::unique_lock lock(mutex);
-                while (!stop.stop_requested()) {
-                    if (!wake.wait(lock, stop, [this] { return !IsPaused(); }))
-                        break;
-                    in_flight = true;
-                    lock.unlock();
-                    const int result = api.input(handle.load(), raw.data());
-                    lock.lock();
-                    in_flight = false;
-                    wake.notify_all();
-                    if (result < 0) {
-                        failed = true;
-                        SignalPause();
-                        LOG_ERROR(Audio_Sink, "PS5 AudioIn input failed rc={}", result);
-                        break;
-                    }
-                    if (result == 0 || IsPaused())
-                        continue;
-                    const std::size_t frames =
-                        std::min<std::size_t>(static_cast<std::size_t>(result), plan.grain_frames);
-                    auto converted = converter.Process(std::span<const s16>{
-                        raw.data(), frames * static_cast<std::size_t>(plan.channels)});
-                    const std::size_t guest_channels = GetSystemChannels();
-                    const std::size_t out_frames = converted.size() / guest_channels;
-                    if (out_frames > 0) {
-                        ProcessAudioIn(converted, out_frames);
-                        captured_frames += out_frames;
-                    }
+        worker = std::jthread([this](std::stop_token stop) {
+            std::array<s16, AudioIn::kGrainFrames * 2> raw{};
+            std::unique_lock lock(mutex);
+            while (!stop.stop_requested()) {
+                if (!wake.wait(lock, stop, [this] { return !IsPaused(); }))
+                    break;
+                in_flight = true;
+                lock.unlock();
+                const int result = api.input(handle.load(), raw.data());
+                lock.lock();
+                in_flight = false;
+                wake.notify_all();
+                if (result < 0) {
+                    failed = true;
+                    SignalPause();
+                    LOG_ERROR(Audio_Sink, "PS5 AudioIn input failed rc={}", result);
+                    ClosePort();
+                    break;
                 }
-            });
-        } catch (...) {
-            api.close(handle.exchange(-1));
-            throw;
-        }
+                if (result == 0 || IsPaused())
+                    continue;
+                const std::size_t frames =
+                    std::min<std::size_t>(static_cast<std::size_t>(result), plan.grain_frames);
+                auto converted = converter.Process(std::span<const s16>{
+                    raw.data(), frames * static_cast<std::size_t>(plan.channels)});
+                const std::size_t guest_channels = GetSystemChannels();
+                const std::size_t out_frames = converted.size() / guest_channels;
+                if (out_frames > 0) {
+                    ProcessAudioIn(converted, out_frames);
+                    captured_frames += out_frames;
+                }
+            }
+        });
+        LOG_INFO(Audio_Sink, "EDEN_MIC_PORT_OPENED rate={} channels={} guest_rate={} guest_channels={}",
+                 plan.rate, plan.channels, AudioCore::TargetSampleRate, channels);
     }
     ~AudioInStream() override {
         Finalize();
@@ -115,6 +116,12 @@ public:
         wake.notify_all();
         if (worker.joinable())
             worker.join();
+        ClosePort();
+    }
+
+private:
+    // Closes an open port once, logging the same fields wherever the close happens.
+    void ClosePort() {
         const int closed = handle.exchange(-1);
         if (closed >= 0) {
             const int result = api.close(closed);
@@ -123,7 +130,6 @@ public:
         }
     }
 
-private:
     AudioIn::Api api{};
     std::atomic<std::int32_t> handle{-1};
     AudioIn::Plan plan{};
@@ -154,10 +160,15 @@ SinkStreamPtr AcquireInputStream(Core::System& system, u32 channels, const std::
         LOG_WARNING(Audio_Sink, "{}", AudioIn::FailureLine(opened.failure));
         return NullInputStream(system, channels, StreamType::In);
     }
-    LOG_INFO(Audio_Sink, "EDEN_MIC_PORT_OPENED rate={} channels={} guest_rate={} guest_channels={}",
-             plan.rate, plan.channels, AudioCore::TargetSampleRate, channels);
-    return std::make_unique<AudioInStream>(system, channels, name, StreamType::In, resolved.api,
-                                           opened.handle, plan);
+    try {
+        return std::make_unique<AudioInStream>(system, channels, name, StreamType::In,
+                                               resolved.api, opened.handle, plan);
+    } catch (...) {
+        resolved.api.close(opened.handle);
+        LOG_WARNING(Audio_Sink, "{}",
+                    AudioIn::FailureLine(AudioIn::Failure{AudioIn::kWorkerStep, {}, -1}));
+        return NullInputStream(system, channels, StreamType::In);
+    }
 }
 
 } // namespace
