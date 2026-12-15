@@ -69,22 +69,10 @@ static_assert(PipelineSwitchValue("0") == size_t{0});
 static_assert(PipelineSwitchValue("3000") == size_t{3000});
 static_assert(PipelineSwitchValue("99999999999999999999999") == MaxPipelineSwitchValue);
 
-/// (EglantinePS5) The kept limit EDEN_PIPELINE_KEEP gives when unset or not a number: 5,000
-/// built graphics pipelines. Reiixan/Lichii b16a8601f7 keeps at most 5,000 and reported 1.4 GiB
-/// less driver memory in Ocarina of Time, with no rebuild stutter over sessions of 94 and 124
-/// minutes.
-inline constexpr size_t DefaultKeptPipelinesSwitch = 5000;
-
 /// (EglantinePS5) The kept limit with EDEN_PIPELINE_KEEP: `asked` pipelines, or `by_memory` when
 /// the switch is off (`asked` 0).
 constexpr size_t KeptPipelinesWithSwitch(size_t by_memory, size_t asked) {
     return asked != 0 ? asked : by_memory;
-}
-
-/// (EglantinePS5) The limit EDEN_PIPELINE_KEEP reads from `value`: DefaultKeptPipelinesSwitch
-/// when unset or not a number, 0 when off (the memory gives the limit), otherwise what it asks.
-constexpr size_t KeptPipelinesSwitchValue(const char* value) {
-    return PipelineSwitchValue(value).value_or(DefaultKeptPipelinesSwitch);
 }
 
 /// (EglantinePS5) The prebuild limit with EDEN_PIPELINE_PREBUILD: the switch only lowers `limit`
@@ -95,10 +83,6 @@ constexpr size_t PrebuildLimitWithSwitch(size_t limit, std::optional<size_t> ask
 // Both off: the limits as they were. The console's boot (55,978 kept, 1,885 boot builds) had a
 // prebuild limit of 54,093; 3,000 kept leave it 1,115, and EDEN_PIPELINE_PREBUILD=0 leaves none.
 static_assert(KeptPipelinesWithSwitch(55'978, 0) == 55'978);
-static_assert(KeptPipelinesWithSwitch(55'978, KeptPipelinesSwitchValue(nullptr)) == 5000);
-static_assert(KeptPipelinesWithSwitch(55'978, KeptPipelinesSwitchValue("off")) == 5000);
-static_assert(KeptPipelinesWithSwitch(55'978, KeptPipelinesSwitchValue("0")) == 55'978);
-static_assert(KeptPipelinesWithSwitch(55'978, KeptPipelinesSwitchValue("3000")) == 3000);
 static_assert(PrebuildLimitWithSwitch(PrebuildLimit(55'978, 1885), std::nullopt) == 54'093);
 static_assert(PrebuildLimit(KeptPipelinesWithSwitch(55'978, 3000), 1885) == 1115);
 static_assert(PrebuildLimitWithSwitch(54'093, size_t{0}) == 0);

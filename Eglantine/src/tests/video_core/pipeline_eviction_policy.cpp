@@ -9,7 +9,6 @@
 
 using Vulkan::DefaultKeptPipelines;
 using Vulkan::KeptPipelinesForMemory;
-using Vulkan::KeptPipelinesSwitchValue;
 using Vulkan::KeptPipelinesWithSwitch;
 using Vulkan::MaxPipelineSwitchValue;
 using Vulkan::MaxUnusedPrebuiltPipelines;
@@ -96,33 +95,6 @@ TEST_CASE("EDEN_PIPELINE_KEEP takes the place of the kept limit, and the prebuil
     // The console's boot built 1,885 pipelines: 3,000 kept leave the prebuild 1,115
     REQUIRE(PrebuildLimit(KeptPipelinesWithSwitch(55'978, 3000), 1885) == 1115);
     REQUIRE(PrebuildLimit(KeptPipelinesWithSwitch(55'978, 1000), 1885) == 0);
-}
-
-TEST_CASE("EDEN_PIPELINE_KEEP keeps at most 5,000 pipelines by default and 0 turns it off",
-          "[video_core][pipeline_eviction]") {
-    const size_t by_memory = KeptPipelinesForMemory(u64{32} << 30);
-    REQUIRE(by_memory == 27'962);
-    // Unset, empty or not a number: the 5,000 default, not the limit the RAM gives
-    const size_t kept = KeptPipelinesWithSwitch(by_memory, KeptPipelinesSwitchValue(nullptr));
-    REQUIRE(kept == 5000);
-    REQUIRE(KeptPipelinesWithSwitch(by_memory, KeptPipelinesSwitchValue("")) == 5000);
-    REQUIRE(KeptPipelinesWithSwitch(by_memory, KeptPipelinesSwitchValue("off")) == 5000);
-    // 0: the bound is off and the memory gives the limit, as before
-    REQUIRE(KeptPipelinesWithSwitch(by_memory, KeptPipelinesSwitchValue("0")) == by_memory);
-    // An explicit value wins
-    REQUIRE(KeptPipelinesWithSwitch(by_memory, KeptPipelinesSwitchValue("3000")) == 3000);
-    REQUIRE(KeptPipelinesWithSwitch(by_memory, KeptPipelinesSwitchValue("12000")) == 12000);
-    // The prebuild follows the default limit: 5,000 kept and 1,885 boot builds leave 3,115
-    REQUIRE(PrebuildLimit(kept, 1885) == 3115);
-    // 6,000 built, all evictable: the 1,000 oldest go and 5,000 stay
-    std::vector<u64> last_uses(6000);
-    for (size_t i = 0; i < last_uses.size(); ++i) {
-        last_uses[i] = i + 1;
-    }
-    const auto evicted = PipelinesToEvict(last_uses, 6000, kept);
-    REQUIRE(evicted.size() == 1000);
-    REQUIRE(evicted[0] == 0);
-    REQUIRE(evicted[999] == 999);
 }
 
 TEST_CASE("EDEN_PIPELINE_PREBUILD only lowers the prebuild limit",
