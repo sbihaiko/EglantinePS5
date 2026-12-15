@@ -613,8 +613,10 @@ public:
     void WriteDmaCopy(GPUVAddr src_addr, GPUVAddr dest_addr, size_t size,
                       std::span<const std::pair<DAddr, size_t>> gpu_written_dest);
 
-    /// Download contents of host images to guest memory in a region
-    void DownloadMemory(DAddr cpu_addr, size_t size);
+    /// Download contents of host images to guest memory in a region. A reader of the range asks
+    /// for the bytes it reads (guest_writes false): with EDEN_NX2_TC_DOWNLOAD_BAND, it gets only
+    /// the rows holding them. A guest write needs everything it does not replace.
+    void DownloadMemory(DAddr cpu_addr, size_t size, bool guest_writes = true);
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr cpu_addr, u64 size);
 
@@ -1132,6 +1134,10 @@ private:
     bool last_cover_lost{};
     std::unordered_map<DAddr, boost::container::small_vector<WritebackRange, 4>>
         overlap_writeback_ranges;
+    /// Guest bytes a band download landed, and the tick of the image that wrote them. A band is
+    /// rounded out to whole rows or GOB groups, so it can reach past the bytes its caller asked
+    /// for; an older image's copy keeps those bytes instead of writing its own over them.
+    WritebackRanges::BandLandings landed_bands;
     u64 overlap_partial_keeps{};
     u64 overlap_download_skips{};
     u64 overlap_download_batches{};  ///< GC overlap downloads (EDEN_DKB_FRAME_TRACE summary)
@@ -1146,7 +1152,8 @@ private:
     /// clears its stale pages. False, writing nothing, when there is none.
     bool WriteBackImage(const ImageBase& image, std::span<const BufferImageCopy> copies,
                         std::span<const u8> data, const KeepRanges& keep = {},
-                        std::shared_ptr<Tegra::MemoryManager> memory = {});
+                        std::shared_ptr<Tegra::MemoryManager> memory = {},
+                        std::optional<std::pair<DAddr, u64>> landed = std::nullopt);
     /// Clears every device range [gpu_addr, gpu_addr + size) maps to in memory.
     void ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size,
                        bool clear_native_order = true);
