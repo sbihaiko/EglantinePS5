@@ -37,6 +37,7 @@
 #endif
 #if !defined(EDEN_NO_VULKAN)
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
+#include "video_core/renderer_vulkan/vk_depth_stencil_download.h"
 #endif
 #include "video_core/texture_cache/writeback_switches.h"
 #include "video_core/video_core.h"
@@ -85,6 +86,9 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     VideoCommon::ListMacroTrace::ReadSwitch();
     VideoCommon::MmeCapture::StartSession();
     VideoCore::AsyncReadback::ReadSwitch();
+#if !defined(EDEN_NO_VULKAN)
+    Vulkan::DepthStencilGpuPack::ReadSwitch();
+#endif
     VideoCommon::Nx2Perf::ReadSwitch();
     VideoCommon::BackX::ReadSwitch();
     VideoCommon::Nx2DrainCheck::ReadSwitch();

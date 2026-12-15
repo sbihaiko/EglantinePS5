@@ -187,7 +187,7 @@ struct D24S8Harness {
     Vulkan::TextureCacheRuntime runtime;
 };
 
-// The same reading as DepthStencilGpuPackEnabled: the pack is on only when the variable is 1.
+// The same reading as DepthStencilGpuPack::ReadSwitch: the pack is on only when the variable is 1.
 bool GpuPackSwitchInEnvironment() {
     const char* const value = std::getenv("EDEN_PS5_D24S8_GPU_PACK");
     return value != nullptr && value[0] == '1';
@@ -459,7 +459,7 @@ void CheckComputePack(D24S8Harness& h, bool float_depth, bool stencil_low) {
 
 void CheckDepthStencilPack(bool gpu_pack) {
     D24S8Harness h;
-    REQUIRE(Vulkan::DepthStencilGpuPackEnabled() == gpu_pack);
+    REQUIRE(Vulkan::DepthStencilGpuPack::Enabled() == gpu_pack);
     REQUIRE_FALSE(h.runtime.depth_stencil_pack_pass.has_value());
 
     CheckImageDownload(h, PixelFormat::D24_UNORM_S8_UINT, 0x100000);
@@ -487,12 +487,23 @@ void CheckDepthStencilPack(bool gpu_pack) {
 // read once at start, so each case runs in its own process with the environment it tests: the
 // release job runs [vulkan_d24s8_pack_off] with the variable unset and [vulkan_d24s8_pack] with
 // it set to 1.
-TEST_CASE("D24S8 readback packs on the CPU when EDEN_PS5_D24S8_GPU_PACK is off",
+TEST_CASE("D24S8 readback keeps the main copy when EDEN_PS5_D24S8_GPU_PACK is off",
           "[vulkan_d24s8_pack_off]") {
     if (GpuPackSwitchInEnvironment()) {
         SKIP("EDEN_PS5_D24S8_GPU_PACK=1: the GPU-pack case runs instead");
     }
     CheckDepthStencilPack(false);
+}
+
+TEST_CASE("D24S8 pack switch keeps its start value until ReadSwitch runs again",
+          "[d24s8_switch_read_once]") {
+    const bool start = Vulkan::DepthStencilGpuPack::Enabled();
+    REQUIRE(setenv("EDEN_PS5_D24S8_GPU_PACK", start ? "0" : "1", 1) == 0);
+    CHECK(Vulkan::DepthStencilGpuPack::Enabled() == start);
+    Vulkan::DepthStencilGpuPack::ReadSwitch();
+    CHECK(Vulkan::DepthStencilGpuPack::Enabled() == !start);
+    REQUIRE(setenv("EDEN_PS5_D24S8_GPU_PACK", start ? "1" : "0", 1) == 0);
+    Vulkan::DepthStencilGpuPack::ReadSwitch();
 }
 
 TEST_CASE("D24S8 GPU-packed readback bytes equal the CPU path on lavapipe",

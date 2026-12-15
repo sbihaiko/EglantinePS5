@@ -7445,16 +7445,17 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         return false;
     }
     const u64 size = u64{buffer_operand.pitch} * buffer_operand.height;
-    if (size == 0 || size > (std::numeric_limits<u32>::max)()) {
-        return false;
-    }
     const u32 buffer_size = static_cast<u32>(size);
     const auto prepare_image = [&] {
         return texture_cache.DmaBufferImageCopy(copy_info, buffer_operand, image_operand,
                                                 image_id, IS_IMAGE_UPLOAD);
     };
+    const bool pack_checked = !IS_IMAGE_UPLOAD && DepthStencilGpuPack::Enabled();
     std::pair<Image*, VideoCommon::BufferImageCopy> download;
-    if constexpr (!IS_IMAGE_UPLOAD) {
+    if (pack_checked) {
+        if (size == 0 || size > (std::numeric_limits<u32>::max)()) {
+            return false;
+        }
         download = prepare_image();
         const auto& [image, copy] = download;
         if (image->CanPackDepthStencil()) {
@@ -7484,7 +7485,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         return false;
     }
 
-    const auto [image, copy] = IS_IMAGE_UPLOAD ? prepare_image() : download;
+    const auto [image, copy] = pack_checked ? download : prepare_image();
     const std::span copy_span{&copy, 1};
 
     if constexpr (IS_IMAGE_UPLOAD) {

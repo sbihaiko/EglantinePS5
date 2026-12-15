@@ -4654,8 +4654,9 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
         boost::container::small_vector<VkBuffer, 8> buffers_vector{};
         boost::container::small_vector<boost::container::small_vector<VkBufferImageCopy, 16>, 8>
             vk_copies;
-        const VkFormat packed_format = PackedDepthStencilHostFormat();
-        const bool pack_on_gpu = DepthStencilGpuPackEnabled();
+        const VkFormat packed_format = DepthStencilGpuPack::Enabled()
+                                           ? PackedDepthStencilHostFormat()
+                                           : VK_FORMAT_UNDEFINED;
         StagingBufferRef scratch{};
         VkDeviceSize scratch_size = 0;
         boost::container::small_vector<D24S8DownloadPlanes, 8> planes;
@@ -4670,8 +4671,7 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
                 size = planes.back().End();
             }
             scratch_size = size;
-            scratch = runtime->staging_buffer_pool.Request(
-                size, pack_on_gpu ? MemoryUsage::DeviceLocal : MemoryUsage::Download);
+            scratch = runtime->staging_buffer_pool.Request(size, MemoryUsage::DeviceLocal);
             buffers_vector.push_back(scratch.buffer);
             auto& regions = vk_copies.emplace_back();
             for (const auto& plane : planes) {
@@ -4747,37 +4747,31 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
         if (packed_format != VK_FORMAT_UNDEFINED) {
             const bool float_depth = packed_format == VK_FORMAT_D32_SFLOAT_S8_UINT;
             const bool stencil_low = info.format == PixelFormat::S8_UINT_D24_UNORM;
-            if (pack_on_gpu) {
-                auto& pack = runtime->depth_stencil_pack_pass;
-                if (!pack) {
-                    pack.emplace(runtime->device, *scheduler, runtime->descriptor_pool,
-                                 runtime->compute_pass_descriptor_queue);
-                }
-                for (const auto& plane : planes) {
-                    pack->Pack(scratch.buffer, scratch.offset + plane.copies[0].bufferOffset,
-                               scratch.offset + plane.copies[1].bufferOffset, plane.texels,
-                               float_depth, stencil_low);
-                }
-            } else {
-                scheduler->Record([](vk::CommandBuffer cmdbuf) {
-                    static constexpr VkMemoryBarrier to_host{
-                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-                        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
-                    };
-                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                           VK_PIPELINE_STAGE_HOST_BIT, 0, to_host);
-                });
-                scheduler->Finish();
-                runtime->staging_buffer_pool.Retain(scratch);
-                const std::span<u8> bytes =
-                    scratch.mapped_span.subspan(static_cast<size_t>(scratch.offset),
-                                                static_cast<size_t>(scratch_size));
-                for (const auto& plane : planes) {
-                    PackD24S8PlaneOnCpu(bytes, plane.copies[0].bufferOffset,
-                                        plane.copies[1].bufferOffset, plane.texels, float_depth,
-                                        stencil_low);
-                }
+            auto& pack = runtime->depth_stencil_pack_pass;
+            if (!pack) {
+                pack.emplace(runtime->device, *scheduler, runtime->descriptor_pool,
+                             runtime->compute_pass_descriptor_queue);
+            }
+            scheduler->Record([buffer = scratch.buffer, offset = scratch.offset,
+                               size = scratch_size](vk::CommandBuffer cmdbuf) {
+                const VkBufferMemoryBarrier copied_barrier{
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                    .pNext = nullptr,
+                    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .buffer = buffer,
+                    .offset = offset,
+                    .size = size,
+                };
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, copied_barrier);
+            });
+            for (const auto& plane : planes) {
+                pack->Pack(scratch.buffer, scratch.offset + plane.copies[0].bufferOffset,
+                           scratch.offset + plane.copies[1].bufferOffset, plane.texels,
+                           float_depth, stencil_low);
             }
             struct Scatter {
                 VkBuffer buffer;

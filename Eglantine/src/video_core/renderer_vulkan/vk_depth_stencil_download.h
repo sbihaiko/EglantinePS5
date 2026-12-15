@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -67,15 +68,27 @@ void AppendD24S8DownloadScatter(const VkBufferImageCopy& dst, VkDeviceSize src_o
            (width_bytes | pitch_bytes | origin_bytes) % 4 == 0;
 }
 
-/// #143: when set to 1, single-sample D24S8 readbacks pack with the compute pass on the GPU.
-/// Read once at start; off by default, which keeps the CPU pack.
-[[nodiscard]] inline bool DepthStencilGpuPackEnabled() {
-    static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_PS5_D24S8_GPU_PACK");
-        return value != nullptr && value[0] == '1';
-    }();
-    return enabled;
+namespace DepthStencilGpuPack {
+
+[[nodiscard]] inline bool ParseSwitch(const char* value) {
+    return value != nullptr && value[0] == '1';
 }
+
+inline std::atomic<bool> g_enabled{ParseSwitch(std::getenv("EDEN_PS5_D24S8_GPU_PACK"))};
+
+/// Called by VideoCore::CreateGPU: static initialization runs before the frontend loads its
+/// settings, so a switch set only there takes effect from that point on.
+inline void ReadSwitch() {
+    g_enabled.store(ParseSwitch(std::getenv("EDEN_PS5_D24S8_GPU_PACK")),
+                    std::memory_order_relaxed);
+}
+
+/// #143: when set to 1, single-sample D24S8 readbacks pack with the compute pass on the GPU.
+[[nodiscard]] inline bool Enabled() {
+    return g_enabled.load(std::memory_order_relaxed);
+}
+
+} // namespace DepthStencilGpuPack
 
 /// The same arithmetic as EncodeD24 in vulkan_depth_stencil_pack.comp.
 [[nodiscard]] inline u32 EncodeD24Depth(float depth) {
