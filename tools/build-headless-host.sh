@@ -78,6 +78,8 @@ python3 -B "$root/headless/check_audio_shutdown.py" "$scratch/build/headless/cor
 "$scratch/build/bin/eden-frame-gen-gate-check"
 "$scratch/build/bin/eden-mods-check"
 "$scratch/build/bin/eden-nup-check" "$root/fixtures/nup"
+clang++-18 -std=c++20 -Wall -Wextra -Werror -I "$root/headless" "$root/headless/audio_in_check.cpp" -o "$scratch/build/bin/eden-audio-in-check"
+"$scratch/build/bin/eden-audio-in-check"
 "$scratch/build/bin/eden-shader-cache-check"
 "$scratch/build/bin/eden-settings-check"
 python3 -B "$root/tools/check-launcher-theme.py"
