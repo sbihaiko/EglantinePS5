@@ -74,6 +74,9 @@ inline thread_local bool t_reading{};
 /// Reads before that fence are done, and waiting for a later one would wait for the GPU back,
 /// which may be waiting for the same lock.
 inline thread_local bool t_finished_reads_only{};
+/// Set on GPURender, which plays the read downloads of its packets in order. One still pending
+/// there belongs to the packet it plays or a later one, so waiting for it would wait for itself.
+inline thread_local bool t_plays_read_downloads{};
 /// The reads this thread waited for (EDEN_NX2_GUEST_THREAD_STATS tells read-backs apart by it).
 inline thread_local u64 t_reads{};
 

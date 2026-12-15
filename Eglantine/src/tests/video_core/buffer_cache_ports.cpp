@@ -138,6 +138,12 @@ struct Runtime {
             upload_bytes += copy.size;
         }
     }
+    template <typename Batch>
+    void RecordListPageCopiesDirect(const Batch& batch) {
+        for (const auto& copy : batch) {
+            CopyBuffer(copy.dst, *copy.src, std::span{&copy.region, 1}, true);
+        }
+    }
     void Finish() {
         if (before_completion) {
             before_completion();
@@ -1770,6 +1776,46 @@ TEST_CASE("Read download check leaves out newer bytes over an earlier read's dow
     REQUIRE(Access::ReadChecks(*f.cache).mismatched == 0);
     REQUIRE(Access::ReadChecks(*f.cache).rewritten == 0x30);
     REQUIRE(Access::ReadChecks(*f.cache).uncovered == 0);
+}
+
+TEST_CASE("GPURender's writes don't wait for the read downloads it plays later",
+          "[buffer_ports]") {
+    Fixture f;
+    const auto id = Access::Add(*f.cache, 0x20000, 0x10000);
+    std::ranges::fill(Access::Get(*f.cache, id).bytes, 0x12);
+    Access::MarkWritten(*f.cache, id, 0x20000, 0x1000);
+    ReadRasterizer reads{*f.cache};
+    Tegra::MemoryManager gpu_memory{f.system, f.device, 32, 1ULL << 31, 16};
+    gpu_memory.BindRasterizer(&reads);
+    gpu_memory.Map(0x200000, 0x20000, 0x10000, Tegra::PTEKind::PITCH, true);
+    // The back posts a guest read's download behind a semaphore release GPURender hasn't played.
+    auto unlent = f.cache->PrepareUnlentReadDownload<::Buffer*>(0x20000, 0x1000);
+    REQUIRE_FALSE(unlent.copies.empty());
+    REQUIRE(VideoCore::g_read_downloads != 0);
+    std::atomic<bool> written{};
+    std::thread render{[&] {
+        VideoCore::AsyncReadback::t_plays_read_downloads = true;
+        gpu_memory.Write<u32>(0x200100, 0xdeadbeef);
+        written = true;
+    }};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (!written && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    const bool released = written;
+    if (!released) {
+        unlent.pending->tick = ~u64{0};
+        unlent.pending->tick.notify_all();
+    }
+    render.join();
+    REQUIRE(released);
+    // Then it plays the download, which lands over the release as it would in stream order.
+    f.cache->PlayUnlentReadDownload(unlent);
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    u32 value{};
+    std::memcpy(&value, f.bytes + 0x10100, sizeof(value));
+    REQUIRE(value == 0x12121212);
+    REQUIRE(VideoCore::g_read_downloads == 0);
 }
 
 TEST_CASE("Read download check finds an earlier read's bytes the GPU changed unrecorded",
