@@ -54,6 +54,13 @@ builds on the following projects, each under its own license.
   `headless/ntfs`, with the layer over it (`ntfsfs.cpp`) from SwanStationPS5. It reads the games of an NTFS disk.
 - **LLVM compiler-rt** `emutls.c`, Apache-2.0 WITH LLVM-exception.
 
+## Home screen tile
+
+- **[PS5 Forwarder Format](https://github.com/heydemoura/ps5-forwarder-format)**, GPL-3.0. The
+  forwarder program (`eboot.bin`, `sce_module/libc.prx`) in `headless/forwarder/template/`, copied
+  unchanged from commit 22e8762ad7dbd01e18bd8c0e95f86461fdf8aaf4. The license text is in
+  `headless/forwarder/LICENSE` and ships as `licenses/ps5-forwarder-format-GPL-3.0.txt`.
+
 ## Graphics
 
 - **[PS5_MihawkGen](https://github.com/mihawk-99/PS5_MihawkGen)** (c57232a),
