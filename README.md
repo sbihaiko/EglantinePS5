@@ -452,6 +452,7 @@ Some switches have no place in the launcher. They are lines in `/data/homebrew/P
 | `EDEN_SWAP_TIMERS` | 0 | `1`: one `EDEN_SWAP_TIME` line next to each `EDEN_SWAP now` line, with the stage times |
 | `EDEN_SWAP_LOG` | 0 | `1`: one `EDEN_SWAP_PASS` line per scanner pass |
 | `EDEN_CRAM_SCAN_OFF` | 0 | `1`: stops only the scanner thread's 20 s pass (`ScanPass`); the guest memory service stays on and answers faults |
+| `EDEN_PS5_SYSMIX_READY` | 0 | `1`: PS5 AudioOut streams report ready while their AudioOut handle is open and has not failed, so nx2 sysmix output streams open; unset restores the old false readiness |
 | `EDEN_UP_PACK_REFUSAL_FIT` | 0 | `1`: after a refused allocation, the recovery asks for twice the refused size, rounded up to 2 MiB, with a floor of 8 MiB |
 | `EDEN_UP_PACK_SPARE_BLOCKS` | 0 | 0 to 32: 2 MiB spare blocks kept for the packed store at service start, used only after the pool refuses a destination block; the packed slot's source block refills the bank, and service stop gives it back |
 

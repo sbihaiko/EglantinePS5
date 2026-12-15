@@ -10,6 +10,7 @@
 #include "native_audio.hpp"
 #include "audio_in_capture.h"
 #include "audio_out_init.h"
+#include "audio_stream_ready.h"
 
 extern "C" {
 std::int32_t sceKernelLoadStartModule(const char*, std::size_t, const void*, std::uint32_t, void*,
@@ -22,6 +23,13 @@ using namespace AudioCore::Sink;
 using namespace ps5::native_audio;
 
 namespace {
+
+// EDEN_PS5_SYSMIX_READY is read once per process, before the first output stream reports ready.
+bool SysMixReadySwitch() {
+    static const bool enabled =
+        Eden::AudioOut::SwitchEnabled(std::getenv(Eden::AudioOut::kSwitch));
+    return enabled;
+}
 
 // EDEN_PS5_MIC is read once per process, before the first input stream opens.
 bool CaptureSwitch() {
@@ -253,6 +261,9 @@ void AudioStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
         throw std::invalid_argument("Invalid PCM buffer dimensions");
     if (failed || handle < 0) throw std::runtime_error("AudioOut stream is unavailable");
     SinkStream::AppendBuffer(buffer, samples);
+}
+bool AudioStream::IsReady() const {
+    return Eden::AudioOut::StreamReady(SysMixReadySwitch(), handle, failed.load());
 }
 SinkStream* AudioSink::AcquireSinkStream(Core::System& system, u32 channels,
                                         const std::string& name, StreamType type) {
