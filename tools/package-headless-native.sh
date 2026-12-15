@@ -48,6 +48,10 @@ cp "$root/build/lapy-owned-helper/lapy.elf" "$app/lapy.elf"
 cp "$root/build/lapy-owned-helper/lapy-manifest.json" "$app/lapy-manifest.json"
 mkdir -p "$app/licenses"
 cp "$root/build/lapy-owned-helper/LICENSE.Lapy" "$app/licenses/Lapy-MIT.txt"
+# The home screen tile's program (ps5-forwarder-format at 22e8762, GPL-3.0; headless/forwarder_tile.cpp).
+mkdir -p "$app/forwarder"
+cp -R "$root/headless/forwarder/template" "$app/forwarder/template"
+cp "$root/headless/forwarder/LICENSE" "$app/licenses/ps5-forwarder-format-GPL-3.0.txt"
 # What the console's home screen shows for the title is in sce_sys/, as it goes into the package
 # (the source pictures beside it stay in the repository).
 # The self-update helper (headless/self_update_helper, the boilerplate's) is an ordinary payload:

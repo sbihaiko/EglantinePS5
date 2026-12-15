@@ -459,6 +459,27 @@ class Services
     virtual GameSettings game_settings(std::uint64_t title_id) = 0;
     virtual bool set_game_settings(std::uint64_t title_id, const GameSettings &settings) = 0;
 
+    // ---- home screen shortcut (EDEN_HOME_SHORTCUT) ----
+    virtual bool home_shortcut_enabled()
+    {
+        return false;
+    }
+    // Whether the game has a tile on the console's home screen.
+    virtual bool home_shortcut(const Game &)
+    {
+        return false;
+    }
+    virtual bool set_home_shortcut(const Game &, bool)
+    {
+        return false;
+    }
+    // Removes the tiles whose game is not in live_files (EDEN_HOME_SHORTCUT_SWEEP). Returns one
+    // line per removed folder, for the log.
+    virtual std::vector<std::string> sweep_home_shortcuts(const std::vector<std::string> &)
+    {
+        return {};
+    }
+
     // ---- settings ----
     virtual Preferences preferences() = 0;
     virtual bool set_preferences(const Preferences &preferences) = 0;

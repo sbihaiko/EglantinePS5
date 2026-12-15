@@ -15,6 +15,7 @@
 #include "game_name.h"
 #include "native_directory.h"
 #include "extracted_game.h"
+#include "forwarder_tile.h"
 #include "pe/core/strings.hpp"
 #include "radio_input.h"
 #include "remote/backends.h"
@@ -33,6 +34,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
@@ -1344,6 +1346,62 @@ bool EdenServices::set_game_settings(std::uint64_t title_id, const pe::ui::GameS
     const bool saved = Eden::SaveGameSettings(title_id, value);
     if (!saved) Eden::Report("settings", "Could not write game settings");
     return saved;
+}
+
+namespace {
+
+bool HomeShortcutSwitch() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_HOME_SHORTCUT");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+bool HomeShortcutSweepSwitch() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_HOME_SHORTCUT_SWEEP");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+std::string HomeShortcutRoot() {
+    return std::string{Eden::Forwarder::kHomebrewRoot};
+}
+
+}  // namespace
+
+bool EdenServices::home_shortcut_enabled() {
+    return HomeShortcutSwitch();
+}
+
+bool EdenServices::home_shortcut(const pe::ui::Game& game) {
+    return HomeShortcutSwitch() && Eden::Forwarder::Exists(HomeShortcutRoot(), game.file);
+}
+
+bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {
+    if (!HomeShortcutSwitch()) return false;
+    const std::string root = HomeShortcutRoot();
+    if (!on) {
+        Eden::Forwarder::Remove(root, game.file);
+        return !Eden::Forwarder::Exists(root, game.file);
+    }
+    // The tile starts the game by its file name in roms/, so only a game kept there gets one.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(std::filesystem::path{Eden::AssetsPath("roms")} / game.file, ec))
+        return false;
+    const std::string id = Eden::Forwarder::Create(root, Eden::AppFile("forwarder/template"), game.file, game.name,
+                                                   "EglantinePS5 " + version(), Eden::Forwarder::CoverPng(game.cover));
+    return !id.empty();
+}
+
+std::vector<std::string> EdenServices::sweep_home_shortcuts(const std::vector<std::string>& live_files) {
+    std::vector<std::string> lines;
+    if (HomeShortcutSweepSwitch())
+        Eden::Forwarder::SweepOrphans(HomeShortcutRoot(), live_files,
+                                      [&](const std::string& line) { lines.push_back(line); });
+    return lines;
 }
 
 pe::ui::Preferences EdenServices::preferences() {

@@ -125,6 +125,15 @@ void Launcher::apply_games(std::vector<Game> games)
     const std::string selected = library_.selected < static_cast<int>(games_.size()) ?
                                      games_[static_cast<std::size_t>(library_.selected)].file :
                                      std::string{};
+    if (!games.empty())
+    {
+        std::vector<std::string> files;
+        files.reserve(games.size());
+        for (const Game &game : games)
+            files.push_back(game.file);
+        for (const std::string &line : services_.sweep_home_shortcuts(files))
+            sys::log("%s", line.c_str());
+    }
     games_ = std::move(games);
     for (Game &game : games_)
         game.name = shown_name(fonts_.font, game.name, game.file);

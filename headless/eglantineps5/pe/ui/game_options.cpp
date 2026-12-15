@@ -46,6 +46,8 @@ constexpr int kMappingRow = 1;
 constexpr int kControllerRow = 2;
 // The System category's row.
 constexpr int kSeedRow = 0;
+// The Language category's second row.
+constexpr int kShortcutRow = 1;
 
 // The game's buttons and the DualSense buttons, in the mapping's order (services.hpp). The game's
 // are its own names; the stick presses and the DualSense's named buttons are translated.
@@ -101,9 +103,10 @@ bool *performance_switch(Preferences &prefs, int index)
     return switches[std::clamp(index, 0, kSwapFileRow)];
 }
 
-// rates: the refresh rates as the launcher writes them (Launcher::hertz).
+// rates: the refresh rates as the launcher writes them (Launcher::hertz). home_shortcut: the game's
+// tile on the home screen, as the launcher last read it.
 std::vector<Option> options(int category, const GameSettings &game, Preferences prefs,
-                            Services &services, const std::vector<std::string> &rates)
+                            Services &services, const std::vector<std::string> &rates, bool home_shortcut)
 {
     const std::vector<std::string> off_on = {tr("Off"), tr("On")};
     std::vector<Option> rows;
@@ -194,6 +197,8 @@ std::vector<Option> options(int category, const GameSettings &game, Preferences 
     default:
         rows.push_back({tr("Language"), services.language_labels(), game.language,
                         pick(services.language_labels(), prefs.language)});
+        if (services.home_shortcut_enabled())
+            rows.push_back({tr("Home screen shortcut"), off_on, home_shortcut ? 1 : 0, on_off(false)});
         break;
     }
     return rows;
@@ -269,10 +274,11 @@ int Launcher::game_overrides(int category) const
 void Launcher::open_game_options(int category)
 {
     game_options_ = std::clamp(category, 0, kGameOptionCategories - 1);
+    home_shortcut_ = !games_.empty() && services_.home_shortcut(games_[static_cast<std::size_t>(library_.selected)]);
     option_rows_.visible = kRowsShown;
     option_rows_.pitch = kRowPitch;
-    option_rows_.reset(
-        static_cast<int>(options(game_options_, game_settings_, prefs_, services_, {hertz(0), hertz(1)}).size()), 0);
+    option_rows_.reset(static_cast<int>(options(game_options_, game_settings_, prefs_, services_,
+                                                 {hertz(0), hertz(1)}, home_shortcut_).size()), 0);
     option_ = 0;
     modal_ = modal_shown_ = Modal::game_options;
     message_.clear();
@@ -341,7 +347,8 @@ void Launcher::press_game_options(Key key)
         return;
     }
     const Game &game = games_[static_cast<std::size_t>(library_.selected)];
-    const std::vector<Option> rows = options(game_options_, game_settings_, prefs_, services_, {hertz(0), hertz(1)});
+    const std::vector<Option> rows =
+        options(game_options_, game_settings_, prefs_, services_, {hertz(0), hertz(1)}, home_shortcut_);
     switch (key)
     {
     case Key::circle:
@@ -381,6 +388,20 @@ void Launcher::press_game_options(Key key)
         edit_seed();
         return;
     }
+    // The tile is a file on the console, so the row changes it instead of the game's settings.
+    if (game_options_ == category_language && row == kShortcutRow)
+    {
+        const bool on = !home_shortcut_;
+        const bool done = services_.set_home_shortcut(game, on);
+        if (done)
+            home_shortcut_ = on;
+        say(!done ? tr("Could not change the home screen shortcut. Please try again.") :
+            on    ? tr("Added to the home screen.") :
+                    tr("Removed from the home screen."),
+            !done);
+        cue(done ? Cue::toggle : Cue::error);
+        return;
+    }
     if (option.locked)
     {
         say(tr("Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."), true);
@@ -417,7 +438,8 @@ void Launcher::draw_game_options(Canvas &c, float open)
     text_fit(c, game != nullptr ? game->name : std::string{}, 592.0f, baseline(291.0f, 32.0f, th().size_small),
              th().size_small, th().note, 736.0f);
 
-    const std::vector<Option> rows = options(game_options_, game_settings_, prefs_, services_, {hertz(0), hertz(1)});
+    const std::vector<Option> rows =
+        options(game_options_, game_settings_, prefs_, services_, {hertz(0), hertz(1)}, home_shortcut_);
     list.push_clip({kWindow.x - 24.0f, kWindow.y - 6.0f, kWindow.w + 48.0f, kWindow.h + 12.0f});
     const auto row_top = [&](int row)
     { return kRowsTop + static_cast<float>(row) * kRowPitch - option_rows_.scroll(); };
