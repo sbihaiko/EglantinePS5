@@ -69,15 +69,10 @@ public:
 
     /// The stamp of what is recorded now (buffer usage, the buffer staging pool).
     [[nodiscard]] u64 Now() const noexcept {
-        // EDEN_NX2_PORT_ARENA_FAST (#156): the inline clock read keeps the scheduler's tick call
-        // out of this path. Off, Now() reads the tick here, as before.
-        if (arena_fast) [[likely]] {
-            if (enabled) [[likely]] {
-                return clock.Now();
-            }
-            return NowSlow();
+        if (enabled) [[likely]] {
+            return clock.Now();
         }
-        return enabled ? clock.Now() : scheduler.CurrentTick();
+        return NowSlow();
     }
     [[nodiscard]] bool IsFree(u64 stamp) const noexcept;
     /// EDEN_NX2_PORT_ARENA_FAST (#156): run with the arena clock's fast path read once at build.

@@ -127,8 +127,9 @@ TEST_CASE("The wait-once handback notifies each front wait target once",
     // The next entries at or past that same target wait for the 4096-word stride instead.
     CHECK_FALSE(VideoCommon::Nx2BackHandsBackRingSpace(true, 120, 164, 0, 100, 100));
     CHECK(VideoCommon::Nx2BackHandsBackRingSpace(true, 4096, 4160, 0, 100, 100));
-    // A new target from the front hands back at once again.
-    CHECK(VideoCommon::Nx2BackHandsBackRingSpace(true, 100, 164, 0, 200, 100));
+    // A new target from the front hands back at once again once an entry reaches it.
+    CHECK_FALSE(VideoCommon::Nx2BackHandsBackRingSpace(true, 100, 164, 0, 200, 100));
+    CHECK(VideoCommon::Nx2BackHandsBackRingSpace(true, 250, 264, 0, 200, 100));
     // Caught up: the batch ends here, and the path after the loop stores the final position.
     CHECK_FALSE(VideoCommon::Nx2BackHandsBackRingSpace(true, 4160, 4160, 0, wait_target, never));
 }
