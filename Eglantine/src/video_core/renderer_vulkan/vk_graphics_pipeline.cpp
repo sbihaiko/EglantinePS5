@@ -18,6 +18,7 @@
 #include <fmt/format.h>
 
 #include "video_core/gpu_split.h"
+#include "video_core/renderer_vulkan/direct_entries.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 #include "video_core/renderer_vulkan/pipeline_build_trace.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
@@ -1228,7 +1229,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         buffer_cache.UpdateGraphicsBuffers(is_indexed);
         buffer_cache.BindHostGeometryBuffers(is_indexed);
     }
-    constexpr u32 direct_entry_capacity = 24;
+    constexpr u32 direct_entry_capacity = DirectEntryCapacity;
     const bool direct_entries = VideoCore::PortSwitches::DirectEntries() &&
                                 num_buffer_entries <= direct_entry_capacity;
     if (direct_entries) [[likely]] {
@@ -1250,6 +1251,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
     }
     buffer_cache.runtime.SwapDescriptorQueue(queue);
     const size_t entry_count = capture.UpdateCount();
+    ASSERT(entry_count <= direct_entry_capacity);
     if (direct_entries) [[likely]] {
         half.entries.resize(entry_count, boost::container::default_init);
     } else if (entry_count != 0) {
