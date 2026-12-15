@@ -26,5 +26,7 @@ bool QueueFinishedEnabled();
 bool QueueSpaceCheckEnabled();
 // EDEN_QUEUE_SOURCE_REMOVED: items of a removed source become Failed with "source removed".
 bool QueueSourceRemovedEnabled();
+// EDEN_SOURCE_EDITING: adding, editing, removing, testing and ordering sources in Settings > Downloads.
+bool SourceEditingEnabled();
 
 } // namespace Eden::Remote

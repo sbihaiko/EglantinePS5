@@ -870,6 +870,107 @@ void pictures(Stage &s)
     s.wait(0.8f);
     s.shoot("93-downloads-not-set-up");
 
+    // Settings > Downloads with source editing (#170): edit, add, test, order and remove sources.
+    s.services.has_server = true;
+    s.services.server_fails = false;
+    s.services.download_fails = false;
+    s.services.source_editing_on = true;
+    s.services.clear_queue();
+    s.restart();
+    s.wait(1.0f);
+    s.press({Key::up, Key::right, Key::cross});
+    s.wait(1.0f);
+    s.press({Key::down, Key::down, Key::down, Key::down, Key::down, Key::down, Key::down, Key::down});
+    s.wait(0.5f);
+    s.press({Key::cross});
+    s.wait(0.8f);
+    s.shoot("100-downloads-manage");
+    // Edit Home: its saved values, with the secret hidden.
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.shoot("101-edit-source");
+    s.press({Key::circle});
+    s.wait(0.5f);
+    // Add source: RomM, a valid catalog, and a refused catalog with its reason.
+    s.press({Key::down, Key::down, Key::down});
+    s.wait(0.3f);
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.shoot("102-add-source-list");
+    s.press({Key::down, Key::down});
+    s.wait(0.3f);
+    s.shoot("103-add-source-refused");
+    s.press({Key::up, Key::up, Key::cross});
+    s.wait(0.6f);
+    s.shoot("104-add-source-form");
+    // Name set, Address empty: Save is refused.
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.press({Key::down});
+    s.wait(0.2f);
+    s.press({Key::triangle});
+    s.wait(0.4f);
+    s.shoot("105-save-required-refused");
+    // Address set: Save writes the source.
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.press({Key::triangle});
+    s.wait(0.8f);
+    s.shoot("106-source-saved");
+    // Test a source: its game count.
+    s.press({Key::up, Key::up, Key::up});
+    s.wait(0.3f);
+    s.press({Key::triangle});
+    s.wait(0.5f);
+    s.shoot("107-source-tested");
+    // Test a source that cannot be reached: its error text.
+    s.services.server_fails = true;
+    s.press({Key::down});
+    s.wait(0.4f);
+    s.press({Key::triangle});
+    s.wait(0.5f);
+    s.shoot("108-source-test-error");
+    s.services.server_fails = false;
+    // Move Office up: it becomes the default source.
+    s.wait(0.3f);
+    s.press({Key::l1});
+    s.wait(0.5f);
+    s.shoot("109-sources-moved");
+    // Remove asks once, then deletes the source.
+    s.press({Key::cross});
+    s.wait(0.5f);
+    s.press({Key::square});
+    s.wait(0.4f);
+    s.shoot("110-remove-asked");
+    s.press({Key::square});
+    s.wait(0.6f);
+    s.shoot("111-source-removed");
+    // Adding a source with a name another source has is refused.
+    s.press({Key::down, Key::down, Key::down});
+    s.wait(0.3f);
+    s.press({Key::cross});
+    s.wait(0.5f);
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.press({Key::triangle});
+    s.wait(0.4f);
+    s.shoot("112-duplicate-name-refused");
+    s.press({Key::circle});
+    s.wait(0.5f);
+    // A source written by hand (a catalog source) shows its saved values; its secret stays hidden.
+    s.press({Key::up, Key::up});
+    s.wait(0.3f);
+    s.press({Key::cross});
+    s.wait(0.6f);
+    s.shoot("113-edit-catalog-source");
+    s.press({Key::circle});
+    s.wait(0.4f);
+    s.press({Key::circle});
+    s.wait(0.4f);
+    s.services.source_editing_on = false;
+
     // Save sync: before a game starts its save data is put in step with the server's.
     s.services.save_sync_on = true;
     s.restart();

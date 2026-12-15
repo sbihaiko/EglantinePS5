@@ -594,6 +594,7 @@ endif()
                 "${EDEN_PORT_DIR}/remote/remote.cpp"
                 "${EDEN_PORT_DIR}/remote/backends.cpp"
                 "${EDEN_PORT_DIR}/remote/catalog.cpp"
+                "${EDEN_PORT_DIR}/remote/source_edit.cpp"
                 "${EDEN_PORT_DIR}/remote/file_hash.cpp"
                 "${EDEN_PORT_DIR}/remote/switches.cpp"
                 "${EDEN_PORT_DIR}/remote/ftp.cpp"

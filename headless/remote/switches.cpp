@@ -21,6 +21,7 @@ const bool kQueueSourceChange = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SO
 const bool kQueueFinished = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_FINISHED"));
 const bool kQueueSpaceCheck = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SPACE_CHECK"));
 const bool kQueueSourceRemoved = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SOURCE_REMOVED"));
+const bool kSourceEditing = Eden::EnvFile::Truthy(std::getenv("EDEN_SOURCE_EDITING"));
 
 } // namespace
 
@@ -35,5 +36,6 @@ bool QueueSourceChangeEnabled() { return kQueueSourceChange; }
 bool QueueFinishedEnabled() { return kQueueFinished; }
 bool QueueSpaceCheckEnabled() { return kQueueSpaceCheck; }
 bool QueueSourceRemovedEnabled() { return kQueueSourceRemoved; }
+bool SourceEditingEnabled() { return kSourceEditing; }
 
 } // namespace Eden::Remote

@@ -200,6 +200,12 @@ FakeServices::FakeServices(const std::string &covers_directory)
     }
     std::sort(games_.begin(), games_.end(),
               [](const ui::Game &a, const ui::Game &b) { return a.name < b.name; });
+    fake_sources.push_back({"Home", "romm", "RomM", "http://192.168.1.20:3000", "rmm_home_secret", true,
+                            "http://192.168.1.20:3000", "", 12, true});
+    fake_sources.push_back({"Office", "romm", "RomM", "https://games.example.org", "rmm_office_secret", true,
+                            "https://games.example.org", "", 5, true});
+    fake_sources.push_back({"Rune NAS", "catalog:retro", "Retro Shelf", "smb://192.168.1.30/games", "catalog_secret",
+                            true, "smb://192.168.1.30/games", "", 74, true});
 }
 
 ui::Home FakeServices::home()
@@ -421,10 +427,217 @@ ui::Sources FakeServices::sources()
     if (!has_server)
         return sources;
     sources.configured = true;
-    sources.list.push_back({"Home", "http://192.168.1.20:3000", false, true, "", 12});
+    if (source_editing_on)
+    {
+        for (std::size_t i = 0; i < fake_sources.size(); ++i)
+        {
+            const FakeSource &fake = fake_sources[i];
+            const bool office_fails = server_fails && fake.name == "Office";
+            ui::SourceInfo info;
+            info.name = fake.name;
+            info.address = fake.address;
+            info.refreshing = false;
+            info.online = fake.online && !office_fails;
+            info.error = office_fails ? "The server did not answer" : fake.error;
+            info.games = office_fails ? 0 : fake.games;
+            info.type = fake.type;
+            info.type_name = fake.type_name;
+            sources.list.push_back(std::move(info));
+        }
+        return sources;
+    }
+    sources.list.push_back({"Home", "http://192.168.1.20:3000", false, true, "", 12, "romm", "RomM"});
     sources.list.push_back({"Office", "https://games.example.org", false, !server_fails,
-                            server_fails ? "The server did not answer" : "", server_fails ? 0 : 5});
+                            server_fails ? "The server did not answer" : "", server_fails ? 0 : 5, "romm", "RomM"});
     return sources;
+}
+
+std::vector<ui::SourceTypeEntry> FakeServices::source_types()
+{
+    return {{"romm", "RomM", false, ""},
+            {"catalog:retro", "Retro Shelf", false, ""},
+            {"catalog:broken", "Broken catalog", true, "manifest.json is not valid JSON"}};
+}
+
+ui::SourceForm FakeServices::source_form(const std::string &type, int index)
+{
+    ui::SourceForm form;
+    form.type = type;
+    form.type_name = type == "romm" ? "RomM" : type == "catalog:retro" ? "Retro Shelf" : "Broken catalog";
+    const auto add_field = [&](std::string key, std::string label, int kind, bool required, bool secret,
+                               std::string value, bool has_value = false)
+    {
+        ui::SourceFieldEntry entry;
+        entry.key = std::move(key);
+        entry.label = std::move(label);
+        entry.kind = kind;
+        entry.required = required;
+        entry.secret = secret;
+        entry.value = std::move(value);
+        entry.has_value = has_value || (!secret && !entry.value.empty());
+        form.fields.push_back(std::move(entry));
+    };
+    if (type == "romm")
+    {
+        add_field("url", "Address", 1, true, false, "");
+        add_field("token", "Token", 2, false, true, "");
+        add_field("username", "User name", 0, false, false, "");
+        add_field("password", "Password", 2, false, true, "");
+        add_field("platform", "Platform", 0, false, false, "switch");
+    }
+    else
+    {
+        add_field("url", "Share address", 1, true, false, "");
+        add_field("token", "Access key", 2, false, true, "");
+        add_field("library", "Library", 0, false, false, "");
+    }
+    if (index >= 0 && index < static_cast<int>(fake_sources.size()))
+    {
+        const FakeSource &fake = fake_sources[static_cast<std::size_t>(index)];
+        form.editing = true;
+        form.index = index;
+        form.type = fake.type;
+        form.type_name = fake.type_name;
+        form.name = fake.name;
+        for (ui::SourceFieldEntry &field : form.fields)
+        {
+            if (field.key == "url")
+            {
+                field.value = fake.url;
+                field.has_value = !field.value.empty();
+            }
+            else if (field.key == "token")
+            {
+                // A saved secret never reaches the screen: only that there is one.
+                field.has_value = fake.has_token;
+                field.value.clear();
+            }
+        }
+    }
+    return form;
+}
+
+ui::SourceSaveResult FakeServices::save_source(const ui::SourceForm &form)
+{
+    ui::SourceSaveResult result;
+    const std::string name = form.name;
+    if (name.empty())
+    {
+        result.problem = ui::SourceSaveProblem::empty_name;
+        result.key = "name";
+        result.label = "Name";
+        return result;
+    }
+    for (int i = 0; i < static_cast<int>(fake_sources.size()); ++i)
+    {
+        if (i != form.index && fake_sources[static_cast<std::size_t>(i)].name == name)
+        {
+            result.problem = ui::SourceSaveProblem::duplicate_name;
+            result.key = "name";
+            result.label = name;
+            return result;
+        }
+    }
+    std::string url;
+    std::string token;
+    bool has_token = false;
+    for (const ui::SourceFieldEntry &field : form.fields)
+    {
+        if (field.key == "url") url = field.value;
+        if (field.key == "token")
+        {
+            has_token = field.has_value || !field.value.empty();
+            token = field.value;
+        }
+    }
+    if (form.editing && form.index >= 0 && form.index < static_cast<int>(fake_sources.size()) &&
+        token.empty())
+    {
+        token = fake_sources[static_cast<std::size_t>(form.index)].token;
+        has_token = fake_sources[static_cast<std::size_t>(form.index)].has_token;
+    }
+    if (url.empty())
+    {
+        result.problem = ui::SourceSaveProblem::empty_required;
+        result.key = "url";
+        result.label = "Address";
+        return result;
+    }
+    FakeSource source;
+    const std::string type = form.type.empty() ? "romm" : form.type;
+    source.name = name;
+    source.type = type;
+    source.type_name = type == "romm" ? "RomM" : type == "catalog:retro" ? "Retro Shelf" : "Broken catalog";
+    source.url = url;
+    source.address = url;
+    source.token = token;
+    source.has_token = has_token;
+    source.games = 0;
+    source.online = true;
+    if (form.editing && form.index >= 0 && form.index < static_cast<int>(fake_sources.size()))
+        fake_sources[static_cast<std::size_t>(form.index)] = source;
+    else
+        fake_sources.push_back(source);
+    ++generation_;
+    result.ok = true;
+    return result;
+}
+
+bool FakeServices::remove_source(int index)
+{
+    if (index < 0 || index >= static_cast<int>(fake_sources.size()))
+        return false;
+    fake_sources.erase(fake_sources.begin() + index);
+    ++generation_;
+    return true;
+}
+
+bool FakeServices::move_source(int index, int delta)
+{
+    const int target = index + delta;
+    if ((delta != -1 && delta != 1) || index < 0 || index >= static_cast<int>(fake_sources.size()) || target < 0 ||
+        target >= static_cast<int>(fake_sources.size()))
+        return false;
+    std::swap(fake_sources[static_cast<std::size_t>(index)], fake_sources[static_cast<std::size_t>(target)]);
+    ++generation_;
+    return true;
+}
+
+std::optional<std::string> FakeServices::edit_source_field(const std::string &title, const std::string &initial,
+                                                           bool secret, bool numeric, const std::atomic<bool> &stop)
+{
+    if (stop.load())
+        return std::nullopt;
+    if (title == "Token" || title == "Access key" || secret)
+        return std::string{"rmm_new_secret"};
+    if (title == "Address" || title == "Share address")
+        return std::string{"http://192.168.1.40:3000"};
+    if (title == "Name")
+        return initial.empty() ? std::string{"Porch"} : initial + " 2";
+    if (numeric)
+        return std::string{"1"};
+    return initial.empty() ? std::string{"sample"} : initial;
+}
+
+bool FakeServices::start_source_test(int index)
+{
+    if (index < 0 || index >= static_cast<int>(fake_sources.size()))
+        return false;
+    const FakeSource &fake = fake_sources[static_cast<std::size_t>(index)];
+    const bool office_fails = server_fails && fake.name == "Office";
+    fake_test = {};
+    fake_test.name = fake.name;
+    if (office_fails || !fake.online)
+    {
+        fake_test.state = 3;
+        fake_test.error = office_fails ? "The server did not answer" : fake.error;
+    }
+    else
+    {
+        fake_test.state = 2;
+        fake_test.games = fake.games;
+    }
+    return true;
 }
 
 bool FakeServices::download(const ui::Game &game, int source, bool first)

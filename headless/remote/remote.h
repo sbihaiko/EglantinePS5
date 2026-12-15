@@ -128,6 +128,7 @@ struct SourceStatus {
     bool online = false;  // the last look at it worked
     std::string error;    // why the last look failed, or what is wrong with its entry
     std::size_t games = 0;
+    std::string type;     // its "type" in sources.json in lower case ("romm", "catalog:<id>")
 };
 
 struct Status {
@@ -149,6 +150,9 @@ void Start(const Paths& paths, CoverWriter writer, FolderLister lister);
 void Stop();
 // Reads every source's game list again.
 void Refresh();
+// Reads sources.json again, as an edit in Settings > Downloads wrote it; the sources' lists are
+// read again when their entry changed.
+void Reload();
 // Files in roms/ or updates/ changed (a game was deleted): the Library reads its list again.
 void Changed();
 

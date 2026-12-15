@@ -101,6 +101,8 @@ struct SourceInfo
     bool online = false;     // the last look at it worked
     std::string error;       // why the last look failed, or what is wrong with its entry (English)
     int games = 0;
+    std::string type;        // "romm" or "catalog:<id>"
+    std::string type_name;   // as the screen shows it: "RomM" or the catalog's name
 };
 struct Sources
 {
@@ -112,6 +114,60 @@ struct Sources
     // reads its list again.
     std::uint64_t generation = 0;
     int ftp_port = 2121; // the console's FTP server, which writes the downloads; it has to run
+};
+
+// A kind of source the Add source list offers (#170): RomM, a valid catalog, or a refused catalog
+// with its reason shown on the screen.
+struct SourceTypeEntry
+{
+    std::string type;   // "romm" or "catalog:<id>"
+    std::string name;   // "RomM" or the catalog's name
+    bool refused = false;
+    std::string reason; // why the catalog was refused (English)
+};
+// One field of the add or edit screen. A secret value never reaches the screen: `has_value` says
+// whether one is saved and `value` stays empty until the player types a new one.
+struct SourceFieldEntry
+{
+    std::string key;
+    std::string label;
+    int kind = 0; // 0 text, 1 url, 2 secret, 3 number, 4 boolean
+    bool required = false;
+    bool secret = false;
+    bool has_value = false;
+    std::string value;
+};
+struct SourceForm
+{
+    bool editing = false;
+    int index = -1; // the source's place in sources.json; -1 when adding
+    std::string type;
+    std::string type_name;
+    std::string name;
+    std::vector<SourceFieldEntry> fields;
+};
+enum class SourceSaveProblem : std::uint8_t
+{
+    none,
+    empty_name,
+    empty_required,
+    duplicate_name,
+    cannot_write,
+};
+struct SourceSaveResult
+{
+    bool ok = false;
+    SourceSaveProblem problem = SourceSaveProblem::none;
+    std::string key;   // the field's key for empty_required, "name" otherwise
+    std::string label; // its label, or the duplicate name
+};
+// A source's game list read by Test (#170).
+struct SourceTest
+{
+    int state = 0; // 0 idle, 1 running, 2 done, 3 failed
+    std::string name;
+    int games = 0;
+    std::string error; // English, secrets masked
 };
 
 // The sync of a game's save data with the profile's save store (save-sync.json): before the game
@@ -601,6 +657,55 @@ class Services
     virtual bool delete_game(const Game &, std::string *)
     {
         return false;
+    }
+
+    // ---- Settings > Downloads: adding, editing, removing, testing and ordering sources (#170) ----
+    // Whether this build can change sources.json from the menu (EDEN_SOURCE_EDITING).
+    virtual bool source_editing()
+    {
+        return false;
+    }
+    // The kinds of source the Add source list shows: RomM, each valid catalog, then refused ones.
+    virtual std::vector<SourceTypeEntry> source_types()
+    {
+        return {};
+    }
+    // The fields of a new source (index -1) or of the saved source at index, with its saved values
+    // (a secret one never).
+    virtual SourceForm source_form(const std::string &, int)
+    {
+        return {};
+    }
+    // Checks and saves the source: adds it at the end, or replaces the saved one at form.index,
+    // keeping the file's other entries and its FTP settings.
+    virtual SourceSaveResult save_source(const SourceForm &)
+    {
+        return {};
+    }
+    // Deletes the source at index from sources.json.
+    virtual bool remove_source(int)
+    {
+        return false;
+    }
+    // Moves the source at index by delta places (-1 up, 1 down) in sources.json.
+    virtual bool move_source(int, int)
+    {
+        return false;
+    }
+    // The system keyboard for one field of the add or edit screen. Nothing when it was cancelled.
+    virtual std::optional<std::string> edit_source_field(const std::string &, const std::string &, bool, bool,
+                                                         const std::atomic<bool> &)
+    {
+        return std::nullopt;
+    }
+    // Reads a saved source's game list on a thread of its own; source_test() tells how it goes.
+    virtual bool start_source_test(int)
+    {
+        return false;
+    }
+    virtual SourceTest source_test()
+    {
+        return {};
     }
 
     // ---- save sync: a game's save data in step with the profile's save store ----
