@@ -93,6 +93,20 @@ void cloud(gfx::DrawList &list, float cx, float cy, float width, Color color)
     list.circle(cx + width * 0.28f, cy + h * 0.12f, width * 0.16f, color);
 }
 
+// A source field's label in the launcher's strings; labels from a catalog manifest stay as given.
+std::string source_field_label(const std::string &label)
+{
+    if (label == "Name") return tr("Name");
+    if (label == "Address") return tr("Address");
+    if (label == "Token") return tr("Token");
+    if (label == "User name") return tr("User name");
+    if (label == "Password") return tr("Password");
+    if (label == "Platform") return tr("Platform");
+    return label;
+}
+
+constexpr const char *kSecretDots = "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+
 } // namespace
 
 void Launcher::remote_cover(Canvas &c, const std::string &path, const Rect &r, float radius, float shadow)
@@ -148,6 +162,27 @@ std::string Launcher::remote_state(const Game &game, Color *color) const
 
 void Launcher::poll_sources(float dt)
 {
+    if (source_test_waiting_)
+    {
+        const SourceTest test = services_.source_test();
+        if (test.state == 2)
+        {
+            source_test_waiting_ = false;
+            const int games = test.games;
+            say(fill(games == 1 ? tr("{0}: {1} game") : tr("{0}: {1} games"), {test.name, std::to_string(games)}));
+            cue(Cue::toggle);
+        }
+        else if (test.state == 3)
+        {
+            source_test_waiting_ = false;
+            say(fill(tr("{0}: {1}"), {test.name, test.error}), true);
+            cue(Cue::error);
+        }
+        else if (test.state != 1)
+        {
+            source_test_waiting_ = false;
+        }
+    }
     sources_wait_ += dt;
     download_time_ += dt;
     if (sources_wait_ >= kPollSeconds)
@@ -494,8 +529,9 @@ void Launcher::draw_download(Canvas &c, float open)
 
 int Launcher::source_row_count() const
 {
-    // The sources (Cross reads their lists again), then the downloads.
-    return static_cast<int>(sources_.list.size() + downloads_.size());
+    // The sources, the add row when sources can be edited, then the downloads.
+    const int add = services_.source_editing() ? 1 : 0;
+    return static_cast<int>(sources_.list.size()) + add + static_cast<int>(downloads_.size());
 }
 
 void Launcher::open_sources()
@@ -508,8 +544,29 @@ void Launcher::open_sources()
     source_rows_.reset(source_row_count(), 0);
 }
 
+void Launcher::read_lists_again()
+{
+    services_.refresh_sources();
+    sources_ = services_.sources();
+    lists_asked_ = true;
+    say(tr("Reading the game lists..."));
+    cue(Cue::select);
+}
+
+void Launcher::back_to_sources(int selected)
+{
+    modal_ = modal_shown_ = Modal::sources;
+    option_ = 0;
+    downloads_ = services_.downloads();
+    sources_ = services_.sources();
+    source_rows_.reset(source_row_count(), selected);
+    message_.clear();
+    cue(Cue::modal_close);
+}
+
 void Launcher::press_sources(Key key)
 {
+    const bool editing = services_.source_editing();
     switch (key)
     {
     case Key::circle:
@@ -523,8 +580,29 @@ void Launcher::press_sources(Key key)
             cue(Cue::focus);
         }
         return;
+    case Key::l1:
+    case Key::r1:
+    {
+        if (!editing)
+            return;
+        const int row = source_rows_.selected;
+        const int sources = static_cast<int>(sources_.list.size());
+        if (row >= sources)
+            return;
+        const int delta = key == Key::l1 ? -1 : 1;
+        if (services_.move_source(row, delta))
+        {
+            sources_ = services_.sources();
+            downloads_ = services_.downloads();
+            source_rows_.reset(source_row_count(), row + delta);
+            say(delta < 0 ? tr("Source moved up.") : tr("Source moved down."));
+            cue(Cue::focus);
+        }
+        return;
+    }
     case Key::cross:
     case Key::square:
+    case Key::triangle:
         break;
     default:
         return;
@@ -533,18 +611,42 @@ void Launcher::press_sources(Key key)
     const int sources = static_cast<int>(sources_.list.size());
     if (row < sources)
     {
-        if (key != Key::cross)
+        if (!editing)
+        {
+            // Without source editing, Cross still reads the source lists again.
+            if (key == Key::cross)
+                read_lists_again();
             return;
-        services_.refresh_sources();
-        sources_ = services_.sources();
-        lists_asked_ = true;
-        say(tr("Reading the game lists..."));
-        cue(Cue::select);
+        }
+        if (key == Key::cross)
+        {
+            open_source_form(sources_.list[static_cast<std::size_t>(row)].type, row);
+            return;
+        }
+        if (key == Key::square)
+        {
+            read_lists_again();
+            return;
+        }
+        // Test: read the source's game list on its own.
+        if (services_.start_source_test(row))
+        {
+            source_test_waiting_ = true;
+            say(fill(tr("Reading the game list of {0}..."), {sources_.list[static_cast<std::size_t>(row)].name}));
+            cue(Cue::select);
+        }
         return;
     }
-    if (row - sources >= static_cast<int>(downloads_.size()))
+    if (editing && row == sources)
+    {
+        if (key == Key::cross)
+            open_source_add();
         return;
-    const Download download = downloads_[static_cast<std::size_t>(row - sources)];
+    }
+    const int first_queue = sources + (editing ? 1 : 0);
+    if (row - first_queue >= static_cast<int>(downloads_.size()) || row < first_queue)
+        return;
+    const Download download = downloads_[static_cast<std::size_t>(row - first_queue)];
     if (key == Key::square)
     {
         const bool cancelled = services_.cancel_download(download.key);
@@ -553,7 +655,7 @@ void Launcher::press_sources(Key key)
         say(cancelled ? tr("Download cancelled.") : tr("Could not cancel the download."), !cancelled);
         cue(cancelled ? Cue::back : Cue::error);
     }
-    else if (download.state == DownloadState::failed)
+    else if (key == Key::cross && download.state == DownloadState::failed)
     {
         // Again, from the source it came from.
         for (const Game &game : games_)
@@ -570,9 +672,414 @@ void Launcher::press_sources(Key key)
     }
 }
 
+void Launcher::open_source_add()
+{
+    source_types_ = services_.source_types();
+    open_modal(Modal::source_add);
+    source_add_rows_.visible = kRowsShown;
+    source_add_rows_.pitch = kRowPitch;
+    source_add_rows_.reset(static_cast<int>(source_types_.size()), 0);
+}
+
+void Launcher::press_source_add(Key key)
+{
+    switch (key)
+    {
+    case Key::circle:
+        back_to_sources(source_rows_.selected);
+        return;
+    case Key::up:
+    case Key::down:
+        if (source_add_rows_.move(key == Key::down ? 1 : -1))
+            cue(Cue::focus);
+        return;
+    case Key::cross:
+        break;
+    default:
+        return;
+    }
+    const int row = source_add_rows_.selected;
+    if (row < 0 || row >= static_cast<int>(source_types_.size()))
+        return;
+    if (source_types_[static_cast<std::size_t>(row)].refused)
+    {
+        // A refused catalog cannot be added; its reason stays on its row.
+        cue(Cue::error);
+        return;
+    }
+    open_source_form(source_types_[static_cast<std::size_t>(row)].type, -1);
+}
+
+void Launcher::open_source_form(const std::string &type, int index)
+{
+    if (source_keyboard_.valid())
+    {
+        source_keyboard_stop_ = true;
+        source_keyboard_.wait();
+    }
+    source_form_ = services_.source_form(type, index);
+    source_form_remove_armed_ = false;
+    open_modal(Modal::source_form);
+    source_form_rows_.visible = kRowsShown;
+    source_form_rows_.pitch = kRowPitch;
+    source_form_rows_.reset(1 + static_cast<int>(source_form_.fields.size()), 0);
+}
+
+void Launcher::edit_source_field()
+{
+    if (source_keyboard_.valid() && source_keyboard_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+        return;
+    const int row = source_form_rows_.selected;
+    std::string title;
+    std::string initial;
+    bool secret = false;
+    bool numeric = false;
+    if (row == 0)
+    {
+        title = tr("Name");
+        initial = source_form_.name;
+    }
+    else
+    {
+        const int at = row - 1;
+        if (at < 0 || at >= static_cast<int>(source_form_.fields.size()))
+            return;
+        const SourceFieldEntry &field = source_form_.fields[static_cast<std::size_t>(at)];
+        title = source_field_label(field.label);
+        secret = field.secret;
+        numeric = field.kind == 3;
+        initial = secret ? std::string{} : field.value;
+    }
+    source_keyboard_row_ = row;
+    source_keyboard_stop_ = false;
+    try
+    {
+        source_keyboard_ = std::async(std::launch::async,
+                                      [this, title, initial, secret, numeric]
+                                      {
+                                          return services_.edit_source_field(title, initial, secret, numeric,
+                                                                             source_keyboard_stop_);
+                                      });
+    }
+    catch (const std::exception &)
+    {
+        say(tr("The keyboard could not be opened."), true);
+        cue(Cue::error);
+    }
+}
+
+void Launcher::update_source_form()
+{
+    if (!source_keyboard_.valid() || source_keyboard_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+        return;
+    std::optional<std::string> answer;
+    try
+    {
+        answer = source_keyboard_.get();
+    }
+    catch (const std::exception &)
+    {
+        if (modal_ == Modal::source_form)
+        {
+            say(tr("The keyboard could not be opened."), true);
+            cue(Cue::error);
+        }
+        return;
+    }
+    if (!answer || source_keyboard_stop_ || modal_ != Modal::source_form)
+        return;
+    message_.clear();
+    if (source_keyboard_row_ == 0)
+    {
+        source_form_.name = *answer;
+        return;
+    }
+    const int at = source_keyboard_row_ - 1;
+    if (at < 0 || at >= static_cast<int>(source_form_.fields.size()))
+        return;
+    SourceFieldEntry &field = source_form_.fields[static_cast<std::size_t>(at)];
+    field.value = *answer;
+    if (field.secret && !answer->empty())
+        field.has_value = true;
+    if (!field.secret)
+        field.has_value = !answer->empty();
+}
+
+void Launcher::save_source_form()
+{
+    const SourceSaveResult result = services_.save_source(source_form_);
+    if (result.ok)
+    {
+        const int edited = source_form_.index;
+        sources_ = services_.sources();
+        downloads_ = services_.downloads();
+        modal_ = modal_shown_ = Modal::sources;
+        option_ = 0;
+        const int count = static_cast<int>(sources_.list.size());
+        const int selected = edited >= 0 ? std::min(edited, std::max(0, count - 1)) : std::max(0, count - 1);
+        source_rows_.reset(source_row_count(), selected);
+        message_.clear();
+        say(tr("Source saved."));
+        cue(Cue::toggle);
+        return;
+    }
+    switch (result.problem)
+    {
+    case SourceSaveProblem::empty_name:
+        say(tr("Type a name for the source."), true);
+        break;
+    case SourceSaveProblem::empty_required:
+        say(fill(tr("Fill in {0} before you save."), {source_field_label(result.label)}), true);
+        break;
+    case SourceSaveProblem::duplicate_name:
+        say(fill(tr("Another source is named {0}."), {result.label}), true);
+        break;
+    case SourceSaveProblem::cannot_write:
+        say(tr("Could not write sources.json."), true);
+        break;
+    case SourceSaveProblem::none:
+        say(tr("Could not save the source."), true);
+        break;
+    }
+    cue(Cue::error);
+}
+
+void Launcher::press_source_form(Key key)
+{
+    switch (key)
+    {
+    case Key::circle:
+        source_keyboard_stop_ = true;
+        source_form_remove_armed_ = false;
+        modal_ = Modal::sources;
+        modal_shown_ = Modal::sources;
+        option_ = 0;
+        message_.clear();
+        cue(Cue::modal_close);
+        return;
+    case Key::up:
+    case Key::down:
+        if (source_form_rows_.move(key == Key::down ? 1 : -1))
+        {
+            source_form_remove_armed_ = false;
+            message_.clear();
+            cue(Cue::focus);
+        }
+        return;
+    case Key::cross:
+        source_form_remove_armed_ = false;
+        edit_source_field();
+        return;
+    case Key::triangle:
+        source_form_remove_armed_ = false;
+        save_source_form();
+        return;
+    case Key::square:
+        if (!source_form_.editing)
+            return;
+        if (!source_form_remove_armed_)
+        {
+            source_form_remove_armed_ = true;
+            say(tr("Press Square again to remove this source."), true);
+            cue(Cue::notify);
+            return;
+        }
+        source_form_remove_armed_ = false;
+        if (services_.remove_source(source_form_.index))
+        {
+            const int removed = source_form_.index;
+            sources_ = services_.sources();
+            downloads_ = services_.downloads();
+            modal_ = modal_shown_ = Modal::sources;
+            option_ = 0;
+            source_rows_.reset(source_row_count(), std::max(0, removed - 1));
+            message_.clear();
+            say(tr("Source removed."));
+            cue(Cue::back);
+        }
+        else
+        {
+            say(tr("Could not remove the source."), true);
+            cue(Cue::error);
+        }
+        return;
+    default:
+        return;
+    }
+}
+
+void Launcher::draw_source_add(Canvas &c, float open)
+{
+    gfx::DrawList &list = c.list;
+    list.push_opacity(open);
+    list.push_transform(1.0f - 0.03f * (1.0f - open) * motion(), 960.0f, 540.0f, 0.0f,
+                        (1.0f - open) * 26.0f * motion());
+    glass(c, kDialog, 26.0f, th().panel.with_alpha(0.97f), th().panel_edge.with_alpha(0.66f), 1.6f);
+    text_shrink(c, tr("Add source"), 592.0f, baseline(218.0f, 62.0f, th().size_display), th().size_display, th().title,
+                736.0f);
+    text_shrink(c, tr("Choose the kind of source to add."), 592.0f, baseline(291.0f, 32.0f, th().size_small),
+                th().size_small, th().note, 736.0f);
+    const int count = static_cast<int>(source_types_.size());
+    list.push_clip({kWindow.x - 24.0f, kWindow.y - 6.0f, kWindow.w + 48.0f, kWindow.h + 12.0f});
+    const auto row_top = [&](int row)
+    { return kRowsTop + static_cast<float>(row) * kRowPitch - source_add_rows_.scroll(); };
+    if (count == 0)
+    {
+        text_block(c, tr("No source types are installed."), 592.0f,
+                   baseline(kRowsTop + 10.0f, 34.0f, th().size_text), th().size_text, 34.0f, th().meta, 736.0f, 2,
+                   kShrink);
+    }
+    for (int row = source_add_rows_.first_row(); row <= source_add_rows_.last_row(); ++row)
+    {
+        list.push_opacity(source_add_rows_.row_alpha(row, kRowHeight));
+        plate_rest(c, row_plate(), {592.0f, row_top(row), 736.0f, kRowHeight});
+        list.pop_opacity();
+    }
+    if (count > 0)
+        plate_focus(c, row_plate(),
+                    {592.0f, kRowsTop + source_add_rows_.cursor() - source_add_rows_.scroll(), 736.0f, kRowHeight}, 1.0f);
+    for (int row = source_add_rows_.first_row(); row <= source_add_rows_.last_row(); ++row)
+    {
+        if (row < 0 || row >= count)
+            continue;
+        const float top = row_top(row);
+        list.push_opacity(source_add_rows_.row_alpha(row, kRowHeight));
+        const SourceTypeEntry &entry = source_types_[static_cast<std::size_t>(row)];
+        if (entry.refused)
+        {
+            const float taken = text_shrink(c, tr("Refused"), 1292.0f, baseline(top + 14.0f, 38.0f, th().size_small),
+                                            th().size_small, th().warning, 220.0f, Align::right);
+            text_fit(c, entry.name, 628.0f, baseline(top + 14.0f, 38.0f, th().size_text), th().size_text, th().value,
+                     664.0f - taken - 28.0f);
+            notice(c, entry.reason, 628.0f, baseline(top + 52.0f, 28.0f, th().size_small), th().size_small,
+                   th().warning, 664.0f, true);
+        }
+        else
+        {
+            text_fit(c, entry.name, 628.0f, baseline(top + 14.0f, 38.0f, th().size_text), th().size_text, th().value,
+                     664.0f);
+            notice(c, entry.type, 628.0f, baseline(top + 52.0f, 28.0f, th().size_small), th().size_small, th().meta,
+                   664.0f, false);
+        }
+        list.pop_opacity();
+    }
+    list.pop_clip();
+    if (source_add_rows_.count > 0 && source_add_rows_.count > kRowsShown)
+        scrollbar(c, source_add_rows_, 1340.0f, kWindow.y, kWindow.h);
+    const bool on_refused = source_add_rows_.selected >= 0 && source_add_rows_.selected < count &&
+                            source_types_[static_cast<std::size_t>(source_add_rows_.selected)].refused;
+    static constexpr Hint kAdd[] = {{Pad::cross, TR("Add")}, {Pad::circle, TR("Back")}};
+    static constexpr Hint kBack[] = {{Pad::circle, TR("Back")}};
+    if (on_refused)
+        draw_hints(c, kBack, 1, 592.0f, kHints, th().copy, 736.0f);
+    else
+        draw_hints(c, kAdd, 2, 592.0f, kHints, th().copy, 736.0f);
+    list.pop_transform();
+    list.pop_opacity();
+}
+
+void Launcher::draw_source_form(Canvas &c, float open)
+{
+    gfx::DrawList &list = c.list;
+    list.push_opacity(open);
+    list.push_transform(1.0f - 0.03f * (1.0f - open) * motion(), 960.0f, 540.0f, 0.0f,
+                        (1.0f - open) * 26.0f * motion());
+    glass(c, kDialog, 26.0f, th().panel.with_alpha(0.97f), th().panel_edge.with_alpha(0.66f), 1.6f);
+    text_shrink(c, source_form_.editing ? tr("Edit source") : tr("Add source"), 592.0f,
+                baseline(218.0f, 62.0f, th().size_display), th().size_display, th().title, 736.0f);
+    text_shrink(c, source_form_.type_name, 592.0f, baseline(291.0f, 32.0f, th().size_small), th().size_small,
+                th().note, 736.0f);
+    const int count = static_cast<int>(source_form_rows_.count);
+    list.push_clip({kWindow.x - 24.0f, kWindow.y - 6.0f, kWindow.w + 48.0f, kWindow.h + 12.0f});
+    const auto row_top = [&](int row)
+    { return kRowsTop + static_cast<float>(row) * kRowPitch - source_form_rows_.scroll(); };
+    for (int row = source_form_rows_.first_row(); row <= source_form_rows_.last_row(); ++row)
+    {
+        list.push_opacity(source_form_rows_.row_alpha(row, kRowHeight));
+        plate_rest(c, row_plate(), {592.0f, row_top(row), 736.0f, kRowHeight});
+        list.pop_opacity();
+    }
+    if (count > 0)
+        plate_focus(c, row_plate(),
+                    {592.0f, kRowsTop + source_form_rows_.cursor() - source_form_rows_.scroll(), 736.0f, kRowHeight}, 1.0f);
+    for (int row = source_form_rows_.first_row(); row <= source_form_rows_.last_row(); ++row)
+    {
+        if (row < 0 || row >= count)
+            continue;
+        const float top = row_top(row);
+        list.push_opacity(source_form_rows_.row_alpha(row, kRowHeight));
+        std::string label;
+        std::string value;
+        bool secret = false;
+        bool has_value = false;
+        if (row == 0)
+        {
+            label = tr("Name");
+            value = source_form_.name;
+            has_value = !value.empty();
+        }
+        else
+        {
+            const int at = row - 1;
+            const SourceFieldEntry &field = source_form_.fields[static_cast<std::size_t>(at)];
+            label = source_field_label(field.label);
+            secret = field.secret;
+            value = field.value;
+            has_value = field.has_value || !value.empty();
+            if (secret)
+            {
+                // A secret value never shows: dots stand for it.
+                value = has_value ? std::string{kSecretDots} : std::string{};
+                has_value = !value.empty();
+            }
+        }
+        text_fit(c, label, 628.0f, baseline(top + 9.0f, 26.0f, th().size_small), th().size_small, th().meta,
+                 664.0f);
+        if (secret)
+        {
+            if (has_value)
+                text_fit(c, value, 628.0f, baseline(top + 45.0f, 34.0f, th().size_text), th().size_text, th().value,
+                         664.0f);
+            else
+                text_fit(c, tr("Not set"), 628.0f, baseline(top + 45.0f, 34.0f, th().size_text), th().size_text,
+                         th().meta, 664.0f);
+        }
+        else if (!value.empty())
+            text_fit(c, value, 628.0f, baseline(top + 45.0f, 34.0f, th().size_text), th().size_text, th().value,
+                     664.0f);
+        else
+            text_fit(c, tr("Not set"), 628.0f, baseline(top + 45.0f, 34.0f, th().size_text), th().size_text, th().meta,
+                     664.0f);
+        list.pop_opacity();
+    }
+    list.pop_clip();
+    if (count > kRowsShown)
+        scrollbar(c, source_form_rows_, 1340.0f, kWindow.y, kWindow.h);
+    if (!message_.empty())
+        notice(c, message_, 592.0f, kHints + 7.0f, th().size_small,
+               message_warning_ ? th().warning : th().accent_pale, 736.0f, message_warning_);
+    else if (source_form_.editing)
+    {
+        static constexpr Hint kEdit[] = {{Pad::cross, TR("Edit")},
+                                         {Pad::triangle, TR("Save")},
+                                         {Pad::square, TR("Remove")},
+                                         {Pad::circle, TR("Back")}};
+        draw_hints(c, kEdit, 4, 592.0f, kHints, th().copy, 736.0f);
+    }
+    else
+    {
+        static constexpr Hint kAdd[] = {
+            {Pad::cross, TR("Edit")}, {Pad::triangle, TR("Save")}, {Pad::circle, TR("Back")}};
+        draw_hints(c, kAdd, 3, 592.0f, kHints, th().copy, 736.0f);
+    }
+    list.pop_transform();
+    list.pop_opacity();
+}
+
 void Launcher::draw_sources(Canvas &c, float open)
 {
     gfx::DrawList &list = c.list;
+    const bool editing = services_.source_editing();
     list.push_opacity(open);
     list.push_transform(1.0f - 0.03f * (1.0f - open) * motion(), 960.0f, 540.0f, 0.0f,
                         (1.0f - open) * 26.0f * motion());
@@ -581,12 +1088,15 @@ void Launcher::draw_sources(Canvas &c, float open)
                 736.0f);
     text_shrink(c, tr("Games on your network, downloaded when you play them."), 592.0f,
                 baseline(291.0f, 32.0f, th().size_small), th().size_small, th().note, 736.0f);
-    if (sources_.configured)
+    if (editing)
+        text_shrink(c, tr("Your sources, in priority order. A game downloads from the first source that has it."),
+                    592.0f, baseline(326.0f, 30.0f, th().size_small), th().size_small, th().meta, 736.0f);
+    else if (sources_.configured)
         text_shrink(c, fill(tr("Downloads need an FTP server running on the console, on port {0}."),
                             {std::to_string(sources_.ftp_port)}),
                     592.0f, baseline(326.0f, 30.0f, th().size_small), th().size_small, th().meta, 736.0f);
 
-    if (!sources_.configured)
+    if (!sources_.configured && !editing)
     {
         // How to set up a source: a file, as with the keys, here with a RomM server (README).
         text_block(c,
@@ -617,6 +1127,7 @@ void Launcher::draw_sources(Canvas &c, float open)
     }
 
     const int sources = static_cast<int>(sources_.list.size());
+    const int first_queue = sources + (editing ? 1 : 0);
     list.push_clip({kWindow.x - 24.0f, kWindow.y - 6.0f, kWindow.w + 48.0f, kWindow.h + 12.0f});
     const auto row_top = [&](int row)
     { return kRowsTop + static_cast<float>(row) * kRowPitch - source_rows_.scroll(); };
@@ -644,21 +1155,49 @@ void Launcher::draw_sources(Canvas &c, float open)
                                     std::string{tr("Not connected yet")};
             const float taken = text_shrink(c, state, 1292.0f, baseline(top + 14.0f, 38.0f, th().size_small), th().size_small,
                                             warning ? th().warning : th().accent_pale, 300.0f, Align::right);
-            text_fit(c, source.name, 628.0f, baseline(top + 14.0f, 38.0f, th().size_text), th().size_text, th().value,
-                     664.0f - taken - 28.0f);
-            notice(c, warning ? source.error : source.address, 628.0f, baseline(top + 52.0f, 28.0f, th().size_small),
-                   th().size_small, warning ? th().warning : th().meta, 664.0f, warning);
+            if (editing)
+            {
+                const std::string heading = fill(tr("{0}. {1}"),
+                                                 {std::to_string(row + 1), source.name});
+                text_fit(c, heading, 628.0f, baseline(top + 10.0f, 36.0f, th().size_text), th().size_text, th().value,
+                         664.0f - taken - 28.0f);
+                std::string details;
+                if (row == 0)
+                    details = std::string{tr("Default")} + "  ·  ";
+                details += source.type_name.empty() ? std::string{source.type} : source.type_name;
+                if (!source.address.empty())
+                    details += "  ·  " + source.address;
+                notice(c, details, 628.0f, baseline(top + 46.0f, 24.0f, th().size_small), th().size_small, th().meta,
+                       664.0f, false);
+                if (!source.error.empty())
+                    notice(c, source.error, 628.0f, baseline(top + 70.0f, 22.0f, th().size_small), th().size_small,
+                           th().warning, 664.0f, true);
+            }
+            else
+            {
+                text_fit(c, source.name, 628.0f, baseline(top + 14.0f, 38.0f, th().size_text), th().size_text, th().value,
+                         664.0f - taken - 28.0f);
+                notice(c, warning ? source.error : source.address, 628.0f, baseline(top + 52.0f, 28.0f, th().size_small),
+                       th().size_small, warning ? th().warning : th().meta, 664.0f, warning);
+            }
+            list.pop_opacity();
+            continue;
+        }
+        if (editing && row == sources)
+        {
+            text_fit(c, std::string{"+ "} + tr("Add a source"), 628.0f, baseline(top + 26.0f, 38.0f, th().size_text),
+                     th().size_text, th().accent_pale, 664.0f);
             list.pop_opacity();
             continue;
         }
         // The queue is read again in other places too: a row it no longer has stays empty until the
         // rows follow it.
-        if (row - sources >= static_cast<int>(downloads_.size()))
+        if (row - first_queue >= static_cast<int>(downloads_.size()) || row < first_queue)
         {
             list.pop_opacity();
             continue;
         }
-        const Download &download = downloads_[static_cast<std::size_t>(row - sources)];
+        const Download &download = downloads_[static_cast<std::size_t>(row - first_queue)];
         std::string detail;
         Color tone = th().meta;
         switch (download.state)
@@ -699,9 +1238,10 @@ void Launcher::draw_sources(Canvas &c, float open)
     }
     list.pop_clip();
     scrollbar(c, source_rows_, 1340.0f, kWindow.y, kWindow.h);
-    if (downloads_.empty() && sources < kRowsShown)
+    if (downloads_.empty() && sources + (editing ? 1 : 0) < kRowsShown)
         text_block(c, tr("No downloads. In the Library, Square puts a game from a source in the queue."), 592.0f,
-                   baseline(kRowsTop + kRowPitch * static_cast<float>(sources) + 10.0f, 30.0f, th().size_small),
+                   baseline(kRowsTop + kRowPitch * static_cast<float>(sources + (editing ? 1 : 0)) + 10.0f, 30.0f,
+                            th().size_small),
                    th().size_small, 30.0f, th().meta, 736.0f, 2, kShrink);
 
     // "Reading the game lists..." stands while they are read; what came of them, as any other
@@ -713,13 +1253,31 @@ void Launcher::draw_sources(Canvas &c, float open)
     }
     else if (source_rows_.selected < sources)
     {
-        static constexpr Hint kList[] = {{Pad::cross, TR("Read the lists again")}, {Pad::circle, TR("Back")}};
-        draw_hints(c, kList, 2, 592.0f, kHints, th().copy, 736.0f);
+        if (editing)
+        {
+            static constexpr Hint kSource[] = {{Pad::cross, TR("Edit")},
+                                               {Pad::l1, TR("Move up")},
+                                               {Pad::r1, TR("Move down")},
+                                               {Pad::triangle, TR("Test")},
+                                               {Pad::square, TR("Read the lists again")},
+                                               {Pad::circle, TR("Back")}};
+            draw_hints(c, kSource, 6, 592.0f, kHints, th().copy, 736.0f);
+        }
+        else
+        {
+            static constexpr Hint kList[] = {{Pad::cross, TR("Read the lists again")}, {Pad::circle, TR("Back")}};
+            draw_hints(c, kList, 2, 592.0f, kHints, th().copy, 736.0f);
+        }
+    }
+    else if (editing && source_rows_.selected == sources)
+    {
+        static constexpr Hint kAdd[] = {{Pad::cross, TR("Add a source")}, {Pad::circle, TR("Back")}};
+        draw_hints(c, kAdd, 2, 592.0f, kHints, th().copy, 736.0f);
     }
     else
     {
-        const int at = source_rows_.selected - sources;
-        const bool failed = at < static_cast<int>(downloads_.size()) &&
+        const int at = source_rows_.selected - first_queue;
+        const bool failed = at >= 0 && at < static_cast<int>(downloads_.size()) &&
                             downloads_[static_cast<std::size_t>(at)].state == DownloadState::failed;
         static constexpr Hint kFailed[] = {
             {Pad::cross, TR("Try again")}, {Pad::square, TR("Cancel download")}, {Pad::circle, TR("Back")}};

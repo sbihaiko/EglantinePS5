@@ -8,5 +8,7 @@ namespace Eden::Remote {
 bool CatalogSourcesEnabled();
 // EDEN_REMOTE_HASH_CHECK: checks a downloaded file against its source's hash (sha256, crc32).
 bool RemoteHashCheckEnabled();
+// EDEN_SOURCE_EDITING: adding, editing, removing, testing and ordering sources in Settings > Downloads.
+bool SourceEditingEnabled();
 
 } // namespace Eden::Remote

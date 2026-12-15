@@ -361,7 +361,46 @@ class FakeServices final : public ui::Services
     {
         return queue_;
     }
+    void clear_queue()
+    {
+        queue_.clear();
+    }
     bool delete_game(const ui::Game &game, std::string *message) override;
+
+    // Settings > Downloads source editing (#170): when on, the sample sources can be added,
+    // edited, removed, tested and moved; the screen shows the editing layout.
+    struct FakeSource
+    {
+        std::string name;
+        std::string type;      // "romm" or "catalog:<id>"
+        std::string type_name; // "RomM" or the catalog's name
+        std::string url;
+        std::string token;
+        bool has_token = false;
+        std::string address;
+        std::string error;
+        int games = 0;
+        bool online = true;
+    };
+    bool source_editing_on = false;
+    std::vector<FakeSource> fake_sources;
+    ui::SourceTest fake_test;
+    bool source_editing() override
+    {
+        return source_editing_on;
+    }
+    std::vector<ui::SourceTypeEntry> source_types() override;
+    ui::SourceForm source_form(const std::string &type, int index) override;
+    ui::SourceSaveResult save_source(const ui::SourceForm &form) override;
+    bool remove_source(int index) override;
+    bool move_source(int index, int delta) override;
+    std::optional<std::string> edit_source_field(const std::string &title, const std::string &initial, bool secret,
+                                                 bool numeric, const std::atomic<bool> &stop) override;
+    bool start_source_test(int index) override;
+    ui::SourceTest source_test() override
+    {
+        return fake_test;
+    }
 
     // The profile syncs its save data (save_sync_on); a sync takes a few looks of the launcher.
     // save_sync_conflict: both sides changed; save_sync_fails: the server cannot be reached.

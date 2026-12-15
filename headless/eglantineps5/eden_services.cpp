@@ -18,7 +18,10 @@
 #include "pe/core/strings.hpp"
 #include "radio_input.h"
 #include "remote/backends.h"
+#include "remote/catalog.h"
 #include "remote/remote.h"
+#include "remote/source_edit.h"
+#include "remote/switches.h"
 #include "remote/save_sync.h"
 #include "save_sync_config.h"
 #include "version.h"
@@ -801,6 +804,8 @@ EdenServices::~EdenServices() {
     if (sync_thread_.joinable()) sync_thread_.join();
     pair_stop_ = true;
     if (pair_thread_.joinable()) pair_thread_.join();
+    source_test_stop_ = true;
+    if (source_test_thread_.joinable()) source_test_thread_.join();
 }
 
 pe::ui::Home EdenServices::home() {
@@ -1634,6 +1639,169 @@ bool EdenServices::make_mods_folder(std::uint64_t title_id) {
     return mkdir(Eden::Mods::TitleFolderToCreate(root, title_id).c_str(), 0777) == 0;
 }
 
+
+namespace {
+
+// A source type's name as Settings > Downloads shows it: "RomM", or the catalog's name.
+std::string SourceTypeName(const std::string& type) {
+    if (type == "romm") return Eden::Remote::RommTypeName();
+    if (type.starts_with("catalog:")) {
+        for (const Eden::Remote::CatalogType& catalog : Eden::Remote::CatalogTypes())
+            if (catalog.type == type) return catalog.name;
+        return type;
+    }
+    return type;
+}
+
+int FieldKindOf(Eden::Remote::FieldKind kind) {
+    switch (kind) {
+    case Eden::Remote::FieldKind::text: return 0;
+    case Eden::Remote::FieldKind::url: return 1;
+    case Eden::Remote::FieldKind::secret: return 2;
+    case Eden::Remote::FieldKind::number: return 3;
+    case Eden::Remote::FieldKind::boolean: return 4;
+    }
+    return 0;
+}
+
+// The fields of a source type (#170): RomM's, or a valid catalog's settings from its manifest.
+std::vector<pe::ui::SourceFieldEntry> FieldsOf(const std::string& type) {
+    std::vector<pe::ui::SourceFieldEntry> fields;
+    if (type == "romm") {
+        for (const Eden::Remote::FieldSpec& spec : Eden::Remote::RommFields()) {
+            pe::ui::SourceFieldEntry entry;
+            entry.key = spec.key;
+            entry.label = spec.label;
+            entry.kind = FieldKindOf(spec.kind);
+            entry.required = spec.required;
+            entry.secret = spec.kind == Eden::Remote::FieldKind::secret;
+            fields.push_back(std::move(entry));
+        }
+        return fields;
+    }
+    for (const Eden::Remote::CatalogType& catalog : Eden::Remote::CatalogTypes()) {
+        if (catalog.type != type) continue;
+        for (const Eden::Remote::CatalogSetting& setting : catalog.settings) {
+            pe::ui::SourceFieldEntry entry;
+            entry.key = setting.key;
+            entry.label = setting.label;
+            int kind = 0;
+            switch (setting.type) {
+            case Eden::Remote::SettingType::text: kind = 0; break;
+            case Eden::Remote::SettingType::url: kind = 1; break;
+            case Eden::Remote::SettingType::secret: kind = 2; break;
+            case Eden::Remote::SettingType::number: kind = 3; break;
+            case Eden::Remote::SettingType::boolean: kind = 4; break;
+            }
+            entry.kind = kind;
+            entry.required = setting.required;
+            entry.secret = setting.type == Eden::Remote::SettingType::secret;
+            fields.push_back(std::move(entry));
+        }
+        break;
+    }
+    return fields;
+}
+
+// The same fields as the source-edit rules know them.
+std::vector<Eden::Remote::FieldSpec> SpecsOf(const std::vector<pe::ui::SourceFieldEntry>& fields) {
+    std::vector<Eden::Remote::FieldSpec> specs;
+    specs.reserve(fields.size());
+    for (const pe::ui::SourceFieldEntry& field : fields) {
+        Eden::Remote::FieldKind kind = Eden::Remote::FieldKind::text;
+        if (field.kind == 1) kind = Eden::Remote::FieldKind::url;
+        else if (field.kind == 2) kind = Eden::Remote::FieldKind::secret;
+        else if (field.kind == 3) kind = Eden::Remote::FieldKind::number;
+        else if (field.kind == 4) kind = Eden::Remote::FieldKind::boolean;
+        specs.push_back({field.key, field.label, kind, field.required});
+    }
+    return specs;
+}
+
+std::string SourcesPath() { return Eden::ConfigFile("remote/sources.json"); }
+
+// The source entries of sources.json as text: a value that is not a string is shown as its JSON.
+std::string EntryText(const nlohmann::json& entry, const std::string& key) {
+    if (!entry.is_object()) return {};
+    const auto found = entry.find(key);
+    if (found == entry.end() || found->is_null()) return {};
+    if (found->is_string()) return found->get<std::string>();
+    if (found->is_number() || found->is_boolean()) return found->dump();
+    return {};
+}
+
+// Reads sources.json for editing. A file that is not there yet is a document with no sources; one
+// that cannot be read as a document with a "sources" list is not edited (false).
+bool ReadSourcesDocument(nlohmann::json* document, bool allow_new) {
+    document->clear();
+    std::string text;
+    if (!Eden::Settings::ReadFile(SourcesPath(), text)) {
+        if (!allow_new) return false;
+        *document = nlohmann::json::object();
+        (*document)["sources"] = nlohmann::json::array();
+        return true;
+    }
+    const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) return false;
+    if (!parsed.contains("sources")) {
+        if (!allow_new) return false;
+        *document = parsed;
+        (*document)["sources"] = nlohmann::json::array();
+        return true;
+    }
+    if (!parsed.at("sources").is_array()) return false;
+    *document = parsed;
+    return true;
+}
+
+// The array position of the index-th source object in sources.json (the same order Remote reads
+// them in); -1 when there is none.
+int SourcePosition(const nlohmann::json& document, int index) {
+    if (index < 0 || !document.is_object() || !document.contains("sources") ||
+        !document.at("sources").is_array())
+        return -1;
+    int seen = 0;
+    const nlohmann::json& list = document.at("sources");
+    for (std::size_t at = 0; at < list.size(); ++at) {
+        if (!list[at].is_object()) continue;
+        if (seen == index) return static_cast<int>(at);
+        ++seen;
+    }
+    return -1;
+}
+
+bool WriteSourcesDocument(const nlohmann::json& document) {
+    return Eden::Settings::WriteFile(SourcesPath(), document.dump(2) + "\n");
+}
+
+// A saved value for a field, as JSON: numbers and booleans keep their type.
+nlohmann::json FieldJson(int kind, const std::string& value) {
+    if (kind == 3) {
+        const nlohmann::json number = nlohmann::json::parse(value, nullptr, false);
+        if (!number.is_discarded() && number.is_number()) return number;
+    }
+    if (kind == 4) {
+        if (value == "true" || value == "1") return true;
+        if (value == "false" || value == "0") return false;
+    }
+    return value;
+}
+
+// A secret value never shows in an error: each one becomes "***".
+std::string MaskSecrets(std::string text, const std::vector<pe::ui::SourceFieldEntry>& fields,
+                        const nlohmann::json& entry) {
+    for (const pe::ui::SourceFieldEntry& field : fields) {
+        if (!field.secret) continue;
+        const std::string secret = EntryText(entry, field.key);
+        if (secret.empty()) continue;
+        for (std::size_t at = 0; (at = text.find(secret, at)) != std::string::npos; at += 3)
+            text.replace(at, secret.size(), "***");
+    }
+    return text;
+}
+
+} // namespace
+
 pe::ui::Sources EdenServices::sources() {
     pe::ui::Sources sources;
     sources.setup_file = Eden::ConfigFile("remote/sources.json");
@@ -1646,9 +1814,18 @@ pe::ui::Sources EdenServices::sources() {
     sources.error = status.error;
     sources.generation = status.generation;
     sources.ftp_port = status.ftp_port;
-    for (const Eden::Remote::SourceStatus& source : status.sources)
-        sources.list.push_back({source.name, source.address, source.refreshing, source.online, source.error,
-                                static_cast<int>(source.games)});
+    for (const Eden::Remote::SourceStatus& source : status.sources) {
+        pe::ui::SourceInfo info;
+        info.name = source.name;
+        info.address = source.address;
+        info.refreshing = source.refreshing;
+        info.online = source.online;
+        info.error = source.error;
+        info.games = static_cast<int>(source.games);
+        info.type = source.type;
+        info.type_name = source.type.empty() ? std::string{} : SourceTypeName(source.type);
+        sources.list.push_back(std::move(info));
+    }
     return sources;
 }
 
@@ -1781,6 +1958,255 @@ bool EdenServices::load_image(const std::string& path, pe::gfx::Image* image) {
 }
 
 // ---- save sync ----
+
+
+bool EdenServices::source_editing() {
+    return Eden::FilesystemAccess() && Eden::Remote::SourceEditingEnabled();
+}
+
+std::vector<pe::ui::SourceTypeEntry> EdenServices::source_types() {
+    std::vector<pe::ui::SourceTypeEntry> types;
+    if (!source_editing()) return types;
+    Eden::Remote::RefreshCatalogs();
+    types.push_back({"romm", Eden::Remote::RommTypeName(), false, {}});
+    for (const Eden::Remote::CatalogType& catalog : Eden::Remote::CatalogTypes())
+        types.push_back({catalog.type, catalog.name, false, {}});
+    for (const Eden::Remote::RefusedCatalog& refused : Eden::Remote::RefusedCatalogs())
+        types.push_back({"catalog:" + refused.id, refused.id, true, refused.reason});
+    return types;
+}
+
+pe::ui::SourceForm EdenServices::source_form(const std::string& type, int index) {
+    pe::ui::SourceForm form;
+    if (!source_editing()) return form;
+    if (type.starts_with("catalog:")) Eden::Remote::RefreshCatalogs();
+    form.type = type;
+    form.type_name = SourceTypeName(type);
+    form.fields = FieldsOf(type);
+    if (index < 0) return form;
+    nlohmann::json document;
+    if (!ReadSourcesDocument(&document, false)) return form;
+    const int at = SourcePosition(document, index);
+    if (at < 0) return form;
+    const nlohmann::json& entry = document.at("sources")[static_cast<std::size_t>(at)];
+    form.editing = true;
+    form.index = index;
+    form.type = EntryText(entry, "type");
+    if (form.type.empty()) form.type = type;
+    form.type_name = SourceTypeName(form.type);
+    form.fields = FieldsOf(form.type);
+    form.name = EntryText(entry, "name");
+    if (form.name.empty()) form.name = form.type;
+    for (pe::ui::SourceFieldEntry& field : form.fields) {
+        const std::string saved = EntryText(entry, field.key);
+        if (field.secret) {
+            field.has_value = !saved.empty();
+            field.value.clear(); // a secret value never reaches the screen
+        } else {
+            field.value = saved;
+            field.has_value = !saved.empty();
+        }
+    }
+    return form;
+}
+
+pe::ui::SourceSaveResult EdenServices::save_source(const pe::ui::SourceForm& form) {
+    pe::ui::SourceSaveResult result;
+    if (!source_editing()) {
+        result.problem = pe::ui::SourceSaveProblem::cannot_write;
+        return result;
+    }
+    if (form.type.starts_with("catalog:")) Eden::Remote::RefreshCatalogs();
+    std::vector<pe::ui::SourceFieldEntry> fields = FieldsOf(form.type);
+    std::vector<Eden::Remote::FieldSpec> specs = SpecsOf(fields);
+    nlohmann::json document;
+    if (!ReadSourcesDocument(&document, form.index < 0)) {
+        result.problem = pe::ui::SourceSaveProblem::cannot_write;
+        return result;
+    }
+    const int at = SourcePosition(document, form.index);
+    if (form.index >= 0 && at < 0) {
+        result.problem = pe::ui::SourceSaveProblem::cannot_write;
+        return result;
+    }
+    nlohmann::json saved_entry = nlohmann::json::object();
+    if (at >= 0) saved_entry = document.at("sources")[static_cast<std::size_t>(at)];
+    // The source's own saved name is not "another" source's name when it is edited.
+    std::vector<std::string> other_names;
+    const nlohmann::json& list = document.at("sources");
+    int seen = 0;
+    for (std::size_t pos = 0; pos < list.size(); ++pos) {
+        if (!list[pos].is_object()) continue;
+        if (seen != form.index) {
+            std::string name = EntryText(list[pos], "name");
+            if (name.empty()) name = EntryText(list[pos], "type");
+            if (!name.empty()) other_names.push_back(name);
+        }
+        ++seen;
+    }
+    // The form's fields are the source of truth; a field missing from it counts as empty.
+    std::vector<Eden::Remote::SourceValue> aligned;
+    for (const pe::ui::SourceFieldEntry& field : fields) {
+        std::string value;
+        for (const pe::ui::SourceFieldEntry& given : form.fields)
+            if (given.key == field.key) value = given.value;
+        aligned.push_back({field.key, value});
+    }
+    std::vector<Eden::Remote::SourceValue> saved;
+    for (const pe::ui::SourceFieldEntry& field : fields)
+        saved.push_back({field.key, EntryText(saved_entry, field.key)});
+    const std::vector<Eden::Remote::SourceValue> merged =
+        Eden::Remote::MergeValues(specs, aligned, saved);
+    Eden::Remote::SourceDraft draft;
+    draft.name = form.name;
+    draft.type = form.type;
+    draft.values = merged;
+    const Eden::Remote::DraftCheck check = Eden::Remote::CheckDraft(draft, specs, other_names);
+    if (check.problem != Eden::Remote::DraftProblem::none) {
+        result.key = check.key;
+        if (check.problem == Eden::Remote::DraftProblem::duplicate_name)
+            result.problem = pe::ui::SourceSaveProblem::duplicate_name;
+        else if (check.problem == Eden::Remote::DraftProblem::empty_name)
+            result.problem = pe::ui::SourceSaveProblem::empty_name;
+        else
+            result.problem = pe::ui::SourceSaveProblem::empty_required;
+        result.label = check.problem == Eden::Remote::DraftProblem::duplicate_name ? form.name : check.label;
+        return result;
+    }
+    std::string name = form.name;
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) name.erase(name.begin());
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+    nlohmann::json entry = saved_entry.is_object() ? saved_entry : nlohmann::json::object();
+    entry["type"] = form.type;
+    entry["name"] = name;
+    for (const pe::ui::SourceFieldEntry& field : fields) {
+        std::string value;
+        for (const Eden::Remote::SourceValue& item : merged)
+            if (item.key == field.key) value = item.value;
+        if (value.empty()) {
+            // A cleared optional field goes; a secret left empty already kept its saved value.
+            entry.erase(field.key);
+            continue;
+        }
+        entry[field.key] = FieldJson(field.kind, value);
+    }
+    if (at >= 0) {
+        document["sources"][static_cast<std::size_t>(at)] = std::move(entry);
+    } else {
+        document["sources"].push_back(std::move(entry));
+    }
+    if (!WriteSourcesDocument(document)) {
+        result.problem = pe::ui::SourceSaveProblem::cannot_write;
+        return result;
+    }
+    Eden::Remote::Reload();
+    result.ok = true;
+    return result;
+}
+
+bool EdenServices::remove_source(int index) {
+    if (!source_editing()) return false;
+    nlohmann::json document;
+    if (!ReadSourcesDocument(&document, false)) return false;
+    const int at = SourcePosition(document, index);
+    if (at < 0) return false;
+    document["sources"].erase(static_cast<std::size_t>(at));
+    if (!WriteSourcesDocument(document)) return false;
+    Eden::Remote::Reload();
+    return true;
+}
+
+bool EdenServices::move_source(int index, int delta) {
+    if (!source_editing() || (delta != -1 && delta != 1)) return false;
+    nlohmann::json document;
+    if (!ReadSourcesDocument(&document, false)) return false;
+    const int at = SourcePosition(document, index);
+    const int target = SourcePosition(document, index + delta);
+    if (at < 0 || target < 0) return false;
+    // Swap the two entries' places in the file: the order there is the priority of the sources.
+    std::swap(document["sources"][static_cast<std::size_t>(at)],
+              document["sources"][static_cast<std::size_t>(target)]);
+    if (!WriteSourcesDocument(document)) return false;
+    Eden::Remote::Reload();
+    return true;
+}
+
+std::optional<std::string> EdenServices::edit_source_field(const std::string& title, const std::string& initial,
+                                                           bool secret, bool numeric,
+                                                           const std::atomic<bool>& stop) {
+    Eden::TextRequest request;
+    request.title = Common::UTF8ToUTF16(title);
+    request.initial = Common::UTF8ToUTF16(secret ? std::string{} : initial);
+    request.max_length = 400;
+    request.numbers = numeric;
+    request.password = secret;
+    const auto answer = Eden::AskSystemKeyboard(request, stop);
+    if (answer.outcome == Eden::TextOutcome::unavailable)
+        throw std::runtime_error("The system keyboard is unavailable");
+    if (answer.outcome != Eden::TextOutcome::accepted) return std::nullopt;
+    return Common::UTF16ToUTF8(answer.text);
+}
+
+bool EdenServices::start_source_test(int index) {
+    if (!source_editing()) return false;
+    {
+        const std::lock_guard lock(source_test_lock_);
+        if (source_test_.state == 1) return false;
+    }
+    if (source_test_thread_.joinable()) source_test_thread_.join();
+    nlohmann::json document;
+    if (!ReadSourcesDocument(&document, false)) return false;
+    const int at = SourcePosition(document, index);
+    if (at < 0) return false;
+    const nlohmann::json entry = document.at("sources")[static_cast<std::size_t>(at)];
+    std::string type = EntryText(entry, "type");
+    for (char& ch : type) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    std::string name = EntryText(entry, "name");
+    if (name.empty()) name = SourceTypeName(type);
+    {
+        const std::lock_guard lock(source_test_lock_);
+        source_test_ = {};
+        source_test_.state = 1;
+        source_test_.name = name;
+    }
+    source_test_stop_ = false;
+    const std::vector<pe::ui::SourceFieldEntry> fields = FieldsOf(type);
+    source_test_thread_ = std::thread([this, type, entry, name, fields] {
+        std::string open_error;
+        auto source = Eden::Remote::MakeSource(type, entry, &open_error);
+        int games = 0;
+        std::string error = open_error;
+        if (source) {
+            std::vector<Eden::Remote::SourceGame> listed;
+            const Eden::Remote::Stopped stopped = [this] { return source_test_stop_.load(); };
+            if (source->list(&listed, &error, stopped)) {
+                games = static_cast<int>(listed.size());
+                error.clear();
+            } else if (error.empty()) {
+                error = source_test_stop_.load() ? "" : "The source failed";
+            }
+        }
+        error = MaskSecrets(error, fields, entry);
+        const std::lock_guard lock(source_test_lock_);
+        if (source_test_stop_.load()) {
+            source_test_ = {};
+            return;
+        }
+        source_test_.state = error.empty() ? 2 : 3;
+        source_test_.games = games;
+        source_test_.error = error;
+        if (error.empty())
+            Eden::Report("source test", (name + ": " + std::to_string(games) + " games").c_str());
+        else
+            Eden::Report("source test", (name + ": " + error).c_str());
+    });
+    return true;
+}
+
+pe::ui::SourceTest EdenServices::source_test() {
+    const std::lock_guard lock(source_test_lock_);
+    return source_test_;
+}
 
 bool EdenServices::save_sync_wanted(const std::string& file) {
     SyncSetup setup;

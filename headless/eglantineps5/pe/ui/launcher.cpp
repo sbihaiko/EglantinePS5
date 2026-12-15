@@ -61,6 +61,8 @@ Launcher::~Launcher()
     if (seed_edit_.valid()) seed_edit_.wait();
     nfs_edit_stop_ = true;
     if (nfs_edit_.valid()) nfs_edit_.wait();
+    source_keyboard_stop_ = true;
+    if (source_keyboard_.valid()) source_keyboard_.wait();
     prepare_stop_ = true;
     if (prepare_.valid()) prepare_.wait();
     // The game list may still be reading; it uses the services this launcher was given.
@@ -249,6 +251,10 @@ void Launcher::press(Key key)
         return press_choice(key);
     if (modal_ == Modal::sources)
         return press_sources(key);
+    if (modal_ == Modal::source_add)
+        return press_source_add(key);
+    if (modal_ == Modal::source_form)
+        return press_source_form(key);
     if (modal_ == Modal::save_sync)
         return press_save_sync(key);
     if (modal_ == Modal::multiplayer)
@@ -287,6 +293,7 @@ void Launcher::update(float dt)
     textures_.pump(dt);
     finish_scan(false);
     poll_sources(dt);
+    update_source_form();
     poll_save_sync(dt);
     poll_pairing(dt);
     refresh_sync_setup(dt);
@@ -323,6 +330,8 @@ void Launcher::update(float dt)
     mapping_rows_.update(dt);
     profile_rows_.update(dt);
     source_rows_.update(dt);
+    source_add_rows_.update(dt);
+    source_form_rows_.update(dt);
     choice_rows_.update(dt);
     sync_rows_.update(dt);
     sync_setup_rows_.update(dt);
@@ -568,6 +577,10 @@ void Launcher::draw(gfx::DrawList &list)
             draw_pairing(c, opened);
         else if (modal_shown_ == Modal::sources)
             draw_sources(c, opened);
+        else if (modal_shown_ == Modal::source_add)
+            draw_source_add(c, opened);
+        else if (modal_shown_ == Modal::source_form)
+            draw_source_form(c, opened);
         else
             draw_dialog(c, modal_shown_, opened);
     }
