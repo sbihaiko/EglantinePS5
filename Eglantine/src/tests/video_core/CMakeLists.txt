@@ -31,6 +31,7 @@
 add_executable(video_core_tests
     ampere_fsel_capture.cpp
     ampere_tessellation_refusals.cpp
+    direct_entries.cpp
     draw_oom_skip.cpp
     drain_stamp_valve.cpp
     front_skip_same.cpp
@@ -62,6 +63,7 @@ add_executable(video_core_tests
     nx2_render_flush.cpp
     nx2_render_follower.cpp
     nx2_split_wait.cpp
+    nx2_switch_read.cpp
     pipeline_eviction_policy.cpp
     ps5_drain_state.cpp
     spirv_image_query_levels.cpp
@@ -77,6 +79,8 @@ add_executable(video_core_tests
     typeless_storage_view.cpp
     unlent_clear_flags.cpp
     writeback_switches.cpp)
+target_compile_definitions(video_core_tests PRIVATE
+    LICHII_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
 target_link_libraries(video_core_tests PRIVATE common core video_core Catch2::Catch2WithMain
     Threads::Threads ${PLATFORM_LIBRARIES})
 target_compile_definitions(video_core_tests PRIVATE
