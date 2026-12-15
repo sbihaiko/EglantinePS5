@@ -780,7 +780,8 @@ EdenServices::EdenServices(std::string launch_error, Eden::Multiplayer::RoomClie
     // where the game files folder can be written.
     if (Eden::FilesystemAccess())
         Eden::Remote::Start({Eden::ConfigFile("remote"), Eden::CoversDir(), Eden::AssetsPath("roms"),
-                             Eden::AssetsPath("updates"), Eden::AssetsPath(".remote-downloads")},
+                             Eden::AssetsPath("updates"), Eden::AssetsPath(".remote-downloads"),
+                             Eden::AssetsPath("catalogs")},
                             WriteCover, ListFolder);
     // The games played since their save data was last synced after them.
     if (Eden::FilesystemAccess()) {

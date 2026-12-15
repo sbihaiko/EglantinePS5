@@ -12,6 +12,8 @@
 //
 //   remote_check <server address> <empty folder> <FTP server's port>
 #include "remote/backends.h"
+#include "remote/catalog.h"
+#include "remote/file_hash.h"
 #include "remote/ftp.h"
 #include "remote/http.h"
 #include "remote/remote.h"
@@ -25,15 +27,25 @@
 
 #include <openssl/evp.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace Eden::Remote;
@@ -256,7 +268,8 @@ void MockSpecials(const std::string& url, const fs::path& root, const std::strin
     const fs::path downloads = root / "games" / ".remote-downloads";
     fs::create_directories(config);
     fs::create_directories(roms);
-    const Paths paths{config.string(), (root / "covers").string(), roms.string(), updates.string(), downloads.string()};
+    const Paths paths{config.string(), (root / "covers").string(), roms.string(), updates.string(), downloads.string(),
+                      (root / "catalogs").string()};
     const auto start = [&] { Eden::Remote::Start(paths, CopyCover, ListFolder); };
     const std::string token = "\"token\":\"rmm_test\"";
     const auto romm = [&](const std::string& name, const std::string& address) {
@@ -566,13 +579,786 @@ void SaveArchives(const fs::path& root) {
            "the RomM versions the save sync takes: kMinimumVersion and newer");
 }
 
+
+// ---- catalogs and the file hash check (#161) ----
+//
+// A fake catalog adapter proves the whole path without a lua adapter (#163): its plans map a
+// catalog id and a source's "url" setting to the games it lists and the bytes it fetches.
+struct FakeBehavior {
+    std::vector<SourceGame> games;
+    std::map<std::string, std::string> data; // file id -> bytes
+    std::string list_error;
+    bool list_echo_password = false;
+    bool list_throw = false;
+    std::string fetch_error;
+    bool fetch_echo_password = false;
+    std::size_t fetch_fail_after = 0;
+    bool fetch_stall = false;
+    std::size_t fetch_stall_after = 0;
+    bool fetch_stall_first_only = false;
+    bool fetch_ignore_offset = false;
+};
+
+std::mutex g_plans_lock;
+std::map<std::string, FakeBehavior> g_plans;
+std::atomic<int> g_fake_list_success{0};
+std::atomic<std::uint64_t> g_fake_last_offset{0};
+
+std::string PlanKey(const std::string& id, const std::string& url) { return id + "|" + url; }
+
+void SetPlan(const std::string& id, const std::string& url, FakeBehavior behavior) {
+    const std::lock_guard lock(g_plans_lock);
+    g_plans[PlanKey(id, url)] = std::move(behavior);
+}
+
+void ClearPlans() {
+    const std::lock_guard lock(g_plans_lock);
+    g_plans.clear();
+}
+
+class FakeSource final : public Source {
+  public:
+    FakeSource(CatalogManifest manifest, FakeBehavior behavior, std::string url, std::string password)
+        : manifest_(std::move(manifest)), behavior_(std::move(behavior)), url_(std::move(url)), password_(std::move(password)) {}
+
+    std::string address() const override { return url_.empty() ? manifest_.name : url_; }
+
+    bool list(std::vector<SourceGame>* games, std::string* error, const Stopped& stopped) override {
+        (void)stopped;
+        if (behavior_.list_throw) throw std::runtime_error("adapter crashed");
+        if (behavior_.list_echo_password) {
+            *error = "rejected password " + password_;
+            return false;
+        }
+        if (!behavior_.list_error.empty()) {
+            *error = behavior_.list_error;
+            return false;
+        }
+        *games = behavior_.games;
+        g_fake_list_success.fetch_add(1);
+        return true;
+    }
+
+    bool cover(const SourceGame&, std::string*, const Stopped&) override { return false; }
+
+    bool fetch(const SourceGame&, const SourceFile& file, std::uint64_t offset, Receiver& receiver,
+               std::string* error) override {
+        const int call = fetch_calls_.fetch_add(1);
+        g_fake_last_offset.store(offset);
+        const auto found = behavior_.data.find(file.id);
+        if (found == behavior_.data.end()) {
+            *error = "no fake data for " + file.id;
+            return false;
+        }
+        const std::string& data = found->second;
+        const bool from_start = behavior_.fetch_ignore_offset && offset > 0;
+        if (!receiver.begin(from_start)) return false;
+        const std::size_t at = from_start ? 0 : static_cast<std::size_t>(std::min<std::uint64_t>(offset, data.size()));
+        const std::size_t total = data.size() - at;
+        const bool stall = behavior_.fetch_stall && (!behavior_.fetch_stall_first_only || call == 0);
+        std::size_t sent = 0;
+        while (sent < total) {
+            if (receiver.stopped()) return false;
+            if (stall && sent >= behavior_.fetch_stall_after) {
+                while (!receiver.stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                return false;
+            }
+            if (!behavior_.fetch_error.empty() && sent >= behavior_.fetch_fail_after) {
+                *error = behavior_.fetch_echo_password ? "fetch rejected " + password_ : behavior_.fetch_error;
+                return false;
+            }
+            std::size_t n = std::min<std::size_t>(64u * 1024u, total - sent);
+            if (stall && sent < behavior_.fetch_stall_after)
+                n = std::min(n, behavior_.fetch_stall_after - sent);
+            if (!behavior_.fetch_error.empty() && sent < behavior_.fetch_fail_after)
+                n = std::min(n, behavior_.fetch_fail_after - sent);
+            if (!receiver.take(data.data() + at + sent, n)) return false;
+            sent += n;
+        }
+        return !receiver.stopped();
+    }
+
+  private:
+    CatalogManifest manifest_;
+    FakeBehavior behavior_;
+    std::string url_;
+    std::string password_;
+    std::atomic<int> fetch_calls_{0};
+};
+
+class FakeAdapter final : public CatalogAdapter {
+  public:
+    std::unique_ptr<Source> open(const CatalogManifest& manifest, const nlohmann::json& settings,
+                                 std::string* error) override {
+        std::string url;
+        std::string password;
+        if (const auto it = settings.find("url"); it != settings.end() && it->is_string()) url = it->get<std::string>();
+        if (const auto it = settings.find("password"); it != settings.end() && it->is_string())
+            password = it->get<std::string>();
+        FakeBehavior behavior;
+        {
+            const std::lock_guard lock(g_plans_lock);
+            const auto found = g_plans.find(PlanKey(manifest.id, url));
+            if (found == g_plans.end()) {
+                *error = "no fake plan for " + PlanKey(manifest.id, url);
+                return nullptr;
+            }
+            behavior = found->second;
+        }
+        return std::make_unique<FakeSource>(manifest, std::move(behavior), std::move(url), std::move(password));
+    }
+};
+
+FakeAdapter& Fake() {
+    static FakeAdapter adapter;
+    return adapter;
+}
+
+void AddGame(FakeBehavior& behavior, const std::string& id, const std::string& name, const std::string& file_id,
+             const std::string& file_name, const std::string& data, const std::string& title_id = "",
+             HashAlgorithm hash_algorithm = HashAlgorithm::none, const std::string& hash = "") {
+    SourceGame game;
+    game.id = id;
+    game.name = name;
+    game.title_id = title_id;
+    game.files.push_back({file_id, file_name, data.size(), FileKind::game, hash_algorithm, hash});
+    behavior.games.push_back(std::move(game));
+    behavior.data[file_id] = data;
+}
+
+std::string Manifest(const std::string& id, const std::string& name, const std::string& settings = "[]",
+                     const std::string& entry = "catalog.lua", const std::string& adapter = "lua",
+                     const std::string& contract = "1") {
+    return "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"version\":\"1.0.0\",\"contract\":" + contract +
+           ",\"adapter\":\"" + adapter + "\",\"entry\":\"" + entry + "\",\"settings\":" + settings + "}";
+}
+
+fs::path AddCatalog(const fs::path& catalogs, const std::string& folder, const std::string& manifest,
+                    bool entry = true) {
+    const fs::path dir = catalogs / folder;
+    fs::create_directories(dir);
+    Write(dir / "manifest.json", manifest);
+    if (entry) Write(dir / "catalog.lua", "-- fake catalog entry\n");
+    return dir;
+}
+
+Paths MakePaths(const fs::path& root) {
+    const fs::path config = root / "config" / "remote";
+    fs::create_directories(config);
+    fs::create_directories(root / "games" / "roms");
+    fs::create_directories(root / "covers");
+    fs::create_directories(root / "catalogs");
+    return Paths{config.string(), (root / "covers").string(), (root / "games" / "roms").string(),
+                 (root / "games" / "updates").string(), (root / "games" / ".remote-downloads").string(),
+                 (root / "catalogs").string()};
+}
+
+void WriteSources(const Paths& paths, const std::string& ftp_port, const std::string& sources) {
+    Write(fs::path(paths.config) / "sources.json",
+          "{\"ftp_port\":" + ftp_port + ",\"sources\":[" + sources + "]}");
+}
+
+std::string Sha256Hex(const std::string& data) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    EVP_Digest(data.data(), data.size(), digest, &length, EVP_sha256(), nullptr);
+    std::string hex;
+    for (unsigned int i = 0; i < length; ++i) {
+        char byte[3];
+        std::snprintf(byte, sizeof(byte), "%02x", digest[i]);
+        hex += byte;
+    }
+    return hex;
+}
+
+void CatalogRegistry(const fs::path& base) {
+    const fs::path root = base / "catalog-registry";
+    fs::remove_all(root);
+    const fs::path valid = root / "valid" / "catalogs";
+    fs::create_directories(valid);
+    const std::string settings = R"([
+        {"key":"url","label":"Folder URL","type":"url","required":true},
+        {"key":"user","label":"User","type":"text"},
+        {"key":"password","label":"Password","type":"secret"},
+        {"key":"port","label":"Port","type":"number"},
+        {"key":"tls","label":"TLS","type":"bool"}])";
+    AddCatalog(valid, "home", Manifest("home", "Home NAS", settings));
+    ReadCatalogs(valid.string(), ListFolder);
+    const std::vector<CatalogType>& types = CatalogTypes();
+    Expect(types.size() == 1 && types[0].type == "catalog:home" && types[0].id == "home" &&
+               types[0].name == "Home NAS" && types[0].version == "1.0.0" && types[0].settings.size() == 5,
+           "AC1: a valid manifest gives one source type catalog:<id> with its name and settings");
+    if (types.size() == 1 && types[0].settings.size() == 5) {
+        const std::vector<CatalogSetting>& fields = types[0].settings;
+        Expect(fields[0].key == "url" && fields[0].label == "Folder URL" && fields[0].type == SettingType::url &&
+                   fields[0].required,
+               "AC1: a required url setting");
+        Expect(fields[1].key == "user" && fields[1].type == SettingType::text && !fields[1].required &&
+                   fields[2].key == "password" && fields[2].type == SettingType::secret &&
+                   fields[3].key == "port" && fields[3].type == SettingType::number &&
+                   fields[4].key == "tls" && fields[4].type == SettingType::boolean,
+               "AC1: every settings type and required flag");
+        Expect(std::string(SettingTypeName(SettingType::text)) == "text" &&
+                   std::string(SettingTypeName(SettingType::url)) == "url" &&
+                   std::string(SettingTypeName(SettingType::secret)) == "secret" &&
+                   std::string(SettingTypeName(SettingType::number)) == "number" &&
+                   std::string(SettingTypeName(SettingType::boolean)) == "bool",
+               "AC1: setting types as the manifest writes them");
+    }
+    Expect(RefusedCatalogs().empty(), "AC1: a valid catalog is not refused");
+
+    const fs::path catalogs = root / "refused" / "catalogs";
+    fs::create_directories(catalogs);
+    AddCatalog(catalogs, "good", Manifest("good", "Good Catalog"));
+    AddCatalog(catalogs, "old", Manifest("old", "Old Contract", "[]", "catalog.lua", "lua", "2"));
+    AddCatalog(catalogs, "weird", Manifest("weird", "Other Adapter", "[]", "catalog.lua", "http"));
+    AddCatalog(catalogs, "badjson", "{not valid json");
+    AddCatalog(catalogs, "differs", Manifest("other", "Other Id"));
+    AddCatalog(catalogs, "bad_id", Manifest("bad_id", "Bad Id"));
+    AddCatalog(catalogs, "noentry", Manifest("noentry", "No Entry", "[]", "missing.lua"), false);
+    AddCatalog(catalogs, "keytype",
+               Manifest("keytype", "Key Type", R"([{"key":"type","label":"Kind","type":"text"}])"));
+    AddCatalog(catalogs, "keyname",
+               Manifest("keyname", "Key Name", R"([{"key":"name","label":"Name","type":"text"}])"));
+    AddCatalog(catalogs, "badtype",
+               Manifest("badtype", "Bad Type", R"([{"key":"when","label":"When","type":"date"}])"));
+    ReadCatalogs(catalogs.string(), ListFolder);
+    const auto reason_of = [](const std::string& id) {
+        for (const RefusedCatalog& refused : RefusedCatalogs())
+            if (refused.id == id) return refused.reason;
+        return std::string{};
+    };
+    Expect(CatalogTypes().size() == 1 && CatalogTypes()[0].type == "catalog:good",
+           "AC5: the valid catalog beside refused ones stays a source type");
+    Expect(RefusedCatalogs().size() == 9, "AC5: every refused catalog is listed");
+    for (const RefusedCatalog& refused : RefusedCatalogs())
+        Expect(!refused.reason.empty(), "AC5: every refused catalog has a reason");
+    Expect(reason_of("old") == "contract version not supported",
+           "AC2: contract other than 1 is refused with contract version not supported");
+    Expect(reason_of("weird") == "adapter not supported in this version",
+           "AC3: an unknown adapter is refused with adapter not supported in this version");
+    Expect(!reason_of("badjson").empty() && reason_of("badjson").find("JSON") != std::string::npos,
+           "AC4: invalid JSON is refused");
+    Expect(!reason_of("differs").empty(), "AC4: an id other than the folder name is refused");
+    Expect(!reason_of("bad_id").empty(), "AC4: an id with a disallowed character is refused");
+    Expect(!reason_of("noentry").empty() && reason_of("noentry").find("entry") != std::string::npos,
+           "AC4: a missing entry file is refused");
+    Expect(!reason_of("keytype").empty(), "AC4: a settings key type is refused");
+    Expect(!reason_of("keyname").empty(), "AC4: a settings key name is refused");
+    Expect(!reason_of("badtype").empty(), "AC4: an unknown settings type is refused");
+
+    // No lua adapter registered is the console build until #163: every catalog is refused.
+    const fs::path nolua = root / "nolua" / "catalogs";
+    fs::create_directories(nolua);
+    AddCatalog(nolua, "luacat", Manifest("luacat", "Lua Cat"));
+    RegisterCatalogAdapter("lua", nullptr);
+    ReadCatalogs(nolua.string(), ListFolder);
+    Expect(CatalogTypes().empty() && RefusedCatalogs().size() == 1 && RefusedCatalogs()[0].id == "luacat" &&
+               RefusedCatalogs()[0].reason == "adapter not supported in this version",
+           "AC3: with no registered lua adapter every catalog is refused as unsupported");
+    RegisterCatalogAdapter("lua", &Fake());
+}
+
+// AC22: the kept game list of a catalog source loads at the next start without a network call.
+void CatalogRestart(const fs::path& root) {
+    fs::remove_all(root);
+    const Paths paths = MakePaths(root);
+    AddCatalog(root / "catalogs", "restart", Manifest("restart", "Kept Catalog",
+               R"([{"key":"url","label":"URL","type":"url","required":true}])"));
+    WriteSources(paths, "2121", "{\"type\":\"catalog:restart\",\"name\":\"Kept\",\"url\":\"kept\"}");
+
+    const pid_t first = fork();
+    if (first == 0) {
+        FakeBehavior behavior;
+        AddGame(behavior, "g1", "Kept Game", "f1", "Kept Game.nsp", "kept data");
+        SetPlan("restart", "kept", behavior);
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        const bool ok = WaitFor([] {
+            return SourceOf("kept").online && !SourceOf("kept").refreshing && Games().size() == 1 &&
+                   Games()[0].name == "Kept Game";
+        }, 5);
+        Eden::Remote::Stop();
+        _exit(ok ? 0 : 1);
+    }
+    int status = -1;
+    if (first > 0) waitpid(first, &status, 0);
+    Expect(first > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+           "AC22: the first start lists and keeps the catalog source's games");
+    Expect(fs::exists(fs::path(paths.config) / "kept" / "catalog.json"),
+           "AC22: the catalog source's game list is kept in config/remote/kept/catalog.json");
+
+    const pid_t second = fork();
+    if (second == 0) {
+        FakeBehavior behavior;
+        behavior.list_error = "network is off";
+        SetPlan("restart", "kept", behavior);
+        g_fake_list_success.store(0);
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        const bool kept = Games().size() == 1 && Games()[0].name == "Kept Game";
+        const bool no_call = g_fake_list_success.load() == 0;
+        const bool failed = WaitFor([] { return SourceOf("kept").error.find("network is off") != std::string::npos; }, 5);
+        const bool still = Games().size() == 1 && Games()[0].name == "Kept Game" && g_fake_list_success.load() == 0;
+        Eden::Remote::Stop();
+        if (!kept || !no_call || !failed || !still)
+            std::fprintf(stderr, "AC22 child: kept=%d no_call=%d failed=%d still=%d\n", kept, no_call, failed, still);
+        _exit(kept && no_call && failed && still ? 0 : 1);
+    }
+    status = -1;
+    if (second > 0) waitpid(second, &status, 0);
+    Expect(second > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+           "AC22: the kept game list loads at the next start without a network call");
+    ClearPlans();
+}
+
+void CatalogSourceChecks(const std::string& url, const fs::path& base, const std::string& ftp_port) {
+    const fs::path work = base / "catalog-checks";
+
+    // AC6: a refused or missing catalog is its source's error.
+    {
+        const fs::path root = work / "source-errors";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "old", Manifest("old", "Old Catalog", "[]", "catalog.lua", "lua", "2"));
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:old\",\"name\":\"Refused\",\"url\":\"x\"},"
+                     "{\"type\":\"catalog:gone\",\"name\":\"Missing\",\"url\":\"y\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(SourceOf("refused").error == "contract version not supported",
+               "AC6: a source of a refused catalog shows the refusal reason as its error");
+        Expect(!SourceOf("missing").error.empty() && SourceOf("missing").error.find("gone") != std::string::npos,
+               "AC6: a source of a missing catalog shows the reason as its error");
+        Eden::Remote::Stop();
+    }
+
+    // AC7: one refused catalog does not stop other sources from listing their games.
+    {
+        const fs::path root = work / "refused-isolation";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "bad", Manifest("bad", "Bad Catalog", "[]", "catalog.lua", "lua", "2"));
+        AddCatalog(root / "catalogs", "good", Manifest("good", "Good Catalog"));
+        FakeBehavior behavior;
+        AddGame(behavior, "g1", "Good Game", "f1", "Good Game.nsp", "good data");
+        SetPlan("good", "", behavior);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:bad\",\"name\":\"RefusedCat\"},"
+                     "{\"type\":\"catalog:good\",\"name\":\"GoodCat\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] {
+                   return SourceOf("goodcat").online && !SourceOf("goodcat").refreshing && Games().size() == 1;
+               }, 5),
+               "AC7: one refused catalog does not stop another source from listing its games");
+        Expect(SourceOf("refusedcat").error == "contract version not supported",
+               "AC7: the refused catalog keeps its reason");
+        Expect(Games().size() == 1 && Games()[0].name == "Good Game", "AC7: the other source lists its games");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC8: a required setting without a value gives an error naming the setting.
+    {
+        const fs::path root = work / "required-setting";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "home", Manifest("home", "Home",
+                   R"([{"key":"url","label":"URL","type":"url","required":true}])"));
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:home\",\"name\":\"NoUrl\"},"
+                     "{\"type\":\"catalog:home\",\"name\":\"EmptyUrl\",\"url\":\"\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(SourceOf("nourl").error.find("url") != std::string::npos,
+               "AC8: a missing required setting gives an error naming the setting");
+        Expect(SourceOf("emptyurl").error.find("url") != std::string::npos,
+               "AC8: an empty required setting gives an error naming the setting");
+        Eden::Remote::Stop();
+    }
+
+    // AC9: two sources of one catalog with different settings both list their games.
+    {
+        const fs::path root = work / "two-sources";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "dual", Manifest("dual", "Dual Catalog",
+                   R"([{"key":"url","label":"URL","type":"url","required":true}])"));
+        FakeBehavior first;
+        AddGame(first, "dual-a", "Dual One", "f1", "Dual One.nsp", "dual one");
+        SetPlan("dual", "one", first);
+        const std::string second_url = "http://user:pass@nas.local:8080/files";
+        FakeBehavior second;
+        AddGame(second, "dual-b", "Dual Two", "f2", "Dual Two.nsp", "dual two");
+        SetPlan("dual", second_url, second);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:dual\",\"name\":\"First\",\"url\":\"one\"},"
+                     "{\"type\":\"catalog:dual\",\"name\":\"Second\",\"url\":\"" + second_url + "\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] {
+                   return SourceOf("first").online && !SourceOf("first").refreshing && SourceOf("second").online &&
+                          !SourceOf("second").refreshing;
+               }, 5),
+               "AC9: both sources of one catalog list their games");
+        bool has_a = false;
+        bool has_b = false;
+        for (const Game& game : Games()) {
+            if (game.source == "first" && game.id == "dual-a") has_a = true;
+            if (game.source == "second" && game.id == "dual-b") has_b = true;
+        }
+        Expect(SourceOf("first").games == 1 && SourceOf("second").games == 1 && Games().size() == 2 && has_a && has_b,
+               "AC9: both sources of one catalog with different settings list their games");
+        Expect(SourceOf("second").address == "http://nas.local:8080/files",
+               "a catalog source's address hides the URL's user and password");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC10: two catalogs and one RomM source active at the same time; Titles lists all three.
+    {
+        const fs::path root = work / "titles-three";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "cata", Manifest("cata", "Catalog A"));
+        AddCatalog(root / "catalogs", "catb", Manifest("catb", "Catalog B"));
+        FakeBehavior behavior_a;
+        AddGame(behavior_a, "a1", "Catalog A Game", "fa", "Catalog A.nsp", "catalog a");
+        SetPlan("cata", "", behavior_a);
+        FakeBehavior behavior_b;
+        AddGame(behavior_b, "b1", "Catalog B Game", "fb", "Catalog B.nsp", "catalog b");
+        SetPlan("catb", "", behavior_b);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"romm\",\"name\":\"Romm\",\"url\":\"" + url + "\",\"token\":\"rmm_test\"},"
+                     "{\"type\":\"catalog:cata\",\"name\":\"CatA\"},"
+                     "{\"type\":\"catalog:catb\",\"name\":\"CatB\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] {
+                   return SourceOf("romm").online && !SourceOf("romm").refreshing && SourceOf("cata").online &&
+                          !SourceOf("cata").refreshing && SourceOf("catb").online && !SourceOf("catb").refreshing;
+               }, 8),
+               "AC10: two catalogs and one RomM source are active at the same time");
+        const std::vector<Title> titles = Titles();
+        bool from_romm = false;
+        bool from_a = false;
+        bool from_b = false;
+        for (const Title& title : titles)
+            for (const Game& game : title.games) {
+                if (game.source == "romm") from_romm = true;
+                if (game.source == "cata") from_a = true;
+                if (game.source == "catb") from_b = true;
+            }
+        Expect(Games().size() == 7 && titles.size() == 7, "AC10: all three sources' games are listed");
+        Expect(from_romm && from_a && from_b, "AC10: Titles lists games of all three sources");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC13: adapter errors on list become the source error, and the process keeps running.
+    {
+        const fs::path root = work / "list-error";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "broken", Manifest("broken", "Broken Catalog",
+                   R"([{"key":"url","label":"URL","type":"url","required":true}])"));
+        FakeBehavior behavior_one;
+        behavior_one.list_error = "the server is down";
+        SetPlan("broken", "one", behavior_one);
+        FakeBehavior behavior_two;
+        behavior_two.list_throw = true;
+        SetPlan("broken", "two", behavior_two);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:broken\",\"name\":\"BrokenOne\",\"url\":\"one\"},"
+                     "{\"type\":\"catalog:broken\",\"name\":\"BrokenTwo\",\"url\":\"two\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] {
+                   return SourceOf("brokenone").error == "the server is down" && !SourceOf("brokenone").refreshing &&
+                          SourceOf("brokentwo").error.find("adapter crashed") != std::string::npos &&
+                          !SourceOf("brokentwo").refreshing;
+               }, 5),
+               "AC13: adapter errors on list become errors of that source");
+        Expect(!SourceOf("brokenone").online && !SourceOf("brokentwo").online && Games().empty() &&
+                   Current().sources.size() == 2,
+               "AC13: the host check process keeps running");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC15: a secret value in an adapter error is masked in the source error and in the log.
+    {
+        const fs::path root = work / "secret-mask";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "secretcat",
+                   Manifest("secretcat", "Secret Catalog",
+                            R"([{"key":"url","label":"URL","type":"url","required":true},
+                                {"key":"password","label":"Password","type":"secret"}])"));
+        FakeBehavior behavior;
+        behavior.list_echo_password = true;
+        SetPlan("secretcat", "one", behavior);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:secretcat\",\"name\":\"Secret\",\"url\":\"one\",\"password\":\"hunter2\"}");
+        const fs::path log = root / "stderr.log";
+        std::fflush(stderr);
+        const int saved = dup(STDERR_FILENO);
+        const int fd = open(log.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0666);
+        const bool captured = saved >= 0 && fd >= 0;
+        if (captured) {
+            dup2(fd, STDERR_FILENO);
+            close(fd);
+        }
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] {
+                   return SourceOf("secret").error.find("rejected password") != std::string::npos &&
+                          !SourceOf("secret").refreshing;
+               }, 5),
+               "AC15: the adapter's error becomes the source error");
+        if (captured) {
+            std::fflush(stderr);
+            dup2(saved, STDERR_FILENO);
+            close(saved);
+        }
+        const std::string error = SourceOf("secret").error;
+        const std::string logged = Read(log);
+        Expect(error.find("***") != std::string::npos && error.find("hunter2") == std::string::npos,
+               "AC15: the source error masks the secret as ***");
+        Expect(logged.find("rejected password ***") != std::string::npos && logged.find("hunter2") == std::string::npos,
+               "AC15: the log masks the secret as ***");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+}
+
+void CatalogDownloadChecks(const fs::path& base, const std::string& ftp_port) {
+    const fs::path work = base / "catalog-checks";
+
+    // AC11 and AC12: one game on two catalogs is one title, downloads from each, and the first
+    // source of the title is the first in sources.json order.
+    {
+        const fs::path root = work / "shared-title";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        const std::string settings = R"([{"key":"url","label":"URL","type":"url","required":true}])";
+        AddCatalog(root / "catalogs", "cata", Manifest("cata", "Catalog A", settings));
+        AddCatalog(root / "catalogs", "catb", Manifest("catb", "Catalog B", settings));
+        FakeBehavior behavior_a;
+        AddGame(behavior_a, "shared-a", "Shared Quest", "fa", "Shared One.nsp", Pattern(1, 9000),
+                "010000000001AA00");
+        SetPlan("cata", "one", behavior_a);
+        FakeBehavior behavior_b;
+        AddGame(behavior_b, "shared-b", "Shared Quest", "fb", "Shared Two.nsp", Pattern(2, 11000),
+                "010000000001AA00");
+        SetPlan("catb", "two", behavior_b);
+        WriteSources(paths, ftp_port,
+                     "{\"type\":\"catalog:cata\",\"name\":\"Zeta\",\"url\":\"one\"},"
+                     "{\"type\":\"catalog:catb\",\"name\":\"Alpha\",\"url\":\"two\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] {
+                   return SourceOf("zeta").online && !SourceOf("zeta").refreshing && SourceOf("alpha").online &&
+                          !SourceOf("alpha").refreshing;
+               }, 5),
+               "AC11: two catalog sources list their games");
+        const std::vector<Title> titles = Titles();
+        const Title* shared = nullptr;
+        for (const Title& title : titles) {
+            bool zeta = false;
+            bool alpha = false;
+            for (const Game& game : title.games) {
+                if (game.source == "zeta") zeta = true;
+                if (game.source == "alpha") alpha = true;
+            }
+            if (zeta && alpha) {
+                shared = &title;
+                break;
+            }
+        }
+        Expect(shared != nullptr && shared->games.size() == 2,
+               "AC11: a game that two catalogs have is one title");
+        if (shared != nullptr && shared->games.size() == 2)
+            Expect(shared->games[0].source == "zeta" && shared->games[1].source == "alpha",
+                   "AC12: the first source of a title is the first source in sources.json order that has it");
+        else
+            Expect(false, "AC12: the first source of a title is the first source in sources.json order that has it");
+        Expect(Enqueue("zeta", "shared-a", false) && WaitFor([] { return !Queued("zeta", "shared-a"); }, 10) &&
+                   Read(fs::path(paths.roms) / "Shared One.nsp") == Pattern(1, 9000),
+               "AC11: the game downloads from the first catalog");
+        Expect(Enqueue("alpha", "shared-b", false) && WaitFor([] { return !Queued("alpha", "shared-b"); }, 10) &&
+                   Read(fs::path(paths.roms) / "Shared Two.nsp") == Pattern(2, 11000),
+               "AC11: the game downloads from the second catalog");
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+
+    // AC14: an adapter error on fetch gives a Failed item with its text; the partial file stays.
+    {
+        const fs::path root = work / "fetch-error";
+        fs::remove_all(root);
+        const Paths paths = MakePaths(root);
+        AddCatalog(root / "catalogs", "fetchfail", Manifest("fetchfail", "Fetch Fail Catalog"));
+        FakeBehavior behavior;
+        const std::string data = Pattern(7, 10000);
+        AddGame(behavior, "g1", "Fetch Fail", "f1", "Partial.nsp", data);
+        behavior.fetch_error = "the connection broke";
+        behavior.fetch_fail_after = 4000;
+        SetPlan("fetchfail", "", behavior);
+        WriteSources(paths, ftp_port, "{\"type\":\"catalog:fetchfail\",\"name\":\"FetchFail\"}");
+        Eden::Remote::Start(paths, CopyCover, ListFolder);
+        Expect(WaitFor([] { return SourceOf("fetchfail").online && !SourceOf("fetchfail").refreshing; }, 5),
+               "AC14: the fetch-fail source lists its game");
+        Expect(Enqueue("fetchfail", "g1", false) &&
+                   WaitFor([] { return Find(Downloads(), "fetchfail", "g1").state == State::failed; }, 10),
+               "AC14: an adapter error on fetch gives a Failed item");
+        const Download download = Find(Downloads(), "fetchfail", "g1");
+        Expect(download.error == "the connection broke",
+               "AC14: the Failed item has the adapter's error text");
+        const fs::path staged = fs::path(paths.downloads) / "fetchfail" / "g1" / "Partial.nsp";
+        Expect(fs::exists(staged) && Read(staged) == data.substr(0, 4000),
+               "AC14: the partial file stays in .remote-downloads after a fetch error");
+        Expect(!fs::exists(fs::path(paths.roms) / "Partial.nsp"), "AC14: nothing is moved to roms/");
+        Cancel("fetchfail", "g1");
+        (void)WaitFor([&] { return !fs::exists(staged); }, 3);
+        Eden::Remote::Stop();
+        ClearPlans();
+    }
+}
+
+void HashChecks(const fs::path& base, const std::string& ftp_port) {
+    const fs::path work = base / "catalog-checks";
+    // AC16, AC17, AC19: a matching sha256 or crc32 hash installs the file; a mismatch deletes it,
+    // marks the item Failed and names the hash.
+    // AC20, AC21: sha1 and md5 are checked by size alone; no hash is checked by size as today.
+    const fs::path root = work / "hashes";
+    fs::remove_all(root);
+    const Paths paths = MakePaths(root);
+    AddCatalog(root / "catalogs", "hashcat", Manifest("hashcat", "Hash Catalog"));
+    FakeBehavior behavior;
+    const std::string sha_abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const std::string bad_sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    const std::string bad_crc = "00000000";
+    AddGame(behavior, "sha-ok", "SHA Good", "f1", "ShaGood.nsp", "abc", "", HashAlgorithm::sha256, sha_abc);
+    AddGame(behavior, "sha-bad", "SHA Bad", "f2", "ShaBad.nsp", "abc", "", HashAlgorithm::sha256, bad_sha);
+    AddGame(behavior, "crc-ok", "CRC Good", "f3", "CrcGood.nsp", "123456789", "", HashAlgorithm::crc, "cbf43926");
+    AddGame(behavior, "crc-bad", "CRC Bad", "f4", "CrcBad.nsp", "123456789", "", HashAlgorithm::crc, bad_crc);
+    AddGame(behavior, "sha1-ok", "SHA1 Good", "f5", "Sha1Good.nsp", "abc", "", HashAlgorithm::sha1,
+            std::string(40, '0'));
+    AddGame(behavior, "md5-ok", "MD5 Good", "f6", "Md5Good.nsp", "abcdef", "", HashAlgorithm::md5,
+            std::string(32, '0'));
+    AddGame(behavior, "sha1-size", "SHA1 Size", "f7", "Sha1Size.nsp", "abc", "", HashAlgorithm::sha1,
+            std::string(40, '0'));
+    behavior.games.back().files[0].size = 5;
+    AddGame(behavior, "none-ok", "No Hash Good", "f8", "NoHashGood.nsp", "abcd");
+    AddGame(behavior, "none-bad", "No Hash Bad", "f9", "NoHashBad.nsp", "abcd");
+    behavior.games.back().files[0].size = 8;
+    SetPlan("hashcat", "", behavior);
+    WriteSources(paths, ftp_port, "{\"type\":\"catalog:hashcat\",\"name\":\"Hash\"}");
+    Eden::Remote::Start(paths, CopyCover, ListFolder);
+    Expect(WaitFor([] { return SourceOf("hash").online && !SourceOf("hash").refreshing; }, 5),
+           "hash check: the hash catalog source lists its games");
+
+    Expect(Enqueue("hash", "sha-ok", false) && WaitFor([] { return !Queued("hash", "sha-ok"); }, 10) &&
+               Read(fs::path(paths.roms) / "ShaGood.nsp") == "abc",
+           "AC16: a file whose sha256 hash matches is installed");
+    Expect(Enqueue("hash", "sha-bad", false) &&
+               WaitFor([] { return Find(Downloads(), "hash", "sha-bad").state == State::failed; }, 10),
+           "AC17: a file whose sha256 hash does not match fails the item");
+    {
+        const Download download = Find(Downloads(), "hash", "sha-bad");
+        Expect(download.error.find("sha256") != std::string::npos && download.error.find(bad_sha) != std::string::npos,
+               "AC17: the failure reason names the hash");
+        Expect(!fs::exists(fs::path(paths.downloads) / "hash" / "sha-bad" / "ShaBad.nsp") &&
+                   !fs::exists(fs::path(paths.roms) / "ShaBad.nsp"),
+               "AC17: a mismatched file is deleted");
+    }
+    Cancel("hash", "sha-bad");
+    (void)WaitFor([] { return !Queued("hash", "sha-bad"); }, 3);
+
+    Expect(Enqueue("hash", "crc-ok", false) && WaitFor([] { return !Queued("hash", "crc-ok"); }, 10) &&
+               Read(fs::path(paths.roms) / "CrcGood.nsp") == "123456789",
+           "AC19: a file whose crc32 hash matches is installed");
+    Expect(Enqueue("hash", "crc-bad", false) &&
+               WaitFor([] { return Find(Downloads(), "hash", "crc-bad").state == State::failed; }, 10),
+           "AC19: a file whose crc32 hash does not match fails the item");
+    {
+        const Download download = Find(Downloads(), "hash", "crc-bad");
+        Expect(download.error.find("crc32") != std::string::npos && download.error.find(bad_crc) != std::string::npos,
+               "AC19: the crc32 failure reason names the hash");
+        Expect(!fs::exists(fs::path(paths.downloads) / "hash" / "crc-bad" / "CrcBad.nsp") &&
+                   !fs::exists(fs::path(paths.roms) / "CrcBad.nsp"),
+               "AC19: a crc32 mismatch deletes the file");
+    }
+    Cancel("hash", "crc-bad");
+    (void)WaitFor([] { return !Queued("hash", "crc-bad"); }, 3);
+
+    Expect(Enqueue("hash", "sha1-ok", false) && WaitFor([] { return !Queued("hash", "sha1-ok"); }, 10) &&
+               Read(fs::path(paths.roms) / "Sha1Good.nsp") == "abc",
+           "AC20: a file with only a sha1 hash is checked by size; the hash is ignored");
+    Expect(Enqueue("hash", "md5-ok", false) && WaitFor([] { return !Queued("hash", "md5-ok"); }, 10) &&
+               Read(fs::path(paths.roms) / "Md5Good.nsp") == "abcdef",
+           "AC20: a file with only an md5 hash is checked by size; the hash is ignored");
+    Expect(Enqueue("hash", "sha1-size", false) &&
+               WaitFor([] { return Find(Downloads(), "hash", "sha1-size").state == State::failed; }, 10) &&
+               Find(Downloads(), "hash", "sha1-size").error.find("incomplete") != std::string::npos,
+           "AC20: a file with a sha1 hash and another size fails the size check");
+    Cancel("hash", "sha1-size");
+    (void)WaitFor([] { return !Queued("hash", "sha1-size"); }, 3);
+
+    Expect(Enqueue("hash", "none-ok", false) && WaitFor([] { return !Queued("hash", "none-ok"); }, 10) &&
+               Read(fs::path(paths.roms) / "NoHashGood.nsp") == "abcd",
+           "AC21: a file without a hash is checked by size, as today");
+    Expect(Enqueue("hash", "none-bad", false) &&
+               WaitFor([] { return Find(Downloads(), "hash", "none-bad").state == State::failed; }, 10) &&
+               Find(Downloads(), "hash", "none-bad").error.find("incomplete") != std::string::npos,
+           "AC21: a file without a hash and another size fails the size check");
+    Cancel("hash", "none-bad");
+    (void)WaitFor([] { return !Queued("hash", "none-bad"); }, 3);
+    Eden::Remote::Stop();
+    ClearPlans();
+}
+
+void HashResumeCheck(const fs::path& base, const std::string& ftp_port) {
+    const fs::path root = base / "catalog-checks" / "hash-resume";
+    fs::remove_all(root);
+    const Paths paths = MakePaths(root);
+    AddCatalog(root / "catalogs", "resume", Manifest("resume", "Resume Catalog"));
+    const std::string data = Pattern(11, 10000000);
+    FakeBehavior behavior;
+    AddGame(behavior, "resume", "Resume Game", "f1", "Resume.nsp", data, "", HashAlgorithm::sha256, Sha256Hex(data));
+    behavior.fetch_stall = true;
+    behavior.fetch_stall_after = 6u * 1024u * 1024u;
+    behavior.fetch_stall_first_only = true;
+    SetPlan("resume", "", behavior);
+    WriteSources(paths, ftp_port, "{\"type\":\"catalog:resume\",\"name\":\"Resume\"}");
+    Eden::Remote::Start(paths, CopyCover, ListFolder);
+    Expect(WaitFor([] { return SourceOf("resume").online && !SourceOf("resume").refreshing; }, 5),
+           "AC18: the resume source lists its game");
+    g_fake_last_offset.store(0);
+    Expect(Enqueue("resume", "resume", false), "AC18: the resumable game is queued");
+    Expect(WaitFor([] {
+               const Download download = Find(Downloads(), "resume", "resume");
+               return download.state == State::downloading && download.done >= 6u * 1024u * 1024u;
+           }, 10),
+           "AC18: the download stops in the middle");
+    Eden::Remote::Stop();
+    Expect(Find(Downloads(), "resume", "resume").state == State::queued,
+           "AC18: the stopped download is queued to go on");
+    Eden::Remote::Start(paths, CopyCover, ListFolder);
+    Expect(WaitFor([] { return !Queued("resume", "resume"); }, 20),
+           "AC18: the download resumes and finishes");
+    Expect(g_fake_last_offset.load() > 0, "AC18: the resumed download asked its source from an offset");
+    Expect(Read(fs::path(paths.roms) / "Resume.nsp") == data,
+           "AC18: the hash check passes for a download that stops in the middle and resumes");
+    Eden::Remote::Stop();
+    ClearPlans();
+}
 } // namespace
 
 int main(int argc, char** argv) {
     Identity();
     RommBackend();
     StreamChecks();
+    RegisterCatalogAdapter("lua", &Fake());
     if (argc >= 3) SaveArchives(fs::path(argv[2]) / "archives");
+    if (argc >= 3) CatalogRegistry(fs::path(argv[2]));
+    if (argc >= 3) CatalogRestart(fs::path(argv[2]) / "catalog-restart");
+    if (argc >= 3) CatalogSourceChecks(argc >= 4 ? argv[1] : "", fs::path(argv[2]), argc >= 4 ? argv[3] : "2121");
+    if (argc >= 4) CatalogDownloadChecks(fs::path(argv[2]), argv[3]);
+    if (argc >= 4) HashChecks(fs::path(argv[2]), argv[3]);
+    if (argc >= 4) HashResumeCheck(fs::path(argv[2]), argv[3]);
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;

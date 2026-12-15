@@ -41,6 +41,7 @@ struct Paths {
     std::string roms;      // the game files folder's roms/ and updates/
     std::string updates;
     std::string downloads; // and its .remote-downloads/, for the files being downloaded
+    std::string catalogs;  // the catalogs folder: one folder per catalog, with its manifest.json
 };
 
 // Turns a cover as a source sends it (PNG or JPEG) into the TGA the launcher draws; false when it
@@ -55,6 +56,8 @@ struct Part {
     std::string name;       // its file name, also on the console
     std::uint64_t size = 0; // 0 when not known
     bool update = false;    // goes to updates/ (an update or DLC), not to roms/
+    HashAlgorithm hash_algorithm = HashAlgorithm::none; // none: no hash is given
+    std::string hash;       // its hex hash as the source gives it; empty without one
 };
 
 // A game on a source.

@@ -82,6 +82,8 @@ def main():
                         str(HEADLESS / "remote_check.cpp"), str(HEADLESS / "remote/remote.cpp"),
                         str(HEADLESS / "remote/backends.cpp"), str(HEADLESS / "remote/ftp.cpp"),
                         str(HEADLESS / "remote/stream_check.cpp"),
+                        str(HEADLESS / "remote/catalog.cpp"), str(HEADLESS / "remote/file_hash.cpp"),
+                        str(HEADLESS / "remote/switches.cpp"),
                         str(HEADLESS / "remote/romm/romm_client.cpp"), str(HEADLESS / "remote/romm/romm_source.cpp"),
                         str(HEADLESS / "remote/romm/romm_saves.cpp"), str(HEADLESS / "remote/save_archive.cpp"),
                         str(HEADLESS / "remote/save_sync.cpp"), str(http), *map(str, miniz_objects),
@@ -98,7 +100,9 @@ def main():
             files = work / "files"
             files.mkdir()
             url = f"http://127.0.0.1:{port_file.read_text()}"
-            return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text()], timeout=180).returncode
+            env = {**os.environ, "EDEN_CATALOG_SOURCES": "1", "EDEN_REMOTE_HASH_CHECK": "1"}
+            return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text()], timeout=180,
+                                  env=env).returncode
         finally:
             for process in (server, ftp):
                 process.terminate()

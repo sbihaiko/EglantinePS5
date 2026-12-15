@@ -4,8 +4,11 @@
 #include "remote.h"
 
 #include "backends.h"
+#include "catalog.h"
+#include "file_hash.h"
 #include "ftp.h"
 #include "stream_check.h"
+#include "switches.h"
 
 #include <algorithm>
 #include <atomic>
@@ -262,13 +265,13 @@ bool MakeGame(const std::string& source, const SourceGame& from, Game* game) {
             main = &file;
     if (main == nullptr || from.id.empty()) return false;
     game->file = main->name;
-    game->parts.push_back({main->id, main->name, main->size, false});
+    game->parts.push_back({main->id, main->name, main->size, false, main->hash_algorithm, main->hash});
     for (const SourceFile& file : from.files) {
         if (file.kind == FileKind::game || !GameFileName(file.name)) continue;
         // Two files may not end up with one name.
         if (std::any_of(game->parts.begin(), game->parts.end(), [&](const Part& p) { return p.name == file.name; }))
             continue;
-        game->parts.push_back({file.id, file.name, file.size, true});
+        game->parts.push_back({file.id, file.name, file.size, true, file.hash_algorithm, file.hash});
     }
     game->size = 0;
     for (const Part& part : game->parts) game->size += part.size;
@@ -284,7 +287,8 @@ SourceGame AsSourceGame(const Game& game) {
     source.name = game.name;
     source.cover = game.cover_source;
     for (const Part& part : game.parts)
-        source.files.push_back({part.id, part.name, part.size, part.update ? FileKind::update : FileKind::game});
+        source.files.push_back(
+            {part.id, part.name, part.size, part.update ? FileKind::update : FileKind::game, part.hash_algorithm, part.hash});
     return source;
 }
 
@@ -295,8 +299,14 @@ Json CatalogGames(const std::vector<Game>& list) {
     Json games = Json::array();
     for (const Game& game : list) {
         Json parts = Json::array();
-        for (const Part& part : game.parts)
-            parts.push_back({{"id", part.id}, {"name", part.name}, {"size", part.size}, {"update", part.update}});
+        for (const Part& part : game.parts) {
+            Json saved = {{"id", part.id}, {"name", part.name}, {"size", part.size}, {"update", part.update}};
+            if (part.hash_algorithm != HashAlgorithm::none && !part.hash.empty()) {
+                saved["hash_algorithm"] = HashAlgorithmName(part.hash_algorithm);
+                saved["hash"] = part.hash;
+            }
+            parts.push_back(std::move(saved));
+        }
         games.push_back({{"id", game.id}, {"name", game.name}, {"file", game.file}, {"size", game.size},
                          {"cover", game.cover_source}, {"parts", parts}, {"title_id", game.title_id},
                          {"ids", game.ids}, {"identified", game.identified}});
@@ -340,7 +350,8 @@ void LoadCatalog(Shared& s, SourceState& state) {
                 if (entry.is_object()) {
                     const auto update = entry.find("update");
                     game.parts.push_back({Text(entry, "id"), Text(entry, "name"), Unsigned(entry, "size"),
-                                          update != entry.end() && update->is_boolean() && update->get<bool>()});
+                                          update != entry.end() && update->is_boolean() && update->get<bool>(),
+                                          ParseHashAlgorithm(Text(entry, "hash_algorithm")), Text(entry, "hash")});
                 }
         const bool usable = !game.id.empty() && GameFileName(game.file) && !game.parts.empty() &&
                             std::all_of(game.parts.begin(), game.parts.end(),
@@ -374,6 +385,7 @@ void LoadQueue(Shared& s) {
 
 // The sources of sources.json, keeping those whose entry did not change (with their lists).
 void ReadSources(Shared& s) {
+    if (CatalogSourcesEnabled()) ReadCatalogs(s.paths.catalogs, s.lister);
     std::vector<std::shared_ptr<SourceState>> sources;
     s.configured = false;
     s.error.clear();
@@ -447,14 +459,16 @@ std::string FinalPath(const Paths& paths, const Part& part) {
 class FileReceiver final : public Receiver {
   public:
     FileReceiver(FtpUpload& upload, const FtpServer& server, std::string path, std::uint64_t base, std::uint64_t start,
-                 StreamCheck& check)
-        : upload_(upload), server_(server), path_(std::move(path)), base_(base), start_(start), check_(check) {}
+                 StreamCheck& check, FileHash& hash)
+        : upload_(upload), server_(server), path_(std::move(path)), base_(base), start_(start), check_(check),
+          hash_(hash) {}
 
     // The file's size as its source gave it (0: not known): a server that sends more is stopped,
     // rather than left to fill the drive.
     void limit(std::uint64_t size) { limit_ = size; }
 
     bool begin(bool from_start) override {
+        if (from_start) hash_.Reset();
         // The whole file, although a part was asked for: it is written again from its start.
         if (from_start && start_ > 0) {
             start_ = 0;
@@ -469,6 +483,7 @@ class FileReceiver final : public Receiver {
             return false;
         }
         check_.Feed(start_ + written_, data, size);
+        hash_.Feed(start_ + written_, data, size);
         if (!upload_.Send(data, size)) {
             // Its reason, a full drive above all, is on the control connection.
             const std::string reason = upload_.Reason();
@@ -503,6 +518,7 @@ class FileReceiver final : public Receiver {
     std::uint64_t base_;  // the game's bytes before this file
     std::uint64_t start_; // where in the file the transfer began
     StreamCheck& check_;
+    FileHash& hash_;
     std::uint64_t written_ = 0;
     std::uint64_t limit_ = 0;
     std::string error_;
@@ -523,7 +539,7 @@ void ShowState(State state) {
 // A download that goes on from where it was: what its file has before `start`, read from the drive
 // for the check of its contents (the queue shows it as verifying meanwhile). False when it was
 // asked to stop; a file that cannot be read is left unchecked (the check sees the gap).
-bool FeedFromDrive(StreamCheck& check, const std::string& path, std::uint64_t base, std::uint64_t start) {
+bool FeedFromDrive(StreamCheck& check, FileHash& hash, const std::string& path, std::uint64_t base, std::uint64_t start) {
     Shared& s = State_();
     std::FILE* file = std::fopen(path.c_str(), "rb");
     if (file == nullptr) return true;
@@ -539,6 +555,7 @@ bool FeedFromDrive(StreamCheck& check, const std::string& path, std::uint64_t ba
         const std::size_t got = std::fread(buffer.data(), 1, want, file);
         if (got == 0) break;
         check.Feed(done, buffer.data(), got);
+        hash.Feed(done, buffer.data(), got);
         done += got;
         s.current_done.store(base + done);
     }
@@ -576,14 +593,17 @@ Outcome DownloadPart(Source& source, const Paths& paths, const FtpServer& ftp, c
     }
     // Going on: written over from `start` (the rewound bytes come again), else a new file.
     StreamCheck check(part.name);
-    if (start > 0 && !FeedFromDrive(check, staged, base, start)) return Outcome::stopped;
+    FileHash hash(RemoteHashCheckEnabled() ? part.hash_algorithm : HashAlgorithm::none, part.hash);
+    if (start > 0 && !FeedFromDrive(check, hash, staged, base, start)) return Outcome::stopped;
     FtpUpload upload;
     if (!upload.Open(ftp, staged, start, error)) return Outcome::failed;
     State_().current_done.store(base + start);
-    FileReceiver receiver(upload, ftp, staged, base, start, check);
+    FileReceiver receiver(upload, ftp, staged, base, start, check, hash);
     receiver.limit(part.size);
-    const bool fetched = source.fetch(AsSourceGame(game), {part.id, part.name, part.size, part.update ? FileKind::update : FileKind::game},
-                                      start, receiver, error);
+    const bool fetched = source.fetch(
+        AsSourceGame(game),
+        {part.id, part.name, part.size, part.update ? FileKind::update : FileKind::game, part.hash_algorithm, part.hash},
+        start, receiver, error);
     // Stopped or failed: what the server has of the file stays, to go on from.
     if (receiver.stopped()) return Outcome::stopped;
     if (!receiver.error().empty()) {
@@ -596,6 +616,12 @@ Outcome DownloadPart(Source& source, const Paths& paths, const FtpServer& ftp, c
     if (part.size > 0 && have != static_cast<std::int64_t>(part.size)) {
         *error = "The download is incomplete (" + Size(static_cast<std::uint64_t>(std::max<std::int64_t>(have, 0))) +
                  " of " + Size(part.size) + ")";
+        return Outcome::failed;
+    }
+    if (hash.active() && !hash.Matches()) {
+        (void)std::remove(staged.c_str());
+        *error = "The downloaded file " + part.name + " does not match its " + std::string(hash.algorithm()) +
+                 " hash " + hash.expected() + "; it is deleted";
         return Outcome::failed;
     }
     // A damaged file is deleted, so that trying again downloads it again.
@@ -716,7 +742,14 @@ void ListThread() {
         lock.unlock();
         std::vector<SourceGame> listed;
         std::string error;
-        const bool read = source->list(&listed, &error, [&s] { return s.halt.load(); });
+        bool read = false;
+        try {
+            read = source->list(&listed, &error, [&s] { return s.halt.load(); });
+        } catch (const std::exception& problem) {
+            error = std::string("The list failed: ") + problem.what();
+        } catch (...) {
+            error = "The list failed";
+        }
         std::vector<Game> games;
         for (const SourceGame& from : listed) {
             Game game;
@@ -769,7 +802,13 @@ void ListThread() {
         for (const auto& [game, path] : covers) {
             if (s.halt.load() || writer == nullptr) break;
             std::string picture;
-            if (!source->cover(AsSourceGame(game), &picture, [&s] { return s.halt.load(); })) continue;
+            bool covered = false;
+            try {
+                covered = source->cover(AsSourceGame(game), &picture, [&s] { return s.halt.load(); });
+            } catch (...) {
+                covered = false;
+            }
+            if (!covered) continue;
             if (writer(picture, path)) written.push_back(path);
             else Log("the cover of " + game.name + " cannot be read");
         }

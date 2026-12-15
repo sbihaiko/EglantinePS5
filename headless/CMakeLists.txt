@@ -589,6 +589,9 @@ endif()
             target_sources(eden-headless PRIVATE
                 "${EDEN_PORT_DIR}/remote/remote.cpp"
                 "${EDEN_PORT_DIR}/remote/backends.cpp"
+                "${EDEN_PORT_DIR}/remote/catalog.cpp"
+                "${EDEN_PORT_DIR}/remote/file_hash.cpp"
+                "${EDEN_PORT_DIR}/remote/switches.cpp"
                 "${EDEN_PORT_DIR}/remote/ftp.cpp"
                 "${EDEN_PORT_DIR}/remote/stream_check.cpp"
                 "${EDEN_PORT_DIR}/remote/save_archive.cpp"
@@ -609,7 +612,7 @@ endif()
             # download's contents are checked with (remote/stream_check.h). Its include folder, for
             # these files only: the prefix it is in has older FFmpeg headers as well.
             set_source_files_properties("${EDEN_PORT_DIR}/remote/save_archive.cpp"
-                "${EDEN_PORT_DIR}/remote/stream_check.cpp"
+                "${EDEN_PORT_DIR}/remote/stream_check.cpp" "${EDEN_PORT_DIR}/remote/file_hash.cpp"
                 PROPERTIES INCLUDE_DIRECTORIES "${OPENSSL_INCLUDE_DIR}")
             # The update check (update_notice.h). Its network side is the boilerplate's
             # update_check.c and console_curl.c with libcurl and libpsl from the pinned PacBrew

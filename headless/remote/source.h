@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Eden::Remote {
@@ -21,11 +22,38 @@ namespace Eden::Remote {
 // What a file of a game is: the game itself goes to roms/, its updates and DLC to updates/.
 enum class FileKind : std::uint8_t { game, update, dlc };
 
+// The hash of a file a catalog gives in its manifest. sha1 and md5 are parsed but checked by
+// size alone in release 1; none means no hash.
+enum class HashAlgorithm : std::uint8_t { none, sha256, sha1, md5, crc };
+
+// The algorithm of a hash name in lower case ("sha256", "sha1", "md5", "crc32"); none otherwise.
+inline HashAlgorithm ParseHashAlgorithm(std::string_view name) {
+    if (name == "sha256") return HashAlgorithm::sha256;
+    if (name == "sha1") return HashAlgorithm::sha1;
+    if (name == "md5") return HashAlgorithm::md5;
+    if (name == "crc32") return HashAlgorithm::crc;
+    return HashAlgorithm::none;
+}
+
+// Its name in lower case; empty for none.
+inline const char* HashAlgorithmName(HashAlgorithm algorithm) {
+    switch (algorithm) {
+    case HashAlgorithm::sha256: return "sha256";
+    case HashAlgorithm::sha1: return "sha1";
+    case HashAlgorithm::md5: return "md5";
+    case HashAlgorithm::crc: return "crc32";
+    case HashAlgorithm::none: break;
+    }
+    return "";
+}
+
 struct SourceFile {
     std::string id;         // the source's own name for it (it fetches it by this)
     std::string name;       // its file name, also on the console
     std::uint64_t size = 0; // 0 when the source does not know
     FileKind kind = FileKind::game;
+    HashAlgorithm hash_algorithm = HashAlgorithm::none; // none: no hash is given
+    std::string hash;       // its hex hash as the source gives it; empty without one
 };
 
 struct SourceGame {

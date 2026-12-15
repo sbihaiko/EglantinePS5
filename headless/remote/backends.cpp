@@ -2,8 +2,10 @@
 // The backends, by their "type" in the config files; see backends.h.
 #include "remote/backends.h"
 
+#include "remote/catalog.h"
 #include "remote/romm/romm_saves.h"
 #include "remote/romm/romm_source.h"
+#include "remote/switches.h"
 
 namespace Eden::Remote {
 
@@ -21,6 +23,7 @@ const Backend* FindBackend(const std::string& type) {
 }
 
 std::unique_ptr<Source> MakeSource(const std::string& type, const nlohmann::json& settings, std::string* error) {
+    if (CatalogSourcesEnabled() && type.starts_with("catalog:")) return MakeCatalogSource(type, settings, error);
     const Backend* backend = FindBackend(type);
     if (backend == nullptr) {
         *error = type.empty() ? "A source in sources.json has no \"type\"" : "Unknown source type \"" + type + "\"";
