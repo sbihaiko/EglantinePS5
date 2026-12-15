@@ -22,6 +22,7 @@ const bool kQueueFinished = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_FINISH
 const bool kQueueSpaceCheck = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SPACE_CHECK"));
 const bool kQueueSourceRemoved = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SOURCE_REMOVED"));
 const bool kSourceEditing = Eden::EnvFile::Truthy(std::getenv("EDEN_SOURCE_EDITING"));
+const bool kCatalogLuaAdapter = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_LUA_ADAPTER"));
 
 } // namespace
 
@@ -37,5 +38,6 @@ bool QueueFinishedEnabled() { return kQueueFinished; }
 bool QueueSpaceCheckEnabled() { return kQueueSpaceCheck; }
 bool QueueSourceRemovedEnabled() { return kQueueSourceRemoved; }
 bool SourceEditingEnabled() { return kSourceEditing; }
+bool CatalogLuaAdapterEnabled() { return kCatalogLuaAdapter; }
 
 } // namespace Eden::Remote

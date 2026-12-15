@@ -40,6 +40,10 @@ builds on the following projects, each under its own license.
 - **[QR Code generator library](https://github.com/nayuki/QR-Code-generator)** (C), MIT,
   unmodified in `third_party/qrcodegen` with its `LICENSE`. The launcher draws the QR code
   of a save sync's pairing with it.
+- **[Lua](https://www.lua.org)** 5.4.7, MIT, fetched unmodified by `make deps`
+  (`tools/deps.json`) into `.deps/lua-5.4.7` with its README and documentation. The lua
+  catalog adapter (`headless/remote/lua`) runs catalog scripts in it, with only the core,
+  base, table, string, math and utf8 parts built.
 - **[libnfs](https://github.com/sahlberg/libnfs)** 18.0.0 by Ronnie Sahlberg, LGPL-2.1-or-later (its
   protocol files BSD-2-Clause), in `third_party/libnfs` with its licenses, with the console configuration and
   fixes of [tutifrutas/SwanStationPS5](https://github.com/tutifrutas/SwanStationPS5) (itself from

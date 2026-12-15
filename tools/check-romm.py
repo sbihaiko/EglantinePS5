@@ -182,9 +182,7 @@ def build(work):
     compiler = os.environ.get("HOST_CXX", "c++")
     c_compiler = os.environ.get("HOST_CC", "cc")
     includes = [f"-I{HEADLESS}", f"-I{MINIZ}"]
-    for name in ("CURL_INCLUDE", "JSON_INCLUDE"):
-        if os.environ.get(name):
-            includes.append(f"-I{os.environ[name]}")
+    includes = check.includes_from_env(includes)
     if not os.environ.get("JSON_INCLUDE") and (found := check.find_json()):
         includes.append(f"-I{found}")
     if not check.can_build(compiler, includes,
@@ -198,13 +196,20 @@ def build(work):
         objects.append(work / f"{name}.o")
         subprocess.run([c_compiler, "-std=c11", "-O1", "-w", "-c", str(MINIZ / f"{name}.c"), "-o", str(objects[-1])],
                        check=True)
+    lua = check.LUA
+    includes.append(f"-I{lua}")
+    for name in check.LUA_SOURCES:
+        objects.append(work / f"lua-{name[:-2]}.o")
+        subprocess.run([c_compiler, "-std=c99", "-O1", "-w", f"-I{lua}", "-c", str(lua / name), "-o", str(objects[-1])],
+                       check=True)
     sources = ["romm_live_check.cpp", "remote/remote.cpp", "remote/backends.cpp", "remote/ftp.cpp",
                "remote/stream_check.cpp", "remote/catalog.cpp", "remote/file_hash.cpp", "remote/switches.cpp",
-               "remote/save_archive.cpp", "remote/save_sync.cpp", "remote/romm/romm_client.cpp",
-               "remote/romm/romm_source.cpp", "remote/romm/romm_saves.cpp"]
+               "remote/lua/lua_adapter.cpp", "remote/save_archive.cpp", "remote/save_sync.cpp",
+               "remote/romm/romm_client.cpp", "remote/romm/romm_source.cpp", "remote/romm/romm_saves.cpp"]
     binary = work / "romm_live_check"
     subprocess.run([compiler, "-std=c++20", *flags, "-fno-rtti", *includes, *[str(HEADLESS / s) for s in sources],
-                    *map(str, objects), os.environ.get("CURL_LIBRARY", "-lcurl"), "-lcrypto", "-pthread", "-o", str(binary)],
+                    *map(str, objects), os.environ.get("CURL_LIBRARY", "-lcurl"),
+                    os.environ.get("OPENSSL_LIBRARY", "-lcrypto"), "-lm", "-pthread", "-o", str(binary)],
                    check=True)
     return binary
 

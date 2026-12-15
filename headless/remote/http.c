@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #ifndef REMOTE_HTTP_HOST
 #include "console_curl.h"
@@ -138,7 +139,27 @@ int remote_http_run(const remote_http_request *request, remote_http_result *resu
         (void)snprintf(line, sizeof(line), "Authorization: %s", request->authorization);
         headers = curl_slist_append(headers, line);
     }
-    headers = curl_slist_append(headers, "Accept: application/json, */*");
+    {
+        size_t i;
+        int accept_set = 0;
+        for (i = 0; i < request->header_count; i++)
+        {
+            if (request->headers != NULL && request->headers[i] != NULL &&
+                strncasecmp(request->headers[i], "Accept:", 7) == 0)
+                accept_set = 1;
+        }
+        if (!accept_set)
+            headers = curl_slist_append(headers, "Accept: application/json, */*");
+    }
+    if (request->headers != NULL)
+    {
+        size_t i;
+        for (i = 0; i < request->header_count; i++)
+        {
+            if (request->headers[i] != NULL)
+                headers = curl_slist_append(headers, request->headers[i]);
+        }
+    }
     if (request->api_version != NULL)
     {
         (void)snprintf(line, sizeof(line), "api-version: %s", request->api_version);
@@ -186,7 +207,9 @@ int remote_http_run(const remote_http_request *request, remote_http_result *resu
     if (request->body != NULL || request->file_path != NULL ||
         (request->method != NULL && strcmp(request->method, "POST") == 0))
         (void)curl_easy_setopt(t.easy, CURLOPT_POSTREDIR, (long)CURL_REDIR_POST_ALL);
-    if (request->method != NULL && strcmp(request->method, "POST") != 0)
+    if (request->method != NULL && strcmp(request->method, "HEAD") == 0)
+        (void)curl_easy_setopt(t.easy, CURLOPT_NOBODY, 1L);
+    else if (request->method != NULL && strcmp(request->method, "POST") != 0)
         (void)curl_easy_setopt(t.easy, CURLOPT_CUSTOMREQUEST, request->method);
     (void)curl_easy_setopt(t.easy, CURLOPT_HTTPHEADER, headers);
     if (request->resume_from > 0)

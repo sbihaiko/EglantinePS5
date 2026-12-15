@@ -16,6 +16,7 @@
 #include "remote/file_hash.h"
 #include "remote/ftp.h"
 #include "remote/http.h"
+#include "remote/lua/lua_adapter.h"
 #include "remote/remote.h"
 #include "remote/romm/romm_client.h"
 #include "remote/romm/romm_saves.h"
@@ -25,6 +26,7 @@
 
 #include "miniz.h"
 
+#include <lua.hpp>
 #include <openssl/evp.h>
 
 #include <atomic>
@@ -34,6 +36,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -2007,6 +2010,992 @@ void QueueChecks(const fs::path& base, const std::string& ftp_port) {
         ClearPlans();
     }
 }
+
+// ---- lua catalog adapter (#163) ----
+class CollectReceiver final : public Receiver {
+  public:
+    bool begin(bool from_start) override {
+        ++begin_calls;
+        saw_from_start = from_start;
+        if (from_start) data.clear();
+        return !reject_begin;
+    }
+    bool take(const void* bytes, std::size_t size) override {
+        if (stopped_fn && stopped_fn()) return false;
+        data.append(static_cast<const char*>(bytes), size);
+        return true;
+    }
+    bool stopped() override { return stopped_fn ? stopped_fn() : false; }
+
+    std::string data;
+    int begin_calls = 0;
+    bool saw_from_start = false;
+    bool reject_begin = false;
+    std::function<bool()> stopped_fn;
+};
+
+class DiskReceiver final : public Receiver {
+  public:
+    explicit DiskReceiver(fs::path path) : path_(std::move(path)) {}
+    ~DiskReceiver() override {
+        if (file_ != nullptr) std::fclose(file_);
+    }
+    bool begin(bool from_start) override {
+        ++begin_calls;
+        saw_from_start = from_start;
+        if (file_ != nullptr) std::fclose(file_);
+        file_ = std::fopen(path_.string().c_str(), from_start ? "wb" : "ab");
+        return file_ != nullptr;
+    }
+    bool take(const void* bytes, std::size_t size) override {
+        return file_ != nullptr && std::fwrite(bytes, 1, size, file_) == size;
+    }
+    bool stopped() override { return false; }
+    void close() {
+        if (file_ != nullptr) std::fclose(file_);
+        file_ = nullptr;
+    }
+
+    int begin_calls = 0;
+    bool saw_from_start = false;
+
+  private:
+    fs::path path_;
+    std::FILE* file_ = nullptr;
+};
+
+// A host call that another issue (#168) will add: it sends bytes to the download handle and asks
+// the bridge for the call's limits and stop request.
+const LuaHostBridge* BridgeOf(lua_State* state) {
+    return static_cast<const LuaHostBridge*>(lua_touserdata(state, lua_upvalueindex(1)));
+}
+
+int TestHostSend(lua_State* state) {
+    const LuaHostBridge* bridge = BridgeOf(state);
+    std::size_t size = 0;
+    const char* bytes = luaL_checklstring(state, 2, &size);
+    std::string error;
+    if (!bridge->deliver(bridge->context, 1, false, bytes, size, &error)) {
+        lua_pushnil(state);
+        lua_pushlstring(state, error.data(), error.size());
+        return 2;
+    }
+    lua_pushboolean(state, 1);
+    return 1;
+}
+
+int TestHostStall(lua_State* state) {
+    const LuaHostBridge* bridge = BridgeOf(state);
+    for (int i = 0; i < 10000; ++i) {
+        std::string error;
+        if (!bridge->tick(bridge->context, &error)) {
+            lua_pushnil(state);
+            lua_pushlstring(state, error.data(), error.size());
+            return 2;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    lua_pushboolean(state, 1);
+    return 1;
+}
+
+void TestHostInstall(lua_State* state, const LuaHostBridge* bridge) {
+    lua_newtable(state);
+    lua_pushlightuserdata(state, const_cast<LuaHostBridge*>(bridge));
+    lua_pushcclosure(state, TestHostSend, 1);
+    lua_setfield(state, -2, "send");
+    lua_pushlightuserdata(state, const_cast<LuaHostBridge*>(bridge));
+    lua_pushcclosure(state, TestHostStall, 1);
+    lua_setfield(state, -2, "stall");
+    lua_setglobal(state, "testhost");
+}
+
+struct LimitsRestore {
+    explicit LimitsRestore(LuaCatalogLimits limits) : saved(CurrentLuaCatalogLimits()) { SetLuaCatalogLimits(limits); }
+    ~LimitsRestore() { SetLuaCatalogLimits(saved); }
+    LuaCatalogLimits saved;
+};
+
+struct HostInstallRestore {
+    explicit HostInstallRestore(LuaHostInstall install) { SetLuaHostInstall(install); }
+    ~HostInstallRestore() { SetLuaHostInstall(nullptr); }
+};
+
+const std::string kUrlSetting =
+    R"([{"key":"url","label":"URL","type":"url","required":true}])";
+const std::string kUrlSecretSetting =
+    R"([{"key":"url","label":"URL","type":"url","required":true},
+        {"key":"password","label":"Password","type":"secret"}])";
+
+fs::path AddLuaCatalog(const fs::path& catalogs, const std::string& id, const std::string& script,
+                       const std::string& settings = kUrlSetting, const std::string& name = "") {
+    const fs::path dir = AddCatalog(catalogs, id, Manifest(id, name.empty() ? "Lua " + id : name, settings));
+    const std::size_t first = script.find_first_not_of(" \t\r\n");
+    const bool returns_table = first != std::string::npos && script.compare(first, 6, "return") == 0;
+    std::string entry = script;
+    if (!returns_table) entry += "\nreturn { list = list, cover = cover, fetch = fetch }\n";
+    Write(dir / "catalog.lua", entry);
+    return dir;
+}
+
+std::unique_ptr<Source> OpenLua(const fs::path& catalogs, const std::string& id,
+                                const nlohmann::json& settings, std::string* error) {
+    ReadCatalogs(catalogs.string(), ListFolder);
+    return MakeCatalogSource("catalog:" + id, settings, error);
+}
+
+const char* kLuaCoverScript = R"lua(
+function list(settings)
+  local status, body = http.get(settings.url .. "/body")
+  if status ~= 200 then return nil, "status " .. tostring(status) end
+  local data = json.decode(body)
+  if not data then return nil, "bad json" end
+  return {
+    { id = "g1", name = data.name, title_id = "0100000000010000",
+      ids = { igdb = "1234", screenscraper = "5678" }, identified = true, cover = "c-1",
+      files = {
+        { id = "f1", name = "Game One.nsp", size = data.size, kind = "game",
+          hash = { sha256 = data.hash } },
+        { id = "f2", name = "Update.nsp", size = 12, kind = "update" },
+      } },
+    { id = "g2", name = "Minimal Game",
+      files = { { id = "f3", name = "Minimal.xci", size = 0, kind = "game" } } },
+  }
+end
+function cover(settings, game)
+  local status, body = http.get(settings.url .. "/cover")
+  if status ~= 200 then return nil end
+  return body
+end
+function fetch(settings, game, file, offset, out)
+  local status, err = http.get(settings.url .. "/file", { offset = offset, to = out })
+  if not status then return nil, err end
+  if status ~= 200 and status ~= 206 then return nil, "status " .. tostring(status) end
+  return true
+end
+)lua";
+
+const char* kSimpleListTail = R"lua(
+function cover() return nil end
+function fetch() return true end
+)lua";
+
+const char* kFileFetchScript = R"lua(
+function list(settings)
+  return { { id = "g", name = "Fetch Game",
+             files = { { id = "f", name = "Fetch.nsp", size = 7000, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local status, body = http.get(settings.url, { offset = offset, to = out })
+  if not status then return nil, body end
+  if body ~= nil then return nil, "body is not nil with to" end
+  if status ~= 200 and status ~= 206 then return nil, "status " .. tostring(status) end
+  return true
+end
+)lua";
+
+void LuaCatalogChecks(const std::string& server, const fs::path& base, const std::string& ftp_port) {
+    RegisterLuaCatalogAdapter();
+    const fs::path work = base / "lua-catalog-checks";
+    const LuaCatalogLimits defaults = CurrentLuaCatalogLimits();
+    Expect(defaults.list == std::chrono::seconds(60) && defaults.cover == std::chrono::seconds(15) &&
+               defaults.fetch == std::chrono::seconds(30) && defaults.instructions > 0,
+           "lua: the default limits are list 60 s, cover 15 s, fetch 30 s and an instruction limit");
+
+    // AC1 and AC17: list, cover and fetch pass, and optional game and file fields are kept.
+    {
+        const fs::path root = work / "basic";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "basic", kLuaCoverScript);
+        std::string error;
+        auto source = OpenLua(catalogs, "basic",
+                              {{"type", "catalog:basic"}, {"name", "Lua Basic"}, {"url", server}}, &error);
+        Expect(source != nullptr, "AC1: the lua adapter opens a valid script");
+        if (source == nullptr) std::fprintf(stderr, "lua basic open error: %s\n", error.c_str());
+        if (source != nullptr) {
+            std::vector<SourceGame> games;
+            std::string list_error;
+            const bool listed = source->list(&games, &list_error, [] { return false; });
+            Expect(listed && games.size() == 2, "AC1: list returns the script's games");
+            if (!listed) std::fprintf(stderr, "lua basic list error: %s\n", list_error.c_str());
+            if (listed && games.size() == 2) {
+                const SourceGame& game = games[0];
+                Expect(game.id == "g1" && game.name == "Test Game" && game.title_id == "0100000000010000" &&
+                           game.ids.size() == 2 && game.ids.count("igdb") && game.ids.at("igdb") == "1234" && game.ids.count("screenscraper") && game.ids.at("screenscraper") == "5678" &&
+                           game.identified && game.cover == "c-1",
+                       "AC17: list keeps title_id, ids, identified and cover");
+                Expect(game.files.size() == 2 &&
+                           game.files[0].id == "f1" && game.files[0].name == "Game One.nsp" &&
+                           game.files[0].size == 7000 && game.files[0].kind == FileKind::game &&
+                           game.files[0].hash_algorithm == HashAlgorithm::sha256 &&
+                           game.files[0].hash == Sha256Hex(Pattern(3, 7000)),
+                       "AC17: list keeps the file hash");
+                Expect(game.files.size() == 2 && game.files[1].id == "f2" && game.files[1].kind == FileKind::update &&
+                           game.files[1].size == 12 && game.files[1].hash_algorithm == HashAlgorithm::none &&
+                           game.files[1].hash.empty(),
+                       "AC1: a file without hash and an update kind are kept");
+                const SourceGame& minimal = games[1];
+                Expect(minimal.id == "g2" && minimal.name == "Minimal Game" && minimal.title_id.empty() &&
+                           minimal.ids.empty() && !minimal.identified && minimal.cover.empty() &&
+                           minimal.files.size() == 1 && minimal.files[0].name == "Minimal.xci" &&
+                           minimal.files[0].size == 0 && minimal.files[0].kind == FileKind::game,
+                       "AC1: a game without optional fields uses their defaults");
+            }
+            std::string picture;
+            const bool covered = source->cover(games.empty() ? SourceGame{} : games[0], &picture,
+                                               [] { return false; });
+            Expect(covered && picture == std::string("\x89PNG\r\n\x1a\ncatalog-test-cover"),
+                   "AC1: cover returns the picture bytes");
+            CollectReceiver receiver;
+            std::string fetch_error;
+            const SourceFile file = games.empty() || games[0].files.empty()
+                                        ? SourceFile{}
+                                        : games[0].files[0];
+            const bool fetched = source->fetch(games.empty() ? SourceGame{} : games[0], file, 0, receiver,
+                                               &fetch_error);
+            Expect(fetched && receiver.data == Pattern(3, 7000) && receiver.begin_calls == 1,
+                   "AC1: fetch sends the file bytes to the download handle");
+            if (!fetched) std::fprintf(stderr, "lua basic fetch error: %s\n", fetch_error.c_str());
+        }
+    }
+
+    // AC2: a script that returns no list, cover or fetch function gives an error that names it.
+    {
+        const fs::path root = work / "missing-functions";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "nolist", R"lua(return { cover = function() return nil end,
+                                                    fetch = function() return true end })lua");
+        AddLuaCatalog(catalogs, "nocover", R"lua(return { list = function() return {} end,
+                                                     fetch = function() return true end })lua");
+        AddLuaCatalog(catalogs, "nofetch", R"lua(return { list = function() return {} end,
+                                                     cover = function() return nil end })lua");
+        const char* ids[] = {"nolist", "nocover", "nofetch"};
+        const char* names[] = {"list", "cover", "fetch"};
+        for (int i = 0; i < 3; ++i) {
+            std::string error;
+            auto source = OpenLua(catalogs, ids[i],
+                                  {{"type", std::string("catalog:") + ids[i]}, {"name", "Missing"}, {"url", server}},
+                                  &error);
+            Expect(source == nullptr && error.find(std::string("no ") + names[i] + " function") != std::string::npos,
+                   "AC2: a script with no list, cover or fetch function gives a source error naming it");
+        }
+    }
+
+    // AC3: a syntax error gives a source error with its line number.
+    {
+        const fs::path root = work / "syntax";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "syntax", "local a = 1\nlocal b = 2\nlocal c = = 3\n");
+        std::string error;
+        auto source = OpenLua(catalogs, "syntax",
+                              {{"type", "catalog:syntax"}, {"name", "Syntax"}, {"url", server}}, &error);
+        Expect(source == nullptr && error.find("catalog.lua:3") != std::string::npos,
+               "AC3: a script with a syntax error gives a source error with the line number");
+        if (source != nullptr || error.find("catalog.lua:3") == std::string::npos)
+            std::fprintf(stderr, "lua syntax error text: %s\n", error.c_str());
+    }
+
+    // AC4: the sandbox names are nil.
+    {
+        const fs::path root = work / "nil-globals";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "nilglobals", R"lua(
+function list(settings)
+  local names = { "io", "os", "package", "debug", "require", "dofile", "loadfile" }
+  for _, name in ipairs(names) do
+    if _G[name] ~= nil then return nil, name .. " is not nil" end
+  end
+  return { { id = "ok", name = "Ok", files = { { id = "f", name = "Ok.nsp", size = 1, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch() return true end
+)lua");
+        std::string error;
+        auto source = OpenLua(catalogs, "nilglobals",
+                              {{"type", "catalog:nilglobals"}, {"name", "Nil"}, {"url", server}}, &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        Expect(listed && games.size() == 1 && games[0].name == "Ok",
+               "AC4: io, os, package, debug, require, dofile and loadfile are nil in a script");
+        if (!listed) std::fprintf(stderr, "lua nil-globals error: %s\n", list_error.c_str());
+    }
+
+    // AC5: io.open and os.execute fail, and the error shows on the source.
+    {
+        const fs::path root = work / "host-access";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "iocall", R"lua(
+function list(settings)
+  local f = io.open("/etc/passwd")
+  return {}
+end
+function cover() return nil end
+function fetch() return true end
+)lua");
+        AddLuaCatalog(catalogs, "oscall", R"lua(
+function list(settings)
+  os.execute("true")
+  return {}
+end
+function cover() return nil end
+function fetch() return true end
+)lua");
+        for (const auto& [id, word] : std::vector<std::pair<std::string, std::string>>{{"iocall", "io"}, {"oscall", "os"}}) {
+            std::string error;
+            auto source = OpenLua(catalogs, id, {{"type", "catalog:" + id}, {"name", "Host"}, {"url", server}},
+                                  &error);
+            std::vector<SourceGame> games;
+            std::string list_error;
+            const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+            Expect(!listed && list_error.find(word) != std::string::npos,
+                   "AC5: a script that calls io.open or os.execute fails, and the error shows on the source");
+            if (listed || list_error.find(word) == std::string::npos)
+                std::fprintf(stderr, "lua host access error (%s): %s\n", id.c_str(), list_error.c_str());
+        }
+    }
+
+    // AC6: load refuses a binary chunk, while a text chunk still loads.
+    {
+        const fs::path root = work / "load-binary";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "loadbinary", R"lua(
+function list(settings)
+  local binary = string.dump(function() return 1 end)
+  local fn, err = load(binary)
+  if fn ~= nil then return nil, "binary chunk loaded" end
+  local text = load("return 42")
+  if type(text) ~= "function" or text() ~= 42 then return nil, "text chunk failed" end
+  return {}
+end
+function cover() return nil end
+function fetch() return true end
+)lua");
+        std::string error;
+        auto source = OpenLua(catalogs, "loadbinary",
+                              {{"type", "catalog:loadbinary"}, {"name", "Load"}, {"url", server}}, &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        Expect(listed, "AC6: load refuses a binary chunk");
+        if (!listed) std::fprintf(stderr, "lua load-binary error: %s\n", list_error.c_str());
+    }
+
+    // AC7 to AC13: short limits, so the six checks run together in under 10 s.
+    {
+        const auto started = std::chrono::steady_clock::now();
+        const LimitsRestore short_limits{LuaCatalogLimits{std::chrono::milliseconds(300),
+                                                          std::chrono::milliseconds(300),
+                                                          std::chrono::milliseconds(800), 1000000000ULL}};
+        const fs::path root = work / "limits";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+
+        // AC7: an endless loop stops at its operation's time limit; the process keeps running.
+        AddLuaCatalog(catalogs, "loop", std::string(R"lua(
+function list(settings) while true do end end
+)lua") + kSimpleListTail);
+        std::string error;
+        auto loop_source = OpenLua(catalogs, "loop", {{"type", "catalog:loop"}, {"name", "Loop"}, {"url", server}},
+                                   &error);
+        {
+            std::vector<SourceGame> games;
+            std::string list_error;
+            const auto limit_start = std::chrono::steady_clock::now();
+            const bool listed = loop_source != nullptr &&
+                                loop_source->list(&games, &list_error, [] { return false; });
+            const auto limit_end = std::chrono::steady_clock::now();
+            Expect(!listed && list_error.find("time limit") != std::string::npos &&
+                       limit_end - limit_start < std::chrono::seconds(2),
+                   "AC7: an endless loop stops at the time limit of its operation, and the process keeps running");
+            if (listed || list_error.find("time limit") == std::string::npos)
+                std::fprintf(stderr, "lua loop list error: %s\n", list_error.c_str());
+        }
+
+        // AC8: a script that catches errors with pcall inside an endless loop also stops.
+        AddLuaCatalog(catalogs, "pcallloop", std::string(R"lua(
+function list(settings)
+  while true do pcall(function() while true do end end) end
+end
+)lua") + kSimpleListTail);
+        auto pcall_source = OpenLua(catalogs, "pcallloop",
+                                    {{"type", "catalog:pcallloop"}, {"name", "Pcall"}, {"url", server}}, &error);
+        {
+            std::vector<SourceGame> games;
+            std::string list_error;
+            const auto limit_start = std::chrono::steady_clock::now();
+            const bool listed = pcall_source != nullptr &&
+                                pcall_source->list(&games, &list_error, [] { return false; });
+            const auto limit_end = std::chrono::steady_clock::now();
+            Expect(!listed && list_error.find("time limit") != std::string::npos &&
+                       limit_end - limit_start < std::chrono::seconds(2),
+                   "AC8: a script that catches errors with pcall inside an endless loop also stops at the time limit");
+            if (listed || list_error.find("time limit") == std::string::npos)
+                std::fprintf(stderr, "lua pcall loop error: %s\n", list_error.c_str());
+        }
+
+        // AC9: a string larger than 32 MB fails with a memory error; the process keeps running.
+        AddLuaCatalog(catalogs, "memory", std::string(R"lua(
+function list(settings)
+  local big = string.rep("x", 40 * 1024 * 1024)
+  return {}
+end
+)lua") + kSimpleListTail);
+        auto memory_source = OpenLua(catalogs, "memory",
+                                     {{"type", "catalog:memory"}, {"name", "Memory"}, {"url", server}}, &error);
+        {
+            std::vector<SourceGame> games;
+            std::string list_error;
+            const bool listed = memory_source != nullptr &&
+                                memory_source->list(&games, &list_error, [] { return false; });
+            Expect(!listed && list_error.find("memory") != std::string::npos,
+                   "AC9: a string larger than the memory limit fails with a memory error, and the process keeps running");
+            if (listed || list_error.find("memory") == std::string::npos)
+                std::fprintf(stderr, "lua memory error: %s\n", list_error.c_str());
+        }
+
+        // AC10: a list longer than its limit gives the source error "time limit".
+        {
+            const fs::path list_root = root / "list-limit";
+            const fs::path list_catalogs = list_root / "catalogs";
+            AddLuaCatalog(list_catalogs, "listlimit",
+                          std::string("function list(settings) while true do end end\n") + kSimpleListTail);
+            const Paths paths = MakePaths(list_root);
+            WriteSources(paths, ftp_port,
+                         "{\"type\":\"catalog:listlimit\",\"name\":\"LuaList\",\"url\":\"" + server + "\"}");
+            Eden::Remote::Start(paths, CopyCover, ListFolder);
+            Expect(WaitFor([] { return SourceOf("lualist").error == "time limit" && !SourceOf("lualist").refreshing; },
+                           5),
+                   "AC10: a list that runs longer than its limit gives the source error time limit");
+            Eden::Remote::Stop();
+        }
+
+        // AC11: a cover longer than its limit gives no cover and no crash.
+        {
+            AddLuaCatalog(catalogs, "covertime", std::string(R"lua(
+function list(settings) return {} end
+function cover(settings, game) while true do end end
+function fetch() return true end
+)lua"));
+            auto cover_source = OpenLua(catalogs, "covertime",
+                                        {{"type", "catalog:covertime"}, {"name", "Cover"}, {"url", server}}, &error);
+            std::string picture = "unchanged";
+            const auto limit_start = std::chrono::steady_clock::now();
+            const bool covered = cover_source != nullptr && cover_source->cover(SourceGame{}, &picture,
+                                                                                [] { return false; });
+            const auto limit_end = std::chrono::steady_clock::now();
+            std::vector<SourceGame> games;
+            std::string list_error;
+            const bool alive = cover_source != nullptr &&
+                               cover_source->list(&games, &list_error, [] { return false; });
+            Expect(!covered && limit_end - limit_start < std::chrono::seconds(2) && alive,
+                   "AC11: a cover that runs longer than its limit gives no cover and no crash");
+        }
+
+        // AC12: a fetch that gets no bytes for its limit gives a Failed item; the partial file stays.
+        {
+            const fs::path fetch_root = root / "fetch-limit";
+            const fs::path fetch_catalogs = fetch_root / "catalogs";
+            AddLuaCatalog(fetch_catalogs, "fetchlimit", R"lua(
+function list(settings)
+  return { { id = "stall", name = "Stall Game",
+             files = { { id = "f", name = "Stall.nsp", size = 200000, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local status, err = http.get(settings.url .. "/stall", { offset = offset, to = out })
+  if not status then return nil, err end
+  if status ~= 200 and status ~= 206 then return nil, "status " .. tostring(status) end
+  return true
+end
+)lua");
+            const Paths paths = MakePaths(fetch_root);
+            WriteSources(paths, ftp_port,
+                         "{\"type\":\"catalog:fetchlimit\",\"name\":\"LuaStall\",\"url\":\"" + server + "\"}");
+            Eden::Remote::Start(paths, CopyCover, ListFolder);
+            Expect(WaitFor([] { return SourceOf("luastall").online && !SourceOf("luastall").refreshing; }, 5),
+                   "AC12: the fetch-limit source lists its game");
+            Expect(Enqueue("luastall", "stall", false) &&
+                       WaitFor([] { return Find(Downloads(), "luastall", "stall").state == State::failed; }, 6),
+                   "AC12: a fetch that gets no bytes for the limit gives a Failed item");
+            const Download download = Find(Downloads(), "luastall", "stall");
+            const fs::path staged = fs::path(paths.downloads) / "luastall" / "stall" / "Stall.nsp";
+            Expect(download.error.find("time limit") != std::string::npos,
+                   "AC12: the Failed item carries the time limit error");
+            Expect(fs::exists(staged) && fs::file_size(staged) > 0 && fs::file_size(staged) < 200000 &&
+                       !fs::exists(fs::path(paths.roms) / "Stall.nsp"),
+                   "AC12: the partial file stays after the fetch time limit");
+            if (download.error.find("time limit") == std::string::npos)
+                std::fprintf(stderr, "lua fetch limit error: %s\n", download.error.c_str());
+            Eden::Remote::Stop();
+        }
+
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        Expect(elapsed < std::chrono::seconds(10),
+               "AC13: criteria 7 to 12 run together in less than 10 s with the short limits");
+        if (elapsed >= std::chrono::seconds(10))
+            std::fprintf(stderr, "lua criteria 7-12 took %lld ms\n",
+                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+    }
+
+    // The instruction limit per call ends a script even before its time limit.
+    {
+        const LimitsRestore instruction_limits{LuaCatalogLimits{std::chrono::seconds(5), std::chrono::seconds(5),
+                                                               std::chrono::seconds(5), 100000ULL}};
+        const fs::path root = work / "instructions";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "instructions", std::string("function list(settings) while true do end end\n") +
+                                                   kSimpleListTail);
+        std::string error;
+        auto source = OpenLua(catalogs, "instructions",
+                              {{"type", "catalog:instructions"}, {"name", "Instructions"}, {"url", server}},
+                              &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const auto start = std::chrono::steady_clock::now();
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        Expect(!listed && list_error.find("instruction limit") != std::string::npos &&
+                   elapsed < std::chrono::seconds(2),
+               "lua sandbox: the instruction limit of a call ends an endless loop");
+        if (listed || list_error.find("instruction limit") == std::string::npos)
+            std::fprintf(stderr, "lua instruction limit error: %s\n", list_error.c_str());
+    }
+
+    // AC14: a stop request ends a running list and a running fetch in less than 2 s.
+    {
+        const LimitsRestore stop_limits{LuaCatalogLimits{std::chrono::seconds(5), std::chrono::seconds(2),
+                                                        std::chrono::seconds(5), 1000000000ULL}};
+        const fs::path root = work / "stop";
+        fs::remove_all(root);
+        {
+            const fs::path list_root = root / "list";
+            const fs::path catalogs = list_root / "catalogs";
+            AddLuaCatalog(catalogs, "stopl", std::string(R"lua(
+function list(settings)
+  while not stopped() do end
+  return {}
+end
+)lua") + kSimpleListTail);
+            const Paths paths = MakePaths(list_root);
+            WriteSources(paths, ftp_port,
+                         "{\"type\":\"catalog:stopl\",\"name\":\"LuaStopList\",\"url\":\"" + server + "\"}");
+            Eden::Remote::Start(paths, CopyCover, ListFolder);
+            Expect(WaitFor([] { return SourceOf("luastoplist").refreshing; }, 3),
+                   "AC14: the stop-list source starts its list");
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const auto started = std::chrono::steady_clock::now();
+            Eden::Remote::Stop();
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            Expect(elapsed < std::chrono::seconds(2),
+                   "AC14: a stop request ends a running list in less than 2 s");
+            if (elapsed >= std::chrono::seconds(2))
+                std::fprintf(stderr, "lua list stop took %lld ms\n",
+                             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+        }
+        {
+            const fs::path fetch_root = root / "fetch";
+            const fs::path catalogs = fetch_root / "catalogs";
+            AddLuaCatalog(catalogs, "stopf", R"lua(
+function list(settings)
+  return { { id = "slow", name = "Slow Game",
+             files = { { id = "f", name = "Slow.nsp", size = 200000, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local status, err = http.get(settings.url .. "/slow", { offset = offset, to = out })
+  if not status then return nil, err end
+  if status ~= 200 and status ~= 206 then return nil, "status " .. tostring(status) end
+  return true
+end
+)lua");
+            const Paths paths = MakePaths(fetch_root);
+            WriteSources(paths, ftp_port,
+                         "{\"type\":\"catalog:stopf\",\"name\":\"LuaStopFetch\",\"url\":\"" + server + "\"}");
+            Eden::Remote::Start(paths, CopyCover, ListFolder);
+            Expect(WaitFor([] { return SourceOf("luastopfetch").online && !SourceOf("luastopfetch").refreshing; }, 5),
+                   "AC14: the stop-fetch source lists its game");
+            Expect(Enqueue("luastopfetch", "slow", false) &&
+                       WaitFor([] {
+                           const Download download = Find(Downloads(), "luastopfetch", "slow");
+                           return download.state == State::downloading && download.done > 0;
+                       }, 5),
+                   "AC14: the stopped fetch starts downloading");
+            const auto started = std::chrono::steady_clock::now();
+            Eden::Remote::Stop();
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            Expect(elapsed < std::chrono::seconds(2) &&
+                       Find(Downloads(), "luastopfetch", "slow").state == State::queued,
+                   "AC14: a stop request ends a running fetch in less than 2 s");
+            if (elapsed >= std::chrono::seconds(2))
+                std::fprintf(stderr, "lua fetch stop took %lld ms\n",
+                             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+        }
+    }
+
+    // AC15: a list and a fetch of one source run at the same time without an error.
+    {
+        const LimitsRestore concurrent_limits{LuaCatalogLimits{std::chrono::seconds(5), std::chrono::seconds(2),
+                                                              std::chrono::seconds(5), 1000000000ULL}};
+        const fs::path root = work / "concurrent";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "concurrent", R"lua(
+function list(settings)
+  local status, body = http.get(settings.url .. "/delay")
+  if status ~= 200 then return nil, "status " .. tostring(status) end
+  return { { id = "g", name = body,
+             files = { { id = "f", name = "Game.nsp", size = 7000, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local status, err = http.get(settings.url .. "/file", { offset = offset, to = out })
+  if not status then return nil, err end
+  if status ~= 200 and status ~= 206 then return nil, "status " .. tostring(status) end
+  return true
+end
+)lua");
+        std::string error;
+        auto source = OpenLua(catalogs, "concurrent",
+                              {{"type", "catalog:concurrent"}, {"name", "Concurrent"}, {"url", server}}, &error);
+        Expect(source != nullptr, "AC15: the concurrent source opens");
+        if (source != nullptr) {
+            std::vector<SourceGame> games;
+            std::string list_error;
+            std::string fetch_error;
+            CollectReceiver receiver;
+            bool listed = false;
+            bool fetched = false;
+            std::thread list_thread([&] { listed = source->list(&games, &list_error, [] { return false; }); });
+            std::thread fetch_thread([&] {
+                SourceGame game;
+                game.id = "g";
+                game.name = "Concurrent";
+                const SourceFile file{"f", "Game.nsp", 7000, FileKind::game, HashAlgorithm::none, ""};
+                fetched = source->fetch(game, file, 0, receiver, &fetch_error);
+            });
+            list_thread.join();
+            fetch_thread.join();
+            Expect(listed && games.size() == 1 && fetched && receiver.data == Pattern(3, 7000),
+                   "AC15: a list and a fetch of one source run at the same time without an error");
+            if (!listed || !fetched)
+                std::fprintf(stderr, "lua concurrent errors: list=%s fetch=%s\n", list_error.c_str(),
+                             fetch_error.c_str());
+        }
+    }
+
+    // AC16: a secret value in a log call or an error text shows as *** in the log and on the source.
+    {
+        const fs::path root = work / "secret";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "luasecret", R"lua(
+function list(settings)
+  log("using password " .. settings.password)
+  return nil, "rejected password " .. settings.password
+end
+)lua" + std::string(kSimpleListTail), kUrlSecretSetting);
+        std::string error;
+        auto source = OpenLua(catalogs, "luasecret",
+                              {{"type", "catalog:luasecret"}, {"name", "Lua Secret"}, {"url", server},
+                               {"password", "hunter2"}},
+                              &error);
+        Expect(source != nullptr, "AC16: the secret source opens");
+        const fs::path log = root / "stderr.log";
+        std::vector<SourceGame> games;
+        std::string list_error;
+        bool listed = false;
+        if (source != nullptr) {
+            std::fflush(stderr);
+            const int saved = dup(STDERR_FILENO);
+            const int fd = open(log.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0666);
+            const bool captured = saved >= 0 && fd >= 0;
+            if (captured) {
+                dup2(fd, STDERR_FILENO);
+                close(fd);
+            }
+            listed = source->list(&games, &list_error, [] { return false; });
+            if (captured) {
+                std::fflush(stderr);
+                dup2(saved, STDERR_FILENO);
+                close(saved);
+            }
+        }
+        const std::string logged = Read(log);
+        Expect(!listed && list_error.find("***") != std::string::npos &&
+                   list_error.find("hunter2") == std::string::npos,
+               "AC16: the source error masks a secret value as ***");
+        Expect(logged.find("Lua Secret") != std::string::npos &&
+                   logged.find("using password ***") != std::string::npos &&
+                   logged.find("hunter2") == std::string::npos,
+               "AC16: a log line has the source name and masks a secret value as ***");
+        if (listed || list_error.find("hunter2") != std::string::npos)
+            std::fprintf(stderr, "lua secret error: %s\n", list_error.c_str());
+    }
+
+    // AC19: the download handle and the limits work for a test host call that another issue adds.
+    {
+        const HostInstallRestore install(&TestHostInstall);
+        const fs::path root = work / "test-host";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "luahost", R"lua(
+function list(settings)
+  return { { id = "g", name = "Host Game",
+             files = { { id = "f", name = "Host.nsp", size = 16, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  if settings.restart then out:restart() end
+  local ok, err = testhost.send(out, "0123456789abcdef")
+  if not ok then return nil, err end
+  return true
+end
+)lua", R"([{"key":"restart","label":"Restart","type":"bool"}])");
+        std::string error;
+        auto source = OpenLua(catalogs, "luahost",
+                              {{"type", "catalog:luahost"}, {"name", "Lua Host"}, {"restart", false}}, &error);
+        Expect(source != nullptr, "AC19: the test host call source opens");
+        if (source != nullptr) {
+            SourceGame game;
+            game.id = "g";
+            game.name = "Host Game";
+            const SourceFile file{"f", "Host.nsp", 16, FileKind::game, HashAlgorithm::none, ""};
+            CollectReceiver receiver;
+            std::string fetch_error;
+            const bool fetched = source->fetch(game, file, 0, receiver, &fetch_error);
+            Expect(fetched && receiver.data == "0123456789abcdef" && receiver.begin_calls == 1 &&
+                       !receiver.saw_from_start,
+                   "AC19: a host call sends bytes to the download handle");
+            auto restarted = OpenLua(catalogs, "luahost",
+                                     {{"type", "catalog:luahost"}, {"name", "Lua Host Restart"}, {"restart", true}},
+                                     &error);
+            Expect(restarted != nullptr, "AC19: the restarting test host source opens");
+            if (restarted != nullptr) {
+                CollectReceiver restart_receiver;
+                std::string restart_error;
+                const bool ok = restarted->fetch(game, file, 500, restart_receiver, &restart_error);
+                Expect(ok && restart_receiver.data == "0123456789abcdef" && restart_receiver.begin_calls == 1 &&
+                           restart_receiver.saw_from_start,
+                       "AC19: out:restart makes the download handle start from byte 0");
+                if (!ok) std::fprintf(stderr, "lua restart fetch error: %s\n", restart_error.c_str());
+            }
+        }
+        AddLuaCatalog(catalogs, "luahoststall", R"lua(
+function list(settings)
+  return { { id = "g", name = "Host Stall",
+             files = { { id = "f", name = "HostStall.nsp", size = 16, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local ok, err = testhost.stall(out)
+  if not ok then return nil, err end
+  return true
+end
+)lua", "[]");
+        auto stall_source = OpenLua(catalogs, "luahoststall",
+                                    {{"type", "catalog:luahoststall"}, {"name", "Lua Host Stall"}}, &error);
+        SourceGame game;
+        game.id = "g";
+        game.name = "Host Stall";
+        const SourceFile file{"f", "HostStall.nsp", 16, FileKind::game, HashAlgorithm::none, ""};
+        {
+            const LimitsRestore stall_limits{LuaCatalogLimits{std::chrono::seconds(2), std::chrono::seconds(2),
+                                                             std::chrono::milliseconds(300), 1000000000ULL}};
+            CollectReceiver receiver;
+            std::string fetch_error;
+            const auto start = std::chrono::steady_clock::now();
+            const bool fetched = stall_source != nullptr && stall_source->fetch(game, file, 0, receiver, &fetch_error);
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            Expect(!fetched && fetch_error.find("time limit") != std::string::npos &&
+                       elapsed < std::chrono::seconds(2),
+                   "AC19: the fetch time limit stops a host call that gets no bytes");
+            if (fetched || fetch_error.find("time limit") == std::string::npos)
+                std::fprintf(stderr, "lua host stall error: %s\n", fetch_error.c_str());
+        }
+        {
+            const LimitsRestore stop_limits{LuaCatalogLimits{std::chrono::seconds(2), std::chrono::seconds(2),
+                                                            std::chrono::seconds(2), 1000000000ULL}};
+            CollectReceiver receiver;
+            const auto stop_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+            receiver.stopped_fn = [stop_at] { return std::chrono::steady_clock::now() >= stop_at; };
+            std::string fetch_error;
+            const auto start = std::chrono::steady_clock::now();
+            const bool fetched = stall_source != nullptr && stall_source->fetch(game, file, 0, receiver, &fetch_error);
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            Expect(!fetched && fetch_error.find("Stopped") != std::string::npos &&
+                       elapsed < std::chrono::seconds(2),
+                   "AC19: a stop request reaches a host call that asks the bridge");
+            if (fetched || fetch_error.find("Stopped") == std::string::npos)
+                std::fprintf(stderr, "lua host stop error: %s\n", fetch_error.c_str());
+        }
+    }
+
+    // AC20: http.get returns the status and the body of a local test server.
+    {
+        const fs::path root = work / "http-get";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "httpget", std::string(R"lua(
+function list(settings)
+  local status, body = http.get(settings.url .. "/text")
+  return { { id = "g", name = tostring(status) .. ":" .. tostring(body),
+             files = { { id = "f", name = "G.nsp", size = 1, kind = "game" } } } }
+end
+)lua") + kSimpleListTail);
+        std::string error;
+        auto source = OpenLua(catalogs, "httpget",
+                              {{"type", "catalog:httpget"}, {"name", "HTTP"}, {"url", server}}, &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        Expect(listed && games.size() == 1 && games[0].name == "200:hello body",
+               "AC20: http.get returns the status and the body of a local test server");
+        if (!listed || games.empty() || games[0].name != "200:hello body")
+            std::fprintf(stderr, "lua http.get error: %s %s\n", list_error.c_str(),
+                         games.empty() ? "" : games[0].name.c_str());
+    }
+
+    // AC21: http.get sends each header of the headers option.
+    {
+        const fs::path root = work / "http-headers";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "httpheaders", std::string(R"lua(
+function list(settings)
+  local status, body = http.get(settings.url .. "/headers", {
+    headers = { ["X-Test"] = "hello", ["X-Second"] = "world", ["Accept"] = "application/x-custom" },
+  })
+  return { { id = "g", name = tostring(status) .. ":" .. tostring(body),
+             files = { { id = "f", name = "G.nsp", size = 1, kind = "game" } } } }
+end
+)lua") + kSimpleListTail);
+        std::string error;
+        auto source = OpenLua(catalogs, "httpheaders",
+                              {{"type", "catalog:httpheaders"}, {"name", "Headers"}, {"url", server}}, &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        Expect(listed && games.size() == 1 &&
+                   games[0].name == "200:accept=application/x-custom;x-test=hello;x-second=world",
+               "AC21: http.get sends each header of the headers option");
+        if (!listed || games.empty() || games[0].name != "200:accept=application/x-custom;x-test=hello;x-second=world")
+            std::fprintf(stderr, "lua headers error: %s %s\n", list_error.c_str(),
+                         games.empty() ? "" : games[0].name.c_str());
+    }
+
+    // AC22: http.get with an offset and to = out resumes a file; the file on disk equals the server's.
+    {
+        const fs::path root = work / "http-resume";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "httpresume", kFileFetchScript);
+        std::string error;
+        auto source = OpenLua(catalogs, "httpresume",
+                              {{"type", "catalog:httpresume"}, {"name", "Resume"}, {"url", server + "/file"}},
+                              &error);
+        const std::string expected = Pattern(3, 7000);
+        const fs::path path = root / "resume.nsp";
+        Write(path, expected.substr(0, 1000));
+        SourceGame game;
+        game.id = "g";
+        game.name = "Fetch Game";
+        const SourceFile file{"f", "Fetch.nsp", 7000, FileKind::game, HashAlgorithm::none, ""};
+        DiskReceiver receiver(path);
+        std::string fetch_error;
+        const bool fetched = source != nullptr && source->fetch(game, file, 1000, receiver, &fetch_error);
+        receiver.close();
+        Expect(fetched && !receiver.saw_from_start && receiver.begin_calls == 1 &&
+                   Read(path) == expected,
+               "AC22: http.get with an offset and to = out resumes a file, and the file on disk equals the server's");
+        if (!fetched) std::fprintf(stderr, "lua resume error: %s\n", fetch_error.c_str());
+    }
+
+    // AC23: a server that ignores the offset restarts the file from byte 0.
+    {
+        const fs::path root = work / "http-whole";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "httpwhole", kFileFetchScript);
+        std::string error;
+        auto source = OpenLua(catalogs, "httpwhole",
+                              {{"type", "catalog:httpwhole"}, {"name", "Whole"}, {"url", server + "/whole"}},
+                              &error);
+        const std::string expected = Pattern(4, 7000);
+        const fs::path path = root / "whole.nsp";
+        Write(path, expected.substr(0, 1000));
+        SourceGame game;
+        game.id = "g";
+        game.name = "Fetch Game";
+        const SourceFile file{"f", "Fetch.nsp", 7000, FileKind::game, HashAlgorithm::none, ""};
+        DiskReceiver receiver(path);
+        std::string fetch_error;
+        const bool fetched = source != nullptr && source->fetch(game, file, 1000, receiver, &fetch_error);
+        receiver.close();
+        Expect(fetched && receiver.saw_from_start && receiver.begin_calls == 1 &&
+                   Read(path) == expected,
+               "AC23: a server that ignores the offset restarts the file from byte 0 and the file on disk equals the server's");
+        if (!fetched) std::fprintf(stderr, "lua whole error: %s\n", fetch_error.c_str());
+    }
+
+    // AC24: http.head returns the status and the length.
+    {
+        const fs::path root = work / "http-head";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "httphead", std::string(R"lua(
+function list(settings)
+  local status, length = http.head(settings.url .. "/head")
+  return { { id = "g", name = tostring(status) .. ":" .. tostring(length),
+             files = { { id = "f", name = "G.nsp", size = 1, kind = "game" } } } }
+end
+)lua") + kSimpleListTail);
+        std::string error;
+        auto source = OpenLua(catalogs, "httphead",
+                              {{"type", "catalog:httphead"}, {"name", "Head"}, {"url", server}}, &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        Expect(listed && games.size() == 1 && games[0].name == "200:12345",
+               "AC24: http.head returns the status and the length");
+        if (!listed || games.empty() || games[0].name != "200:12345")
+            std::fprintf(stderr, "lua head error: %s %s\n", list_error.c_str(),
+                         games.empty() ? "" : games[0].name.c_str());
+    }
+
+    // AC25: http.get without to fails with an error when the body is larger than the memory limit.
+    {
+        const fs::path root = work / "http-big";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "httpbig", std::string(R"lua(
+function list(settings)
+  local status, body = http.get(settings.url .. "/big")
+  if not status then return nil, body end
+  return {}
+end
+)lua") + kSimpleListTail);
+        std::string error;
+        auto source = OpenLua(catalogs, "httpbig",
+                              {{"type", "catalog:httpbig"}, {"name", "Big"}, {"url", server}}, &error);
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = source != nullptr && source->list(&games, &list_error, [] { return false; });
+        Expect(!listed && list_error.find("memory") != std::string::npos,
+               "AC25: http.get without to fails with an error when the body is larger than the memory limit");
+        if (listed || list_error.find("memory") == std::string::npos)
+            std::fprintf(stderr, "lua big error: %s\n", list_error.c_str());
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2022,6 +3011,7 @@ int main(int argc, char** argv) {
     if (argc >= 4) HashChecks(fs::path(argv[2]), argv[3]);
     if (argc >= 4) HashResumeCheck(fs::path(argv[2]), argv[3]);
     if (argc >= 4) QueueChecks(fs::path(argv[2]), argv[3]);
+    if (argc >= 5) LuaCatalogChecks(argv[4], fs::path(argv[2]), argv[3]);
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;

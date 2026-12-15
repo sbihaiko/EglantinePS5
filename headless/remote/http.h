@@ -36,7 +36,7 @@ extern "C"
         long timeout_ms;           /* 0: no overall limit (a large file): only a stalled one ends */
         int raw;                   /* a game file: not asked for compressed (it does not shrink, and
                                     * both ends would spend their time on it) */
-        const char *method;        /* NULL: GET; else "POST", "PUT", "DELETE" */
+        const char *method;        /* NULL: GET; else "POST", "PUT", "DELETE", "HEAD" */
         const char *body;          /* sent as it is, with content_type ("application/json") */
         size_t body_size;
         const char *content_type;
@@ -50,6 +50,8 @@ extern "C"
         remote_http_stop stop;       /* NULL: never stopped */
         void *user;
         const char *api_version;   /* NULL: no API-version header */
+        const char *const *headers; /* extra request headers ("Name: value"); NULL: none */
+        size_t header_count;
         int https_only;            /* disallow HTTP, including redirects, for public services */
     } remote_http_request;
 

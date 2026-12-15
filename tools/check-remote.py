@@ -9,8 +9,9 @@ and runs it: what the download sources and the save sync need no server for, and
 tools/romm-mock-server.py and tools/ftp-mock-server.py, the cases a real RomM and ftpsrv do not
 show on demand. Their basic workings are checked against real RomM servers and ftpsrv by
 tools/check-romm.py. Needs libcurl's headers (libcurl4-openssl-dev), OpenSSL's (libssl-dev) and
-nlohmann/json's (nlohmann-json3-dev, or the copy Eden's build fetched); CURL_INCLUDE,
-JSON_INCLUDE and CURL_LIBRARY name other places for them. Without the headers it says so and is
+nlohmann/json's (nlohmann-json3-dev, or the copy Eden's build fetched), and the Lua 5.4.7 source
+that `make deps` fetches into .deps; CURL_INCLUDE, JSON_INCLUDE, OPENSSL_INCLUDE, LUA_INCLUDE,
+CURL_LIBRARY and OPENSSL_LIBRARY name other places for them. Without the headers it says so and is
 skipped.
 """
 
@@ -23,6 +24,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADLESS = ROOT / "headless"
+LUA = Path(os.environ.get("LUA_INCLUDE") or ROOT / ".deps/lua-5.4.7/src")
+LUA_SOURCES = [
+    "lapi.c", "lauxlib.c", "lbaselib.c", "lcode.c", "lctype.c", "ldebug.c", "ldo.c", "ldump.c",
+    "lfunc.c", "lgc.c", "llex.c", "lmathlib.c", "lmem.c", "lobject.c", "lopcodes.c", "lparser.c",
+    "lstate.c", "lstring.c", "lstrlib.c", "ltable.c", "ltablib.c", "ltm.c", "lundump.c",
+    "lutf8lib.c", "lvm.c", "lzio.c",
+]
 
 
 def find_json():
@@ -38,6 +46,15 @@ def find_json():
     return None
 
 
+def includes_from_env(base):
+    """The include flags: the given ones plus the ones the environment names."""
+    includes = list(base)
+    for name in ("CURL_INCLUDE", "JSON_INCLUDE", "OPENSSL_INCLUDE"):
+        if os.environ.get(name):
+            includes.append(f"-I{os.environ[name]}")
+    return includes
+
+
 def can_build(compiler, includes, source):
     probe = subprocess.run([compiler, "-x", "c++", "-std=c++20", *includes, "-fsyntax-only", "-"],
                            input=source, text=True, capture_output=True)
@@ -47,21 +64,22 @@ def can_build(compiler, includes, source):
 def main():
     compiler = os.environ.get("HOST_CXX", "c++")
     c_compiler = os.environ.get("HOST_CC", "cc")
-    includes = [f"-I{HEADLESS}"]
-    for name in ("CURL_INCLUDE", "JSON_INCLUDE"):
-        if os.environ.get(name):
-            includes.append(f"-I{os.environ[name]}")
+    includes = includes_from_env([f"-I{HEADLESS}"])
     if not os.environ.get("JSON_INCLUDE") and (json := find_json()):
         includes.append(f"-I{json}")
     library = os.environ.get("CURL_LIBRARY", "-lcurl")
+    openssl_library = os.environ.get("OPENSSL_LIBRARY", "-lcrypto")
     if not can_build(compiler, includes, "#include <curl/curl.h>\n"):
         print("check-remote: SKIPPED (no libcurl headers: install libcurl4-openssl-dev or set CURL_INCLUDE)")
         return 0
     if not can_build(compiler, includes, "#include <openssl/evp.h>\n"):
-        print("check-remote: SKIPPED (no OpenSSL headers: install libssl-dev)")
+        print("check-remote: SKIPPED (no OpenSSL headers: install libssl-dev or set OPENSSL_INCLUDE)")
         return 0
     if not can_build(compiler, includes, "#include <nlohmann/json.hpp>\n"):
         print("check-remote: SKIPPED (no nlohmann/json.hpp: install nlohmann-json3-dev or set JSON_INCLUDE)")
+        return 0
+    if not (LUA / "lua.hpp").exists():
+        print(f"check-remote: SKIPPED (Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE)")
         return 0
     with tempfile.TemporaryDirectory(prefix="remote-check-") as work:
         work = Path(work)
@@ -77,6 +95,15 @@ def main():
             miniz_objects.append(work / f"{name}.o")
             subprocess.run([c_compiler, "-std=c11", "-O1", "-w", "-c", str(miniz / f"{name}.c"), "-o",
                             str(miniz_objects[-1])], check=True)
+        # The embedded Lua 5.4 runtime (.deps/lua-5.4.7/src, tools/deps.json): its core and the libraries the sandbox
+        # keeps (base, table, string, math, utf8). io, os, package, debug, loadlib and coroutine
+        # are not built in.
+        includes.append(f"-I{LUA}")
+        lua_objects = []
+        for name in LUA_SOURCES:
+            lua_objects.append(work / f"lua-{name[:-2]}.o")
+            subprocess.run([c_compiler, "-std=c99", "-O1", "-w", f"-I{LUA}", "-c", str(LUA / name), "-o",
+                            str(lua_objects[-1])], check=True)
         binary = work / "remote_check"
         subprocess.run([compiler, "-std=c++20", *flags, "-fno-rtti", *includes,
                         str(HEADLESS / "remote_check.cpp"), str(HEADLESS / "remote/remote.cpp"),
@@ -84,32 +111,39 @@ def main():
                         str(HEADLESS / "remote/stream_check.cpp"),
                         str(HEADLESS / "remote/catalog.cpp"), str(HEADLESS / "remote/file_hash.cpp"),
                         str(HEADLESS / "remote/switches.cpp"),
+                        str(HEADLESS / "remote/lua/lua_adapter.cpp"),
                         str(HEADLESS / "remote/romm/romm_client.cpp"), str(HEADLESS / "remote/romm/romm_source.cpp"),
                         str(HEADLESS / "remote/romm/romm_saves.cpp"), str(HEADLESS / "remote/save_archive.cpp"),
                         str(HEADLESS / "remote/save_sync.cpp"), str(http), *map(str, miniz_objects),
-                        library, "-lcrypto", "-pthread", "-o", str(binary)], check=True)
+                        *map(str, lua_objects),
+                        library, openssl_library, "-lm", "-pthread", "-o", str(binary)], check=True)
         port_file = work / "port"
         ftp_port_file = work / "ftp-port"
+        catalog_port_file = work / "catalog-port"
         server = subprocess.Popen([sys.executable, str(ROOT / "tools/romm-mock-server.py"), str(port_file)])
         ftp = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-mock-server.py"), str(ftp_port_file)])
+        catalog = subprocess.Popen([sys.executable, str(ROOT / "tools/catalog-test-server.py"),
+                                    str(catalog_port_file)])
         try:
             for _ in range(100):
-                if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file)):
+                if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file, catalog_port_file)):
                     break
                 time.sleep(0.05)
             files = work / "files"
             files.mkdir()
             url = f"http://127.0.0.1:{port_file.read_text()}"
+            catalog_url = f"http://127.0.0.1:{catalog_port_file.read_text()}"
             env = {**os.environ, "EDEN_CATALOG_SOURCES": "1", "EDEN_REMOTE_HASH_CHECK": "1",
+                   "EDEN_CATALOG_LUA_ADAPTER": "1",
                    "EDEN_QUEUE_PICKED_FILES": "1", "EDEN_QUEUE_UPDATE_ALONE": "1",
                    "EDEN_QUEUE_DEFAULT_SOURCE": "1", "EDEN_QUEUE_PAUSE_RESUME": "1",
                    "EDEN_QUEUE_REORDER": "1", "EDEN_QUEUE_SOURCE_CHANGE": "1",
                    "EDEN_QUEUE_FINISHED": "1", "EDEN_QUEUE_SPACE_CHECK": "1",
                    "EDEN_QUEUE_SOURCE_REMOVED": "1"}
-            return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text()], timeout=180,
-                                  env=env).returncode
+            return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text(), catalog_url],
+                                  timeout=240, env=env).returncode
         finally:
-            for process in (server, ftp):
+            for process in (server, ftp, catalog):
                 process.terminate()
                 process.wait()
 

@@ -28,5 +28,7 @@ bool QueueSpaceCheckEnabled();
 bool QueueSourceRemovedEnabled();
 // EDEN_SOURCE_EDITING: adding, editing, removing, testing and ordering sources in Settings > Downloads.
 bool SourceEditingEnabled();
+// EDEN_CATALOG_LUA_ADAPTER: registers the lua catalog adapter at start.
+bool CatalogLuaAdapterEnabled();
 
 } // namespace Eden::Remote

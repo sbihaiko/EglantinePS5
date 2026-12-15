@@ -603,7 +603,47 @@ endif()
                 "${EDEN_PORT_DIR}/remote/save_sync.cpp"
                 "${EDEN_PORT_DIR}/remote/romm/romm_client.cpp"
                 "${EDEN_PORT_DIR}/remote/romm/romm_saves.cpp"
-                "${EDEN_PORT_DIR}/remote/romm/romm_source.cpp")
+                "${EDEN_PORT_DIR}/remote/romm/romm_source.cpp"
+                "${EDEN_PORT_DIR}/remote/lua/lua_adapter.cpp")
+            # The lua catalog adapter's interpreter (remote/lua/lua_adapter.h): Lua 5.4, built as a
+            # static library from the pinned source release (tools/deps.json, make deps). Only the
+            # core and the base, table, string, math and utf8 libraries are built; the adapter's
+            # sandbox exposes only those.
+            set(lua_dir "${PORT_ROOT}/.deps/lua-5.4.7/src")
+            if(NOT EXISTS "${lua_dir}/lapi.c")
+                message(FATAL_ERROR "Lua 5.4 is missing (${lua_dir}): run make deps")
+            endif()
+            add_library(eglantineps5-lua STATIC
+                "${lua_dir}/lapi.c"
+                "${lua_dir}/lauxlib.c"
+                "${lua_dir}/lbaselib.c"
+                "${lua_dir}/lcode.c"
+                "${lua_dir}/lctype.c"
+                "${lua_dir}/ldebug.c"
+                "${lua_dir}/ldo.c"
+                "${lua_dir}/ldump.c"
+                "${lua_dir}/lfunc.c"
+                "${lua_dir}/lgc.c"
+                "${lua_dir}/llex.c"
+                "${lua_dir}/lmathlib.c"
+                "${lua_dir}/lmem.c"
+                "${lua_dir}/lobject.c"
+                "${lua_dir}/lopcodes.c"
+                "${lua_dir}/lparser.c"
+                "${lua_dir}/lstate.c"
+                "${lua_dir}/lstring.c"
+                "${lua_dir}/lstrlib.c"
+                "${lua_dir}/ltable.c"
+                "${lua_dir}/ltablib.c"
+                "${lua_dir}/ltm.c"
+                "${lua_dir}/lundump.c"
+                "${lua_dir}/lutf8lib.c"
+                "${lua_dir}/lvm.c"
+                "${lua_dir}/lzio.c")
+            target_include_directories(eglantineps5-lua PUBLIC "${lua_dir}")
+            set_target_properties(eglantineps5-lua PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+            target_compile_options(eglantineps5-lua PRIVATE -w)
+            target_link_libraries(eden-headless PRIVATE eglantineps5-lua)
             # The save data's zips (remote/save_archive.h): miniz, as the self-update helper has it.
             add_library(eglantineps5-miniz STATIC
                 "${PORT_ROOT}/third_party/miniz/miniz.c"

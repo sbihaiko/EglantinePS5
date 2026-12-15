@@ -76,6 +76,17 @@
       "creates": ".deps/harfbuzz-12.3.2/src/harfbuzz.cc"
     },
     {
+      "name": "lua",
+      "about": "Lua 5.4.7 source (MIT): the interpreter of the lua catalog adapter (headless/remote/lua). Only src/ and the licence are kept",
+      "kind": "archive",
+      "url": "https://www.lua.org/ftp/lua-5.4.7.tar.gz",
+      "sha256": "9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30",
+      "extract": ".deps/lua-5.4.7",
+      "strip": 1,
+      "only": ["src", "README", "doc/readme.html"],
+      "creates": ".deps/lua-5.4.7/src/lapi.c"
+    },
+    {
       "name": "boilerplate",
       "about": "PS5 Native App Boilerplate: Payload SDK v0.42, runtime libc.prx and the native packaging tool",
       "kind": "git",
