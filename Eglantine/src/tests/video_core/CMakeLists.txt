@@ -65,6 +65,7 @@ add_executable(video_core_tests
     submit_sites.cpp
     submit_ticks.cpp
     texture_cache_cube_gob_order.cpp
+    texture_cache_download_band.cpp
     texture_cache_download_select.cpp
     texture_cache_gob_layout.cpp
     typeless_storage_view.cpp
