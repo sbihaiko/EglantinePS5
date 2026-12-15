@@ -16,7 +16,7 @@ Video, audio, controller input, saves, mods, download sources and save sync work
 
 ## This fork
 
-`main` holds the best build measured on a retail PS5 so far. A branch that ran in November 2026 holds the earlier Ocarina of Time line, and this fork keeps it as the tag `archive/main-2026-11-11`. Its open results and switches are not in this line yet; see [What changed in this build](#what-changed-in-this-build).
+`main` holds the best build measured on a retail PS5 so far. A branch that ran in November 2026 holds the earlier Ocarina of Time line, and this fork keeps it as the tag `archive/main-2026-11-11`. Its open results and switches are not in this line yet; see [The current build](#the-current-build-14-december-2026).
 
 The differences from the upstream EglantinePS5:
 
@@ -25,7 +25,65 @@ The differences from the upstream EglantinePS5:
 - **A pipeline is built again after the driver runs out of memory.** The build waits two seconds and keeps what it made.
 - **The CI keeps the driver's build tree out of its cache**, so a cached driver always brings its Mesa tree.
 
-## What changed in this build
+## The current build (14 December 2026)
+
+The current build is `main` at `3b8472b757`, CI gate run [49397636800](https://github.com/sbihaiko/EglantinePS5/actions/runs/49397636800). It is installed on a retail PS5 and passed a smoke test: Ocarina of Time started, ran 4 minutes with no crash file, and held 60 FPS on the title screen (322 to 323 frames in each 5.38 s window, `gpuback` 3.3 to 3.4 ms).
+
+### Fixes landed on 13 and 14 December 2026
+
+On by default:
+
+- **Castle Town no longer freezes when device memory runs short** ([#121](https://github.com/sbihaiko/EglantinePS5/issues/121)). A draw whose device allocation fails is skipped and counted, and the frame goes on. Before, the session froze for about 50 s. The log shows one `EDEN_OOM_SKIP draws=<n>` line for each window with skips. `EDEN_DRAW_OOM_SKIP=0` brings the old behaviour back.
+- **The ground no longer shows its normal map after the map screen closes** ([#127](https://github.com/sbihaiko/EglantinePS5/issues/127), [#129](https://github.com/sbihaiko/EglantinePS5/issues/129)). The staging buffer that holds an ASTC transcode source went back to the pool before the GPU copy that read it was done, and the next upload wrote over it. The buffer now stays busy until its copy ends. `EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0` brings the old behaviour back. A test with `EDEN_NX2_ASTC_FUSED=1` confirmed the cause: the fault was gone, but the game became very slow.
+
+Off unless `env.txt` sets them:
+
+- **`EDEN_NX2_TC_KEEP_GPU_DEPTH=1`: shadows after the map screen closes** ([#120](https://github.com/sbihaiko/EglantinePS5/issues/120)). After the map closes, everything is in shadow. A trace with `EDEN_NX2_TC_TRACE=1` found the cause: the aggressive collector of the texture cache dropped the two shadow depth maps (4096×4096 and 12288×12288) with no guest copy, and the next frame made them again filled with zero. Zero depth puts every pixel in shadow. In that session the aggressive collector dropped 11,554 images and the bad-overlap collector 472. With the switch on, the aggressive collector keeps a GPU-written depth image that has no guest copy. The switch is off by default because it keeps more memory, and its cost in frame rate is not measured yet.
+- **`EDEN_NX2_TC_GPU_DROP_WRITEBACK=1`** ([#120](https://github.com/sbihaiko/EglantinePS5/issues/120), first fix) writes back to guest memory a GPU-written image that the bad-overlap collector drops. It alone did not fix the shadows, because the aggressive collector drops most of these images.
+- **`EDEN_SWAP_REUSE=1`: a store left full by an earlier session takes new pages again** ([#122](https://github.com/sbihaiko/EglantinePS5/issues/122)). A full store stayed full across sessions, so a recovery found no room and the app ended with `VK_ERROR_OUT_OF_DEVICE_MEMORY`. With the switch on, the slots of an earlier session that no page of this session holds count as free.
+
+Ports of Lichii's performance series (SPEC 29, [#29](https://github.com/sbihaiko/EglantinePS5/issues/29)), each behind its own `EDEN_NX2_PORT_*` switch: the GPUBack split sync and the buffer-cache fast paths ([#37](https://github.com/sbihaiko/EglantinePS5/issues/37)), the render follower for Hyrule Field ([#38](https://github.com/sbihaiko/EglantinePS5/issues/38)), the vertex dirty-flag and read-race fixes ([#39](https://github.com/sbihaiko/EglantinePS5/issues/39)), the unlent, deferred-uniform and repack fixes ([#40](https://github.com/sbihaiko/EglantinePS5/issues/40)), and Lichii commits 53e049bf50, 05c43ff125, 0f13dd08c9 (video half) and 6e429eb4c3 (GPUBack half) ([#123](https://github.com/sbihaiko/EglantinePS5/issues/123) to [#126](https://github.com/sbihaiko/EglantinePS5/issues/126)).
+
+Build: the CI now seeds the pinned zlib archive when its checksum fails during the driver setup. A failed download had turned a gate red with no fault in the change.
+
+### Measured on 14 December 2026
+
+Ocarina of Time on a retail PS5, with the play configuration below:
+
+- **Castle Town runs at 15 to 18 FPS at first and about 29 FPS later.** The memory pool stays short, and the swap store writes up to 53 MiB at once.
+- **The frame rate falls when many people are on the screen.** This is an observation in play; it is not measured yet ([#43](https://github.com/sbihaiko/EglantinePS5/issues/43), [#112](https://github.com/sbihaiko/EglantinePS5/issues/112)).
+- **`EDEN_NX2_TC_TRACE=1` is for diagnosis only.** It wrote 128,000 lines in 8 minutes, and the game became very slow.
+
+### The play configuration
+
+The `env.txt` used to play on 14 December 2026 sets the swap and memory switches above (`EDEN_SWAP_MIB=16384`, `EDEN_SWAP_BURST_MIB=512`, `EDEN_SWAP_KEEPER=1`, `EDEN_PIPELINE_KEEP=3000`, and others), and turns on the ported Lichii work: `EDEN_NX2_PORT_PERF_COMMON`, `EDEN_NX2_PORT_RENDER_CORE`, `EDEN_NX2_PORT_PERF_CACHES`, `EDEN_NX2_PORT_PERF_GPU`, `EDEN_NX2_PORT_PAGE_TLB` and `EDEN_NX2_PORT_MEM_FAST`. The diagnostic switches (`EDEN_CPU_FRAME`, `EDEN_NX2_TC_TRACE`, `EDEN_PROFILE`) are off, and the two map switches of #120 are off.
+
+### Findings of 14 December 2026
+
+A review of the code that landed on 13 and 14 December, and a search of the forks for frame-rate work, gave these results.
+
+- **The draw OOM skip of #121 leaves state behind** ([#130](https://github.com/sbihaiko/EglantinePS5/issues/130)). A skipped draw can leave buffers picked and the vertex buffers stale, and the unlent draw path is not covered.
+- **`EDEN_NX2_PORT_STREAM_EXTEND_TICK` has no effect** ([#131](https://github.com/sbihaiko/EglantinePS5/issues/131)). Its production call is missing.
+- **Smaller items** are in [#132](https://github.com/sbihaiko/EglantinePS5/issues/132).
+- **The Hyrule Field series of Lichii (PR 3246 and 3259) is not ported yet** ([#38](https://github.com/sbihaiko/EglantinePS5/issues/38)). Lichii measured Ocarina of Time in Hyrule Field at 48.2 FPS before and 60 FPS after, on a PC.
+
+Frame-rate work found in other forks, now open as ports:
+
+| Change | Source | Claimed effect | Issue |
+|---|---|---|---|
+| `EDEN_NX2_SSBO_WRITES_SIZED`: a written storage binding takes its declared size | danueecitizen/EglantinePS5 `ef48c29aa9` | 30 ms to 21 ms a frame in Mario Kart World | [#134](https://github.com/sbihaiko/EglantinePS5/issues/134) |
+| The render thread does not wait on its own read downloads | Lichii PR 3330 | removes a hang; no frame-rate claim | [#133](https://github.com/sbihaiko/EglantinePS5/issues/133) |
+| `EDEN_UP_COND_BACK`: the back thread evaluates the conditional render macro | GrowingBlackBeans/PS5S2-source `7597362889` | the front drained in 16% of its samples in Ocarina of Time | [#135](https://github.com/sbihaiko/EglantinePS5/issues/135) |
+| Fewer freezes on a cold pipeline cache | conongnang/Lichii `0a108b0b5a` | frames over 100 ms from 26 to 12 in Ocarina of Time | [#136](https://github.com/sbihaiko/EglantinePS5/issues/136) |
+
+Other candidates, not open yet: Lichii PR 3408 and PR 3411 (fewer texture downloads), Lichii `199eb1d242` (D24S8 readback packed on the GPU), and a 5,000-pipeline default for `EDEN_PIPELINE_KEEP` (Reiixan/Lichii `b16a8601f7`).
+
+### Open work
+
+- **Measure the frame rate in crowded places** ([#43](https://github.com/sbihaiko/EglantinePS5/issues/43), [#112](https://github.com/sbihaiko/EglantinePS5/issues/112)): Castle Town market against an empty place, with `EDEN_CPU_FRAME=1`, to find whether the CPU, the GPU or the GPU back half pays for the crowd.
+- **Measure the cost of `EDEN_NX2_TC_KEEP_GPU_DEPTH=1`** before it can be on by default.
+
+## Earlier changes (8 to 11 December 2026)
 
 This build carries the memory work of v1.000.004 and nine more switches added on 9 December 2026. Each one sits behind a switch in the app's `env.txt` (`/data/homebrew/PPSA98515/env.txt`). All of them are off unless the file sets them, and with every switch off the app behaves as it did before.
 
@@ -491,6 +549,8 @@ The touchpad is pressed as a button. On its own, a tap of the touchpad presses t
 
 ## Known issues
 
+- **Ocarina of Time puts everything in shadow after the map screen closes**, unless `EDEN_NX2_TC_KEEP_GPU_DEPTH=1` is set ([#120](https://github.com/sbihaiko/EglantinePS5/issues/120)).
+- **Ocarina of Time runs at 15 to 29 FPS in Castle Town**, and slower with many people on the screen ([#43](https://github.com/sbihaiko/EglantinePS5/issues/43)).
 - **Ocarina of Time drops frames at area changes.** In a monitored session, 24 of 266 five-second windows fell below 20 FPS, and the worst frames took seconds. In the open field the game held 37 FPS.
 - **The memory pool is short under pressure.** The keeper and the swap store hold memory free, at the price of stalls of 0.3 to 4.6 s.
 - **Two pipelines have no vertex shader in every session.** Issue [#16](https://github.com/sbihaiko/EglantinePS5/issues/16) tracks them.
