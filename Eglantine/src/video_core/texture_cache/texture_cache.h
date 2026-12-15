@@ -340,6 +340,30 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                : high_priority_mode ? "gc-high-priority"
                                     : "gc";
     };
+    // #120/#132: a GPU-written depth image with no guest copy is kept in every pass while its
+    // switch is on, and it does not spend the candidate limit. Dropping it would mark its pages
+    // stale, and the next image over the range would take the stale-page skip with zeros (#117).
+    const auto KeepsGpuDepth = [this](ImageId image_id) {
+        if (!WritebackSwitches::KeepGpuDepth()) {
+            return false;
+        }
+        const Image& image = slot_images[image_id];
+        const SurfaceType type = GetFormatType(image.info.format);
+        if (!(True(image.flags & ImageFlagBits::GpuModified) &&
+              False(image.flags & ImageFlagBits::CpuModified) &&
+              (type == SurfaceType::Depth || type == SurfaceType::DepthStencil))) {
+            return false;
+        }
+        if (TextureCacheTrace()) {
+            LOG_WARNING(HW_GPU,
+                        "TCTRACE keep-gpu-depth gpu={:#x} fmt={} {}x{}x{} guest={}KiB "
+                        "frame={}",
+                        image.gpu_addr, static_cast<u32>(image.info.format),
+                        image.info.size.width, image.info.size.height, image.info.size.depth,
+                        image.guest_size_bytes / 1024, frame_tick);
+        }
+        return true;
+    };
     // `download_queued`: an overlap write-back still reads the image on the GPU.
     const auto RemoveImage = [this](ImageId image_id, bool downloaded, bool download_queued,
                                     const char* reason) {
@@ -469,10 +493,10 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                                ImageMemoryBytes(image);
     };
     const auto Cleanup = [this, &num_iterations, &high_priority_mode, &aggressive_mode, &CanEvict,
-                          &keep, &keep_ticks, out_of_memory, &overlap_downloads, download_overlaps,
-                          async_downloads, &QueueWriteBack, &FlushWriteBacks, &IsPending,
-                          &OverlapsPending, &DeleteReason, &RemoveImage,
-                          &UsedMemory](ImageId image_id) {
+                          &KeepsGpuDepth, &keep, &keep_ticks, out_of_memory,
+                          &overlap_downloads, download_overlaps, async_downloads,
+                          &QueueWriteBack, &FlushWriteBacks, &IsPending, &OverlapsPending,
+                          &DeleteReason, &RemoveImage, &UsedMemory](ImageId image_id) {
         if (num_iterations == 0) {
             return true;
         }
@@ -490,26 +514,8 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                 return false;
             }
         }
-        // #120: the aggressive pass keeps a depth image the GPU wrote with no guest copy. A
-        // dropped one would mark its pages stale, and the next image over the range would take
-        // the stale-page skip with zeros (#117): a shadow depth map then shadows everything.
-        // Other collector passes keep their behaviour, and the switch is off by default.
-        if (aggressive_mode && WritebackSwitches::KeepGpuDepth()) {
-            const Image& image = slot_images[image_id];
-            const SurfaceType type = GetFormatType(image.info.format);
-            if (True(image.flags & ImageFlagBits::GpuModified) &&
-                False(image.flags & ImageFlagBits::CpuModified) &&
-                (type == SurfaceType::Depth || type == SurfaceType::DepthStencil)) {
-                if (TextureCacheTrace()) {
-                    LOG_WARNING(HW_GPU,
-                                "TCTRACE keep-gpu-depth gpu={:#x} fmt={} {}x{}x{} guest={}KiB "
-                                "frame={}",
-                                image.gpu_addr, static_cast<u32>(image.info.format),
-                                image.info.size.width, image.info.size.height,
-                                image.info.size.depth, image.guest_size_bytes / 1024, frame_tick);
-                }
-                return false;
-            }
+        if (KeepsGpuDepth(image_id)) {
+            return false;
         }
         --num_iterations;
         if (must_download) {
@@ -519,13 +525,18 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
             bool download_queued = false;
             bool writeback_queued = false;
             // A GPU-written overlap the collector may write back, and whether newer write-backs
-            // already hold all of it (then its data is not lost with it).
+            // already hold all of it (then its data is not lost with it). The GPU drop write-back
+            // shares both the overlap download cap and the newer-data check before it queues.
+            const bool within_overlap_cap =
+                async_downloads || image.guest_size_bytes <= OverlapDownloadMaxBytes();
+            const bool downloadable = IsDownloadable(image) && HasGuestRange(image);
             const bool overlap_writeback =
                 download_overlaps && True(image.flags & ImageFlagBits::BadOverlap) &&
-                (async_downloads || image.guest_size_bytes <= OverlapDownloadMaxBytes()) &&
-                IsDownloadable(image) && HasGuestRange(image);
-            const bool covered =
-                overlap_writeback && OverlapHasNewerData(image_id, image, keep, &keep_ticks);
+                within_overlap_cap && downloadable;
+            const bool drop_candidate =
+                WritebackSwitches::GpuDropWriteback() && within_overlap_cap && downloadable;
+            const bool covered = (overlap_writeback || drop_candidate) &&
+                                 OverlapHasNewerData(image_id, image, keep, &keep_ticks);
             if (overlap_writeback && !covered) {
                 download_queued = true;
                 NoteOverlapWriteback(image);
@@ -557,8 +568,7 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                 // on a title whose write-backs are off) keeps its contents in guest memory when
                 // EDEN_NX2_TC_GPU_DROP_WRITEBACK=1. Otherwise its pages are marked stale and the
                 // next image over the range takes the stale-page skip and gets zeros (#117).
-                const bool write_back_drop = WritebackSwitches::GpuDropWriteback() && !covered &&
-                                             IsDownloadable(image) && HasGuestRange(image);
+                const bool write_back_drop = drop_candidate && !covered;
                 if (write_back_drop) {
                     QueueWriteBack(image, image_id);
                     writeback_queued = true;
@@ -609,7 +619,8 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                 // and in the LRU, but a write-back this pass queues can flush the batch and
                 // delete it before the loop reaches it: Cleanup would then download a deleted
                 // image ("Missing image at download", then a crash). It goes with the batch.
-                if (!IsPending(image_id) && CanEvict(image_id)) {
+                if (!IsPending(image_id) && !KeepsGpuDepth(image_id) &&
+                    CanEvict(image_id)) {
                     gc_candidates.push_back(image_id);
                 }
                 return gc_candidates.size() >= limit;
@@ -655,7 +666,8 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
             std::vector<ImageId> candidates;
             const size_t limit = num_iterations * 8;
             lru_cache.ForEachItemBelow(last_tick, [&](ImageId image_id) {
-                if (!IsPending(image_id) && CanEvict(image_id)) {
+                if (!IsPending(image_id) && !KeepsGpuDepth(image_id) &&
+                    CanEvict(image_id)) {
                     candidates.push_back(image_id);
                 }
                 return candidates.size() >= limit;

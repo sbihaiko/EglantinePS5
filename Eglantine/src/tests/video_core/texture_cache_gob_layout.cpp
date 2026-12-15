@@ -465,6 +465,26 @@ struct TextureCacheTestAccess {
         });
         return count;
     }
+    /// One collector run in the normal pass, past the eviction age of every image.
+    template <class C>
+    static void CollectNormal(C& cache) {
+        cache.frame_tick += 10000;
+        cache.RunGarbageCollector(false, false);
+    }
+    /// One collector run in the high-priority pass, past the eviction age of every image.
+    template <class C>
+    static void CollectHighPriority(C& cache) {
+        cache.frame_tick += 10000;
+        cache.RunGarbageCollector(false, true);
+    }
+    template <class C>
+    static void AdvanceFrame(C& cache, u64 frames) {
+        cache.frame_tick += frames;
+    }
+    template <class C>
+    static void NoteWriteback(C& cache, ImageId id, u64 tick) {
+        cache.NoteOverlapWriteback(cache.slot_images[id], false, tick);
+    }
     /// One collector run as if device memory had run out, past the eviction age of every image.
     template <class C>
     static void CollectOutOfMemory(C& cache) {
@@ -638,8 +658,6 @@ constexpr u64 GuestBytes = 0x40000;
 constexpr u64 GuestPageSize = Core::Memory::LICHII_PAGESIZE;
 constexpr u64 GuestPages = GuestBytes / GuestPageSize;
 /// The page-table width that covers the range, and the entry of its first page.
-constexpr std::size_t GuestAddressBits =
-    static_cast<std::size_t>(std::bit_width(GuestAddress + GuestBytes));
 constexpr u64 FirstGuestPage = GuestAddress / GuestPageSize;
 
 /// A second guest memory block made while the system's first lives ends the process.
@@ -649,7 +667,39 @@ Core::DeviceMemory& InitializeGuestMemory(Core::System& system) {
     return system.DeviceMemory();
 }
 
+struct SavedWritebackSwitches {
+    SavedWritebackSwitches()
+        : drop{Save("EDEN_NX2_TC_GPU_DROP_WRITEBACK")},
+          keep{Save("EDEN_NX2_TC_KEEP_GPU_DEPTH")},
+          program_id{Settings::GetCurrentProgramID()},
+          ampere{Tegra::g_nx2_ampere.load()} {}
+    ~SavedWritebackSwitches() {
+        Restore("EDEN_NX2_TC_GPU_DROP_WRITEBACK", drop);
+        Restore("EDEN_NX2_TC_KEEP_GPU_DEPTH", keep);
+        Settings::SetCurrentProgramID(program_id);
+        Tegra::g_nx2_ampere.store(ampere);
+        VideoCommon::WritebackSwitches::ReadSwitch();
+    }
+    static std::optional<std::string> Save(const char* name) {
+        const char* const value = std::getenv(name);
+        return value != nullptr ? std::optional<std::string>{value} : std::nullopt;
+    }
+    static void Restore(const char* name, const std::optional<std::string>& value) {
+        if (value) {
+            setenv(name, value->c_str(), 1);
+        } else {
+            unsetenv(name);
+        }
+    }
+    std::optional<std::string> drop;
+    std::optional<std::string> keep;
+    u64 program_id;
+    bool ampere;
+};
+
 struct Fixture {
+    u64 guest_bytes;
+    u64 gpu_map_bytes;
     ScopedSystemTestContext context;
     Core::System system;
     Core::DeviceMemory& physical{InitializeGuestMemory(system)};
@@ -664,21 +714,25 @@ struct Fixture {
     Tegra::Control::ChannelState state{0};
     u8* bytes{};
 
-    Fixture() {
+    explicit Fixture(u64 guest_bytes_ = GuestBytes, u64 gpu_map_bytes_ = 0x10000)
+        : guest_bytes{guest_bytes_}, gpu_map_bytes{gpu_map_bytes_} {
+        const std::size_t address_bits =
+            static_cast<std::size_t>(std::bit_width(GuestAddress + guest_bytes));
+        const u64 pages = guest_bytes / GuestPageSize;
         process = std::make_unique<Kernel::KProcess>(system.Kernel());
         auto& table = process->GetPageTable().GetImpl();
-        table.Resize(GuestAddressBits, Core::Memory::LICHII_PAGEBITS);
+        table.Resize(address_bits, Core::Memory::LICHII_PAGEBITS);
         bytes = physical.GetPointerFromRaw<u8>(GuestAddress);
         REQUIRE(bytes != nullptr);
-        REQUIRE(physical.GetPointerFromRaw<u8>(GuestAddress + GuestBytes - 1) ==
-                bytes + GuestBytes - 1);
+        REQUIRE(physical.GetPointerFromRaw<u8>(GuestAddress + guest_bytes - 1) ==
+                bytes + guest_bytes - 1);
         // The guest's memory is read-only until its kernel announces a range. The fixture writes
         // the pages the kernel would have handed out, so it announces them first: the guest write
         // fault handler promotes a slot, but Catch2 engages its own signal handlers for each test
         // case and restores the previous ones after it, so the handler serves only the first case.
-        Common::CommitGuestMemory(GuestAddress, GuestBytes);
-        std::memset(bytes, 0, GuestBytes);
-        for (u64 page = 0; page < GuestPages; ++page) {
+        Common::CommitGuestMemory(GuestAddress, guest_bytes);
+        std::memset(bytes, 0, guest_bytes);
+        for (u64 page = 0; page < pages; ++page) {
             table.entries.GetAndFault(FirstGuestPage + page)
                 .Store(false, Common::PageType::Memory, 1,
                        reinterpret_cast<uintptr_t>(bytes) - GuestAddress);
@@ -686,11 +740,11 @@ struct Fixture {
         process->GetMemory().SetCurrentPageTable(*process);
         asid = device.RegisterProcess(&process->GetMemory());
         device.BindInterface(&rasterizer);
-        device.Map(GuestAddress, GuestAddress, GuestBytes, asid);
+        device.Map(GuestAddress, GuestAddress, guest_bytes, asid);
         memory = std::make_shared<Tegra::MemoryManager>(system, device, 32, 1ULL << 31, 16);
         memory->BindRasterizer(&rasterizer);
         memory->EnableNativeTiling();
-        memory->Map(0x100000, GuestAddress, 0x10000, Tegra::PTEKind::PITCH, true);
+        memory->Map(0x100000, GuestAddress, gpu_map_bytes, Tegra::PTEKind::PITCH, true);
         state.memory_manager = memory.get();
         state.payload.emplace(system, *memory, state);
         cache = std::make_unique<Cache>(runtime, device);
@@ -700,7 +754,7 @@ struct Fixture {
     ~Fixture() {
         cache.reset();
         memory.reset();
-        device.Unmap(GuestAddress, GuestBytes);
+        device.Unmap(GuestAddress, guest_bytes);
         device.UnregisterProcess(asid);
         system.Kernel().UnregisterKernelObject(process.get());
     }
@@ -2151,4 +2205,174 @@ TEST_CASE("The re-created image tracker counts kept images and logs once per win
     REQUIRE(second.has_value());
     CHECK(*second == 1);
     CHECK_FALSE(tracker.TakeKeptLog(2 * RecreatedLogWindowFrames).has_value());
+}
+
+TEST_CASE("The GPU drop write-back respects the overlap cap and newer write-backs",
+          "[video_core][texture_cache][collector_writeback]") {
+    using VideoCommon::ImageFlagBits;
+    const SavedWritebackSwitches scope;
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::OcarinaOfTimeProgramId);
+    Tegra::g_nx2_ampere.store(false);
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "1", 1);
+    setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "0", 1);
+    VideoCommon::WritebackSwitches::ReadSwitch();
+    Tegra::Nx2ClearGpuWrittenPages();
+
+    SECTION("An image over the overlap download cap is not written back") {
+        // OverlapDownloadMaxBytes is 1 MiB; this 1024x512 RGBA8 image is 2 MiB.
+        Fixture f{0x200000, 0x200000};
+        Cache& cache = *f.cache;
+        f.runtime.allow_finish = true;
+        f.runtime.allow_cpu_uploads = true;
+        auto info = MakeInfo();
+        info.size = {1024, 512, 1};
+        constexpr GPUVAddr gpu_addr = 0x100000;
+        constexpr DAddr cpu_addr = 0x10000;
+        const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+        auto& image = Access::Image(cache, id);
+        REQUIRE(image.guest_size_bytes > (1024ULL << 10));
+        const size_t guest_size = image.guest_size_bytes;
+        Access::WriteGpu(cache, id, std::vector<u8>(image.unswizzled_size_bytes, 0xA5));
+        image.flags |= ImageFlagBits::BadOverlap;
+
+        Access::CollectOutOfMemory(cache);
+        CHECK(f.runtime.downloads == 0);
+        CHECK(f.runtime.finishes == 0);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+        CHECK(std::all_of(f.bytes, f.bytes + guest_size, [](u8 byte) { return byte == 0; }));
+    }
+    SECTION("An image fully covered by a newer write-back is not written back") {
+        Fixture f;
+        Cache& cache = *f.cache;
+        f.runtime.allow_finish = true;
+        f.runtime.allow_cpu_uploads = true;
+        const auto info = MakeInfo();
+        constexpr GPUVAddr gpu_addr = 0x100000;
+        constexpr DAddr cpu_addr = 0x10000;
+        const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+        auto& image = Access::Image(cache, id);
+        const size_t guest_size = image.guest_size_bytes;
+        Access::WriteGpu(cache, id, std::vector<u8>(image.unswizzled_size_bytes, 0xA5));
+        image.flags |= ImageFlagBits::BadOverlap;
+        // A write-back recorded after this image modified covers its whole guest range.
+        Access::NoteWriteback(cache, id, image.modification_tick + 1);
+
+        Access::CollectOutOfMemory(cache);
+        CHECK(f.runtime.downloads == 0);
+        CHECK(f.runtime.finishes == 0);
+        CHECK(Access::ImagesIn(cache, cpu_addr, guest_size) == 0);
+        CHECK(f.bytes[0] == 0);
+    }
+}
+
+TEST_CASE("The collector keeps GPU-written depth in the normal and high-priority passes",
+          "[video_core][texture_cache][collector_writeback]") {
+    using VideoCommon::ImageFlagBits;
+    using VideoCore::Surface::PixelFormat;
+    const SavedWritebackSwitches scope;
+    Fixture f;
+    Cache& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.allow_cpu_uploads = true;
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::OcarinaOfTimeProgramId);
+    Tegra::g_nx2_ampere.store(false);
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "0", 1);
+    setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "1", 1);
+    VideoCommon::WritebackSwitches::ReadSwitch();
+    Tegra::Nx2ClearGpuWrittenPages();
+
+    constexpr GPUVAddr depth_gpu_addr = 0x100000;
+    constexpr DAddr depth_cpu_addr = 0x10000;
+    constexpr GPUVAddr color_gpu_addr = 0x104000;
+    constexpr DAddr color_cpu_addr = 0x14000;
+    auto depth_info = MakeInfo();
+    depth_info.format = PixelFormat::D32_FLOAT;
+    depth_info.native_tiling = true;
+    const auto color_info = MakeInfo();
+    const auto depth = Access::Insert(cache, depth_info, depth_gpu_addr, depth_cpu_addr);
+    auto& depth_image = Access::Image(cache, depth);
+    const size_t depth_guest_size = depth_image.guest_size_bytes;
+    Access::WriteGpu(cache, depth, std::vector<u8>(depth_image.unswizzled_size_bytes, 0xA5));
+    depth_image.flags |= ImageFlagBits::TrimmedLevels;
+    const auto color = Access::Insert(cache, color_info, color_gpu_addr, color_cpu_addr);
+    auto& color_image = Access::Image(cache, color);
+    const size_t color_guest_size = color_image.guest_size_bytes;
+    Access::WriteGpu(cache, color, std::vector<u8>(color_image.unswizzled_size_bytes, 0x5A));
+    color_image.flags |= ImageFlagBits::TrimmedLevels;
+
+    SECTION("Normal pass") {
+        Access::CollectNormal(cache);
+        CHECK(Access::ImagesIn(cache, depth_cpu_addr, depth_guest_size) == 1);
+        CHECK(Access::ImagesIn(cache, color_cpu_addr, color_guest_size) == 0);
+        CHECK(Access::Find(cache, depth_info, depth_gpu_addr) == depth);
+        CHECK(f.runtime.downloads == 0);
+    }
+    SECTION("High-priority pass") {
+        Access::CollectHighPriority(cache);
+        CHECK(Access::ImagesIn(cache, depth_cpu_addr, depth_guest_size) == 1);
+        CHECK(Access::ImagesIn(cache, color_cpu_addr, color_guest_size) == 0);
+        CHECK(Access::Find(cache, depth_info, depth_gpu_addr) == depth);
+        CHECK(f.runtime.downloads == 0);
+    }
+}
+
+TEST_CASE("Kept GPU depth images do not spend the collector candidate limit",
+          "[video_core][texture_cache][collector_writeback]") {
+    using VideoCommon::ImageFlagBits;
+    using VideoCore::Surface::PixelFormat;
+    const SavedWritebackSwitches scope;
+    Fixture f{GuestBytes, 0x40000};
+    Cache& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.allow_cpu_uploads = true;
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::OcarinaOfTimeProgramId);
+    Tegra::g_nx2_ampere.store(false);
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "0", 1);
+    setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "1", 1);
+    VideoCommon::WritebackSwitches::ReadSwitch();
+    Tegra::Nx2ClearGpuWrittenPages();
+
+    constexpr size_t KeptCount = 80;
+    constexpr size_t VictimCount = 10;
+    constexpr size_t Stride = 0x400;
+    auto depth_info = MakeInfo();
+    depth_info.format = PixelFormat::D32_FLOAT;
+    depth_info.native_tiling = true;
+    depth_info.size = {16, 16, 1};
+    auto color_info = MakeInfo();
+    color_info.size = {16, 16, 1};
+    std::vector<VideoCommon::ImageId> kept;
+    for (size_t i = 0; i < KeptCount; ++i) {
+        const auto id = Access::Insert(cache, depth_info, 0x100000 + i * Stride,
+                                       0x10000 + i * Stride);
+        auto& image = Access::Image(cache, id);
+        REQUIRE(image.guest_size_bytes == Stride);
+        Access::WriteGpu(cache, id, std::vector<u8>(image.unswizzled_size_bytes, 0xA5));
+        image.flags |= ImageFlagBits::TrimmedLevels;
+        kept.push_back(id);
+    }
+    Access::AdvanceFrame(cache, 1);
+    std::vector<VideoCommon::ImageId> victims;
+    for (size_t i = 0; i < VictimCount; ++i) {
+        const size_t index = KeptCount + i;
+        const auto id = Access::Insert(cache, color_info, 0x100000 + index * Stride,
+                                       0x10000 + index * Stride);
+        auto& image = Access::Image(cache, id);
+        REQUIRE(image.guest_size_bytes == Stride);
+        image.flags |= ImageFlagBits::TrimmedLevels;
+        victims.push_back(id);
+    }
+
+    Access::CollectNormal(cache);
+    for (size_t i = 0; i < KeptCount; ++i) {
+        CAPTURE(i);
+        CHECK(Access::Find(cache, depth_info, 0x100000 + i * Stride) == kept[i]);
+        CHECK(Access::ImagesIn(cache, 0x10000 + i * Stride, Stride) == 1);
+    }
+    for (size_t i = 0; i < VictimCount; ++i) {
+        const size_t index = KeptCount + i;
+        CAPTURE(index);
+        CHECK(Access::ImagesIn(cache, 0x10000 + index * Stride, Stride) == 0);
+    }
+    CHECK(f.runtime.downloads == 0);
 }
