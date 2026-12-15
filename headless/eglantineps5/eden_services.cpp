@@ -1124,6 +1124,9 @@ std::vector<pe::ui::Game> EdenServices::games() {
                 game.cover = cover;
             else
                 (void)std::remove(staged.c_str());
+            // A game with no cover of its own (a .nup, a folder) keeps the cover already in covers/,
+            // as the home screen does.
+            if (game.cover.empty() && Eden::FileExists(cover)) game.cover = cover;
             game.title_id = eden_game_title_id(path.c_str());
             // The game's own language (Library > Game settings > Language) or Settings > Language.
             const GameLanguage language = LanguageFor(path, game.title_id, Eden::PreferencesFor(game.title_id).language);
