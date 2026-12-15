@@ -369,6 +369,13 @@ jobs:
           clang++-18 -std=c++20 -O1 -pthread -o "$RUNNER_TEMP/fd-path-reentry-check" tools/check-fd-path-reentry.cpp
           timeout 30 "$RUNNER_TEMP/fd-path-reentry-check"
 
+      # The scanner-off switch and the refusal fit with its spare blocks (#145): standalone
+      # host checks of the pure headers and the service switches, so they run before the build.
+      - name: Check the scanner-off switch and the refusal fit
+        run: |
+          python3 -B tools/check-scanner-off.py
+          python3 -B tools/check-refusal-fit.py
+
       # The same source tree `make test` builds (tools/build-headless-host.sh): the emulator
       # source copied to a scratch tree, so the port's own files sit beside it.
       - name: Sync the source tree
