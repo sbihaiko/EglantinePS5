@@ -2998,6 +2998,154 @@ end
 
 } // namespace
 
+const std::string kFtpSettings =
+    R"([{"key":"url","label":"URL","type":"url","required":true},
+        {"key":"password","label":"Password","type":"secret"}])";
+
+const char* kFtpListScript = R"lua(
+function list(settings)
+  local entries, err = ftp.list(settings.url .. "/games", { user = "reader", password = settings.password })
+  if not entries then return nil, err end
+  local games = {}
+  for _, entry in ipairs(entries) do
+    local name = entry.dir and (entry.name .. "/") or entry.name
+    games[#games + 1] = { id = entry.name, name = name,
+      files = { { id = entry.name, name = entry.name, size = entry.size, kind = "game" } } }
+  end
+  return games
+end
+function cover() return nil end
+function fetch() return true end
+)lua";
+
+const char* kFtpWrongLoginScript = R"lua(
+function list(settings)
+  local entries, err = ftp.list(settings.url .. "/games", { user = "reader", password = "wrong-pass" })
+  if not entries then return nil, err end
+  return {}
+end
+function cover() return nil end
+function fetch() return true end
+)lua";
+
+const char* kFtpReadScript = R"lua(
+function list() return {} end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local to = out
+  if file.id == "body" then to = nil end
+  local result, err = ftp.read(settings.url .. "/" .. file.name,
+    { user = "reader", password = settings.password, offset = offset, to = to })
+  if not result then return nil, err end
+  return true
+end
+)lua";
+
+nlohmann::json FtpSettings(const std::string& id, const std::string& ftp_url, const std::string& password) {
+    return {{"type", "catalog:" + id}, {"name", id}, {"url", ftp_url}, {"password", password}};
+}
+
+// AC1, AC2, AC5, AC6, AC7 and AC8 of #168 for the FTP read calls, against the FTP source mock server.
+void FtpSourceChecks(const std::string& ftp_url, const fs::path& base) {
+    RegisterLuaCatalogAdapter();
+    const fs::path work = base / "ftp-source-checks";
+    fs::remove_all(work);
+    const fs::path catalogs = work / "catalogs";
+    AddLuaCatalog(catalogs, "ftp-list", kFtpListScript, kFtpSettings);
+    AddLuaCatalog(catalogs, "ftp-wrong", kFtpWrongLoginScript, kFtpSettings);
+    AddLuaCatalog(catalogs, "ftp-read", kFtpReadScript, kFtpSettings);
+    std::string error;
+
+    auto listing = OpenLua(catalogs, "ftp-list", FtpSettings("ftp-list", ftp_url, "reader-pass"), &error);
+    Expect(listing != nullptr, "AC1: the ftp list script opens");
+    if (listing != nullptr) {
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = listing->list(&games, &list_error, [] { return false; });
+        Expect(listed && games.size() == 3, "AC1: ftp.list returns the three entries of the folder");
+        if (!listed) std::fprintf(stderr, "ftp list error: %s\n", list_error.c_str());
+        if (listed && games.size() == 3) {
+            Expect(games[0].name == "Alpha Game.nsp" && games[0].files[0].size == 7000,
+                   "AC1: ftp.list keeps the name and size of a file");
+            Expect(games[1].name == "Beta.xci" && games[1].files[0].size == 300,
+                   "AC1: ftp.list keeps the name and size of a second file");
+            Expect(games[2].name == "Saves/" && games[2].files[0].size == 0, "AC1: ftp.list marks a folder");
+        }
+    }
+
+    auto wrong = OpenLua(catalogs, "ftp-wrong", FtpSettings("ftp-wrong", ftp_url, "reader-pass"), &error);
+    Expect(wrong != nullptr, "AC6: the ftp wrong login script opens");
+    if (wrong != nullptr) {
+        std::vector<SourceGame> games;
+        std::string wrong_error;
+        const bool listed = wrong->list(&games, &wrong_error, [] { return false; });
+        Expect(!listed && wrong_error.find("login") != std::string::npos,
+               "AC6: a wrong password gives an error text on the source");
+        Expect(wrong_error.find("wrong-pass") == std::string::npos,
+               "AC6: the error text does not show the password");
+    }
+
+    auto read = OpenLua(catalogs, "ftp-read", FtpSettings("ftp-read", ftp_url, "reader-pass"), &error);
+    Expect(read != nullptr, "AC2: the ftp read script opens");
+    if (read != nullptr) {
+        SourceFile alpha;
+        alpha.id = "alpha";
+        alpha.name = "games/Alpha Game.nsp";
+        alpha.size = 7000;
+        CollectReceiver whole;
+        std::string whole_error;
+        const bool read_whole = read->fetch(SourceGame{}, alpha, 0, whole, &whole_error);
+        Expect(read_whole && whole.data == Pattern(5, 7000), "AC2: ftp.read from byte 0 sends the server's file");
+        if (!read_whole) std::fprintf(stderr, "ftp read error: %s\n", whole_error.c_str());
+        CollectReceiver resumed;
+        std::string resume_error;
+        const bool read_resumed = read->fetch(SourceGame{}, alpha, 3000, resumed, &resume_error);
+        Expect(read_resumed && resumed.data == Pattern(5, 7000).substr(3000) && resumed.begin_calls == 1 &&
+                   !resumed.saw_from_start,
+               "AC2: ftp.read with an offset sends the bytes from the offset on");
+
+        SourceFile big;
+        big.id = "body";
+        big.name = "big.bin";
+        big.size = 33 * 1024 * 1024;
+        CollectReceiver body;
+        std::string body_error;
+        const bool read_body = read->fetch(SourceGame{}, big, 0, body, &body_error);
+        Expect(!read_body && body_error.find("memory limit") != std::string::npos,
+               "AC5: ftp.read without to fails when the file is larger than the memory limit");
+
+        LuaCatalogLimits short_fetch = CurrentLuaCatalogLimits();
+        short_fetch.fetch = std::chrono::milliseconds(1000);
+        {
+            LimitsRestore limits(short_fetch);
+            SourceFile stall;
+            stall.id = "stall";
+            stall.name = "stall.bin";
+            stall.size = 200000;
+            CollectReceiver stalled;
+            std::string stall_error;
+            const bool stalled_ok = read->fetch(SourceGame{}, stall, 0, stalled, &stall_error);
+            Expect(!stalled_ok && stalled.data.empty() && !stall_error.empty(),
+                   "AC7: no bytes for the fetch limit fail the fetch");
+        }
+
+        CollectReceiver stopping;
+        const auto started = std::chrono::steady_clock::now();
+        stopping.stopped_fn = [started] {
+            return std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(500);
+        };
+        SourceFile stop_file;
+        stop_file.id = "stall";
+        stop_file.name = "stall.bin";
+        stop_file.size = 200000;
+        std::string stop_error;
+        const bool stopped_ok = read->fetch(SourceGame{}, stop_file, 0, stopping, &stop_error);
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        Expect(!stopped_ok && elapsed < std::chrono::seconds(2),
+               "AC8: a stop request ends a running ftp.read in less than 2 s");
+    }
+}
+
 int main(int argc, char** argv) {
     Identity();
     RommBackend();
@@ -3012,6 +3160,7 @@ int main(int argc, char** argv) {
     if (argc >= 4) HashResumeCheck(fs::path(argv[2]), argv[3]);
     if (argc >= 4) QueueChecks(fs::path(argv[2]), argv[3]);
     if (argc >= 5) LuaCatalogChecks(argv[4], fs::path(argv[2]), argv[3]);
+    if (argc >= 6) FtpSourceChecks(argv[5], fs::path(argv[2]));
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;

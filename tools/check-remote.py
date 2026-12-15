@@ -120,30 +120,35 @@ def main():
         port_file = work / "port"
         ftp_port_file = work / "ftp-port"
         catalog_port_file = work / "catalog-port"
+        ftp_source_port_file = work / "ftp-source-port"
         server = subprocess.Popen([sys.executable, str(ROOT / "tools/romm-mock-server.py"), str(port_file)])
         ftp = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-mock-server.py"), str(ftp_port_file)])
         catalog = subprocess.Popen([sys.executable, str(ROOT / "tools/catalog-test-server.py"),
                                     str(catalog_port_file)])
+        ftp_source = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-source-mock-server.py"),
+                                       str(ftp_source_port_file)])
         try:
             for _ in range(100):
-                if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file, catalog_port_file)):
+                if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file, catalog_port_file,
+                                                             ftp_source_port_file)):
                     break
                 time.sleep(0.05)
             files = work / "files"
             files.mkdir()
             url = f"http://127.0.0.1:{port_file.read_text()}"
             catalog_url = f"http://127.0.0.1:{catalog_port_file.read_text()}"
+            ftp_source_url = f"ftp://127.0.0.1:{ftp_source_port_file.read_text()}"
             env = {**os.environ, "EDEN_CATALOG_SOURCES": "1", "EDEN_REMOTE_HASH_CHECK": "1",
-                   "EDEN_CATALOG_LUA_ADAPTER": "1",
+                   "EDEN_CATALOG_LUA_ADAPTER": "1", "EDEN_CATALOG_FTP_READ": "1",
                    "EDEN_QUEUE_PICKED_FILES": "1", "EDEN_QUEUE_UPDATE_ALONE": "1",
                    "EDEN_QUEUE_DEFAULT_SOURCE": "1", "EDEN_QUEUE_PAUSE_RESUME": "1",
                    "EDEN_QUEUE_REORDER": "1", "EDEN_QUEUE_SOURCE_CHANGE": "1",
                    "EDEN_QUEUE_FINISHED": "1", "EDEN_QUEUE_SPACE_CHECK": "1",
                    "EDEN_QUEUE_SOURCE_REMOVED": "1"}
-            return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text(), catalog_url],
-                                  timeout=240, env=env).returncode
+            return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text(), catalog_url,
+                                   ftp_source_url], timeout=240, env=env).returncode
         finally:
-            for process in (server, ftp, catalog):
+            for process in (server, ftp, catalog, ftp_source):
                 process.terminate()
                 process.wait()
 
