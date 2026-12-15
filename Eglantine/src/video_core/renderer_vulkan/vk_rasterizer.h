@@ -812,6 +812,8 @@ private:
     const Tegra::Engines::Maxwell3D* vertex_repack_engine{};
     /// EDEN_NX2_PORT_VERTEX_SHADOW: engine whose vertex bindings GPURender's shadow holds.
     const Tegra::Engines::Maxwell3D* unlent_vb_engine{};
+    /// GPURender's currently bound channel address space (updated by posted BindChannel).
+    Tegra::MemoryManager* render_gpu_memory{};
     std::array<u64, Tegra::Engines::Maxwell3D::Regs::NUM_REGS / 64> vulkan_key_mask{};
     /// Phase 9/10: last 8 single-page device addresses verified clean across page filters and
     /// GPU-written map. Phase 14 replaces this list with the generation-cleared pages below.

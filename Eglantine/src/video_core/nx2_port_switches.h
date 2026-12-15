@@ -213,6 +213,9 @@ inline std::atomic<bool> g_unlent_list_copies{false};
 inline std::atomic<bool> g_vertex_shadow{false};
 inline std::atomic<bool> g_follower_fast{false};
 inline std::atomic<bool> g_soft_release_fast{false};
+inline std::atomic<bool> g_uniform_delta_port{false};
+inline std::atomic<bool> g_posted_ops{false};
+inline std::atomic<bool> g_sync_fast{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -301,6 +304,10 @@ inline void ReadSwitch() {
     g_follower_fast.store(Parse("EDEN_NX2_PORT_FOLLOWER_FAST"), std::memory_order_relaxed);
     g_soft_release_fast.store(Parse("EDEN_NX2_PORT_SOFT_RELEASE_FAST"),
                               std::memory_order_relaxed);
+    g_uniform_delta_port.store(Parse("EDEN_NX2_PORT_UNIFORM_DELTA"),
+                               std::memory_order_relaxed);
+    g_posted_ops.store(Parse("EDEN_NX2_PORT_POSTED_OPS"), std::memory_order_relaxed);
+    g_sync_fast.store(Parse("EDEN_NX2_PORT_SYNC_FAST"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -607,6 +614,24 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_SOFT_RELEASE_FAST=1: an acquire not met on the back skips its drain.
 [[nodiscard]] inline bool SoftReleaseFast() noexcept {
     return g_soft_release_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_UNIFORM_DELTA=1: constant buffer binds and inline writes are tracked while full
+/// fast draws are off. Off, only full fast draws track them, as before.
+[[nodiscard]] inline bool UniformDelta() noexcept {
+    return g_uniform_delta_port.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_POSTED_OPS=1: payload writes and channel binds post to GPURender. Off, both are
+/// lent, as before.
+[[nodiscard]] inline bool PostedOps() noexcept {
+    return g_posted_ops.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SYNC_FAST=1: HasSyncRequests reads the fence atomics before taking the mutex.
+/// Off, it takes the mutex every call, as before.
+[[nodiscard]] inline bool SyncFast() noexcept {
+    return g_sync_fast.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

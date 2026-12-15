@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace Tegra {
 class MemoryManager;
@@ -63,6 +64,9 @@ inline constexpr std::array<const char*, static_cast<size_t>(Reason::Count)> rea
 
 /// Read by every thread: on its own cache line, away from the serials the breaks bump.
 alignas(64) inline std::atomic<bool> g_enabled{true};
+/// Enabled while unlent draws run with full fast draws off (EDEN_NX2_PORT_UNIFORM_DELTA): tracks
+/// constant buffer binds and inline constant buffer writes so BeginGraphicsUniforms keeps UBOs.
+alignas(64) inline std::atomic<bool> g_uniform_delta{false};
 
 /// Whether pipelines take their vertex input as dynamic state (VK_EXT_vertex_input_dynamic_state):
 /// then the vertex attribute formats are draw parameters, as only each attribute's type class is
@@ -102,6 +106,11 @@ inline std::atomic<u8> g_dynamic_state_mask{};
 /// latches it per draw (on the thread that draws) and starts with a full resolve when it turns on.
 [[nodiscard]] inline bool Enabled() {
     return g_enabled.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool UniformDeltaEnabled() {
+    return g_enabled.load(std::memory_order_relaxed) ||
+           (VideoCore::PortSwitches::UniformDelta() && g_uniform_delta.load(std::memory_order_relaxed));
 }
 
 /// Tests only.
@@ -411,14 +420,14 @@ inline bool AppendRange(std::array<u64, Delta::MaxWrites>& begins,
 }
 
 inline void NoteBind(size_t stage, u32 slot) {
-    if (Enabled()) {
+    if (UniformDeltaEnabled()) {
         g_delta.binds[stage] |= 1U << slot;
     }
 }
 
 /// Inline constant buffer data written to GPU addresses [begin, end).
 inline void NoteConstantData(GPUVAddr begin, GPUVAddr end) {
-    if (Enabled()) {
+    if (UniformDeltaEnabled()) {
         Delta& delta = g_delta;
         delta.no_uniform_keeps |=
             AppendRange(delta.write_begin, delta.write_end, delta.num_writes, begin, end);
@@ -433,7 +442,7 @@ inline void NoteDeviceDataUnchecked(DAddr begin, DAddr end) {
 }
 
 inline void NoteDeviceData(DAddr begin, DAddr end) {
-    if (Enabled()) {
+    if (UniformDeltaEnabled()) {
         Delta& delta = g_delta;
         delta.no_uniform_keeps |= AppendRange(delta.device_begin, delta.device_end,
                                               delta.num_device_writes, begin, end);

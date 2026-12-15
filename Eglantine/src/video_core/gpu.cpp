@@ -326,6 +326,11 @@ struct GPU::Impl {
 
     /// Tick pending requests within the GPU.
     bool HasSyncRequests() {
+        if (VideoCore::PortSwitches::SyncFast() &&
+            requested_sync_fence.load(std::memory_order_acquire) ==
+                current_sync_fence.load(std::memory_order_acquire)) {
+            return false;
+        }
         std::scoped_lock lck{sync_request_mutex};
         return !sync_requests_dropped && !sync_requests.empty();
     }

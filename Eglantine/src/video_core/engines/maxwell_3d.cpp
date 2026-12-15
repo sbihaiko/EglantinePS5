@@ -919,7 +919,7 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
         }
     }
     if (!WriteBoundConstantBuffer(offset, src_values, static_cast<u32>(bytes))) {
-        if (VideoCommon::Nx2FastDraw::Enabled()) {
+        if (VideoCommon::Nx2FastDraw::UniformDeltaEnabled()) {
             NoteFastDrawConstantData(address + offset, address + offset + bytes);
         }
         memory_manager.WriteWordsCached(address + offset, src_values, count);
@@ -1599,7 +1599,7 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
         [[likely]] {
         return;
     }
-    if (VideoCommon::Nx2FastDraw::Enabled() &&
+    if (VideoCommon::Nx2FastDraw::UniformDeltaEnabled() &&
         (buffer.enabled != is_enabled || buffer.address != gpu_addr || buffer.size != size)) {
         VideoCommon::Nx2FastDraw::NoteBind(stage_index, slot);
     }
@@ -1638,7 +1638,7 @@ u64 FastDrawSamplersSize(const Maxwell3D::Regs& regs) {
 
 bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes) {
     namespace FastDraw = VideoCommon::Nx2FastDraw;
-    if (!FastDraw::Enabled()) {
+    if (!FastDraw::UniformDeltaEnabled()) {
         return false;
     }
     const GPUVAddr address = regs.const_buffer.Address();
@@ -1689,7 +1689,7 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     // resolve read (a guest CPU write, watch change or sync since, or a page CPU writes to don't
     // notify): writes there count.
     const bool cached_unchanged =
-        !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
+        FastDraw::Enabled() && !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
         memory_manager.ConstantBufferDataMatches(device, data, bytes) &&
         FastDraw::HandleMemoryUnchanged() && memory_manager.IsDeviceRangeCached(device, bytes);
     if (!cached_unchanged) {
@@ -1715,6 +1715,9 @@ void Maxwell3D::NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end) {
     const u64 tsc_size = FastDrawSamplersSize(regs);
     if ((begin < tic + tic_size && tic < end) || (begin < tsc + tsc_size && tsc < end)) {
         FastDraw::Break(FastDraw::Reason::TextureHeaders);
+        if (VideoCore::PortSwitches::UniformDelta()) {
+            FastDraw::g_delta.no_uniform_keeps = true;
+        }
         return;
     }
     FastDraw::NoteConstantData(begin, end);
@@ -1729,6 +1732,9 @@ void Maxwell3D::NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end) {
             if (fast_draw_header_spans.Intersects(*device, device_end) ||
                 fast_draw_sampler_spans.Intersects(*device, device_end)) {
                 FastDraw::Break(FastDraw::Reason::TextureHeaders);
+                if (VideoCore::PortSwitches::UniformDelta()) {
+                    FastDraw::g_delta.no_uniform_keeps = true;
+                }
                 return;
             }
             FastDraw::NoteDeviceData(*device, device_end);
@@ -1752,7 +1758,7 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
         const GPUVAddr address{buffer_address + regs.const_buffer.offset};
         if (!WriteBoundConstantBuffer(regs.const_buffer.offset, start_base,
                                       static_cast<u32>(write_size))) {
-            if (VideoCommon::Nx2FastDraw::Enabled()) {
+            if (VideoCommon::Nx2FastDraw::UniformDeltaEnabled()) {
                 NoteFastDrawConstantData(address, address + write_size);
             }
             memory_manager.WriteBlockCached(address, start_base, write_size);

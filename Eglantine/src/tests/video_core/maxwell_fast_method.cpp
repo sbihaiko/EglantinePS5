@@ -3088,3 +3088,48 @@ TEST_CASE("EDEN_NX2_PORT_SOFT_RELEASE_FAST is read once at start and is off by d
     ReadSwitch();
     REQUIRE(SoftReleaseFast());
 }
+
+TEST_CASE("EDEN_NX2_PORT_UNIFORM_DELTA is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_UNIFORM_DELTA");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_UNIFORM_DELTA");
+    ReadSwitch();
+    REQUIRE_FALSE(UniformDelta());
+    setenv("EDEN_NX2_PORT_UNIFORM_DELTA", "1", 1);
+    ReadSwitch();
+    REQUIRE(UniformDelta());
+}
+
+TEST_CASE("EDEN_NX2_PORT_POSTED_OPS is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_POSTED_OPS");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_POSTED_OPS");
+    ReadSwitch();
+    REQUIRE_FALSE(PostedOps());
+    setenv("EDEN_NX2_PORT_POSTED_OPS", "1", 1);
+    ReadSwitch();
+    REQUIRE(PostedOps());
+}
+
+TEST_CASE("EDEN_NX2_PORT_SYNC_FAST is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_SYNC_FAST");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_SYNC_FAST");
+    ReadSwitch();
+    REQUIRE_FALSE(SyncFast());
+    setenv("EDEN_NX2_PORT_SYNC_FAST", "1", 1);
+    ReadSwitch();
+    REQUIRE(SyncFast());
+}
