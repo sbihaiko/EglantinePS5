@@ -382,6 +382,10 @@ else()
     # Frame generation refused while Lossless.dll is missing (frame_gen_gate.h), with assert().
     add_executable(eden-frame-gen-gate-check "${EDEN_PORT_DIR}/frame_gen_gate_check.cpp")
     target_compile_options(eden-frame-gen-gate-check PRIVATE -UNDEBUG)
+    # PS5 microphone capture (audio_in_capture.h): switch, open format, conversion, resampling
+    # and the null-stream fallback, with assert().
+    add_executable(eden-audio-in-check "${EDEN_PORT_DIR}/audio_in_check.cpp")
+    target_compile_options(eden-audio-in-check PRIVATE -UNDEBUG)
     add_executable(eden-devices-check "${EDEN_PORT_DIR}/devices_check.cpp")
     target_link_libraries(eden-devices-check PRIVATE core eden-pad eden-device-mock)
     target_compile_options(eden-devices-check PRIVATE -fno-rtti)
