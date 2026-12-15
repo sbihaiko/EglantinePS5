@@ -104,6 +104,10 @@
 // - EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY=1: an acquire that only shader stores hold back waits
 //   without a drain when the word it reads does not match the value the queued write leaves.
 //   Off, that acquire drains, as before.
+// SPEC 29, #155: the front constant-buffer bind of Lichii 0f13dd08c9 (zortos293/Lichii nx2, PR 3206):
+// - EDEN_NX2_PORT_CB_BIND=1: a bind_groups[stage].raw_config write the front can settle goes to the
+//   back as one CbBind entry, and a re-bind that repeats the bound buffer is elided. Off, every such
+//   write is sent as a state write, as before.
 // SPEC 29, #126: the GPUBack half of Lichii 6e429eb4c3 (zortos293/Lichii nx2, PR 3217):
 // - EDEN_NX2_PORT_OWED_FLAT=1: with EDEN_NX2_PORT_PHASE10=1, the owed-word flat set holds 32
 //   words, and an overlap check that the flat set settles returns without a map walk. Without
@@ -175,6 +179,7 @@ inline std::atomic<bool> g_pack_one_word{false};
 inline std::atomic<bool> g_direct_entries{false};
 inline std::atomic<bool> g_semaphore_page{false};
 inline std::atomic<bool> g_acquire_cache_only{false};
+inline std::atomic<bool> g_cb_bind{false};
 inline std::atomic<bool> g_owed_flat{false};
 inline std::atomic<bool> g_stream_fast{false};
 inline std::atomic<bool> g_handle_cache{false};
@@ -247,6 +252,7 @@ inline void ReadSwitch() {
     g_semaphore_page.store(Parse("EDEN_NX2_PORT_SEMAPHORE_PAGE"), std::memory_order_relaxed);
     g_acquire_cache_only.store(Parse("EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY"),
                                std::memory_order_relaxed);
+    g_cb_bind.store(Parse("EDEN_NX2_PORT_CB_BIND"), std::memory_order_relaxed);
     g_owed_flat.store(Parse("EDEN_NX2_PORT_OWED_FLAT"), std::memory_order_relaxed);
     g_stream_fast.store(Parse("EDEN_NX2_PORT_STREAM_FAST"), std::memory_order_relaxed);
     g_handle_cache.store(Parse("EDEN_NX2_PORT_HANDLE_CACHE"), std::memory_order_relaxed);
@@ -440,6 +446,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_ACQUIRE_CACHE_ONLY=1: an acquire that shader stores hold back waits, no drain.
 [[nodiscard]] inline bool AcquireCacheOnly() noexcept {
     return g_acquire_cache_only.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CB_BIND=1: a front constant-buffer bind is sent as a CbBind entry and elided when repeated.
+[[nodiscard]] inline bool CbBind() noexcept {
+    return g_cb_bind.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_OWED_FLAT=1: the owed-word flat set holds 32 words. Read once when an OwedWords

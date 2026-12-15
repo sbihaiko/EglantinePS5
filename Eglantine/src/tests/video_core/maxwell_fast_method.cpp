@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -42,6 +43,7 @@
 #include "video_core/nx2_drain_check.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_null/null_rasterizer.h"
 
@@ -2973,4 +2975,56 @@ TEST_CASE("Draw reuse remains eligible on the actual split worker",
     split.Drain(VideoCommon::DrainSite::Other);
     REQUIRE(on_back);
     REQUIRE(allowed);
+}
+
+TEST_CASE("EDEN_NX2_PORT_CB_BIND is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_CB_BIND");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_CB_BIND");
+    ReadSwitch();
+    REQUIRE_FALSE(CbBind());
+    setenv("EDEN_NX2_PORT_CB_BIND", "1", 1);
+    ReadSwitch();
+    REQUIRE(CbBind());
+}
+
+TEST_CASE("Split front elides unchanged bind_groups writes and batches CbBind changes",
+          "[video_core][maxwell_fast_method][gpu_split_dependencies]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_CB_BIND");
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+    setenv("EDEN_NX2_PORT_CB_BIND", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    Fixture f;
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    auto& engine = f.fast;
+    constexpr u32 bind_method = MAXWELL3D_REG_INDEX(bind_groups[0].raw_config);
+    constexpr u32 cb_size = MAXWELL3D_REG_INDEX(const_buffer.size);
+    constexpr u32 cb_addr_h = MAXWELL3D_REG_INDEX(const_buffer.address_high);
+    constexpr u32 cb_addr_l = MAXWELL3D_REG_INDEX(const_buffer.address_low);
+    engine.dirty.tables[0][bind_method] = 0;
+    engine.dirty.tables[1][bind_method] = 0;
+    engine.FrontCallMethod(f.system, split, cb_size, 0x100, true);
+    engine.FrontCallMethod(f.system, split, cb_addr_h, 0, true);
+    engine.FrontCallMethod(f.system, split, cb_addr_l, 0x10000, true);
+    engine.FrontCallMethod(f.system, split, bind_method, 0x1, true);
+    const u64 pos_after_first = split.Position();
+    engine.FrontCallMethod(f.system, split, bind_method, 0x1, true);
+    CHECK(split.Position() == pos_after_first);
+    engine.FrontCallMethod(f.system, split, cb_addr_l, 0x20000, true);
+    engine.FrontCallMethod(f.system, split, bind_method, 0x1, true);
+    CHECK(split.Position() > pos_after_first);
+    Access::RunBack(split);
+    CHECK(engine.regs.const_buffer.address_low == 0x20000);
+    CHECK(engine.regs.bind_groups[0].raw_config == 0x1);
+    CHECK(engine.state.shader_stages[0].const_buffers[0].address == 0x20000);
+    CHECK(engine.state.shader_stages[0].const_buffers[0].size == 0x100);
+    CHECK(engine.state.shader_stages[0].const_buffers[0].enabled);
 }
