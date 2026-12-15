@@ -35,13 +35,18 @@ constexpr bool CanDiscardPendingDraw(bool native, bool depth_enabled, u32 index_
 
 /// Whether a draw writes color, and only into render targets first written in an earlier frame,
 /// so skipping it leaves last frame's image rather than an unwritten one (Eglantine #874).
-/// @param count       Color outputs of the draw (rt_control.count).
-/// @param map         Render target index of a color output (rt_control.Map).
-/// @param writes      Whether the draw writes color into a render target index.
-/// @param has_history Whether a render target index was first written in an earlier frame.
+/// A draw that writes no color (a shadow map) has history when depth_only_history is set and its
+/// depth target has history.
+/// @param count              Color outputs of the draw (rt_control.count).
+/// @param map                Render target index of a color output (rt_control.Map).
+/// @param writes             Whether the draw writes color into a render target index.
+/// @param has_history        Whether a render target index was first written in an earlier frame.
+/// @param depth_only_history Whether a draw without color output takes history from its depth.
+/// @param depth_has_history  Whether the depth target was first written in an earlier frame.
 template <typename Map, typename Writes, typename HasHistory>
-constexpr bool ColorWritesHaveHistory(u32 count, Map&& map, Writes&& writes,
-                                      HasHistory&& has_history) {
+constexpr bool NativeDrawHasHistory(u32 count, Map&& map, Writes&& writes,
+                                    HasHistory&& has_history, bool depth_only_history,
+                                    bool depth_has_history) {
     bool writes_any = false;
     for (u32 i = 0; i < count; ++i) {
         const u32 rt_index = map(i);
@@ -53,7 +58,16 @@ constexpr bool ColorWritesHaveHistory(u32 count, Map&& map, Writes&& writes,
         }
         writes_any = true;
     }
-    return writes_any;
+    if (!writes_any) {
+        return depth_only_history && depth_has_history;
+    }
+    return true;
+}
+
+template <typename Map, typename Writes, typename HasHistory>
+constexpr bool ColorWritesHaveHistory(u32 count, Map&& map, Writes&& writes,
+                                      HasHistory&& has_history) {
+    return NativeDrawHasHistory(count, map, writes, has_history, false, false);
 }
 
 constexpr bool NativeMeshAllowsSkip(bool emulated_mesh, bool writes_storage, bool counts_samples) {

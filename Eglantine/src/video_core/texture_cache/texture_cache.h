@@ -48,6 +48,7 @@
 #include "video_core/rasterizer_download_area.h"
 #include "video_core/render_trace.h"
 #include "video_core/texture_cache/conversion.h"
+#include "video_core/texture_cache/destroy_pacing.h"
 #include "video_core/texture_cache/dirty_layers.h"
 #include "video_core/texture_cache/eviction_age.h"
 #include "video_core/texture_cache/host_memory_limit.h"
@@ -1705,10 +1706,18 @@ void TextureCache<P>::TickFrame() {
         }
     }
     if constexpr (requires { runtime.CurrentTick(); }) {
+        const bool paced_destroy = VideoCore::PortSwitches::PacedImageDestroy();
+        const u64 destroy_backlog = gpu_sentenced_bytes;
+        u64 destroyed_bytes = 0;
         while (!gpu_sentenced_images.empty() &&
                runtime.IsFree(gpu_sentenced_images.front().tick)) {
+            if (paced_destroy && VideoCommon::StopPacedDestroy(destroyed_bytes, destroy_backlog,
+                                                               under_pressure)) {
+                break;
+            }
             auto& sentenced = gpu_sentenced_images.front();
             gpu_sentenced_bytes -= sentenced.bytes;
+            destroyed_bytes += sentenced.bytes;
             if constexpr (requires { runtime.RetireDepthImage(sentenced.image); }) {
                 if (recycle_depth_images) {
                     runtime.RetireDepthImage(sentenced.image);
@@ -3115,6 +3124,23 @@ bool TextureCache<P>::ColorTargetWrittenBeforeThisFrame(u32 index) noexcept {
         return false;
     }
     const ImageBase& image = slot_images[image_id];
+    return image.first_written_frame != 0 && image.first_written_frame < frame_tick + 1;
+}
+
+template <class P>
+bool TextureCache<P>::DepthTargetWrittenBeforeThisFrame() noexcept {
+    if (!maxwell3d || !maxwell3d->regs.zeta_enable) {
+        return false;
+    }
+    std::scoped_lock lock{mutex};
+    if (maxwell3d->dirty.flags[Dirty::RenderTargets] ||
+        maxwell3d->dirty.flags[Dirty::ZetaBuffer]) {
+        return false;
+    }
+    if (!rt_depth_image_id) {
+        return false;
+    }
+    const ImageBase& image = slot_images[rt_depth_image_id];
     return image.first_written_frame != 0 && image.first_written_frame < frame_tick + 1;
 }
 

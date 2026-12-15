@@ -3114,27 +3114,35 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline) noexc
                regs.rt[rt_index].format != Tegra::RenderTargetFormat::NONE &&
                regs.color_mask[regs.color_mask_common ? 0 : rt_index].raw != 0;
     };
+    // An unlent draw's lookup asks GPURender's texture cache.
+    const auto written_before_frame = [](auto&& query) {
+        if (!VideoCommon::GpuSplit::LendsToRender()) {
+            return query();
+        }
+        auto& split = VideoCommon::GpuSplit::Get();
+        split.NoteLookupLend();
+        bool written{};
+        split.LendRender([&] { written = query(); });
+        return written;
+    };
+    const bool depth_only_history = VideoCore::PortSwitches::DepthOnlyHistory();
     const bool depth_tested =
         native
             ? mode != NativePendingMode::Wait && regs.zeta_enable != 0 &&
                   regs.depth_test_enable != 0 &&
-                  ColorWritesHaveHistory(
+                  NativeDrawHasHistory(
                       std::min<u32>(regs.rt_control.count,
                                     static_cast<u32>(Maxwell::NumRenderTargets)),
                       [&regs](u32 i) { return regs.rt_control.Map(i); }, writes_color,
-                      [this](u32 rt_index) {
-                          if (!VideoCommon::GpuSplit::LendsToRender()) {
+                      [&](u32 rt_index) {
+                          return written_before_frame([&] {
                               return texture_cache.ColorTargetWrittenBeforeThisFrame(rt_index);
-                          }
-                          // An unlent draw's lookup asks GPURender's texture cache.
-                          auto& split = VideoCommon::GpuSplit::Get();
-                          split.NoteLookupLend();
-                          bool written{};
-                          split.LendRender([&] {
-                              written = texture_cache.ColorTargetWrittenBeforeThisFrame(rt_index);
                           });
-                          return written;
-                      })
+                      },
+                      depth_only_history,
+                      depth_only_history && written_before_frame([&] {
+                          return texture_cache.DepthTargetWrittenBeforeThisFrame();
+                      }))
             : regs.zeta_enable != 0;
     // Native draws are judged by the heuristic only when a mode other than Wait is chosen.
     const bool can_discard = CanDiscardPendingDraw(

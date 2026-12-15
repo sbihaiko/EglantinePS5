@@ -506,6 +506,10 @@ public:
     /// draws every frame, rather than one it fills once (Eglantine #874).
     [[nodiscard]] bool ColorTargetWrittenBeforeThisFrame(u32 index) noexcept;
 
+    /// Whether the depth target was first written in an earlier frame. False while the render
+    /// targets are dirty, since the bound depth image is then not yet known.
+    [[nodiscard]] bool DepthTargetWrittenBeforeThisFrame() noexcept;
+
     [[nodiscard]] const RenderTargets& GetRenderTargets() const noexcept {
         return render_targets;
     }

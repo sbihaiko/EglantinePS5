@@ -126,6 +126,13 @@
 // - EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear leaves VertexBuffers and VertexInput on the
 //   back's engine for the next draw's pipeline lookup and BufferCache::UpdateVertexBuffers. Off,
 //   the clear takes both flags, as before.
+// SPEC 29, #136: the cold-cache freeze parts of conongnang/Lichii 0a108b0b5a:
+// - EDEN_NX2_PORT_DEPTH_ONLY_HISTORY=1: a native draw that writes no color (a shadow map) skips
+//   with the pending pipeline when its depth target was first written in an earlier frame. Off, it
+//   waits for the build, as before.
+// - EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: a frame destroys an eighth of the sentenced image backlog,
+//   at least 256 MiB, and all of it under memory pressure. Off, every free sentenced image is
+//   destroyed in the frame, as before.
 namespace VideoCore::PortSwitches {
 
 inline std::atomic<bool> g_phase9{false};
@@ -174,6 +181,8 @@ inline std::atomic<bool> g_uniform_keep_shrink{false};
 inline std::atomic<bool> g_payload_page_tag{false};
 inline std::atomic<bool> g_payload_cache_guard_skip{false};
 inline std::atomic<bool> g_vertex_repack_mask{false};
+inline std::atomic<bool> g_depth_only_history{false};
+inline std::atomic<bool> g_paced_image_destroy{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -247,6 +256,10 @@ inline void ReadSwitch() {
                                      std::memory_order_relaxed);
     g_vertex_repack_mask.store(Parse("EDEN_NX2_PORT_VERTEX_REPACK_MASK"),
                                std::memory_order_relaxed);
+    g_depth_only_history.store(Parse("EDEN_NX2_PORT_DEPTH_ONLY_HISTORY"),
+                               std::memory_order_relaxed);
+    g_paced_image_destroy.store(Parse("EDEN_NX2_PORT_PACED_IMAGE_DESTROY"),
+                                std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -499,6 +512,16 @@ inline void ReadSwitch() {
 /// and lends a repacked draw before storing any mask. Off, it stores the mask first, as before.
 [[nodiscard]] inline bool VertexRepackMaskPlan() noexcept {
     return g_vertex_repack_mask.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DEPTH_ONLY_HISTORY=1: a draw without color output takes history from its depth.
+[[nodiscard]] inline bool DepthOnlyHistory() noexcept {
+    return g_depth_only_history.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_PACED_IMAGE_DESTROY=1: the sentenced image backlog is destroyed in paced frames.
+[[nodiscard]] inline bool PacedImageDestroy() noexcept {
+    return g_paced_image_destroy.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
