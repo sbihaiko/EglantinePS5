@@ -809,6 +809,7 @@ bool TextureCache<P>::OverlapHasNewerData(ImageId image_id, const ImageBase& ima
     const u64 tick = image.modification_tick;
     const DAddr begin = image.cpu_addr;
     const DAddr end = image.cpu_addr + image.guest_size_bytes;
+    landed_bands.AppendNewer(keep, begin, end, tick, keep_ticks, image.load_tick);
     const DAddr first_page = begin >> OverlapPageBits;
     const DAddr last_page = (end - 1) >> OverlapPageBits;
     // Only the bytes newer data owns are kept: small targets packed together share pages, and
@@ -1376,7 +1377,7 @@ template <class P>
 void TextureCache<P>::KeepNewerLanded(const ImageBase& image, u64 tick, KeepRanges& keep,
                                       std::span<const WritebackRanges::TickedRange> queued) {
     keep.clear();
-    if (overlap_writeback_ranges.empty()) {
+    if (overlap_writeback_ranges.empty() && landed_bands.Empty()) {
         return;
     }
     const auto waiting = [this, queued](const WritebackRange& range) {
@@ -1394,6 +1395,10 @@ void TextureCache<P>::KeepNewerLanded(const ImageBase& image, u64 tick, KeepRang
             });
     };
     ForEachWrittenRange(image, [&](DAddr begin, DAddr end) {
+        landed_bands.AppendNewer(keep, begin, end, tick);
+        if (overlap_writeback_ranges.empty()) {
+            return;
+        }
         const DAddr first_page = begin >> OverlapPageBits;
         const DAddr last_page = (end - 1) >> OverlapPageBits;
         for (DAddr page = first_page; page <= last_page; ++page) {
@@ -1532,7 +1537,8 @@ template <class P>
 bool TextureCache<P>::WriteBackImage(const ImageBase& image,
                                      std::span<const BufferImageCopy> copies,
                                      std::span<const u8> data, const KeepRanges& keep,
-                                     std::shared_ptr<Tegra::MemoryManager> memory) {
+                                     std::shared_ptr<Tegra::MemoryManager> memory,
+                                     std::optional<std::pair<DAddr, u64>> landed) {
     const bool verify_mapping = memory != nullptr;
     if (!verify_mapping) {
         memory = WriteBackMemory(image);
@@ -1554,7 +1560,9 @@ bool TextureCache<P>::WriteBackImage(const ImageBase& image,
         return true;
     }
     if (False(image.flags & ImageFlagBits::Sparse)) {
-        ClearStale(image.cpu_addr, image.guest_size_bytes, clear_native_order);
+        const auto [clear_addr, clear_size] =
+            landed ? *landed : std::pair<DAddr, u64>{image.cpu_addr, image.guest_size_bytes};
+        ClearStale(clear_addr, clear_size, clear_native_order);
     } else {
         ClearStaleGpu(*memory, image.gpu_addr, image.guest_size_bytes, clear_native_order);
     }
@@ -3014,7 +3022,8 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, u32 clear_layers) {
             constexpr auto rt_fast_mask =
                 ImageFlagBits::GpuModified | ImageFlagBits::CpuModified |
                 ImageFlagBits::SparseTiles | ImageFlagBits::SparseLayers |
-                ImageFlagBits::UnwrittenSparse | ImageFlagBits::GuestReplacedContents;
+                ImageFlagBits::UnwrittenSparse | ImageFlagBits::GuestReplacedContents |
+                ImageFlagBits::RearmAfterBand;
             for (u32 mask = rt_active_mask; mask != 0; mask &= mask - 1) {
                 const u32 index = static_cast<u32>(std::countr_zero(mask));
                 const ImageId image_id = index < NUM_RT ? rt_image_id[index] : rt_depth_image_id;
@@ -3443,7 +3452,7 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
 }
 
 template <class P>
-void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
+void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool guest_writes) {
     std::optional<Eden::Performance::Timer> cost_timer;
     if constexpr (std::is_same_v<Runtime, Vulkan::TextureCacheRuntime>) {
         if (Eden::Performance::vulkan_cost_enabled.load(std::memory_order_relaxed))
@@ -3661,15 +3670,29 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         }
         return;
     }
+    const bool band_reads = !guest_writes && WritebackSwitches::BandDownloads();
     boost::container::small_vector<ImageId, 16> images;
-    ForEachImageInRegion(cpu_addr, size, [this, &images](ImageId image_id, ImageBase& image) {
+    boost::container::small_vector<std::pair<ImageId, DownloadBand>, 4> bands;
+    ForEachImageInRegion(cpu_addr, size, [&](ImageId image_id, ImageBase& image) {
         if (!IsDownloadable(image)) {
             return;
+        }
+        if (band_reads) {
+            const DAddr begin = (std::max)(cpu_addr, image.cpu_addr);
+            const DAddr end = (std::min)(cpu_addr + size, image.cpu_addr + image.guest_size_bytes);
+            const bool whole = begin == image.cpu_addr &&
+                               end == image.cpu_addr + image.guest_size_bytes;
+            if (!whole) {
+                if (const auto band = MakeDownloadBand(image.info, image.cpu_addr, begin, end)) {
+                    bands.emplace_back(image_id, *band);
+                    return;
+                }
+            }
         }
         image.flags &= ~ImageFlagBits::GpuModified;
         images.push_back(image_id);
     });
-    if (images.empty()) {
+    if (images.empty() && bands.empty()) {
         return;
     }
     const StutterTrace::SiteScope site{StutterTrace::Site::TextureDownload};
@@ -3728,6 +3751,40 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         pending.push_back(Pending{image_id, map, std::move(copies)});
     }
     flush_pending();
+    for (const auto& [image_id, band] : bands) {
+        Image& image = slot_images[image_id];
+        auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
+        auto copies = FullDownloadCopies(image.info);
+        copies.clear();
+        copies.push_back(band.copy);
+        image.DownloadMemory(map, copies);
+        runtime.Finish();
+        KeepRanges keep;
+        KeepNewerLanded(image, image.modification_tick, keep);
+        if (!landed.empty()) {
+            const DAddr band_end = band.guest_end;
+            for (const TickedRange& range : landed) {
+                if (range.tick > image.modification_tick && range.begin < band_end &&
+                    band.guest_begin < range.end) {
+                    keep.emplace_back((std::max)(range.begin, band.guest_begin),
+                                      (std::min)(range.end, band_end));
+                }
+            }
+        }
+        const std::pair landed_band{band.guest_begin, band.guest_end - band.guest_begin};
+        if (WriteBackImage(image, copies, map.mapped_span, keep, {}, landed_band)) {
+            landed_bands.Record(band.guest_begin, band.guest_end, image.modification_tick,
+                                image.guest_size_bytes);
+            for (AsyncOverlapDownload& download : async_overlap_downloads) {
+                if (!download.cancelled) {
+                    WritebackRanges::KeepNewerBytes(download, band.guest_begin, band.guest_end,
+                                                    image.modification_tick);
+                }
+            }
+            image.flags |= ImageFlagBits::RearmAfterBand;
+            NoteFlushed(image);
+        }
+    }
 }
 
 template <class P>
@@ -8166,8 +8223,10 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
 
 template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
-    if (False(image.flags & ImageFlagBits::GpuModified)) {
+    if (False(image.flags & ImageFlagBits::GpuModified) ||
+        True(image.flags & ImageFlagBits::RearmAfterBand)) {
         ArmImageReadTraps(image);
+        image.flags &= ~ImageFlagBits::RearmAfterBand;
     }
     image.flags |= ImageFlagBits::GpuModified;
     if (VideoCore::PortSwitches::NativeLayout()) {
