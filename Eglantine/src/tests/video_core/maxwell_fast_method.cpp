@@ -3223,3 +3223,78 @@ TEST_CASE("EDEN_NX2_PORT_FRONT_METHOD_FLAGS is read once at start and is off by 
     ReadSwitch();
     REQUIRE(FrontMethodFlags());
 }
+
+TEST_CASE("EDEN_NX2_PORT_FRONT_SLOW is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_FRONT_SLOW");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_FRONT_SLOW");
+    ReadSwitch();
+    REQUIRE_FALSE(FrontSlow());
+    setenv("EDEN_NX2_PORT_FRONT_SLOW", "1", 1);
+    ReadSwitch();
+    REQUIRE(FrontSlow());
+}
+
+TEST_CASE("EDEN_NX2_PORT_CBUF_RANGES is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_CBUF_RANGES");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_CBUF_RANGES");
+    ReadSwitch();
+    REQUIRE_FALSE(CbufRanges());
+    setenv("EDEN_NX2_PORT_CBUF_RANGES", "1", 1);
+    ReadSwitch();
+    REQUIRE(CbufRanges());
+}
+
+TEST_CASE("EDEN_NX2_PORT_ATOMIC_READ_RANGES is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_ATOMIC_READ_RANGES");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_ATOMIC_READ_RANGES");
+    ReadSwitch();
+    REQUIRE_FALSE(AtomicReadRanges());
+    setenv("EDEN_NX2_PORT_ATOMIC_READ_RANGES", "1", 1);
+    ReadSwitch();
+    REQUIRE(AtomicReadRanges());
+}
+
+TEST_CASE("EDEN_NX2_PORT_HLE_SENT is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_HLE_SENT");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_HLE_SENT");
+    ReadSwitch();
+    REQUIRE_FALSE(HleSent());
+    setenv("EDEN_NX2_PORT_HLE_SENT", "1", 1);
+    ReadSwitch();
+    REQUIRE(HleSent());
+}
+
+TEST_CASE("EDEN_NX2_PORT_RECHECK_GEN is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_RECHECK_GEN");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_RECHECK_GEN");
+    ReadSwitch();
+    REQUIRE_FALSE(RecheckGen());
+    setenv("EDEN_NX2_PORT_RECHECK_GEN", "1", 1);
+    ReadSwitch();
+    REQUIRE(RecheckGen());
+}

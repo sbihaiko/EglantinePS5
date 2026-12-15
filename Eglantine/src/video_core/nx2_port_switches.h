@@ -222,6 +222,11 @@ inline std::atomic<bool> g_cb_page{false};
 inline std::atomic<bool> g_seq_cst{false};
 inline std::atomic<bool> g_inval_single_pass{false};
 inline std::atomic<bool> g_front_method_flags{false};
+inline std::atomic<bool> g_front_slow{false};
+inline std::atomic<bool> g_cbuf_ranges{false};
+inline std::atomic<bool> g_atomic_read_ranges{false};
+inline std::atomic<bool> g_hle_sent{false};
+inline std::atomic<bool> g_recheck_gen{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -323,6 +328,12 @@ inline void ReadSwitch() {
                               std::memory_order_relaxed);
     g_front_method_flags.store(Parse("EDEN_NX2_PORT_FRONT_METHOD_FLAGS"),
                                std::memory_order_relaxed);
+    g_front_slow.store(Parse("EDEN_NX2_PORT_FRONT_SLOW"), std::memory_order_relaxed);
+    g_cbuf_ranges.store(Parse("EDEN_NX2_PORT_CBUF_RANGES"), std::memory_order_relaxed);
+    g_atomic_read_ranges.store(Parse("EDEN_NX2_PORT_ATOMIC_READ_RANGES"),
+                               std::memory_order_relaxed);
+    g_hle_sent.store(Parse("EDEN_NX2_PORT_HLE_SENT"), std::memory_order_relaxed);
+    g_recheck_gen.store(Parse("EDEN_NX2_PORT_RECHECK_GEN"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -683,6 +694,38 @@ inline void ReadSwitch() {
 /// flags per method. Off, it tests them on each write, as before.
 [[nodiscard]] inline bool FrontMethodFlags() noexcept {
     return g_front_method_flags.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FRONT_SLOW=1: Front returns the live front on the fast path before calling
+/// FrontSlow to build or refresh it. Off, every call takes FrontSlow, as before.
+[[nodiscard]] inline bool FrontSlow() noexcept {
+    return g_front_slow.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CBUF_RANGES=1: a compute pipeline records the fixed constant buffer byte ranges
+/// its handles read, and an owed list word is checked only against those ranges. Off, it checks
+/// the whole enabled constant buffers, as before.
+[[nodiscard]] inline bool CbufRanges() noexcept {
+    return g_cbuf_ranges.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_ATOMIC_READ_RANGES=1: deferred CPU read ranges use atomic loads and stores, and
+/// FlushRegion skips the buffer cache lock for a clean range that cannot need a download. Off,
+/// FlushRegion always takes the lock, as before.
+[[nodiscard]] inline bool AtomicReadRanges() noexcept {
+    return g_atomic_read_ranges.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_HLE_SENT=1: render view Pack updates each HLE word it sends in place. Off, it
+/// copies all HLE words after packing, as before.
+[[nodiscard]] inline bool HleSent() noexcept {
+    return g_hle_sent.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_RECHECK_GEN=1: the post-fence invalidation recheck runs only when an image or
+/// query filter generation moved since the first scan. Off, it always rechecks, as before.
+[[nodiscard]] inline bool RecheckGen() noexcept {
+    return g_recheck_gen.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

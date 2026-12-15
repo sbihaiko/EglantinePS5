@@ -3584,7 +3584,8 @@ private:
     // Split GPU thread, macros on the front (FrontCallMethod): the front's state, and whether
     // the front owns the macro code and bindings (the back thread then leaves them alone).
     struct FrontState;
-    FrontState& Front(Core::System& system, VideoCommon::GpuSplit& split);
+    inline FrontState& Front(Core::System& system, VideoCommon::GpuSplit& split);
+    FrontState& FrontSlow(Core::System& system, VideoCommon::GpuSplit& split);
     void ReleaseFront();
     void FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
                     bool is_last_call, bool from_macro);
@@ -3613,6 +3614,7 @@ private:
     void FrontVerify(VideoCommon::GpuSplit& split, FrontState& state);
     void FinishFrontMacro(Core::System& system);
     std::unique_ptr<FrontState> front;
+    u32 front_split_start{};
     bool front_macros{};
     std::array<std::array<u64, Regs::MaxConstBuffers>, Regs::MaxShaderStage> cb_bind_map_serial{};
     std::array<std::array<bool, 32>, Regs::MaxShaderStage> cb_bind_seen{};

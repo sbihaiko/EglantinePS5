@@ -15,6 +15,7 @@
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 #include "video_core/renderer_vulkan/pipeline_build_trace.h"
@@ -234,20 +235,58 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
         info.texture_buffer_descriptors.empty() && info.image_buffer_descriptors.empty() &&
         std::ranges::none_of(info.image_descriptors, &Shader::ImageDescriptor::is_byte_addressed) &&
         !GetUpscalerTrace().enabled;
-    const auto add_handle_cbufs = [this](const auto& descriptors) {
+    const bool cbuf_ranges = VideoCore::PortSwitches::CbufRanges();
+    const auto add_handle_cbufs = [this, cbuf_ranges](const auto& descriptors) {
         for (const auto& desc : descriptors) {
+            if (!cbuf_ranges) {
+                if constexpr (requires { desc.handle_program; }) {
+                    if (desc.handle_program != ~0U) {
+                        handle_cbufs = ~0U;
+                    }
+                }
+                if constexpr (requires { desc.secondary_cbuf_index; }) {
+                    if (desc.has_secondary) {
+                        handle_cbufs |=
+                            desc.secondary_cbuf_index < 32 ? 1U << desc.secondary_cbuf_index : ~0U;
+                    }
+                }
+                handle_cbufs |= desc.cbuf_index < 32 ? 1U << desc.cbuf_index : ~0U;
+                continue;
+            }
             if constexpr (requires { desc.handle_program; }) {
                 if (desc.handle_program != ~0U) {
                     handle_cbufs = ~0U;
+                    dynamic_handle_cbufs = ~0U;
+                    continue;
                 }
             }
             if constexpr (requires { desc.secondary_cbuf_index; }) {
                 if (desc.has_secondary) {
-                    handle_cbufs |=
-                        desc.secondary_cbuf_index < 32 ? 1U << desc.secondary_cbuf_index : ~0U;
+                    if (desc.secondary_cbuf_index < 32) {
+                        handle_cbufs |= 1U << desc.secondary_cbuf_index;
+                        handle_cbuf_ranges.push_back(
+                            {desc.secondary_cbuf_index, desc.secondary_cbuf_offset, sizeof(u32)});
+                    } else {
+                        handle_cbufs = ~0U;
+                        dynamic_handle_cbufs = ~0U;
+                    }
                 }
             }
-            handle_cbufs |= desc.cbuf_index < 32 ? 1U << desc.cbuf_index : ~0U;
+            if (desc.cbuf_index < 32) {
+                handle_cbufs |= 1U << desc.cbuf_index;
+                u32 bytes = 2 * sizeof(u64);
+                if constexpr (requires { desc.size_shift; }) {
+                    bytes = desc.count == 0
+                                ? 0U
+                                : ((desc.count - 1) << desc.size_shift) + sizeof(u32);
+                }
+                if (bytes != 0) {
+                    handle_cbuf_ranges.push_back({desc.cbuf_index, desc.cbuf_offset, bytes});
+                }
+            } else {
+                handle_cbufs = ~0U;
+                dynamic_handle_cbufs = ~0U;
+            }
         }
     };
     add_handle_cbufs(info.storage_buffers_descriptors);

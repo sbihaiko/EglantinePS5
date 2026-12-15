@@ -266,8 +266,13 @@ void Writes::PackInto(Maxwell3D& engine, bool events, Packet& packet) {
         return;
     }
     for (size_t i = 0; i < HleWords.size(); ++i) {
-        if (reg_array[HleWords[i]] != hle_sent[i]) {
-            Note(HleWords[i]);
+        const u32 index = HleWords[i];
+        const u32 val = reg_array[index];
+        if (val != hle_sent[i]) {
+            if (VideoCore::PortSwitches::HleSent()) {
+                hle_sent[i] = val;
+            }
+            Note(index);
         }
     }
     key_words_written |= key_dirty != 0;
@@ -297,7 +302,10 @@ void Writes::PackInto(Maxwell3D& engine, bool events, Packet& packet) {
             }
         }
     }
-    std::ranges::transform(HleWords, hle_sent.begin(), [&](u32 index) { return reg_array[index]; });
+    if (!VideoCore::PortSwitches::HleSent()) {
+        std::ranges::transform(HleWords, hle_sent.begin(),
+                               [&](u32 index) { return reg_array[index]; });
+    }
     if ((binds[0] | binds[1]) != 0) {
         const size_t bind_count =
             static_cast<size_t>(std::popcount(binds[0]) + std::popcount(binds[1]));

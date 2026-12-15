@@ -597,13 +597,20 @@ public:
     /// ranges, and no GPU-modified range on the pages it visits.
     [[nodiscard]] bool DownloadsNothing(DAddr device_addr, u64 size) {
         if constexpr (USE_MEMORY_MAPS) {
-            if (download_cpu_read_ranges) {
+            if (download_cpu_read_ranges.load(std::memory_order_relaxed)) {
                 return false;
             }
         }
         const DAddr begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
         return !IsRegionGpuModified(begin, end - begin);
+    }
+
+    [[nodiscard]] bool HasDeferredCpuReadRanges() const noexcept {
+        if constexpr (USE_MEMORY_MAPS) {
+            return download_cpu_read_ranges.load(std::memory_order_acquire);
+        }
+        return false;
     }
 
     /// Whether every byte the bound compute storage and texture buffers would mark GPU-written
@@ -1319,7 +1326,7 @@ private:
     /// Ranges the guest CPU read after GPU writes. A read that must flush downloads the GPU
     /// writes in all of them, so the reads that usually follow it find nothing left to flush.
     Common::RangeSet<DAddr> cpu_read_ranges;
-    bool download_cpu_read_ranges{};
+    std::atomic<bool> download_cpu_read_ranges{};
     Common::RangeSet<DAddr> gpu_modified_ranges;
     std::deque<Common::RangeSet<DAddr>> committed_gpu_modified_ranges;
 

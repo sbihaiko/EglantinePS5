@@ -525,7 +525,7 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
         } else {
             if constexpr (USE_MEMORY_MAPS) {
                 cpu_read_ranges.Add(area->start_address, area->end_address - area->start_address);
-                download_cpu_read_ranges = true;
+                download_cpu_read_ranges.store(true, std::memory_order_release);
             }
             // The core consumed this trap before GetFlushArea. Forget it so the next GPU write
             // really rearms the core instead of being skipped by the deduplication cache.
@@ -544,8 +544,8 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
 template <class P>
 void BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
     if constexpr (USE_MEMORY_MAPS) {
-        if (download_cpu_read_ranges) {
-            download_cpu_read_ranges = false;
+        if (download_cpu_read_ranges.load(std::memory_order_relaxed)) {
+            download_cpu_read_ranges.store(false, std::memory_order_release);
             boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges{{device_addr, size}};
             cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
                 gpu_modified_ranges.ForEachInRange(lower, upper - lower,
@@ -691,8 +691,8 @@ void BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
         RecordEarlyDownloads();
         // The ranges DownloadMemory takes: the guest CPU soon reads those it read before too.
         boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges{{device_addr, size}};
-        if (download_cpu_read_ranges) {
-            download_cpu_read_ranges = false;
+        if (download_cpu_read_ranges.load(std::memory_order_relaxed)) {
+            download_cpu_read_ranges.store(false, std::memory_order_release);
             cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
                 gpu_modified_ranges.ForEachInRange(
                     lower, upper - lower,
@@ -1207,8 +1207,8 @@ Nx2UnlentReadDownload<Handle, typename P::Async_Buffer> BufferCache<P>::PrepareU
             }
             early_pages.clear();
         }
-        if (download_cpu_read_ranges) {
-            download_cpu_read_ranges = false;
+        if (download_cpu_read_ranges.load(std::memory_order_relaxed)) {
+            download_cpu_read_ranges.store(false, std::memory_order_release);
             cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
                 gpu_modified_ranges.ForEachInRange(
                     lower, upper - lower,

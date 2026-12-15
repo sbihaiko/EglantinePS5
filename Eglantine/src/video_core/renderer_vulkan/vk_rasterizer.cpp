@@ -3959,20 +3959,61 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     // buffers itself, and an owed list word there would read its placeholder.
     if (slots.HasOwed()) {
         const auto& cbufs = qmd.const_buffer_config;
-        for (u32 bits = pipeline->HandleConstBuffers() & qmd.const_buffer_enable_mask; bits != 0;
-             bits &= bits - 1) {
-            const u32 index = static_cast<u32>(std::countr_zero(bits));
-            if (index >= cbufs.size()) {
-                break;
+        if (!VideoCore::PortSwitches::CbufRanges()) {
+            for (u32 bits = pipeline->HandleConstBuffers() & qmd.const_buffer_enable_mask;
+                 bits != 0; bits &= bits - 1) {
+                const u32 index = static_cast<u32>(std::countr_zero(bits));
+                if (index >= cbufs.size()) {
+                    break;
+                }
+                const GPUVAddr address = cbufs[index].Address();
+                const u32 size = cbufs[index].size;
+                if (address == 0 || size == 0) {
+                    continue;
+                }
+                for (const auto& [device_addr, bytes] :
+                     gpu_memory->GetSubmappedDeviceRange(address, size)) {
+                    if (slots.Owes(device_addr, bytes)) {
+                        return lend(Lent::ListOwed);
+                    }
+                }
             }
-            const GPUVAddr address = cbufs[index].Address();
-            const u32 size = cbufs[index].size;
-            if (address == 0 || size == 0) {
-                continue;
+        } else {
+            const auto range_owes = [&](GPUVAddr address, u32 bytes_len) {
+                for (const auto& [device_addr, bytes] :
+                     gpu_memory->GetSubmappedDeviceRange(address, bytes_len)) {
+                    if (slots.Owes(device_addr, bytes)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            const u32 dyn_mask =
+                pipeline->DynamicHandleConstBuffers() & qmd.const_buffer_enable_mask;
+            for (u32 bits = dyn_mask; bits != 0; bits &= bits - 1) {
+                const u32 index = static_cast<u32>(std::countr_zero(bits));
+                if (index >= cbufs.size()) {
+                    break;
+                }
+                const GPUVAddr address = cbufs[index].Address();
+                const u32 size = cbufs[index].size;
+                if (address != 0 && size != 0 && range_owes(address, size)) {
+                    return lend(Lent::ListOwed);
+                }
             }
-            for (const auto& [device_addr, bytes] :
-                 gpu_memory->GetSubmappedDeviceRange(address, size)) {
-                if (slots.Owes(device_addr, bytes)) {
+            for (const auto& range : pipeline->HandleConstBufferRanges()) {
+                if (range.cbuf_index >= cbufs.size() ||
+                    ((qmd.const_buffer_enable_mask >> range.cbuf_index) & 1) == 0 ||
+                    ((dyn_mask >> range.cbuf_index) & 1) != 0) {
+                    continue;
+                }
+                const GPUVAddr base = cbufs[range.cbuf_index].Address();
+                const u32 cbuf_size = cbufs[range.cbuf_index].size;
+                if (base == 0 || range.offset >= cbuf_size) {
+                    continue;
+                }
+                const u32 clamped = (std::min)(range.size, cbuf_size - range.offset);
+                if (clamped != 0 && range_owes(base + range.offset, clamped)) {
                     return lend(Lent::ListOwed);
                 }
             }
@@ -4977,8 +5018,15 @@ void RasterizerVulkan::FlushRegionImpl(DAddr addr, u64 size, VideoCommon::CacheT
             if (clean && True(which & CacheType::BufferCache)) {
                 clean = !buffer_cache_runtime.Nx2Slots().Owes(addr, size);
                 if (clean) {
-                    std::scoped_lock lock{buffer_cache.mutex};
-                    clean = buffer_cache.DownloadsNothing(addr, size);
+                    const DAddr begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+                    const DAddr end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+                    if (!VideoCore::PortSwitches::AtomicReadRanges() ||
+                        buffer_cache.HasDeferredCpuReadRanges() ||
+                        !Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
+                        Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                        std::scoped_lock lock{buffer_cache.mutex};
+                        clean = buffer_cache.DownloadsNothing(addr, size);
+                    }
                 }
             }
             if (clean && True(which & CacheType::QueryCache)) {
@@ -5391,6 +5439,11 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         return false;
     };
     const bool single_pass = VideoCore::PortSwitches::InvalSinglePass();
+    const bool recheck_gen = VideoCore::PortSwitches::RecheckGen();
+    const u64 scan_tex_gen = recheck_gen ? texture_cache.page_filter.Generation() : 0;
+    const u64 scan_qry_gen =
+        recheck_gen && True(rest & CacheType::QueryCache) ? query_cache.page_filter.Generation()
+                                                          : 0;
     std::optional<Site> first;
     bool may_be_gpu_written = true;
     if (single_pass) {
@@ -5571,9 +5624,13 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             split.StampWrite(addr, size, VideoCommon::GpuSplit::Writer::Gather);
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        first = hit();
-        if (first && !posts) {
-            return lend(Site::Recheck);
+        if (!recheck_gen || texture_cache.page_filter.Generation() != scan_tex_gen ||
+            (True(rest & CacheType::QueryCache) &&
+             query_cache.page_filter.Generation() != scan_qry_gen)) {
+            first = hit();
+            if (first && !posts) {
+                return lend(Site::Recheck);
+            }
         }
     }
     const bool insert_clean = (phase9 || phase10 || back_loop) && !first && ampere &&
