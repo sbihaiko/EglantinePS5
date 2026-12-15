@@ -826,8 +826,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         indirect_reset_enabled = !value || std::string_view{value} != "0";
     }
     // EDEN_NX2_PORT_PERF_CACHES (#46): the per-draw dynamic state mask keeps the fast-delta
-    // pipeline keys stable. Off, the mask stays clear and every draw takes the full path.
-    if (VideoCore::PortSwitches::PerfCaches()) {
+    // pipeline keys stable. EDEN_NX2_PORT_DYNAMIC_STATES_FAST uses the same mask to skip clean
+    // dynamic state updates. Off both, the mask stays clear and every draw takes the full path.
+    if (VideoCore::PortSwitches::PerfCaches() || VideoCore::PortSwitches::DynamicStatesFast()) {
         for (size_t i = Dirty::First; i < Dirty::Last; ++i) {
             dynamic_state_mask[i] = true;
         }
@@ -7746,6 +7747,21 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         far_plane_draw = far_plane;
         flags[Dirty::DepthBiasEnable] = true;
         flags[Dirty::DepthClampEnable] = true;
+    }
+
+    if (VideoCore::PortSwitches::DynamicStatesFast()) {
+        const bool blending_clean =
+            !device.IsExtExtendedDynamicState3BlendingSupported() ||
+            (pipeline ? pipeline->ColorOutputMask() : ~0U) == last_color_output_mask;
+        const auto driver_id = device.GetDriverID();
+        const bool amd_logic_op =
+            driver_id == VkDriverIdKHR::VK_DRIVER_ID_AMD_OPEN_SOURCE ||
+            driver_id == VkDriverIdKHR::VK_DRIVER_ID_AMD_PROPRIETARY;
+        if (!emulated_mesh && !topology_changed && !far_plane && !state_tracker.StencilReset() &&
+            device.IsExtExtendedDynamicStateSupported() && blending_clean && !amd_logic_op &&
+            (flags & dynamic_state_mask).none()) [[likely]] {
+            return;
+        }
     }
 
     UpdateViewportsState(regs);

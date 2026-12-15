@@ -227,6 +227,10 @@ inline std::atomic<bool> g_cbuf_ranges{false};
 inline std::atomic<bool> g_atomic_read_ranges{false};
 inline std::atomic<bool> g_hle_sent{false};
 inline std::atomic<bool> g_recheck_gen{false};
+inline std::atomic<bool> g_cb_data{false};
+inline std::atomic<bool> g_dynamic_states_fast{false};
+inline std::atomic<bool> g_back_macro_kind{false};
+inline std::atomic<bool> g_rt_failed_cache{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -334,6 +338,11 @@ inline void ReadSwitch() {
                                std::memory_order_relaxed);
     g_hle_sent.store(Parse("EDEN_NX2_PORT_HLE_SENT"), std::memory_order_relaxed);
     g_recheck_gen.store(Parse("EDEN_NX2_PORT_RECHECK_GEN"), std::memory_order_relaxed);
+    g_cb_data.store(Parse("EDEN_NX2_PORT_CB_DATA"), std::memory_order_relaxed);
+    g_dynamic_states_fast.store(Parse("EDEN_NX2_PORT_DYNAMIC_STATES_FAST"),
+                                std::memory_order_relaxed);
+    g_back_macro_kind.store(Parse("EDEN_NX2_PORT_BACK_MACRO_KIND"), std::memory_order_relaxed);
+    g_rt_failed_cache.store(Parse("EDEN_NX2_PORT_RT_FAILED_CACHE"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -726,6 +735,33 @@ inline void ReadSwitch() {
 /// query filter generation moved since the first scan. Off, it always rechecks, as before.
 [[nodiscard]] inline bool RecheckGen() noexcept {
     return g_recheck_gen.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CB_DATA=1: consecutive front constant buffer slot writes coalesce into one
+/// CbData ring entry. Off, each write is a method entry, as before.
+[[nodiscard]] inline bool CbData() noexcept {
+    return g_cb_data.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DYNAMIC_STATES_FAST=1: UpdateDynamicStates returns early when no dirty flag in
+/// the dynamic state mask is set and the pipeline blending state is clean. Off, it updates all
+/// dynamic state on every draw, as before.
+[[nodiscard]] inline bool DynamicStatesFast() noexcept {
+    return g_dynamic_states_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_MACRO_KIND=1: the front records each macro start as front or back in a flat
+/// vector and skips the back lookup for known front macros. Off, every macro asks the back lookup,
+/// as before.
+[[nodiscard]] inline bool BackMacroKind() noexcept {
+    return g_back_macro_kind.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_RT_FAILED_CACHE=1: render target binding records a failed view so the next
+/// update retries only when a failure happened. Off, every update looks for failed targets, as
+/// before.
+[[nodiscard]] inline bool RtFailedCache() noexcept {
+    return g_rt_failed_cache.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

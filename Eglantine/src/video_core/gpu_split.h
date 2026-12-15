@@ -1121,6 +1121,9 @@ public:
     /// anywhere. Port of Damfortx's state blocks (76548f0bf1), after #717's StateDelta.
     void StateWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 value,
                     std::array<u8, 2> flags, bool breaks, bool anywhere) {
+        if (cb_count != 0) [[unlikely]] {
+            FlushCbDataSlow();
+        }
         if (VideoCore::PortSwitches::FrontSkipSame() &&
             FrontSkipSameDrop(engine, method, value)) {
             return;
@@ -1138,6 +1141,33 @@ public:
             state_breaks = true;
         }
         state_anywhere = state_anywhere || anywhere;
+    }
+
+    /// Consecutive Maxwell3D const_buffer.buffer[0..15] writes from the front (not in replay),
+    /// coalesced into one CbData entry (WriteConstBufferBlock) and one NoteWrite on flush.
+    void CbDataWrite(Tegra::Engines::EngineInterface* engine, Tegra::MemoryManager& memory,
+                     u32 slot, GPUVAddr gpu_addr, u32 value, bool anywhere) {
+        if (state_count != 0) [[unlikely]] {
+            FlushStateSlow();
+        }
+        if (cb_count != 0 &&
+            (engine != cb_engine || cb_count == MaxCbWords ||
+             gpu_addr != cb_start_addr + u64{cb_count} * sizeof(u32))) {
+            FlushCbDataSlow();
+        }
+        if (cb_count == 0) {
+            cb_engine = engine;
+            cb_memory = &memory;
+            cb_start_addr = gpu_addr;
+            cb_slot_mask = 0;
+            cb_anywhere = anywhere;
+        } else {
+            cb_anywhere = cb_anywhere || anywhere;
+        }
+        const u32 idx = cb_count++;
+        cb_words[idx] = value;
+        cb_slot_mask |= static_cast<u16>(1u << slot);
+        cb_slot_last[slot] = static_cast<u8>(idx);
     }
 
     /// Defer flag: the call doesn't end fast draw reuse (nx2_fast_draw.h).
@@ -1236,7 +1266,7 @@ public:
     /// runs its idle hook (the deferred submit) and sleeps now instead of spinning for more, as it
     /// did when every poll drained (Drain asks for the hook), but without the wait.
     void SettleIdleBack() {
-        if (state_count != 0) {
+        if (state_count != 0 || cb_count != 0) {
             Publish();
             return;
         }
@@ -1575,13 +1605,18 @@ private:
                                  static_cast<size_t>(payload[function_words])});
     }
 
-    /// Sends the state writes gathered so far (before any other entry, publish or wait).
+    /// Sends the state or constant-buffer writes gathered so far (before any other entry,
+    /// publish or wait).
     void FlushState() {
-        if (state_count != 0) {
+        if (state_count != 0) [[unlikely]] {
             FlushStateSlow();
+        }
+        if (cb_count != 0) [[unlikely]] {
+            FlushCbDataSlow();
         }
     }
     void FlushStateSlow();
+    void FlushCbDataSlow();
 
     /// Room for an entry of `words` at the write position (never across the ring's end).
     u64* Reserve(size_t words) {
@@ -1782,6 +1817,16 @@ private:
     bool state_anywhere{};
     std::array<u64, StateFlagWords> state_flags{};
     std::array<u64, MaxStateWrites> state_writes{};
+    /// Consecutive const_buffer.buffer[0..15] writes being gathered (CbDataWrite).
+    static constexpr u32 MaxCbWords = 64;
+    Tegra::Engines::EngineInterface* cb_engine{};
+    Tegra::MemoryManager* cb_memory{};
+    GPUVAddr cb_start_addr{};
+    u32 cb_count{};
+    u16 cb_slot_mask{};
+    bool cb_anywhere{};
+    std::array<u8, 16> cb_slot_last{};
+    std::array<u32, MaxCbWords> cb_words{};
 
     // Back side, in its own block.
     alignas(128) Tegra::Engines::EngineInterface* back_engine{};

@@ -3298,3 +3298,63 @@ TEST_CASE("EDEN_NX2_PORT_RECHECK_GEN is read once at start and is off by default
     ReadSwitch();
     REQUIRE(RecheckGen());
 }
+
+TEST_CASE("EDEN_NX2_PORT_CB_DATA is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_CB_DATA");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_CB_DATA");
+    ReadSwitch();
+    REQUIRE_FALSE(CbData());
+    setenv("EDEN_NX2_PORT_CB_DATA", "1", 1);
+    ReadSwitch();
+    REQUIRE(CbData());
+}
+
+TEST_CASE("EDEN_NX2_PORT_DYNAMIC_STATES_FAST is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_DYNAMIC_STATES_FAST");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_DYNAMIC_STATES_FAST");
+    ReadSwitch();
+    REQUIRE_FALSE(DynamicStatesFast());
+    setenv("EDEN_NX2_PORT_DYNAMIC_STATES_FAST", "1", 1);
+    ReadSwitch();
+    REQUIRE(DynamicStatesFast());
+}
+
+TEST_CASE("EDEN_NX2_PORT_BACK_MACRO_KIND is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_BACK_MACRO_KIND");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_BACK_MACRO_KIND");
+    ReadSwitch();
+    REQUIRE_FALSE(BackMacroKind());
+    setenv("EDEN_NX2_PORT_BACK_MACRO_KIND", "1", 1);
+    ReadSwitch();
+    REQUIRE(BackMacroKind());
+}
+
+TEST_CASE("EDEN_NX2_PORT_RT_FAILED_CACHE is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_RT_FAILED_CACHE");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_RT_FAILED_CACHE");
+    ReadSwitch();
+    REQUIRE_FALSE(RtFailedCache());
+    setenv("EDEN_NX2_PORT_RT_FAILED_CACHE", "1", 1);
+    ReadSwitch();
+    REQUIRE(RtFailedCache());
+}

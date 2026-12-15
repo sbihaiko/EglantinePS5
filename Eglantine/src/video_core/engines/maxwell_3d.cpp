@@ -1980,6 +1980,8 @@ struct Maxwell3D::FrontState {
     };
     /// By start in the macro code of back_generation, once called.
     std::vector<std::unique_ptr<BackMacro>> back_macros;
+    /// Flat classification per start PC: 0 = unknown, 1 = front, 2 = back (avoids pointer chase).
+    std::vector<u8> back_macro_kind;
     u64 back_generation{~u64{0}};
     std::vector<u32> back_demoted; ///< Starts of macros that wrote outside their write set
     /// The back's macro engine, its code a copy of the front's (when back_code_copied).
@@ -2489,7 +2491,18 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             break;
         default:
             if (method >= cb_data && method < cb_data + 16) {
-                fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] += sizeof(u32);
+                const u32 offset = fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)];
+                fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] = offset + sizeof(u32);
+                if (VideoCore::PortSwitches::CbData() && fs.state_blocks && !flags.back_owned &&
+                    fs.control != Regs::ShadowRamControl::Replay) [[likely]] {
+                    const GPUVAddr cb_base =
+                        (GPUVAddr{fs.regs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |
+                        fs.regs[MAXWELL3D_REG_INDEX(const_buffer.address_low)];
+                    split.CbDataWrite(this, memory_manager, method - cb_data, cb_base + offset,
+                                      value, fs.draw_pending);
+                    fs.sink_pending = false;
+                    return;
+                }
             } else if (!FrontHandledOutsideDrawManager(method)) {
                 fs.draw_pending = true;
             }
@@ -2759,7 +2772,14 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                                  fs.parameters[0] == 0 && IsPredicateMacro(fs, method, start);
     const bool predicate = predicate_macro && cond_back == 1;
     const bool verify = predicate_macro && cond_back == 2;
-    const bool on_back = !predicate && !verify && FrontRunOnBack(system, split, fs, engine, start);
+    const bool on_back =
+        !predicate && !verify &&
+        (VideoCore::PortSwitches::BackMacroKind() &&
+                 fs.back_generation == engine.native_code_generation &&
+                 start < fs.back_macro_kind.size() && fs.back_macro_kind[start] == 1 &&
+                 fs.back_escapes.load(std::memory_order_relaxed) == fs.back_escapes_seen
+             ? false
+             : FrontRunOnBack(system, split, fs, engine, start));
     if (!on_back) {
         VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
         // EDEN_NX2_PORT_MEM_FAST (#60): without a front hold there is nothing to concretize,
@@ -2963,6 +2983,10 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         for (const auto& macro : fs.back_macros) {
             if (macro && macro->back && macro->escaped.load(std::memory_order_relaxed)) {
                 macro->back = false;
+                if (VideoCore::PortSwitches::BackMacroKind() &&
+                    macro->start < fs.back_macro_kind.size()) {
+                    fs.back_macro_kind[macro->start] = 1;
+                }
                 fs.back_demoted.push_back(macro->start);
                 LOG_ERROR(HW_GPU,
                           "Split back macro at {:#x} wrote outside the registers its code "
@@ -2980,6 +3004,9 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         }
         fs.back_macros.clear();
         fs.back_macros.resize(engine.native_code.size() / 3);
+        if (VideoCore::PortSwitches::BackMacroKind()) {
+            fs.back_macro_kind.assign(engine.native_code.size() / 3, 0);
+        }
         fs.back_generation = engine.native_code_generation;
         fs.back_code_copied = false;
     } else if (fs.back_escapes.load(std::memory_order_relaxed) != fs.back_escapes_seen) {
@@ -3024,6 +3051,9 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
                                      : reason);
             }
         }
+    }
+    if (VideoCore::PortSwitches::BackMacroKind() && start < fs.back_macro_kind.size()) {
+        fs.back_macro_kind[start] = known->back ? 2 : 1;
     }
     if (!known->back) {
         return false;

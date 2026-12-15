@@ -630,6 +630,12 @@ void GpuSplit::Stop() {
     state_breaks = false;
     state_anywhere = false;
     state_flags.fill(0);
+    cb_engine = nullptr;
+    cb_memory = nullptr;
+    cb_start_addr = 0;
+    cb_count = 0;
+    cb_slot_mask = 0;
+    cb_anywhere = false;
     back_engine = nullptr;
     front_macros = false;
     published.store(0, std::memory_order_relaxed);
@@ -1461,6 +1467,27 @@ void GpuSplit::FlushStateSlow() {
     }
     state_breaks = false;
     state_anywhere = false;
+}
+
+void GpuSplit::FlushCbDataSlow() {
+    const u32 count = std::exchange(cb_count, 0);
+    const u16 slot_mask = std::exchange(cb_slot_mask, 0);
+    auto* const engine = cb_engine;
+    auto* const memory = cb_memory;
+    const GPUVAddr start_addr = cb_start_addr;
+    const bool anywhere = std::exchange(cb_anywhere, false);
+    SelectEngine(engine);
+    const size_t size = 3 + (count + 1) / 2;
+    u64* const entry = Reserve(size);
+    entry[0] = static_cast<u64>(Kind::CbData) | (u64{slot_mask} << 16) | (u64{count} << 32);
+    std::memcpy(entry + 1, cb_slot_last.data(), sizeof(cb_slot_last));
+    entry[size - 1] = 0;
+    std::memcpy(entry + 3, cb_words.data(), size_t{count} * sizeof(u32));
+    Commit(size);
+    if (anywhere) {
+        NoteCacheWrite();
+    }
+    NoteWrite(*memory, start_addr, size_t{count} * sizeof(u32));
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
