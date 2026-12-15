@@ -441,6 +441,7 @@ class Launcher
     std::vector<ModRow> mod_list_;
     ListView mod_rows_;
     int game_options_ = 0;          // the category a game's own settings dialog shows
+    bool home_shortcut_ = false;    // the game's home screen tile, read when its dialog opens
     ListView option_rows_;          // its rows
     std::atomic<bool> prepare_stop_{false};
     std::future<bool> prepare_;                    // the reading, while it runs

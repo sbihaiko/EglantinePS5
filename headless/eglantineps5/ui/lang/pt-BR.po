@@ -994,6 +994,18 @@ msgstr "Coreano"
 msgid "Language"
 msgstr "Idioma"
 
+msgid "Home screen shortcut"
+msgstr "Atalho na tela inicial"
+
+msgid "Could not change the home screen shortcut. Please try again."
+msgstr "Não foi possível alterar o atalho na tela inicial. Tente de novo."
+
+msgid "Added to the home screen."
+msgstr "Adicionado à tela inicial."
+
+msgid "Removed from the home screen."
+msgstr "Removido da tela inicial."
+
 #: pe/ui/library.cpp, pe/ui/settings.cpp
 msgid "LANGUAGE"
 msgstr "IDIOMA"

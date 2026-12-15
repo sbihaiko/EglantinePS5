@@ -15,6 +15,8 @@
 #include "game_name.h"
 #include "native_directory.h"
 #include "extracted_game.h"
+#include "env_file.h"
+#include "forwarder_tile.h"
 #include "pe/core/strings.hpp"
 #include "radio_input.h"
 #include "remote/backends.h"
@@ -36,6 +38,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
@@ -1353,6 +1356,57 @@ bool EdenServices::set_game_settings(std::uint64_t title_id, const pe::ui::GameS
     const bool saved = Eden::SaveGameSettings(title_id, value);
     if (!saved) Eden::Report("settings", "Could not write game settings");
     return saved;
+}
+
+namespace {
+
+bool HomeShortcutSwitch() {
+    static const bool enabled = Eden::EnvFile::Truthy(std::getenv("EDEN_HOME_SHORTCUT"));
+    return enabled;
+}
+
+bool HomeShortcutSweepSwitch() {
+    static const bool enabled = Eden::EnvFile::Truthy(std::getenv("EDEN_HOME_SHORTCUT_SWEEP"));
+    return enabled;
+}
+
+std::string HomeShortcutRoot() {
+    return std::string{Eden::Forwarder::kHomebrewRoot};
+}
+
+}  // namespace
+
+bool EdenServices::home_shortcut_enabled() {
+    return HomeShortcutSwitch();
+}
+
+bool EdenServices::home_shortcut(const pe::ui::Game& game) {
+    return HomeShortcutSwitch() && Eden::Forwarder::Exists(HomeShortcutRoot(), game_path(game.file));
+}
+
+bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {
+    if (!HomeShortcutSwitch()) return false;
+    const std::string root = HomeShortcutRoot();
+    const std::string rom = game_path(game.file);
+    if (!on) {
+        Eden::Forwarder::Remove(root, rom);
+        return !Eden::Forwarder::Exists(root, rom);
+    }
+    std::error_code ec;
+    if (rom.empty() || !std::filesystem::is_regular_file(rom, ec)) return false;
+    std::string png = Eden::Forwarder::CoverPng(game.cover);
+    if (png.empty()) png = Eden::Forwarder::PlaceholderPng();
+    const std::string id = Eden::Forwarder::Create(root, Eden::AppFile("forwarder/template"), rom, game.name,
+                                                   "EglantinePS5 " + version(), png);
+    return !id.empty();
+}
+
+std::vector<std::string> EdenServices::sweep_home_shortcuts(const std::vector<std::string>& live_files) {
+    std::vector<std::string> lines;
+    if (HomeShortcutSweepSwitch())
+        Eden::Forwarder::SweepOrphans(HomeShortcutRoot(), live_files,
+                                      [&](const std::string& line) { lines.push_back(line); });
+    return lines;
 }
 
 pe::ui::Preferences EdenServices::preferences() {

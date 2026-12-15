@@ -41,6 +41,10 @@ public:
     bool set_docked(std::uint64_t title_id, bool docked) override;
     pe::ui::GameSettings game_settings(std::uint64_t title_id) override;
     bool set_game_settings(std::uint64_t title_id, const pe::ui::GameSettings& settings) override;
+    bool home_shortcut_enabled() override;
+    bool home_shortcut(const pe::ui::Game& game) override;
+    bool set_home_shortcut(const pe::ui::Game& game, bool on) override;
+    std::vector<std::string> sweep_home_shortcuts(const std::vector<std::string>& live_files) override;
 
     pe::ui::Preferences preferences() override;
     bool set_preferences(const pe::ui::Preferences& preferences) override;

@@ -125,6 +125,21 @@ void Launcher::apply_games(std::vector<Game> games)
     const std::string selected = library_.selected < static_cast<int>(games_.size()) ?
                                      games_[static_cast<std::size_t>(library_.selected)].file :
                                      std::string{};
+    {
+        // A tile starts its game by its path, so the live set is the path of each local game.
+        std::vector<std::string> live_paths;
+        live_paths.reserve(games.size());
+        for (const Game &game : games)
+        {
+            if (game.remote)
+                continue;
+            const std::string path = services_.game_path(game.file);
+            if (!path.empty())
+                live_paths.push_back(path);
+        }
+        for (const std::string &line : services_.sweep_home_shortcuts(live_paths))
+            sys::log("%s", line.c_str());
+    }
     games_ = std::move(games);
     for (Game &game : games_)
         game.name = shown_name(fonts_.font, game.name, game.file);
