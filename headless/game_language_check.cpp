@@ -26,6 +26,11 @@ enum class Lang : uint8_t {
     Thai,
 };
 
+// Stands in for NS::GetSupportedLanguageFlag, which the host check cannot include.
+uint32_t Flag(Lang lang) {
+    return 1U << static_cast<uint32_t>(lang);
+}
+
 constexpr std::array<Lang, 18> kBrazilianPortugueseFirmware = {
     Lang::BrazilianPortuguese, Lang::Portuguese, Lang::LatinAmericanSpanish, Lang::AmericanEnglish,
     Lang::BritishEnglish, Lang::Japanese, Lang::French, Lang::German, Lang::Spanish, Lang::Italian,
@@ -50,12 +55,12 @@ constexpr std::array<Lang, 18> kBrazilianPortugueseOrder = {
 
 // Each pair resolves to its earlier language, which fixes the whole order.
 template <std::size_t N>
-void ExpectPairwiseOrder(Lang chosen, const std::array<Lang, N>& firmware, const std::array<Lang, N>& expected) {
+void ExpectPairwiseOrder(const std::array<Lang, N>& priorities, const std::array<Lang, N>& expected) {
     for (std::size_t i = 0; i < N; ++i) {
-        assert(ResolveGameLanguage(chosen, LanguageFlag(expected[i]), firmware) == expected[i]);
+        assert(ResolveGameLanguage(Flag(expected[i]), priorities, Flag) == expected[i]);
         for (std::size_t j = i + 1; j < N; ++j) {
-            const uint32_t supported = LanguageFlag(expected[i]) | LanguageFlag(expected[j]);
-            assert(ResolveGameLanguage(chosen, supported, firmware) == expected[i]);
+            const uint32_t supported = Flag(expected[i]) | Flag(expected[j]);
+            assert(ResolveGameLanguage(supported, priorities, Flag) == expected[i]);
         }
     }
 }
@@ -63,26 +68,26 @@ void ExpectPairwiseOrder(Lang chosen, const std::array<Lang, N>& firmware, const
 
 int main() {
     // Criterion 1: Brazilian Portuguese first, then European Portuguese, American English, British English.
-    ExpectPairwiseOrder(Lang::BrazilianPortuguese, kBrazilianPortugueseFirmware, kBrazilianPortugueseOrder);
-    assert(ResolveGameLanguage(Lang::BrazilianPortuguese, LanguageFlag(Lang::Portuguese) | LanguageFlag(Lang::AmericanEnglish),
-                               kBrazilianPortugueseFirmware) == Lang::Portuguese);
-    assert(ResolveGameLanguage(Lang::BrazilianPortuguese, LanguageFlag(Lang::BritishEnglish) | LanguageFlag(Lang::Spanish),
-                               kBrazilianPortugueseFirmware) == Lang::BritishEnglish);
+    ExpectPairwiseOrder(kBrazilianPortugueseFirmware, kBrazilianPortugueseOrder);
+    assert(ResolveGameLanguage(Flag(Lang::Portuguese) | Flag(Lang::AmericanEnglish), kBrazilianPortugueseFirmware, Flag) ==
+           Lang::Portuguese);
+    assert(ResolveGameLanguage(Flag(Lang::BritishEnglish) | Flag(Lang::Spanish), kBrazilianPortugueseFirmware, Flag) ==
+           Lang::BritishEnglish);
 
     // Criterion 2: Latin American Spanish and Spanish come after both English entries.
-    const uint32_t spanish = LanguageFlag(Lang::LatinAmericanSpanish) | LanguageFlag(Lang::Spanish);
-    assert(ResolveGameLanguage(Lang::BrazilianPortuguese, spanish | LanguageFlag(Lang::BritishEnglish),
-                               kBrazilianPortugueseFirmware) == Lang::BritishEnglish);
-    assert(ResolveGameLanguage(Lang::BrazilianPortuguese, spanish | LanguageFlag(Lang::AmericanEnglish),
-                               kBrazilianPortugueseFirmware) == Lang::AmericanEnglish);
+    const uint32_t spanish = Flag(Lang::LatinAmericanSpanish) | Flag(Lang::Spanish);
+    assert(ResolveGameLanguage(spanish | Flag(Lang::BritishEnglish), kBrazilianPortugueseFirmware, Flag) ==
+           Lang::BritishEnglish);
+    assert(ResolveGameLanguage(spanish | Flag(Lang::AmericanEnglish), kBrazilianPortugueseFirmware, Flag) ==
+           Lang::AmericanEnglish);
 
     // Criterion 3: any other chosen language keeps the firmware order.
-    ExpectPairwiseOrder(Lang::Japanese, kJapaneseFirmware, kJapaneseFirmware);
-    assert(ResolveGameLanguage(Lang::Japanese, LanguageFlag(Lang::Spanish) | LanguageFlag(Lang::LatinAmericanSpanish),
-                               kJapaneseFirmware) == Lang::LatinAmericanSpanish);
+    ExpectPairwiseOrder(kJapaneseFirmware, kJapaneseFirmware);
+    assert(ResolveGameLanguage(Flag(Lang::Spanish) | Flag(Lang::LatinAmericanSpanish), kJapaneseFirmware, Flag) ==
+           Lang::LatinAmericanSpanish);
 
     // No supported language: the chosen one stays.
-    assert(ResolveGameLanguage(Lang::BrazilianPortuguese, 0, kBrazilianPortugueseFirmware) == Lang::BrazilianPortuguese);
-    assert(ResolveGameLanguage(Lang::Japanese, 0, kJapaneseFirmware) == Lang::Japanese);
+    assert(ResolveGameLanguage(0, kBrazilianPortugueseFirmware, Flag) == Lang::BrazilianPortuguese);
+    assert(ResolveGameLanguage(0, kJapaneseFirmware, Flag) == Lang::Japanese);
     return 0;
 }

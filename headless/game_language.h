@@ -6,18 +6,16 @@
 #include <cstddef>
 #include <cstdint>
 
-template <typename Lang>
-constexpr uint32_t LanguageFlag(Lang lang) {
-    return 1U << static_cast<uint32_t>(lang);
-}
-
-// First supported language in the chosen language's order, else chosen. Brazilian Portuguese order: issue #147.
-template <typename Lang, std::size_t N>
-Lang ResolveGameLanguage(Lang chosen, uint32_t supported, const std::array<Lang, N>& firmware) {
+// The first language of the priority list that the game supports, else the chosen language. The list starts
+// with the chosen language. flag_of gives a language's bit in supported (NS::GetSupportedLanguageFlag).
+// Brazilian Portuguese order: issue #147.
+template <typename Lang, std::size_t N, typename FlagOf>
+Lang ResolveGameLanguage(uint32_t supported, const std::array<Lang, N>& priorities, FlagOf flag_of) {
+    const Lang chosen = priorities.front();
     if (chosen == Lang::BrazilianPortuguese)
         for (const Lang lang : {Lang::BrazilianPortuguese, Lang::Portuguese, Lang::AmericanEnglish, Lang::BritishEnglish})
-            if (supported & LanguageFlag(lang)) return lang;
-    for (const Lang lang : firmware)
-        if (supported & LanguageFlag(lang)) return lang;
+            if (supported & flag_of(lang)) return lang;
+    for (const Lang lang : priorities)
+        if (supported & flag_of(lang)) return lang;
     return chosen;
 }

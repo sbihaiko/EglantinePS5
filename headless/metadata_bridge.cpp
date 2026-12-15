@@ -435,7 +435,7 @@ int eden_game_language(const char* rom_path, const char* keys_dir, uint64_t titl
     const auto application = NS::ConvertToApplicationLanguage(codes[static_cast<std::size_t>(chosen)]);
     const auto* priorities = application ? NS::GetApplicationLanguagePriorityList(*application) : nullptr;
     if (!supported || !priorities) return chosen;
-    const auto language = ResolveGameLanguage(*application, supported, *priorities);
+    const auto language = ResolveGameLanguage(supported, *priorities, NS::GetSupportedLanguageFlag);
     const auto match = NS::ConvertToLanguageCode(language);
     for (std::size_t i = 0; match && i < codes.size(); ++i)
         if (codes[i] == *match) return static_cast<int>(i);
