@@ -8,7 +8,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <thread>
 #include <vector>
 
@@ -133,16 +132,6 @@ TEST_CASE("HostMemory: Simple unmap and remap", "[common]") {
 
     mem.Map(0x7000, 0x2000, 0x5000, PERMS, HEAP);
     REQUIRE(data[0x3000] == 50);
-}
-
-TEST_CASE("HostMemory: Two guest blocks in one process are both freed", "[common]") {
-    auto first = std::make_unique<HostMemory>(BACKING_SIZE, 0);
-    auto second = std::make_unique<HostMemory>(BACKING_SIZE, 0);
-    REQUIRE(first->BackingBasePointer() != nullptr);
-    REQUIRE(second->BackingBasePointer() != nullptr);
-    first.reset();
-    REQUIRE(second->BackingBasePointer() != nullptr);
-    second.reset();
 }
 
 TEST_CASE("HostMemory: Nieche allocation", "[common]") {

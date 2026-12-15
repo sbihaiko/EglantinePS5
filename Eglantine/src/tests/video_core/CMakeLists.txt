@@ -40,6 +40,7 @@ add_executable(video_core_tests
     eden_profile.cpp
     fermi2d_dst_bytes.cpp
     h264_bit_writer.cpp
+    guest_memory_blocks.cpp
     heap_cap.cpp
     lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
