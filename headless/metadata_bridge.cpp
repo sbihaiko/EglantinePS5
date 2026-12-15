@@ -1,4 +1,5 @@
 #include "extracted_game.h"
+#include "game_language.h"
 #include "game_name.h"
 #include "metadata_bridge.h"
 #include "assets_dir.h"
@@ -434,12 +435,10 @@ int eden_game_language(const char* rom_path, const char* keys_dir, uint64_t titl
     const auto application = NS::ConvertToApplicationLanguage(codes[static_cast<std::size_t>(chosen)]);
     const auto* priorities = application ? NS::GetApplicationLanguagePriorityList(*application) : nullptr;
     if (!supported || !priorities) return chosen;
-    for (const auto language : *priorities) {
-        if ((supported & NS::GetSupportedLanguageFlag(language)) == 0) continue;
-        const auto match = NS::ConvertToLanguageCode(language);
-        for (std::size_t i = 0; match && i < codes.size(); ++i)
-            if (codes[i] == *match) return static_cast<int>(i);
-    }
+    const auto language = ResolveGameLanguage(*application, supported, *priorities);
+    const auto match = NS::ConvertToLanguageCode(language);
+    for (std::size_t i = 0; match && i < codes.size(); ++i)
+        if (codes[i] == *match) return static_cast<int>(i);
     return chosen;
 }
 
