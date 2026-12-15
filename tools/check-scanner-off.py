@@ -96,7 +96,9 @@ with tempfile.TemporaryDirectory(prefix="eden-scanner-off-") as work:
         sys.stderr.write(result.stdout + result.stderr)
         sys.exit(f"scanner switch check failed: exit {result.returncode}")
 
-# The switch: read once, exact "1", default off.
+# The switch: read once, exact "1", default off, and defined before ScannerLoop uses it.
+if service.find("bool ScannerOff() noexcept {") > service.find("void ScannerLoop(SparseRange* range) {"):
+    sys.exit("ScannerOff is defined after ScannerLoop uses it")
 READ_ONCE = re.compile(
     r'static const bool off = \[\] \{ '
     r'const char\* value = std::getenv\("EDEN_CRAM_SCAN_OFF"\); '
