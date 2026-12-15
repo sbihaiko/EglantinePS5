@@ -963,7 +963,8 @@ void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, s
     }
 }
 
-void MemoryManager::WriteConstantBufferData(DAddr device_addr, const void* data, std::size_t size) {
+void MemoryManager::WriteConstantBufferData(DAddr device_addr, const void* data, std::size_t size,
+                                            u8* single_page_ptr) {
     const bool mem_fast = VideoCore::PortSwitches::MemFast();
     if (VideoCore::PortSwitches::Phase10() ||
         VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
@@ -971,23 +972,32 @@ void MemoryManager::WriteConstantBufferData(DAddr device_addr, const void* data,
     }
     VideoCommon::GpuSplit::Get().StampWrite(device_addr, size,
                                             VideoCommon::GpuSplit::Writer::ConstantData);
-    const auto* src = static_cast<const u8*>(data);
-    for (DAddr address = device_addr; address < device_addr + size;) {
-        const std::size_t amount = (std::min<std::size_t>)(
-            device_addr + size - address, Core::DEVICE_PAGESIZE - (address & Core::DEVICE_PAGEMASK));
-        if (u8* const physical = memory.GetPointer<u8>(address)) {
-            // EDEN_NX2_PORT_MEM_FAST (#60): small constant buffer writes copy inline. Off, every
-            // page copy is a memcpy, as before the port.
-            if (mem_fast) {
-                SmallCopyBytes(physical, src, amount);
-            } else {
-                std::memcpy(physical, src, amount);
-            }
+    if (single_page_ptr != nullptr) [[likely]] {
+        if (mem_fast) {
+            SmallCopyBytes(single_page_ptr, data, size);
         } else {
-            memory.WriteKept(address, src, amount);
+            std::memcpy(single_page_ptr, data, size);
         }
-        address += amount;
-        src += amount;
+    } else {
+        const auto* src = static_cast<const u8*>(data);
+        for (DAddr address = device_addr; address < device_addr + size;) {
+            const std::size_t amount = (std::min<std::size_t>)(
+                device_addr + size - address,
+                Core::DEVICE_PAGESIZE - (address & Core::DEVICE_PAGEMASK));
+            if (u8* const physical = memory.GetPointer<u8>(address)) {
+                // EDEN_NX2_PORT_MEM_FAST (#60): small constant buffer writes copy inline. Off,
+                // every page copy is a memcpy, as before the port.
+                if (mem_fast) {
+                    SmallCopyBytes(physical, src, amount);
+                } else {
+                    std::memcpy(physical, src, amount);
+                }
+            } else {
+                memory.WriteKept(address, src, amount);
+            }
+            address += amount;
+            src += amount;
+        }
     }
     RecordConstantBufferWrite(device_addr, size);
 }

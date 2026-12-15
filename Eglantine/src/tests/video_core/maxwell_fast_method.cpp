@@ -3133,3 +3133,93 @@ TEST_CASE("EDEN_NX2_PORT_SYNC_FAST is read once at start and is off by default",
     ReadSwitch();
     REQUIRE(SyncFast());
 }
+
+TEST_CASE("EDEN_NX2_PORT_TRY_MEM_CHANGE is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_TRY_MEM_CHANGE");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_TRY_MEM_CHANGE");
+    ReadSwitch();
+    REQUIRE_FALSE(TryMemChange());
+    setenv("EDEN_NX2_PORT_TRY_MEM_CHANGE", "1", 1);
+    ReadSwitch();
+    REQUIRE(TryMemChange());
+}
+
+TEST_CASE("EDEN_NX2_PORT_HOST_PTR is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_HOST_PTR");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_HOST_PTR");
+    ReadSwitch();
+    REQUIRE_FALSE(HostPtr());
+    setenv("EDEN_NX2_PORT_HOST_PTR", "1", 1);
+    ReadSwitch();
+    REQUIRE(HostPtr());
+}
+
+TEST_CASE("EDEN_NX2_PORT_CB_PAGE is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_CB_PAGE");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_CB_PAGE");
+    ReadSwitch();
+    REQUIRE_FALSE(CbPage());
+    setenv("EDEN_NX2_PORT_CB_PAGE", "1", 1);
+    ReadSwitch();
+    REQUIRE(CbPage());
+}
+
+TEST_CASE("EDEN_NX2_PORT_SEQ_CST is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_SEQ_CST");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_SEQ_CST");
+    ReadSwitch();
+    REQUIRE_FALSE(SeqCst());
+    setenv("EDEN_NX2_PORT_SEQ_CST", "1", 1);
+    ReadSwitch();
+    REQUIRE(SeqCst());
+}
+
+TEST_CASE("EDEN_NX2_PORT_INVAL_SINGLE_PASS is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_INVAL_SINGLE_PASS");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_INVAL_SINGLE_PASS");
+    ReadSwitch();
+    REQUIRE_FALSE(InvalSinglePass());
+    setenv("EDEN_NX2_PORT_INVAL_SINGLE_PASS", "1", 1);
+    ReadSwitch();
+    REQUIRE(InvalSinglePass());
+}
+
+TEST_CASE("EDEN_NX2_PORT_FRONT_METHOD_FLAGS is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_FRONT_METHOD_FLAGS");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_FRONT_METHOD_FLAGS");
+    ReadSwitch();
+    REQUIRE_FALSE(FrontMethodFlags());
+    setenv("EDEN_NX2_PORT_FRONT_METHOD_FLAGS", "1", 1);
+    ReadSwitch();
+    REQUIRE(FrontMethodFlags());
+}

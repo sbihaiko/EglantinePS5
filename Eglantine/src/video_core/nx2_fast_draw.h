@@ -194,6 +194,16 @@ inline void BeginMemoryChange() {
     std::atomic_thread_fence(std::memory_order_seq_cst);
 }
 
+/// EDEN_NX2_PORT_TRY_MEM_CHANGE: fast path for guest writes while full fast draws are off.
+/// Returns false without touching the counter or the fence; the caller skips EndMemoryChange.
+[[nodiscard]] inline bool TryBeginMemoryChange() {
+    if (VideoCore::PortSwitches::TryMemChange() && !Enabled()) [[likely]] {
+        return false;
+    }
+    BeginMemoryChange();
+    return true;
+}
+
 /// Once the change landed. `changed` false ends a BeginMemoryChange that changed nothing.
 inline void EndMemoryChange(bool changed = true) {
     if (changed) {

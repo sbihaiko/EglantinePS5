@@ -11,6 +11,7 @@
 
 #include "common/common_types.h"
 #include "video_core/nx2_async_readback.h"
+#include "video_core/nx2_port_switches.h"
 
 namespace VideoCore {
 
@@ -89,9 +90,12 @@ public:
     /// A guest CPU write of [addr, addr + size) was collected: returns once its bytes may be
     /// stored.
     static void Await(DAddr addr, u64 size) noexcept {
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (!PortSwitches::SeqCst()) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+        }
         for (DownloadLandingState& source : states) {
-            const u64 sequence = source.sequence.load(std::memory_order_acquire);
+            const u64 sequence = source.sequence.load(
+                PortSwitches::SeqCst() ? std::memory_order_seq_cst : std::memory_order_acquire);
             if ((sequence & 1) != 0) {
                 Wait(source, sequence, addr, size);
             }

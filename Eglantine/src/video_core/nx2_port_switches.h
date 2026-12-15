@@ -216,6 +216,12 @@ inline std::atomic<bool> g_soft_release_fast{false};
 inline std::atomic<bool> g_uniform_delta_port{false};
 inline std::atomic<bool> g_posted_ops{false};
 inline std::atomic<bool> g_sync_fast{false};
+inline std::atomic<bool> g_try_mem_change{false};
+inline std::atomic<bool> g_host_ptr{false};
+inline std::atomic<bool> g_cb_page{false};
+inline std::atomic<bool> g_seq_cst{false};
+inline std::atomic<bool> g_inval_single_pass{false};
+inline std::atomic<bool> g_front_method_flags{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -308,6 +314,15 @@ inline void ReadSwitch() {
                                std::memory_order_relaxed);
     g_posted_ops.store(Parse("EDEN_NX2_PORT_POSTED_OPS"), std::memory_order_relaxed);
     g_sync_fast.store(Parse("EDEN_NX2_PORT_SYNC_FAST"), std::memory_order_relaxed);
+    g_try_mem_change.store(Parse("EDEN_NX2_PORT_TRY_MEM_CHANGE"),
+                           std::memory_order_relaxed);
+    g_host_ptr.store(Parse("EDEN_NX2_PORT_HOST_PTR"), std::memory_order_relaxed);
+    g_cb_page.store(Parse("EDEN_NX2_PORT_CB_PAGE"), std::memory_order_relaxed);
+    g_seq_cst.store(Parse("EDEN_NX2_PORT_SEQ_CST"), std::memory_order_relaxed);
+    g_inval_single_pass.store(Parse("EDEN_NX2_PORT_INVAL_SINGLE_PASS"),
+                              std::memory_order_relaxed);
+    g_front_method_flags.store(Parse("EDEN_NX2_PORT_FRONT_METHOD_FLAGS"),
+                               std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -632,6 +647,42 @@ inline void ReadSwitch() {
 /// Off, it takes the mutex every call, as before.
 [[nodiscard]] inline bool SyncFast() noexcept {
     return g_sync_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_TRY_MEM_CHANGE=1: a guest write skips the memory change fence while full fast
+/// draws are off. Off, every write flags a memory change, as before.
+[[nodiscard]] inline bool TryMemChange() noexcept {
+    return g_try_mem_change.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_HOST_PTR=1: rasterizer download and write callbacks pass the host pointer they
+/// already resolved. Off, they resolve it again, as before.
+[[nodiscard]] inline bool HostPtr() noexcept {
+    return g_host_ptr.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CB_PAGE=1: a single-page constant buffer write uses a cached device pointer.
+/// Off, it translates each page, as before.
+[[nodiscard]] inline bool CbPage() noexcept {
+    return g_cb_page.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SEQ_CST=1: dirty page and download runway ordering uses seq_cst operations
+/// without standalone fences. Off, the acquire and fence ordering stays, as before.
+[[nodiscard]] inline bool SeqCst() noexcept {
+    return g_seq_cst.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_INVAL_SINGLE_PASS=1: BackTakesInvalidation checks shader, image, query and
+/// GPU-written pages in one pass. Off, it makes separate passes, as before.
+[[nodiscard]] inline bool InvalSinglePass() noexcept {
+    return g_inval_single_pass.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FRONT_METHOD_FLAGS=1: the front caches fast-draw parameter and loop-method
+/// flags per method. Off, it tests them on each write, as before.
+[[nodiscard]] inline bool FrontMethodFlags() noexcept {
+    return g_front_method_flags.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

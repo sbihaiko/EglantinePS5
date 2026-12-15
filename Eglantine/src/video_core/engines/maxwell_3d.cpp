@@ -1647,25 +1647,50 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     // TranslationGeneration(), so checking it alone detects both GPU mapping changes and host
     // translation changes. With the switch off the fast path keys on MapSerial(), as before.
     const bool phase12 = VideoCore::PortSwitches::Phase12();
+    const bool cb_page = VideoCore::PortSwitches::CbPage();
+    const bool full_fast_draw = FastDraw::Enabled();
     const u64 serial = phase12 ? memory_manager.HostPointerSerial() : memory_manager.MapSerial();
+    const u64 host_serial = memory_manager.HostPointerSerial();
     const GPUVAddr tic = regs.tex_header.Address();
     const u64 tic_size = FastDrawHeadersSize(regs);
     const GPUVAddr tsc = regs.tex_sampler.Address();
     const u64 tsc_size = FastDrawSamplersSize(regs);
     BoundConstantBuffer& bound = bound_constant_buffer;
+    const bool header_miss =
+        cb_page && !full_fast_draw
+            ? false
+            : bound.tic != tic || bound.tic_size != tic_size || bound.tsc != tsc ||
+                  bound.tsc_size != tsc_size;
     if (bound.address != address || bound.size != size || bound.serial != serial ||
-        bound.tic != tic || bound.tic_size != tic_size || bound.tsc != tsc ||
-        bound.tsc_size != tsc_size) {
-        bound = {address, size, serial, tic, tic_size, tsc, tsc_size, 0};
+        header_miss || (cb_page && bound.host_serial != host_serial)) {
+        if (cb_page) {
+            bound = {};
+            bound.address = address;
+            bound.size = size;
+            bound.serial = serial;
+            bound.host_serial = host_serial;
+            bound.tic = tic;
+            bound.tic_size = tic_size;
+            bound.tsc = tsc;
+            bound.tsc_size = tsc_size;
+            bound.checked_headers = full_fast_draw;
+        } else {
+            bound = {address, size, serial, tic, tic_size, tsc, tsc_size, 0};
+        }
         const GPUVAddr end = address + size;
         const std::optional<DAddr> device =
             address != 0 && size != 0 && memory_manager.IsContinuousRange(address, size)
                 ? memory_manager.GpuToCpuAddress(address)
                 : std::nullopt;
-        // Data anywhere in a buffer over the headers, at its GPU addresses or through another
-        // mapping of their device memory, takes the general path, which checks each write.
-        if (device && !(address < tic + tic_size && tic < end) &&
-            !(address < tsc + tsc_size && tsc < end)) {
+        if (cb_page && !full_fast_draw) {
+            if (device) {
+                bound.device = *device;
+            }
+        } else if (device && !(address < tic + tic_size && tic < end) &&
+                   !(address < tsc + tsc_size && tsc < end)) {
+            // Data anywhere in a buffer over the headers, at its GPU addresses or through
+            // another mapping of their device memory, takes the general path, which checks
+            // each write.
             fast_draw_header_spans.Update(memory_manager, tic, tic_size);
             fast_draw_sampler_spans.Update(memory_manager, tsc, tsc_size);
             if (!fast_draw_header_spans.Intersects(*device, *device + size) &&
@@ -1689,13 +1714,19 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     // resolve read (a guest CPU write, watch change or sync since, or a page CPU writes to don't
     // notify): writes there count.
     const bool cached_unchanged =
-        FastDraw::Enabled() && !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
+        full_fast_draw && !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
         memory_manager.ConstantBufferDataMatches(device, data, bytes) &&
         FastDraw::HandleMemoryUnchanged() && memory_manager.IsDeviceRangeCached(device, bytes);
     if (!cached_unchanged) {
-        FastDraw::NoteConstantData(begin, begin + bytes);
-        // The delta is on: WriteBoundConstantBuffer returned early otherwise.
-        FastDraw::NoteDeviceDataUnchecked(device, device + bytes);
+        if (!cb_page || full_fast_draw) {
+            FastDraw::NoteConstantData(begin, begin + bytes);
+        }
+        if (cb_page) {
+            FastDraw::NoteDeviceData(device, device + bytes);
+        } else {
+            // The delta is on: WriteBoundConstantBuffer returned early otherwise.
+            FastDraw::NoteDeviceDataUnchecked(device, device + bytes);
+        }
     }
     // EDEN_NX2_PORT_FRAMEPACING (#46): on a cached page that is not GPU-written and whose data
     // already matches, the write is a no-op, so skip the stamp, the memcpy and the invalidation.
@@ -1703,7 +1734,22 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
         VideoCore::g_read_downloads.load(std::memory_order_relaxed) == 0) [[likely]] {
         return true;
     }
-    memory_manager.WriteConstantBufferData(device, data, bytes);
+    u8* single_page_ptr = nullptr;
+    if (cb_page) {
+        const DAddr page_offset = device & Core::DEVICE_PAGEMASK;
+        if (bytes <= Core::DEVICE_PAGESIZE - page_offset) [[likely]] {
+            const DAddr page = device >> Core::DEVICE_PAGEBITS;
+            if (bound.cached_page != page) {
+                bound.cached_page = page;
+                bound.cached_page_ptr =
+                    memory_manager.GetDevicePointer(page << Core::DEVICE_PAGEBITS);
+            }
+            if (bound.cached_page_ptr != nullptr) {
+                single_page_ptr = bound.cached_page_ptr + page_offset;
+            }
+        }
+    }
+    memory_manager.WriteConstantBufferData(device, data, bytes, single_page_ptr);
     return true;
 }
 

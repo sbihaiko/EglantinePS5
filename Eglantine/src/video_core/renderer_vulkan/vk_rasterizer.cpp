@@ -5390,10 +5390,40 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
         split.NoteInvalidation(lent);
         return false;
     };
-    // Shaders are looked up on the back as well: their invalidation stays lent.
-    if (std::ranges::any_of(ranges, [&](const auto& range) {
-            return valid(range) && pipeline_cache.page_filter.Any(range.first, range.second);
-        })) {
+    const bool single_pass = VideoCore::PortSwitches::InvalSinglePass();
+    std::optional<Site> first;
+    bool may_be_gpu_written = true;
+    if (single_pass) {
+        may_be_gpu_written = !Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
+        for (const auto& range : ranges) {
+            if (!valid(range)) {
+                continue;
+            }
+            if (pipeline_cache.page_filter.Any(range.first, range.second)) {
+                return lend(Site::Shader);
+            }
+            if (!first) {
+                if (texture_cache.page_filter.Any(range.first, range.second)) {
+                    first = Site::Texture;
+                } else if (True(rest & CacheType::QueryCache) &&
+                           query_cache.page_filter.Any(range.first, range.second)) {
+                    first = Site::Query;
+                }
+            }
+            if (!may_be_gpu_written) {
+                const DAddr begin = Common::AlignDown(range.first, Core::DEVICE_PAGESIZE);
+                const DAddr end =
+                    Common::AlignUp(range.first + range.second, Core::DEVICE_PAGESIZE);
+                if (Tegra::Nx2MayBeGpuWritten(begin, end - begin)) {
+                    may_be_gpu_written = true;
+                }
+            }
+        }
+    } else if (std::ranges::any_of(ranges, [&](const auto& range) {
+                   return valid(range) &&
+                          pipeline_cache.page_filter.Any(range.first, range.second);
+               })) {
+        // Shaders are looked up on the back as well: their invalidation stays lent.
         return lend(Site::Shader);
     }
     // EDEN_NX2_RENDER_POST_INVAL: GPURender's half (images, queries) is posted at this place.
@@ -5508,11 +5538,13 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             return true;
         }
     }
-    auto first = hit();
+    if (!single_pass) {
+        first = hit();
+    }
     if (first && !posts) {
         return lend(*first);
     }
-    {
+    if (!single_pass || may_be_gpu_written) {
         // Off the scheduler's owner, BufferCache::WriteMemory leaves out the download of
         // GPU-written bytes on the pages; only the back changes these ranges while it is not
         // lending. It uploads the write into the buffer instead where it collects the commands.
@@ -5532,7 +5564,7 @@ bool RasterizerVulkan::BackTakesInvalidation(std::span<const std::pair<DAddr, Si
             }
         }
     }
-    if (!first) {
+    if (!first && (!single_pass || split.Guarding())) {
         // GPURender registers images while the back goes on: stamp, fence, look again. Either
         // this sees its registration, or its upload sees the stamp (CheckRenderRead, must be 0).
         for (const auto& [addr, size] : ranges) {
