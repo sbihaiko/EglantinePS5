@@ -3209,21 +3209,6 @@ TEST_CASE("EDEN_NX2_PORT_INVAL_SINGLE_PASS is read once at start and is off by d
     REQUIRE(InvalSinglePass());
 }
 
-TEST_CASE("EDEN_NX2_PORT_FRONT_METHOD_FLAGS is read once at start and is off by default",
-          "[video_core][maxwell_fast_method][nx2]") {
-    using namespace VideoCore::PortSwitches;
-    SCOPE_EXIT {
-        unsetenv("EDEN_NX2_PORT_FRONT_METHOD_FLAGS");
-        ReadSwitch();
-    };
-    unsetenv("EDEN_NX2_PORT_FRONT_METHOD_FLAGS");
-    ReadSwitch();
-    REQUIRE_FALSE(FrontMethodFlags());
-    setenv("EDEN_NX2_PORT_FRONT_METHOD_FLAGS", "1", 1);
-    ReadSwitch();
-    REQUIRE(FrontMethodFlags());
-}
-
 TEST_CASE("EDEN_NX2_PORT_FRONT_SLOW is read once at start and is off by default",
           "[video_core][maxwell_fast_method][nx2]") {
     using namespace VideoCore::PortSwitches;

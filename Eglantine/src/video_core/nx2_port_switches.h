@@ -221,7 +221,6 @@ inline std::atomic<bool> g_host_ptr{false};
 inline std::atomic<bool> g_cb_page{false};
 inline std::atomic<bool> g_seq_cst{false};
 inline std::atomic<bool> g_inval_single_pass{false};
-inline std::atomic<bool> g_front_method_flags{false};
 inline std::atomic<bool> g_front_slow{false};
 inline std::atomic<bool> g_cbuf_ranges{false};
 inline std::atomic<bool> g_atomic_read_ranges{false};
@@ -330,8 +329,6 @@ inline void ReadSwitch() {
     g_seq_cst.store(Parse("EDEN_NX2_PORT_SEQ_CST"), std::memory_order_relaxed);
     g_inval_single_pass.store(Parse("EDEN_NX2_PORT_INVAL_SINGLE_PASS"),
                               std::memory_order_relaxed);
-    g_front_method_flags.store(Parse("EDEN_NX2_PORT_FRONT_METHOD_FLAGS"),
-                               std::memory_order_relaxed);
     g_front_slow.store(Parse("EDEN_NX2_PORT_FRONT_SLOW"), std::memory_order_relaxed);
     g_cbuf_ranges.store(Parse("EDEN_NX2_PORT_CBUF_RANGES"), std::memory_order_relaxed);
     g_atomic_read_ranges.store(Parse("EDEN_NX2_PORT_ATOMIC_READ_RANGES"),
@@ -697,12 +694,6 @@ inline void ReadSwitch() {
 /// GPU-written pages in one pass. Off, it makes separate passes, as before.
 [[nodiscard]] inline bool InvalSinglePass() noexcept {
     return g_inval_single_pass.load(std::memory_order_relaxed);
-}
-
-/// EDEN_NX2_PORT_FRONT_METHOD_FLAGS=1: the front caches fast-draw parameter and loop-method
-/// flags per method. Off, it tests them on each write, as before.
-[[nodiscard]] inline bool FrontMethodFlags() noexcept {
-    return g_front_method_flags.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_FRONT_SLOW=1: Front returns the live front on the fast path before calling
