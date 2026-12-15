@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <utility>
 
 #include "common/common_types.h"
 #include "common/logging.h"
@@ -54,18 +55,29 @@ public:
         return false;
     }
 
-    /// Counts one skip at `now`. A skip past the window's end closes the window first.
+    /// Counts one skip at `now`. A skip past the window's end closes the window first. The first
+    /// skip of a window logs at once.
     void Note(Kind kind, Clock::time_point now) {
         if (!open) {
-            open = true;
-            start = now;
+            Open(now);
         } else if (now - start >= WindowLength) {
-            Print();
-            pending = {};
-            start = now;
+            Close();
+            Open(now);
         }
         if (kind == Kind::Draw) {
             ++pending.draws;
+            if (!logged && pending.draws == 1) {
+                Print();
+                logged = true;
+            }
+        }
+    }
+
+    /// Closes a window whose five seconds passed by `now` (the frame tick), so a burst with no
+    /// later skip still logs its total.
+    void Flush(Clock::time_point now) noexcept {
+        if (open && now - start >= WindowLength) {
+            Close();
         }
     }
 
@@ -76,6 +88,23 @@ public:
 private:
     static constexpr Clock::duration WindowLength = std::chrono::seconds{5};
 
+    void Open(Clock::time_point now) noexcept {
+        open = true;
+        start = now;
+        pending = {};
+        logged = false;
+    }
+
+    void Close() noexcept {
+        // The first skip already logged draws=1; close only adds a total when it counts more.
+        if (pending.draws > 1 || (pending.draws == 1 && !logged)) {
+            Print();
+        }
+        pending = {};
+        open = false;
+        logged = false;
+    }
+
     void Print() const {
         if (pending.draws == 0) {
             return;
@@ -85,10 +114,18 @@ private:
 
     bool enabled;
     bool open = false;
+    bool logged = false;
     Clock::time_point start{};
     Counts pending{};
 };
 
 using Window = BasicWindow<Vulkan::vk::Exception>;
+
+/// Runs a rasterizer draw preparation inside its skip window. RasterizerVulkan::PrepareDraw
+/// calls this, so a host test exercises the same entry point the console draw path uses.
+template <typename WindowType, typename Fn>
+bool RunDraw(WindowType& window, Fn&& fn) {
+    return window.Run(Kind::Draw, std::forward<Fn>(fn));
+}
 
 } // namespace Vulkan::OomSkip
