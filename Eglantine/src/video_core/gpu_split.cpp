@@ -444,10 +444,18 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         last_stamp_page = ~u64{0};
         // EDEN_NX2_PORT_PHASE14: the deeper pipeline gets a larger ring for a longer lead.
         // EDEN_NX2_PORT_PERF_GPU: the follower's default argument picks the ported ring (#96).
-        render_follower.emplace(
-            spin_time, ahead,
-            VideoCore::PortSwitches::Phase14() ? Nx2RenderFollower::Phase14Bytes
-                                               : Nx2RenderFollower::DefaultBytes);
+        // EDEN_NX2_PORT_FOLLOWER_FAST: 4 MiB ring and a 4 us GPURender spin.
+        const bool follower_fast = VideoCore::PortSwitches::FollowerFast();
+        const auto render_spin = follower_fast && spin == nullptr
+                                     ? std::chrono::duration_cast<std::chrono::microseconds>(
+                                           Nx2RenderFollower::DefaultRenderSpin)
+                                     : spin_time;
+        const size_t ring_bytes =
+            VideoCore::PortSwitches::Phase14()
+                ? Nx2RenderFollower::Phase14Bytes
+                : follower_fast ? Nx2RenderFollower::FastBytes : Nx2RenderFollower::DefaultBytes;
+        render_follower.emplace(spin_time, ahead, ring_bytes,
+                                VideoCore::PortSwitches::PerfGpu(), render_spin);
         render_follower->BindRenderWake(&render_wake, &render_sleeping);
         // Issue #61, rule (c): the back consumes a map's entry end before it runs the rest of
         // the entry, which may wait.
@@ -459,16 +467,31 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         render_flush_served = VideoCore::PortSwitches::Phase12() || render_owns;
         render_flush_active.store(render_flush_served, std::memory_order_release);
         render_thread = std::jthread([this] { RenderLoop(); });
-        LOG_INFO(HW_GPU,
-                 "GPU render follower: enabled, polls {} us before parking, {}, front waits "
-                 "for {}{}{}",
-                 spin_time.count(),
-                 ahead ? "posts ahead of unplayed packets" : "one packet at a time",
-                 two_positions ? "GPURender's position" : "the back's position",
-                 waits_e ? " (the back's for game memory and lists)" : "",
-                 render_unlend ? ", owns the renderer state (warm direct draws unlent)"
-                 : render_owns ? ", owns the renderer state (the back lends every call)"
-                               : "");
+        if (follower_fast) {
+            // New fields follow every existing field, so the existing order stays fixed.
+            LOG_INFO(HW_GPU,
+                     "GPU render follower: enabled, polls {} us before parking, {}, front waits "
+                     "for {}{}{}, render spin {} us, ring {} MiB",
+                     spin_time.count(),
+                     ahead ? "posts ahead of unplayed packets" : "one packet at a time",
+                     two_positions ? "GPURender's position" : "the back's position",
+                     waits_e ? " (the back's for game memory and lists)" : "",
+                     render_unlend ? ", owns the renderer state (warm direct draws unlent)"
+                     : render_owns ? ", owns the renderer state (the back lends every call)"
+                                   : "",
+                     render_spin.count(), ring_bytes >> 20);
+        } else {
+            LOG_INFO(HW_GPU,
+                     "GPU render follower: enabled, polls {} us before parking, {}, front waits "
+                     "for {}{}{}",
+                     spin_time.count(),
+                     ahead ? "posts ahead of unplayed packets" : "one packet at a time",
+                     two_positions ? "GPURender's position" : "the back's position",
+                     waits_e ? " (the back's for game memory and lists)" : "",
+                     render_unlend ? ", owns the renderer state (warm direct draws unlent)"
+                     : render_owns ? ", owns the renderer state (the back lends every call)"
+                                   : "");
+        }
     }
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     if (BackWatch::on) {
@@ -2381,7 +2404,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     back_running.store(true, std::memory_order_release);
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
-    // Whether a back thread exists is known only here (a Switch 2 GPU on Vulkan, the split not
+    const bool follower_fast = VideoCore::PortSwitches::FollowerFast();
+    // Whether a back thread exists only here (a Switch 2 GPU on Vulkan, the split not
     // turned off), so the four-core plan reserves the back's core here and gives it back when
     // the back stops: a title without a back never has a core sitting idle.
     const bool pinned = Settings::values.pin_gpu_threads.GetValue();
@@ -2508,7 +2532,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             // A draw packet records beside every entry: the scheduler joins it (JoinRender).
-            if (RenderPending()) {
+            // EDEN_NX2_PORT_FOLLOWER_FAST: the batch checked RenderPending once, before the loop.
+            if (!follower_fast && RenderPending()) {
                 ++render_overlap_entries;
             }
             back_entry_start = read_position;

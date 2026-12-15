@@ -393,6 +393,11 @@ public:
     [[nodiscard]] static bool SoftReleasesOnBack() {
         return on_back_thread && instance.soft_release_e;
     }
+    /// EDEN_NX2_PORT_SOFT_RELEASE_FAST: soft releases are on and an unmet acquire may skip its
+    /// drain and fence release.
+    [[nodiscard]] bool SoftReleasesEnabled() const noexcept {
+        return soft_release_e && VideoCore::PortSwitches::SoftReleaseFast();
+    }
     void NoteSoftRelease() {
         ++soft_releases;
     }

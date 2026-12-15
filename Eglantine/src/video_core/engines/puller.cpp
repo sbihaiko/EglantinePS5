@@ -652,17 +652,23 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
             return;
         }
         const bool not_met = without_drain == AcquireCheck::NotMet;
+        // EDEN_NX2_PORT_SOFT_RELEASE_FAST: an acquire not met while soft releases are on skips
+        // the drain and fence release; the waiters or the guest CPU release still latches it.
+        const bool skip_not_met_drain =
+            not_met && VideoCommon::GpuSplit::Get().SoftReleasesEnabled();
         if (not_met) {
             VideoCommon::Count(stats.trigger_not_met);
         }
-        VideoCommon::Count(stats.drained);
-        DrainBack();
-        if (acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
-            VideoCommon::Nx2FastDraw::NoteSync();
-            return;
-        }
-        if (not_met) {
-            VideoCommon::Count(stats.trigger_not_met_twice);
+        if (!skip_not_met_drain) {
+            VideoCommon::Count(stats.drained);
+            DrainBack();
+            if (acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
+                VideoCommon::Nx2FastDraw::NoteSync();
+                return;
+            }
+            if (not_met) {
+                VideoCommon::Count(stats.trigger_not_met_twice);
+            }
         }
         // Registered before the fences run, so a release among them that meets the value counts
         // even if a later one overwrites it. The word in memory is watched for the guest CPU's
@@ -680,7 +686,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                           Nx2SemaphoreWaiters::MaxWaiters);
             }
         }
-        ReleaseFences(dma_pusher);
+        if (!skip_not_met_drain) {
+            ReleaseFences(dma_pusher);
+        }
         if (!waiters.Latched(this) && !acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
             if (VideoCommon::Nx2DrainStamp::After()) {
                 // The valve counts from the end of this drain and its fences (CanResumeAcquire).

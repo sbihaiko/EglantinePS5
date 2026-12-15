@@ -102,7 +102,11 @@ public:
         return stamp;
     }
     /// GPURender: plays what the back collected for a draw, stamped `stamp`.
-    void PlayCollected(const VideoCommon::CommandArena& commands, u64 stamp);
+    /// When `ensure_vertex_mask` is non-zero, any enabled vertex buffer binding not yet bound in
+    /// the current Vulkan command buffer epoch is rebound from GPURender's shadow cache.
+    void PlayCollected(const VideoCommon::CommandArena& commands, u64 stamp,
+                       u32 ensure_vertex_mask = 0);
+    void RebindVerticesIfNewCommandBuffer(u32 enabled_mask);
     /// Once a frame: frees the stamp of commands that ran without the arena.
     void TickFrame();
 
@@ -239,7 +243,8 @@ private:
     void Exec(const VertexReads& body, std::span<const u8>);
     void NoteVerticesBound(u32 first, size_t count);
 
-    void PlayRecords(const VideoCommon::CommandArena& commands);
+    void PlayRecords(const VideoCommon::CommandArena& commands,
+                     std::optional<VertexReads>* deferred_vertex_reads = nullptr);
 
     static inline thread_local BufferArena* pending{};
     static inline thread_local VideoCommon::CommandArena* collecting{};
@@ -266,7 +271,7 @@ private:
 
     /// Per-slot vertex buffers bound last, keyed by scheduler recording epoch, so unlent draws
     /// avoid dirtying all vertex bindings on every draw and skip redundant binds in the same epoch.
-    struct BoundVertexState {
+    struct ShadowVertexBinding {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceSize offset = 0;
         VkDeviceSize size = 0;
@@ -275,7 +280,7 @@ private:
         bool extended = false;
         bool valid = false;
     };
-    std::array<BoundVertexState, 32> bound_vertices{};
+    std::array<ShadowVertexBinding, 32> bound_vertices{};
     u64 last_vertex_epoch = 0;
     /// One bit per vertex slot: 64 bits so no index below bound_vertices.size() (32) shifts a
     /// 32-bit type by its width.

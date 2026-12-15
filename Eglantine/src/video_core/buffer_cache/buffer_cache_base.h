@@ -76,6 +76,18 @@ struct Nx2ListPageCopy {
     bool superseded{};
 };
 
+/// EDEN_NX2_PORT_UNLENT_LIST_COPIES (#153): a list-page copy resolved on the back to a value
+/// handle and offsets, so GPURender records it after the unlent dispatch that wrote the page.
+template <typename Handle>
+struct Nx2UnlentListCopy {
+    Handle src{};
+    DAddr page{};
+    u64 src_offset{};
+    u32 page_offset{};
+    u32 size{};
+    u64 writes{};
+};
+
 template <typename Handle>
 struct Nx2UnlentReadCopy {
     Handle src{};
@@ -530,8 +542,21 @@ public:
     [[nodiscard]] bool HasEarlyDownloads() const {
         return !early_pages.empty();
     }
+    /// EDEN_NX2_PORT_UNLENT_LIST_COPIES: drops queued speculative early-download pages; an actual
+    /// CPU read still flushes on demand.
+    void DropEarlyDownloads() {
+        early_pages.clear();
+    }
     /// True when it recorded copies, which the GPU completes at `tick` (the caller submits).
     bool Nx2CopyListPages(u64 tick, bool batch_compute = false);
+    /// GPUBack: resolves collected list-copy requests to value handles and offsets, so GPURender
+    /// can record the staging copies after an unlent dispatch without lending.
+    template <typename Handle>
+    boost::container::small_vector<Nx2UnlentListCopy<Handle>, 4> Nx2TakeUnlentListCopies();
+    /// GPURender: records resolved list-page copies directly on the scheduler after an unlent
+    /// dispatch and publishes their staging buffers and ticks under nx2_list_mutex.
+    template <typename Handle>
+    bool Nx2PlayUnlentListCopies(std::span<const Nx2UnlentListCopy<Handle>> copies, u64 tick);
     [[nodiscard]] bool HasReadChecks() const {
         return ReadChecks();
     }

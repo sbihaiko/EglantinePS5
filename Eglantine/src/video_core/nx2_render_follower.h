@@ -42,7 +42,10 @@ namespace VideoCommon {
 class Nx2RenderFollower {
 public:
     static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{30};
+    /// EDEN_NX2_PORT_FOLLOWER_FAST: GPURender polls 4 us and the ring holds 4 MiB by default.
+    static constexpr std::chrono::nanoseconds DefaultRenderSpin = std::chrono::microseconds{4};
     static constexpr size_t DefaultBytes = size_t{1} << 20;
+    static constexpr size_t FastBytes = size_t{4} << 20;
     /// Phase 14's ring: the deeper pipeline needs room for the packets of a longer render lead.
     static constexpr size_t Phase14Bytes = size_t{8} << 20;
     static constexpr size_t Align = 16;
@@ -69,10 +72,13 @@ public:
     /// EDEN_NX2_PORT_PERF_GPU, read when the follower is built.
     explicit Nx2RenderFollower(std::chrono::nanoseconds spin_ = DefaultSpin, bool ahead_ = false,
                                size_t bytes = DefaultBytes,
-                               bool masked_ = VideoCore::PortSwitches::PerfGpu())
+                               bool masked_ = VideoCore::PortSwitches::PerfGpu(),
+                               std::chrono::nanoseconds render_spin_ = std::chrono::nanoseconds{0})
         : capacity{bytes}, capacity_mask{bytes - 1},
           slots{masked_ ? std::bit_ceil(bytes / sizeof(Header) + 1) : bytes / sizeof(Header) + 1},
-          slot_mask{slots - 1}, masked{masked_}, spin{spin_}, ahead{ahead_},
+          slot_mask{slots - 1}, masked{masked_}, engine_spin{spin_},
+          render_spin{render_spin_.count() > 0 ? render_spin_ : spin_}, ahead{ahead_},
+          follower_fast{VideoCore::PortSwitches::FollowerFast()},
           ring{std::make_unique<Block[]>(bytes / Align)},
           positions{std::make_unique<u64[]>(slots)}, trace_on{TraceFromEnv()} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
@@ -296,7 +302,11 @@ public:
             std::memcpy(&header, at, sizeof(header));
             if (header.kind == Kind::Pad) {
                 read_at += header.bytes;
-                freed.store(read_at, std::memory_order_release);
+                if (follower_fast) {
+                    freed.store(read_at, std::memory_order_seq_cst);
+                } else {
+                    freed.store(read_at, std::memory_order_release);
+                }
                 WakeEngine();
                 continue;
             }
@@ -455,7 +465,11 @@ private:
             const Header header{static_cast<u32>(pad), Kind::Pad, 0, 0, nullptr};
             std::memcpy(Base() + offset, &header, sizeof(header));
             write += pad;
-            sent.store(write, std::memory_order_release);
+            if (follower_fast) {
+                sent.store(write, std::memory_order_seq_cst);
+            } else {
+                sent.store(write, std::memory_order_release);
+            }
             WakeRender();
             ++wraps;
         }
@@ -482,7 +496,11 @@ private:
         max_depth = depth > max_depth ? depth : max_depth;
         // The position before the count: Floor reads it after an acquire of the count.
         sent_packets.store(number, std::memory_order_release);
-        sent.store(write, std::memory_order_release);
+        if (follower_fast) {
+            sent.store(write, std::memory_order_seq_cst);
+        } else {
+            sent.store(write, std::memory_order_release);
+        }
         WakeRender();
     }
 
@@ -500,7 +518,7 @@ private:
         if (ready()) {
             return Waited::No;
         }
-        if (Poll(ready)) {
+        if (Poll(ready, engine_spin)) {
             return Waited::Polled;
         }
         e_waiting.store(true, std::memory_order_seq_cst);
@@ -542,7 +560,7 @@ private:
             return sent.load(std::memory_order_acquire) != read_at ||
                    (wake_flag != nullptr && wake_flag->load(std::memory_order_acquire));
         };
-        if (Poll(ready)) {
+        if (Poll(ready, render_spin)) {
             return wake_flag != nullptr && wake_flag->load(std::memory_order_acquire) &&
                    sent.load(std::memory_order_acquire) == read_at;
         }
@@ -550,7 +568,9 @@ private:
             before_sleep(before_sleep_arg);
         }
         r_sleeping_ptr->store(true, std::memory_order_seq_cst);
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (!follower_fast) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+        }
         const u32 seen = r_wake_ptr->load(std::memory_order_seq_cst);
         const bool is_ready = sent.load(std::memory_order_seq_cst) != read_at ||
                               (wake_flag != nullptr && wake_flag->load(std::memory_order_seq_cst));
@@ -583,7 +603,9 @@ private:
     }
 
     void WakeRender() {
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (!follower_fast) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+        }
         if (r_sleeping_ptr->load(std::memory_order_seq_cst)) {
             r_wake_ptr->fetch_add(1, std::memory_order_seq_cst);
             r_wake_ptr->notify_one();
@@ -594,7 +616,9 @@ private:
     }
 
     void WakeEngine() {
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (!follower_fast) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+        }
         if (e_waiting.load(std::memory_order_seq_cst)) {
             e_wake.fetch_add(1, std::memory_order_seq_cst);
             e_wake.notify_one();
@@ -764,11 +788,11 @@ private:
 
     /// Whether "ready" turned true within the spin.
     template <typename Ready>
-    bool Poll(Ready&& ready) const {
-        if (spin.count() <= 0) {
+    bool Poll(Ready&& ready, std::chrono::nanoseconds duration) const {
+        if (duration.count() <= 0) {
             return ready();
         }
-        const auto deadline = std::chrono::steady_clock::now() + spin;
+        const auto deadline = std::chrono::steady_clock::now() + duration;
         for (;;) {
             for (u32 i = 0; i < 64; ++i) {
                 if (ready()) {
@@ -788,8 +812,10 @@ private:
     const size_t slot_mask;
     /// The ported ring: masks for the ring offset and the slot, read only when this is set.
     const bool masked;
-    const std::chrono::nanoseconds spin;
+    const std::chrono::nanoseconds engine_spin;
+    const std::chrono::nanoseconds render_spin;
     const bool ahead;
+    const bool follower_fast;
     std::unique_ptr<Block[]> ring;
     /// The ring position of packet n at SlotOf(n): fewer than "slots" packets fit in the ring.
     std::unique_ptr<u64[]> positions;

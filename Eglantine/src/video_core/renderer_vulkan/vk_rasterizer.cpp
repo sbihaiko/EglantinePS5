@@ -2563,9 +2563,13 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
         return lend(Reason::Repack);
     }
     // GPURender can submit before it plays the draw, and a new command buffer has no vertex
-    // buffers: bind every enabled one (the bindings stay resolved while VertexBuffers is clear).
-    for (u32 binding = 0; binding < Maxwell::NumVertexArrays; ++binding) {
-        maxwell3d->dirty.flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
+    // buffers. EDEN_NX2_PORT_VERTEX_SHADOW: GPURender shadows bound vertex buffers and rebinds
+    // only the slots missing in a new command-buffer epoch, so dirty all bindings only on the
+    // first unlent draw per engine or after a lend. Off, dirty every slot on every draw.
+    if (!VideoCore::PortSwitches::VertexShadow() || unlent_vb_engine != maxwell3d) {
+        for (u32 binding = 0; binding < Maxwell::NumVertexArrays; ++binding) {
+            maxwell3d->dirty.flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
+        }
     }
     EnsureRenderViewWrites(*maxwell3d);
     const auto fill = [&](UnlentDraw& draw) {
@@ -2590,6 +2594,10 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
                 Profile::Scope scope{Profile::Zone::Configure};
                 const BufferArena::Collect collect{draw.half.commands};
                 pipeline->ConfigureBack(is_indexed, draw.half, UnlendCapture());
+            }
+            if (VideoCore::PortSwitches::VertexShadow()) {
+                unlent_vb_engine = maxwell3d;
+                draw.half.ensure_vertex_mask = buffer_cache.EnabledVertexBuffersMask();
             }
             draw.ocarina = CaptureOcarinaFacts(pipeline->ShaderHashes()[1], is_indexed, false);
             buffer_cache.NoteWorkRecorded(false);
@@ -2754,6 +2762,7 @@ void RasterizerVulkan::LendLeave(void* argument, void* token) {
     if (argument != nullptr) {
         auto* const rasterizer = static_cast<RasterizerVulkan*>(argument);
         rasterizer->vertex_repack_engine = nullptr;
+        rasterizer->unlent_vb_engine = nullptr;
     }
     if (token == nullptr) {
         return;
@@ -3838,6 +3847,7 @@ struct RasterizerVulkan::UnlentDispatch {
     VkDeviceSize indirect_offset{};
     std::optional<u32> list_slot;
     std::optional<u32> publish_collision_index;
+    boost::container::small_vector<VideoCommon::Nx2UnlentListCopy<VkBuffer>, 4> list_copies;
     std::optional<VideoCommon::Nx2UnlentReadDownload<VkBuffer, StagingBufferRef>> early_download;
     u64 position{};
 
@@ -3955,6 +3965,7 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     // Early downloads and list copies are recorded behind the dispatch: lent after it.
     bool early_downloads{};
     bool list_copies{};
+    bool posted_list_copies{};
     const auto fill = [&](UnlentDispatch& dispatch) {
         dispatch.rasterizer = this;
         dispatch.engine = maxwell3d;
@@ -3985,7 +3996,24 @@ bool RasterizerVulkan::TryUnlendDispatch() {
                     dispatch.indirect_offset = offset;
                 }
             }
-            if (VideoCore::PortSwitches::Phase11() && buffer_cache.HasEarlyDownloads() &&
+            if (VideoCore::PortSwitches::UnlentListCopies()) {
+                // Skip speculative early downloads on unlent dispatches (actual CPU reads still
+                // flush on demand) and post list copies inside UnlentDispatch so the back does
+                // not lend after the dispatch.
+                buffer_cache.DropEarlyDownloads();
+                {
+                    Profile::Scope scope{Profile::Zone::ComputeDownloads};
+                    buffer_cache.NoteWorkRecorded(true);
+                }
+                if (buffer_cache.Nx2HasListCopyRequests()) {
+                    dispatch.list_copies = buffer_cache.Nx2TakeUnlentListCopies<VkBuffer>();
+                } else {
+                    buffer_cache.Nx2CollectListCopies(false);
+                }
+                early_downloads = false;
+                list_copies = false;
+                posted_list_copies = !dispatch.list_copies.empty();
+            } else if (VideoCore::PortSwitches::Phase11() && buffer_cache.HasEarlyDownloads() &&
                 !buffer_cache.HasReadChecks()) {
                 // Prepare early downloads on GPUBack so GPURender plays them right behind the
                 // dispatch without parking GPUBack.
@@ -4016,6 +4044,10 @@ bool RasterizerVulkan::TryUnlendDispatch() {
         const auto& pools = dispatch.pools;
         split.NotePools(pools.tic, (u64{pools.tic_limit} + 1) * 32, pools.tsc,
                         (u64{pools.tsc_limit} + 1) * 32);
+        if (posted_list_copies) {
+            // Front list waits on the back's position wait for GPURender to publish the copy ticks.
+            split.MarkGuestWrite();
+        }
     };
     if (VideoCore::PortSwitches::Phase9()) {
         split.EmplaceUnlent<UnlentDispatch>(fill, VideoCommon::GpuSplit::UnlentKind::Dispatch);
@@ -4025,7 +4057,7 @@ bool RasterizerVulkan::TryUnlendDispatch() {
         split.PostUnlent(std::move(dispatch), VideoCommon::GpuSplit::UnlentKind::Dispatch);
     }
     split.NoteUnlentDispatch(indirect_address.has_value(), list_slot.has_value());
-    if (early_downloads || list_copies) {
+    if (!VideoCore::PortSwitches::UnlentListCopies() && (early_downloads || list_copies)) {
         split.NoteDispatchTail();
         split.LendRender([this, early_downloads] {
             std::scoped_lock tail_lock{buffer_cache.mutex};
@@ -4120,6 +4152,13 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
         if (dispatch.early_download) {
             buffer_cache.PlayUnlentReadDownload(*dispatch.early_download);
         }
+        if (!dispatch.list_copies.empty()) {
+            if (buffer_cache.Nx2PlayUnlentListCopies<VkBuffer>(dispatch.list_copies,
+                                                               scheduler.CurrentTick()) &&
+                !scheduler.DeferFlush()) {
+                scheduler.Flush();
+            }
+        }
         return;
     }
     bool marked_effects = false;
@@ -4157,6 +4196,13 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     }
     if (dispatch.early_download) {
         buffer_cache.PlayUnlentReadDownload(*dispatch.early_download);
+    }
+    if (!dispatch.list_copies.empty()) {
+        if (buffer_cache.Nx2PlayUnlentListCopies<VkBuffer>(dispatch.list_copies,
+                                                           scheduler.CurrentTick()) &&
+            !scheduler.DeferFlush()) {
+            scheduler.Flush();
+        }
     }
 }
 
@@ -8602,6 +8648,7 @@ void RasterizerVulkan::InitializeChannel(Tegra::Control::ChannelState& channel) 
 void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     RENDER_LEND(BindChannel(channel))
     vertex_repack_engine = nullptr;
+    unlent_vb_engine = nullptr;
     const s32 channel_id = channel.bind_id;
     BindToChannel(channel_id);
     {

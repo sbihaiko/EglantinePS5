@@ -199,6 +199,20 @@ inline std::atomic<bool> g_paced_image_destroy{false};
 inline std::atomic<bool> g_ssbo_writes_sized{false};
 inline std::atomic<bool> g_front_skip_same{false};
 inline std::atomic<bool> g_plays_read_downloads{true};
+// SPEC 29, #153: the rest of Lichii PR 3172 (zortos293/Lichii nx2 455fa1a876). Each behaviour
+// keeps its own switch, off by default, and ReadSwitch reads all of them at start:
+// - EDEN_NX2_PORT_UNLENT_LIST_COPIES=1: an unlent dispatch takes its list-page copies by value and
+//   GPURender records them inside the dispatch, with no speculative early downloads.
+// - EDEN_NX2_PORT_VERTEX_SHADOW=1: GPURender shadows bound vertex buffers and rebinds only the
+//   enabled slots missing in a new command-buffer epoch, instead of dirtying all slots per draw.
+// - EDEN_NX2_PORT_FOLLOWER_FAST=1: the follower ring is 4 MiB, GPURender polls 4 us, the ring
+//   stores are seq_cst, and the back checks RenderPending once per batch.
+// - EDEN_NX2_PORT_SOFT_RELEASE_FAST=1: an acquire not met on the back skips its drain and fence
+//   release while soft releases are on.
+inline std::atomic<bool> g_unlent_list_copies{false};
+inline std::atomic<bool> g_vertex_shadow{false};
+inline std::atomic<bool> g_follower_fast{false};
+inline std::atomic<bool> g_soft_release_fast{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -281,6 +295,12 @@ inline void ReadSwitch() {
     g_front_skip_same.store(Parse("EDEN_NX2_FRONT_SKIP_SAME"), std::memory_order_relaxed);
     g_plays_read_downloads.store(!IsZero("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS"),
                                  std::memory_order_relaxed);
+    g_unlent_list_copies.store(Parse("EDEN_NX2_PORT_UNLENT_LIST_COPIES"),
+                               std::memory_order_relaxed);
+    g_vertex_shadow.store(Parse("EDEN_NX2_PORT_VERTEX_SHADOW"), std::memory_order_relaxed);
+    g_follower_fast.store(Parse("EDEN_NX2_PORT_FOLLOWER_FAST"), std::memory_order_relaxed);
+    g_soft_release_fast.store(Parse("EDEN_NX2_PORT_SOFT_RELEASE_FAST"),
+                              std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -567,6 +587,26 @@ inline void ReadSwitch() {
 [[nodiscard]] constexpr bool SsboWritesSizedFor(bool switch_on, bool written, bool native,
                                                 bool table, bool dlss) noexcept {
     return switch_on && written && native && !table && !dlss;
+}
+
+/// EDEN_NX2_PORT_UNLENT_LIST_COPIES=1: an unlent dispatch owns its list-page copies by value.
+[[nodiscard]] inline bool UnlentListCopies() noexcept {
+    return g_unlent_list_copies.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_VERTEX_SHADOW=1: GPURender shadows bound vertex buffers across command buffers.
+[[nodiscard]] inline bool VertexShadow() noexcept {
+    return g_vertex_shadow.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FOLLOWER_FAST=1: the follower's shorter render spin and seq_cst ring stores.
+[[nodiscard]] inline bool FollowerFast() noexcept {
+    return g_follower_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SOFT_RELEASE_FAST=1: an acquire not met on the back skips its drain.
+[[nodiscard]] inline bool SoftReleaseFast() noexcept {
+    return g_soft_release_fast.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

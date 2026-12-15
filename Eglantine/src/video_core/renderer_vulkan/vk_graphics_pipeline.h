@@ -326,6 +326,8 @@ public:
         /// The buffer commands, played on GPURender as the draw's stamp.
         VideoCommon::CommandArena commands;
         u64 stamp{};
+        /// EDEN_NX2_PORT_VERTEX_SHADOW: enabled vertex slots to rebind in a new epoch.
+        u32 ensure_vertex_mask{};
     };
     /// Per stage, the constant buffers the back reads handles and storage buffer descriptors
     /// from (all of them where a handle is computed at draw time).

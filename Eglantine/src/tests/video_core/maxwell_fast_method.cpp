@@ -3028,3 +3028,63 @@ TEST_CASE("Split front elides unchanged bind_groups writes and batches CbBind ch
     CHECK(engine.state.shader_stages[0].const_buffers[0].size == 0x100);
     CHECK(engine.state.shader_stages[0].const_buffers[0].enabled);
 }
+
+TEST_CASE("EDEN_NX2_PORT_UNLENT_LIST_COPIES is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_UNLENT_LIST_COPIES");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_UNLENT_LIST_COPIES");
+    ReadSwitch();
+    REQUIRE_FALSE(UnlentListCopies());
+    setenv("EDEN_NX2_PORT_UNLENT_LIST_COPIES", "1", 1);
+    ReadSwitch();
+    REQUIRE(UnlentListCopies());
+}
+
+TEST_CASE("EDEN_NX2_PORT_VERTEX_SHADOW is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_VERTEX_SHADOW");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_VERTEX_SHADOW");
+    ReadSwitch();
+    REQUIRE_FALSE(VertexShadow());
+    setenv("EDEN_NX2_PORT_VERTEX_SHADOW", "1", 1);
+    ReadSwitch();
+    REQUIRE(VertexShadow());
+}
+
+TEST_CASE("EDEN_NX2_PORT_FOLLOWER_FAST is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_FOLLOWER_FAST");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_FOLLOWER_FAST");
+    ReadSwitch();
+    REQUIRE_FALSE(FollowerFast());
+    setenv("EDEN_NX2_PORT_FOLLOWER_FAST", "1", 1);
+    ReadSwitch();
+    REQUIRE(FollowerFast());
+}
+
+TEST_CASE("EDEN_NX2_PORT_SOFT_RELEASE_FAST is read once at start and is off by default",
+          "[video_core][maxwell_fast_method][nx2]") {
+    using namespace VideoCore::PortSwitches;
+    SCOPE_EXIT {
+        unsetenv("EDEN_NX2_PORT_SOFT_RELEASE_FAST");
+        ReadSwitch();
+    };
+    unsetenv("EDEN_NX2_PORT_SOFT_RELEASE_FAST");
+    ReadSwitch();
+    REQUIRE_FALSE(SoftReleaseFast());
+    setenv("EDEN_NX2_PORT_SOFT_RELEASE_FAST", "1", 1);
+    ReadSwitch();
+    REQUIRE(SoftReleaseFast());
+}
