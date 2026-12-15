@@ -73,4 +73,6 @@ add_executable(video_core_tests
     writeback_switches.cpp)
 target_link_libraries(video_core_tests PRIVATE common core video_core Catch2::Catch2WithMain
     Threads::Threads ${PLATFORM_LIBRARIES})
+target_compile_definitions(video_core_tests PRIVATE
+    VIDEO_CORE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../video_core")
 add_test(NAME video_core_tests COMMAND video_core_tests)
