@@ -31,6 +31,7 @@
 add_executable(video_core_tests
     ampere_fsel_capture.cpp
     ampere_tessellation_refusals.cpp
+    buffer_cache_ports.cpp
     draw_oom_skip.cpp
     drain_stamp_valve.cpp
     front_skip_same.cpp
