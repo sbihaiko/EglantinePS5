@@ -595,7 +595,11 @@ jobs:
           retain_start=$SECONDS
           run_cases "[vulkan_staging_retain]" "$RUNNER_TEMP/staging-retain.log" 1
           ran=$SECONDS
+          run_cases "[video_core][d24s8_download]" "$RUNNER_TEMP/d24s8-download.log" 4
+          run_cases "[vulkan_d24s8_pack_off]" "$RUNNER_TEMP/d24s8-pack-off.log" 1
+          d24s8_done=$SECONDS
           echo "::notice title=Vulkan device tests on lavapipe::build $((built - start)) s, vk_framebuffer_clear $((retain_start - built)) s, vulkan_staging_retain $((ran - retain_start)) s"
+          echo "::notice title=Vulkan device tests on lavapipe::d24s8_download and vulkan_d24s8_pack_off $((d24s8_done - ran)) s"
 
       # #129: TranscodeAstcToBcn keeps its source upload busy by calling StagingBufferPool::Retain
       # by default; EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0 turns that off. The switch is read once at
@@ -616,6 +620,25 @@ jobs:
             exit 1
           }
           echo "::notice title=Vulkan device tests on lavapipe::vulkan_staging_retain_off passes with EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0"
+
+      # #143: single-sample D24S8 readbacks pack on the GPU only when EDEN_PS5_D24S8_GPU_PACK=1.
+      # The switch is read once at start, so the GPU-pack case runs in its own process with the
+      # variable set to 1 and must equal the bytes the CPU path produces in the default run.
+      - name: "Run vulkan_d24s8_pack with EDEN_PS5_D24S8_GPU_PACK=1"
+        run: |
+          tests="$RUNNER_TEMP/build-vulkan/bin/tests"
+          if ! EDEN_PS5_D24S8_GPU_PACK=1 "$tests" \
+              "[vulkan_d24s8_pack]" > "$RUNNER_TEMP/d24s8-pack.log" 2>&1; then
+            cat "$RUNNER_TEMP/d24s8-pack.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/d24s8-pack.log"
+          grep -Eq "All tests passed \([1-9][0-9]* assertions? in 1 test case\)" \
+            "$RUNNER_TEMP/d24s8-pack.log" || {
+            echo "[vulkan_d24s8_pack] did not run its assertions: it skipped or ran none"
+            exit 1
+          }
+          echo "::notice title=Vulkan device tests on lavapipe::vulkan_d24s8_pack passes with EDEN_PS5_D24S8_GPU_PACK=1"
 
       # AC2's red state, apart from the green run above: the three #52 clear fixes sit behind
       # EDEN_NX2_CLEAR_FIXES, read once at start (vk_rasterizer.cpp and blit_image.cpp), and 0
