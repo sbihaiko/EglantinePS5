@@ -21,6 +21,7 @@
 #include "remote/catalog.h"
 #include "remote/remote.h"
 #include "remote/source_edit.h"
+#include "remote/switches.h"
 #include "remote/save_sync.h"
 #include "save_sync_config.h"
 #include "version.h"
