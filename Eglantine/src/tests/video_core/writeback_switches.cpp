@@ -104,3 +104,33 @@ TEST_CASE("The keep-GPU-depth switch is off by default and read at start",
     ReadSwitch();
     REQUIRE(KeepGpuDepth());
 }
+
+TEST_CASE("The download cover switch is off by default and read at start",
+          "[video_core][texture_cache][writeback]") {
+    using namespace VideoCommon::WritebackSwitches;
+    const char* const previous = std::getenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_TC_DOWNLOAD_COVERS", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
+        }
+        ReadSwitch();
+    };
+
+    unsetenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
+    ReadSwitch();
+    REQUIRE_FALSE(SkipCoveredDownloads());
+
+    setenv("EDEN_NX2_TC_DOWNLOAD_COVERS", "0", 1);
+    ReadSwitch();
+    REQUIRE_FALSE(SkipCoveredDownloads());
+
+    // Set after the read: the switch keeps what it read until the next ReadSwitch.
+    setenv("EDEN_NX2_TC_DOWNLOAD_COVERS", "1", 1);
+    REQUIRE_FALSE(SkipCoveredDownloads());
+    ReadSwitch();
+    REQUIRE(SkipCoveredDownloads());
+}

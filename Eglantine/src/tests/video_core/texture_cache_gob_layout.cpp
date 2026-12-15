@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <latch>
 #include <limits>
 #include <memory>
@@ -86,9 +87,16 @@ struct TestImage;
 
 struct TestRuntime {
     TestAsyncBuffer DownloadStagingBuffer(size_t size, bool deferred = false) {
+        if (!deferred && reader_downloads) {
+            if (reuse_immediate) {
+                staging.resize(size);
+                return {staging};
+            }
+            return {download_buffers.emplace_back(size)};
+        }
         REQUIRE(deferred);
         ++downloads;
-        if (separate_downloads) {
+        if (separate_downloads || reader_downloads) {
             // Several held at once (the collector's write-back batch): one buffer each, as many
             // as max_reserved allows, as a staging pool out of memory would.
             if (reserved_downloads >= max_reserved) {
@@ -101,7 +109,7 @@ struct TestRuntime {
         return {staging};
     }
     void FreeDeferredStagingBuffer(TestAsyncBuffer&) {
-        if (separate_downloads) {
+        if (separate_downloads || reader_downloads) {
             REQUIRE(reserved_downloads > 0);
             --reserved_downloads;
         }
@@ -163,6 +171,9 @@ struct TestRuntime {
             FAIL("A texture lookup must not wait for the GPU");
         }
         ++finishes;
+        if (on_finish) {
+            on_finish();
+        }
     }
 
     bool HasBrokenTextureViewFormats() const {
@@ -204,7 +215,10 @@ struct TestRuntime {
     /// buffers.
     bool allow_finish{};
     u32 finishes{};
+    std::function<void()> on_finish;
     bool separate_downloads{};
+    bool reader_downloads{};
+    bool reuse_immediate{};
     std::deque<std::vector<u8>> download_buffers;
     size_t reserved_downloads{};
     size_t max_reserved{std::numeric_limits<size_t>::max()};
@@ -587,6 +601,30 @@ struct TextureCacheTestAccess {
 namespace {
 
 using Access = VideoCommon::TextureCacheTestAccess;
+
+/// Sets EDEN_NX2_TC_DOWNLOAD_COVERS and reads the switches, restoring both at scope exit.
+struct DownloadCoversSwitchGuard {
+    std::optional<std::string> previous;
+    explicit DownloadCoversSwitchGuard(bool enabled) {
+        if (const char* const value = std::getenv("EDEN_NX2_TC_DOWNLOAD_COVERS")) {
+            previous = value;
+        }
+        if (enabled) {
+            setenv("EDEN_NX2_TC_DOWNLOAD_COVERS", "1", 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
+        }
+        VideoCommon::WritebackSwitches::ReadSwitch();
+    }
+    ~DownloadCoversSwitchGuard() {
+        if (previous) {
+            setenv("EDEN_NX2_TC_DOWNLOAD_COVERS", previous->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
+        }
+        VideoCommon::WritebackSwitches::ReadSwitch();
+    }
+};
 
 /// The guest range the fixture hands out, as the guest's kernel does: GuestBytes at GuestAddress.
 constexpr DAddr GuestAddress = 0x10000;
@@ -1518,6 +1556,237 @@ TEST_CASE("The Xenoblade GOB selector covers XC2, DE and X",
     CHECK(VideoCommon::UsesXenobladeLutLayout(0x0400453019AA8001ULL));
     CHECK(VideoCommon::UsesXenobladeLutLayout(0x0100453019AA8000ULL));
     CHECK_FALSE(VideoCommon::UsesXenobladeLutLayout(0x0400C3F00006E000ULL));
+}
+
+TEST_CASE("A download covered in full by a newer image is skipped behind the switch",
+          "[video_core][texture_cache][download]") {
+    using VideoCommon::ImageFlagBits;
+    Fixture f;
+    auto& cache = *f.cache;
+    DownloadCoversSwitchGuard covers{true};
+    f.runtime.allow_finish = true;
+    f.runtime.reader_downloads = true;
+    auto info = MakeInfo();
+    info.native_tiling = true;
+    info.size = {32, 16, 1};
+    info.block = {0, 4, 0};
+    const auto older = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, older, std::vector<u8>(32 * 16 * 4, 0x11));
+    const auto newer = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, newer, std::vector<u8>(32 * 16 * 4, 0x22));
+
+    cache.DownloadMemory(0x10000, 4);
+
+    // The older image's bytes are all overwritten by the newer image: only it is downloaded.
+    CHECK(f.runtime.download_buffers.size() == 1);
+    CHECK(f.runtime.downloads == 1);
+    CHECK(f.runtime.finishes == 1);
+    CHECK(f.bytes[0] == 0x22);
+    CHECK_FALSE(True(Access::Image(cache, older).flags & ImageFlagBits::GpuModified));
+    CHECK_FALSE(True(Access::Image(cache, newer).flags & ImageFlagBits::GpuModified));
+
+    // Both registrations retired, so a second read downloads nothing.
+    cache.DownloadMemory(0x10000, 4);
+    CHECK(f.runtime.download_buffers.size() == 1);
+}
+
+TEST_CASE("An image covered in part is still downloaded behind the switch",
+          "[video_core][texture_cache][download]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    DownloadCoversSwitchGuard covers{true};
+    f.runtime.allow_finish = true;
+    f.runtime.reader_downloads = true;
+    auto info = MakeInfo();
+    info.type = VideoCommon::ImageType::Linear;
+    info.size.height = 2;
+    info.pitch = 256;
+    const auto older = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, older, std::vector<u8>(512, 0x11));
+    info.size.height = 1;
+    const auto newer = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, newer, std::vector<u8>(256, 0x22));
+
+    cache.DownloadMemory(0x10000, 4);
+
+    // The newer image covers only the first 256 bytes, so the older image is downloaded too.
+    CHECK(f.runtime.download_buffers.size() == 2);
+    CHECK(f.runtime.downloads == 2);
+    CHECK(f.runtime.finishes == 1);
+    CHECK(f.bytes[0] == 0x22);
+    CHECK(f.bytes[256] == 0x11);
+}
+
+TEST_CASE("With the download cover switch off a covered image is still downloaded",
+          "[video_core][texture_cache][download]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    DownloadCoversSwitchGuard covers{false};
+    f.runtime.allow_finish = true;
+    f.runtime.reader_downloads = true;
+    auto info = MakeInfo();
+    info.native_tiling = true;
+    info.size = {32, 16, 1};
+    info.block = {0, 4, 0};
+    const auto older = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, older, std::vector<u8>(32 * 16 * 4, 0x11));
+    const auto newer = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, newer, std::vector<u8>(32 * 16 * 4, 0x22));
+
+    cache.DownloadMemory(0x10000, 4);
+
+    CHECK(f.runtime.download_buffers.size() == 2);
+    CHECK(f.bytes[0] == 0x22);
+}
+
+TEST_CASE("A flush skips only images with a writable, byte-covering replacement",
+          "[video_core][texture_cache][download]") {
+    using VideoCommon::ImageFlagBits;
+    Fixture f;
+    auto& cache = *f.cache;
+    DownloadCoversSwitchGuard covers{true};
+    f.runtime.allow_finish = true;
+    f.runtime.reader_downloads = true;
+    auto info = MakeInfo();
+    info.native_tiling = true;
+    info.size = {32, 16, 1};
+    info.block = {0, 4, 0};
+    const auto older = Access::Insert(cache, info, 0x100000, 0x10000);
+    Access::WriteGpu(cache, older, std::vector<u8>(32 * 16 * 4, 0x11));
+    const auto insert_cover = [&](GPUVAddr address) {
+        const auto id = Access::Insert(cache, info, address, 0x10000);
+        Access::WriteGpu(cache, id, std::vector<u8>(32 * info.size.height * 4, 0x22));
+        return id;
+    };
+    SECTION("An unrelated write cannot stand in for a closed address space") {
+        const auto missing = insert_cover(0x200000);
+        Access::Image(cache, missing).address_space = std::numeric_limits<size_t>::max();
+        const auto other = Access::Insert(cache, info, 0x104000, 0x14000);
+        Access::WriteGpu(cache, other, std::vector<u8>(32 * 16 * 4, 0x33));
+        cache.DownloadMemory(0x10000, 0x5000);
+        CHECK(f.bytes[0] == 0x11);
+        CHECK(f.bytes[0x4000] == 0x33);
+        CHECK(True(Access::Image(cache, missing).flags & ImageFlagBits::GpuModified));
+        CHECK_FALSE(True(Access::Image(cache, older).flags & ImageFlagBits::GpuModified));
+    }
+    SECTION("A split mapping cannot cover a contiguous mapping") {
+        const auto newer = insert_cover(0x100000);
+        Access::Image(cache, newer).flags |= ImageFlagBits::NonContiguous;
+        cache.DownloadMemory(0x10000, 4);
+        CHECK(f.runtime.download_buffers.size() == 2);
+    }
+    SECTION("A fixed remap during the GPU wait cannot redirect a cover") {
+        f.memory->Map(0x200000, 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+        const auto newer = insert_cover(0x200000);
+        f.runtime.on_finish = [&] {
+            f.memory->Map(0x200000, 0x20000, 0x10000, Tegra::PTEKind::PITCH, true);
+        };
+        cache.DownloadMemory(0x10000, 4);
+        CHECK(f.bytes[0] == 0x11);
+        CHECK(f.bytes[0x10000] == 0);
+        CHECK(True(Access::Image(cache, older).flags & ImageFlagBits::GpuModified));
+        CHECK(True(Access::Image(cache, newer).flags & ImageFlagBits::GpuModified));
+        f.runtime.on_finish = {};
+        cache.DownloadMemory(0x10000, 4);
+        CHECK(f.bytes[0] == 0x11);
+        CHECK(f.bytes[0x10000] == 0);
+    }
+    SECTION("A split mapping cannot be suppressed by a contiguous mapping") {
+        Access::Image(cache, older).flags |= ImageFlagBits::NonContiguous;
+        insert_cover(0x100000);
+        cache.DownloadMemory(0x10000, 4);
+        CHECK(f.runtime.download_buffers.size() == 2);
+    }
+    SECTION("A shorter image has a different effective GOB height") {
+        info.size.height = 24;
+        insert_cover(0x100000);
+        cache.DownloadMemory(0x10000, 4);
+        CHECK(f.bytes[0] == 0x22);
+        CHECK(f.bytes[1536] == 0x11);
+    }
+    SECTION("A successful cover retires both registrations on the first flush") {
+        insert_cover(0x100000);
+        cache.DownloadMemory(0x10000, 4);
+        cache.DownloadMemory(0x10000, 4);
+        CHECK(f.runtime.download_buffers.size() == 1);
+        CHECK(f.bytes[0] == 0x22);
+        CHECK_FALSE(True(Access::Image(cache, older).flags & ImageFlagBits::GpuModified));
+    }
+}
+
+TEST_CASE("A lost cover cannot undo a newer partial overlap",
+          "[video_core][texture_cache][download]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    DownloadCoversSwitchGuard covers{true};
+    f.runtime.allow_finish = true;
+    f.runtime.reader_downloads = true;
+    f.memory->Map(0x200000, 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+    f.memory->Map(0x300000, 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+    auto info = MakeInfo();
+    info.type = VideoCommon::ImageType::Linear;
+    info.size.height = 2;
+    info.pitch = 256;
+    const auto older = Access::Insert(cache, info, 0x100000, 0x10000);
+    const auto cover = Access::Insert(cache, info, 0x200000, 0x10000);
+    info.size.height = 1;
+    const auto newer = Access::Insert(cache, info, 0x300100, 0x10100);
+    Access::WriteGpu(cache, older, std::vector<u8>(512, 0x11));
+    Access::WriteGpu(cache, cover, std::vector<u8>(512, 0x22));
+    Access::WriteGpu(cache, newer, std::vector<u8>(256, 0x33));
+    const bool remap_newer = GENERATE(false, true);
+    f.runtime.on_finish = [&] {
+        if (f.runtime.finishes == 1) {
+            f.memory->Map(0x200000, 0x20000, 0x10000, Tegra::PTEKind::PITCH, true);
+        } else if (remap_newer && f.runtime.finishes == 2) {
+            f.memory->Map(0x300000, 0x30000, 0x10000, Tegra::PTEKind::PITCH, true);
+        }
+    };
+    cache.DownloadMemory(0x10000, 512);
+    CHECK(f.runtime.finishes == 1);
+    CHECK(f.bytes[0] == 0x11);
+    CHECK(f.bytes[256] == 0x33);
+    CHECK_FALSE(True(Access::Image(cache, older).flags & VideoCommon::ImageFlagBits::GpuModified));
+    cache.DownloadMemory(0x10000, 512);
+    CHECK(f.bytes[256] == 0x33);
+}
+
+TEST_CASE("Two lost covers retain separate staging reservations until writeback",
+          "[video_core][texture_cache][download]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    DownloadCoversSwitchGuard covers{true};
+    f.runtime.allow_finish = true;
+    f.runtime.reader_downloads = true;
+    f.runtime.reuse_immediate = true;
+    f.memory->Map(0x200000, 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+    auto info = MakeInfo();
+    info.type = VideoCommon::ImageType::Linear;
+    info.pitch = 256;
+    info.size.height = 1;
+    for (u32 i = 0; i < 2; ++i) {
+        const u32 offset = i * 256;
+        const auto older = Access::Insert(cache, info, 0x100000 + offset, 0x10000 + offset);
+        const auto cover = Access::Insert(cache, info, 0x200000 + offset, 0x10000 + offset);
+        Access::WriteGpu(cache, older, std::vector<u8>(256, i == 0 ? 0x11 : 0x33));
+        Access::WriteGpu(cache, cover, std::vector<u8>(256, 0x22));
+    }
+    f.runtime.on_finish = [&] {
+        if (f.runtime.finishes == 1) {
+            f.memory->Map(0x200000, 0x20000, 0x10000, Tegra::PTEKind::PITCH, true);
+        }
+    };
+    SECTION("Both fallback rows survive reuse of an unreserved map") {
+        cache.DownloadMemory(0x10000, 512);
+        CHECK(f.bytes[0] == 0x11);
+        CHECK(f.bytes[256] == 0x33);
+        CHECK(f.runtime.reserved_downloads == 0);
+    }
+    SECTION("A failed second reservation releases the first") {
+        f.runtime.max_reserved = 1;
+        CHECK_THROWS_AS(cache.DownloadMemory(0x10000, 512), std::runtime_error);
+        CHECK(f.runtime.reserved_downloads == 0);
+    }
 }
 
 TEST_CASE("The collector writes its victims back after one GPU wait",
