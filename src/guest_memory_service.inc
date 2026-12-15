@@ -6862,6 +6862,7 @@ bool ServiceAvailable() noexcept {
 void ServiceStart(SparseRange& range) noexcept {
     // A refusal belongs to the session it ended: a later crash must not report it again.
     refused_address.store(0, std::memory_order_relaxed);
+    if (service_range.load(std::memory_order_acquire) != nullptr) return; // a second guest block stays plain
     const auto gate = ::Eden::GuestMemory::ResolveScannerGate(
         service_requested.load(std::memory_order_relaxed),
         scan_requested.load(std::memory_order_relaxed), ScannerOff());

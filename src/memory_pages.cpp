@@ -748,14 +748,19 @@ void CommitGuestMemory(std::uint64_t offset, std::size_t bytes) noexcept {
 
 // The guest's memory, however it was taken.
 void FreeGuestMemory(void* base, std::size_t size) noexcept {
-    if (SparseRange* const range = guest_range.load(std::memory_order_acquire);
-        range != nullptr && range->begin.load(std::memory_order_relaxed) == reinterpret_cast<std::uintptr_t>(base)) {
-        char line[112];
-        const int length = std::snprintf(line, sizeof(line), "EDEN_GUEST_MEMORY given back: held=%zu of=%zu\n",
-                                         guest_committed.load(std::memory_order_relaxed), size);
-        if (length > 0) Report(line);
+    const auto address = reinterpret_cast<std::uintptr_t>(base);
+    if (SparseRange* const range = SparseRangeOf(address);
+        range != nullptr && range->begin.load(std::memory_order_relaxed) == address) {
+        if (guest_range.load(std::memory_order_acquire) == range) {
+            char line[112];
+            const int length = std::snprintf(line, sizeof(line), "EDEN_GUEST_MEMORY given back: held=%zu of=%zu\n",
+                                             guest_committed.load(std::memory_order_relaxed), size);
+            if (length > 0) Report(line);
+        }
+        // The service runs on one block at most, and ServiceStop does nothing for a block it does not run on.
         ServiceStop(*range);
-        guest_range.store(nullptr, std::memory_order_release);
+        SparseRange* expected = range;
+        guest_range.compare_exchange_strong(expected, nullptr, std::memory_order_release, std::memory_order_relaxed);
     }
     FreeSparsePages(base, size);
 }
