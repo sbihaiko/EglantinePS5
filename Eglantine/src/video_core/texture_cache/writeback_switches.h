@@ -67,6 +67,11 @@ inline std::atomic<bool> g_gpu_drop_writeback{false};
 /// behaviour. EDEN_NX2_TC_KEEP_GPU_DEPTH=1 turns it on; read once at start.
 inline std::atomic<bool> g_keep_gpu_depth{false};
 
+/// A guest read skips downloading an image whose bytes a newer image at the same address covers
+/// in full (#141, Lichii PR 3408). Off, every image is downloaded as before.
+/// EDEN_NX2_TC_DOWNLOAD_COVERS=1 turns it on; read once at start.
+inline std::atomic<bool> g_download_covers{false};
+
 inline void ReadSwitch() {
     const char* const drop_value = std::getenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK");
     g_gpu_drop_writeback.store(drop_value != nullptr && drop_value[0] == '1',
@@ -74,6 +79,9 @@ inline void ReadSwitch() {
     const char* const depth_value = std::getenv("EDEN_NX2_TC_KEEP_GPU_DEPTH");
     g_keep_gpu_depth.store(depth_value != nullptr && depth_value[0] == '1',
                            std::memory_order_relaxed);
+    const char* const covers_value = std::getenv("EDEN_NX2_TC_DOWNLOAD_COVERS");
+    g_download_covers.store(covers_value != nullptr && covers_value[0] == '1',
+                            std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool GpuDropWriteback() noexcept {
@@ -82,6 +90,10 @@ inline void ReadSwitch() {
 
 [[nodiscard]] inline bool KeepGpuDepth() noexcept {
     return g_keep_gpu_depth.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline bool SkipCoveredDownloads() noexcept {
+    return g_download_covers.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCommon::WritebackSwitches

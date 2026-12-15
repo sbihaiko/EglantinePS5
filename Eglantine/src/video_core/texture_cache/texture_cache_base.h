@@ -79,6 +79,75 @@ using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
 
+/// An image's guest range, its last write, and the layout facts its download's byte footprint
+/// depends on: together they decide whether one image's download makes another's redundant.
+struct DownloadRange {
+    DAddr cpu_addr{};
+    u64 size{};
+    u64 tick{};
+    PixelFormat format{};
+    ImageType type{};
+    Extent3D extent{1, 1, 1};
+    Extent3D block{};
+    u32 pitch{};
+    u32 levels{1};
+    u32 layers{1};
+    bool tiled{};
+    bool maxwell_gob{};
+    bool sparse{};
+
+    [[nodiscard]] constexpr DAddr End() const noexcept {
+        return cpu_addr + size;
+    }
+};
+
+/// Whether every byte `older`'s download writes is a byte `newer`'s download writes too. Only
+/// layouts whose guest footprints nest qualify: one base address, one format, one row stride, and a
+/// texel extent no larger. A pitch-linear row sits at `pitch` times its line and is `width` texels
+/// wide, so an equal pitch covers a narrower and shorter image; a block-linear row's stride follows
+/// its width, so only an equal width (and equal GOB blocking) keeps the rows aligned. Mips and layers
+/// follow level 0 inside one allocation and 3D slices stride past a row, so those stay out.
+[[nodiscard]] constexpr bool DownloadCovers(const DownloadRange& newer,
+                                           const DownloadRange& older) noexcept {
+    if (newer.cpu_addr != older.cpu_addr || newer.format != older.format ||
+        newer.type != older.type || newer.tiled != older.tiled ||
+        newer.maxwell_gob != older.maxwell_gob || newer.sparse || older.sparse) {
+        return false;
+    }
+    if (newer.levels != 1 || older.levels != 1 || newer.layers != 1 || older.layers != 1) {
+        return false;
+    }
+    if (newer.extent.depth != 1 || older.extent.depth != 1 ||
+        older.extent.height > newer.extent.height) {
+        return false;
+    }
+    if (older.tiled) {
+        return older.extent.width == newer.extent.width && older.block == newer.block;
+    }
+    // A linear image without a pitch has its texels packed, so a wider one starts a new row sooner.
+    return older.pitch != 0 && older.pitch == newer.pitch &&
+           older.extent.width <= newer.extent.width;
+}
+
+/// Whether downloading `newer` makes downloading `older` redundant. A guest read wants the newest
+/// contents of the range, and copies run oldest first, so a newer image whose download writes every
+/// byte the older one's writes (DownloadCovers) leaves the read as it was either way. Two images at
+/// one range and one tick are both kept: neither is the strictly larger, and their contents can
+/// differ.
+[[nodiscard]] constexpr bool SupersedesDownload(const DownloadRange& newer,
+                                                const DownloadRange& older) noexcept {
+    if (!DownloadCovers(newer, older)) {
+        return false;
+    }
+    if (newer.tick < older.tick) {
+        return false;
+    }
+    if (newer.tick == older.tick && newer.size <= older.size) {
+        return false;
+    }
+    return newer.cpu_addr <= older.cpu_addr && older.End() <= newer.End();
+}
+
 struct ImageViewInOut {
     u32 index{};
     bool blacklist{};
@@ -1076,7 +1145,8 @@ private:
     /// Swizzles a downloaded image into guest memory through WriteBackMemory's memory manager and
     /// clears its stale pages. False, writing nothing, when there is none.
     bool WriteBackImage(const ImageBase& image, std::span<const BufferImageCopy> copies,
-                        std::span<const u8> data, const KeepRanges& keep = {});
+                        std::span<const u8> data, const KeepRanges& keep = {},
+                        std::shared_ptr<Tegra::MemoryManager> memory = {});
     /// Clears every device range [gpu_addr, gpu_addr + size) maps to in memory.
     void ClearStaleGpu(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, size_t size,
                        bool clear_native_order = true);
@@ -1089,6 +1159,8 @@ private:
     u64 tc_stale_skips{};        ///< Uploads skipped (last 600 frames)
     u64 tc_stale_skip_bytes{};
     u64 tc_stale_gpu_written{};  ///< Stale but buffer-written pages: uploaded after all
+    u64 tc_covered_download_skips{};  ///< Downloads skipped under a newer cover (last 600 frames)
+    u64 tc_covered_download_skip_bytes{};
 
     /// Images from the image pool given zeros where their first use defined nothing (last 600
     /// frames), by case: the stale-page skip, the host-memory backoff, the layered upload and the

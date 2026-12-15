@@ -11,7 +11,8 @@
 # uncache, recache and unmap, the render-lock park a split join reports, the dirty flags an
 # unlent clear leaves on the back, the tracker count a batched upload owes for every page it
 # untracks, the write-back switches, with the #117 stale-page zero switch (writeback_switches.cpp),
-# and the texture cache's GOB layout cases (texture_cache_gob_layout.cpp).
+# the texture cache's GOB layout cases (texture_cache_gob_layout.cpp), and the covered-download
+# selection cases (#141, texture_cache_download_select.cpp).
 # The execution test needs Vulkan, which this build leaves out, so it lives in the full tests
 # target. That target stays off in the release build.
 #
@@ -60,6 +61,7 @@ add_executable(video_core_tests
     submit_sites.cpp
     submit_ticks.cpp
     texture_cache_cube_gob_order.cpp
+    texture_cache_download_select.cpp
     texture_cache_gob_layout.cpp
     typeless_storage_view.cpp
     unlent_clear_flags.cpp
