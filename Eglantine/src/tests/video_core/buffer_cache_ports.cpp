@@ -848,9 +848,10 @@ TEST_CASE("Native compute SSBO sizes follow EDEN_NX2_SSBO_WRITES_SIZED", "[buffe
         REQUIRE(bound(true, true, 266, true) == bare);
     }
 
-    SECTION("a size word above 8 MiB binds the same with the switch on or off") {
+    SECTION("a size word above 8 MiB binds at its stated size with the switch on or off") {
         for (const bool dlss : {false, true}) {
-            REQUIRE(bound(false, dlss, 40 << 20, true) == bound(true, dlss, 40 << 20, true));
+            REQUIRE(bound(false, dlss, 40 << 20, true) == (40 << 20));
+            REQUIRE(bound(true, dlss, 40 << 20, true) == (40 << 20));
         }
     }
 }
