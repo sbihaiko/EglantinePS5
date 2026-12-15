@@ -2,10 +2,19 @@
 // env.txt (env_file.h): what a file's lines apply, and what EDEN_ENV_NOTICE=1 says about the
 // files the app reads.
 #include "env_file.h"
+#include "game_env_file.h"
 #include <cassert>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <vector>
+
+namespace {
+std::string Value(const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr ? value : "<unset>";
+}
+} // namespace
 
 int main() {
     using namespace Eden::EnvFile;
@@ -122,6 +131,71 @@ int main() {
         notice.searched = {notice.config_path, notice.data_root_path};
         notice.data_root_exists = true;
         assert(NoticeLines(notice).empty());
+    }
+    // A game's switch file uses the env.txt lines: NAME=VALUE, with # comments.
+    {
+        std::istringstream input{"# To the Moon\nEDEN_NX2_TC_GPU_DROP_WRITEBACK=0\n"};
+        std::vector<Entry> entries;
+        Parse(input, entries);
+        assert(entries.size() == 1 && entries[0].name == "EDEN_NX2_TC_GPU_DROP_WRITEBACK" &&
+               entries[0].value == "0");
+    }
+    // The file is named by the title ID in upper-case hex, as settings_store.h names a game.
+    assert(Eden::GameEnv::TitleKey(0x0400486024DEC000ULL) == "0400486024DEC000");
+    // A switch the app reads once per process cannot change for one game.
+    assert(Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_MEM_TRACE"));
+    assert(Eden::GameEnv::ReadOnceAtStart("EDEN_ENV_NOTICE"));
+    assert(!Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_TC_KEEP_GPU_DEPTH"));
+    assert(!Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_TC_GPU_DROP_WRITEBACK"));
+    // A game's entries replace the env.txt values for its launch. When the launch ends, a switch
+    // env.txt set has its value back, and a switch env.txt did not set is unset again.
+    {
+        setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "1", 1);
+        unsetenv("EDEN_TEST_GAME_NEW");
+        unsetenv("EDEN_NX2_MEM_TRACE");
+        std::istringstream input{"EDEN_NX2_TC_GPU_DROP_WRITEBACK=0\nEDEN_TEST_GAME_NEW=1\n"
+                                 "EDEN_NX2_MEM_TRACE=1\n"};
+        std::vector<Entry> entries;
+        Parse(input, entries);
+        std::vector<std::string> log;
+        {
+            Eden::GameEnv::Overrides overrides;
+            overrides.Apply("0400486024DEC000", entries, log);
+            assert(Value("EDEN_NX2_TC_GPU_DROP_WRITEBACK") == "0");
+            assert(Value("EDEN_TEST_GAME_NEW") == "1");
+            assert(Value("EDEN_NX2_MEM_TRACE") == "<unset>");
+        }
+        assert(log.size() == 3);
+        assert(log[0] == "EDEN_ENV_GAME 0400486024DEC000 EDEN_NX2_TC_GPU_DROP_WRITEBACK=0");
+        assert(log[1] == "EDEN_ENV_GAME 0400486024DEC000 EDEN_TEST_GAME_NEW=1");
+        assert(log[2] == "EDEN_ENV_GAME 0400486024DEC000 EDEN_NX2_MEM_TRACE ignored: read at app start");
+        assert(Value("EDEN_NX2_TC_GPU_DROP_WRITEBACK") == "1");
+        assert(Value("EDEN_TEST_GAME_NEW") == "<unset>");
+        assert(Value("EDEN_NX2_MEM_TRACE") == "<unset>");
+    }
+    // Two entries for one name apply in file order and restore in reverse, so env.txt's value returns.
+    {
+        setenv("EDEN_TEST_GAME_TWICE", "env", 1);
+        std::istringstream input{"EDEN_TEST_GAME_TWICE=1\nEDEN_TEST_GAME_TWICE=2\n"};
+        std::vector<Entry> entries;
+        Parse(input, entries);
+        std::vector<std::string> log;
+        {
+            Eden::GameEnv::Overrides overrides;
+            overrides.Apply("0400486024DEC000", entries, log);
+            assert(Value("EDEN_TEST_GAME_TWICE") == "2");
+        }
+        assert(Value("EDEN_TEST_GAME_TWICE") == "env");
+    }
+    // An ignored switch is logged once, however many of its lines the file holds.
+    {
+        std::istringstream input{"EDEN_NX2_MEM_TRACE=1\nEDEN_NX2_MEM_TRACE=1\n"};
+        std::vector<Entry> entries;
+        Parse(input, entries);
+        std::vector<std::string> log;
+        Eden::GameEnv::Overrides overrides;
+        overrides.Apply("0400486024DEC000", entries, log);
+        assert(log.size() == 1 && Value("EDEN_NX2_MEM_TRACE") == "<unset>");
     }
     return 0;
 }
