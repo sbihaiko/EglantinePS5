@@ -2768,11 +2768,14 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     channel_state->native_compute_storage_buffers =
         (channel_state->native_compute_storage_buffers & ~(u64{1} << ssbo_index)) |
         (u64{native_pointer ? 1U : 0U} << ssbo_index);
+    const bool sized = VideoCore::PortSwitches::SsboWritesSizedFor(
+        VideoCore::PortSwitches::SsboWritesSized(), is_written, native_pointer, table_pointer,
+        kepler_compute->InDlssEvaluation());
     Binding binding =
         table_pointer && holder == 0
             ? NULL_BINDING
             : StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
-                                   table_pointer, true);
+                                   table_pointer, true, sized);
     // EDEN_NX2_PORT_PERF_CACHES (#57): keep the buffer when the binding did not change. Off,
     // StorageBufferBinding's own answer is used, as before.
     const Binding& prev = channel_state->compute_storage_buffers[ssbo_index];
@@ -5812,8 +5815,12 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             // bound Fortune's Weave's DLSS input features to 266 bytes and dropped the rest.
             if (native_pointer) {
                 const u32 bare = (std::min)(memory_layout_size, static_cast<u32>(8_MiB));
-                // A declared size only extends the binding: a smaller one keeps the bare range, as
-                // the word after a bare pointer is not always a size.
+                // A declared size only extends a read binding: a smaller one keeps the bare range,
+                // as the word after a bare pointer is not always a size. A written binding takes
+                // a smaller one (EDEN_NX2_SSBO_WRITES_SIZED), so fewer bytes count as GPU-written.
+                if (sized && is_written && next_qword_is_size && packed_size < bare) {
+                    return packed_size;
+                }
                 if (sized && next_qword_is_size && packed_size > bare) {
                     return (std::min)(packed_size, limit);
                 }
