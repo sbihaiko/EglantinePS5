@@ -79,6 +79,7 @@ public:
           slot_mask{slots - 1}, masked{masked_}, engine_spin{spin_},
           render_spin{render_spin_.count() > 0 ? render_spin_ : spin_}, ahead{ahead_},
           follower_fast{VideoCore::PortSwitches::FollowerFast()},
+          follower_freed{VideoCore::PortSwitches::FollowerFreed()},
           ring{std::make_unique<Block[]>(bytes / Align)},
           positions{std::make_unique<u64[]>(slots)}, trace_on{TraceFromEnv()} {
         ASSERT(bytes % sizeof(Header) == 0 && bytes >= 2 * sizeof(Header));
@@ -459,9 +460,23 @@ private:
         const u64 offset = RingOffset(write);
         if (offset + bytes > capacity) {
             const u64 pad = capacity - offset;
-            waited |= RoomWait(
-                [&] { return write + pad - freed.load(std::memory_order_acquire) <= capacity; },
-                "room-pad", write + pad);
+            // EDEN_NX2_PORT_FOLLOWER_FREED (#156): the cached freed count skips the load while
+            // the cached value says the ring has room, and reloads inside the wait otherwise.
+            // Off, every reserve loads the freed count, as before.
+            if (follower_freed) {
+                if (write + pad - freed_cache > capacity) {
+                    waited |= RoomWait(
+                        [&] {
+                            freed_cache = freed.load(std::memory_order_acquire);
+                            return write + pad - freed_cache <= capacity;
+                        },
+                        "room-pad", write + pad);
+                }
+            } else {
+                waited |= RoomWait(
+                    [&] { return write + pad - freed.load(std::memory_order_acquire) <= capacity; },
+                    "room-pad", write + pad);
+            }
             const Header header{static_cast<u32>(pad), Kind::Pad, 0, 0, nullptr};
             std::memcpy(Base() + offset, &header, sizeof(header));
             write += pad;
@@ -479,9 +494,20 @@ private:
                       },
                           "previous", pushed) != Waited::No;
         }
-        waited |= RoomWait(
-            [&] { return write + bytes - freed.load(std::memory_order_acquire) <= capacity; },
-            "room", write + bytes);
+        if (follower_freed) {
+            if (write + bytes - freed_cache > capacity) [[unlikely]] {
+                waited |= RoomWait(
+                    [&] {
+                        freed_cache = freed.load(std::memory_order_acquire);
+                        return write + bytes - freed_cache <= capacity;
+                    },
+                    "room", write + bytes);
+            }
+        } else {
+            waited |= RoomWait(
+                [&] { return write + bytes - freed.load(std::memory_order_acquire) <= capacity; },
+                "room", write + bytes);
+        }
         at = Base() + RingOffset(write);
         return waited;
     }
@@ -816,12 +842,16 @@ private:
     const std::chrono::nanoseconds render_spin;
     const bool ahead;
     const bool follower_fast;
+    /// EDEN_NX2_PORT_FOLLOWER_FREED (#156): read once when the follower is built.
+    const bool follower_freed;
     std::unique_ptr<Block[]> ring;
     /// The ring position of packet n at SlotOf(n): fewer than "slots" packets fit in the ring.
     std::unique_ptr<u64[]> positions;
 
     // E's side.
     alignas(64) u64 write{};
+    /// EDEN_NX2_PORT_FOLLOWER_FREED (#156): the freed count last loaded by Reserve.
+    u64 freed_cache{};
     u64 pushed{};
     u64 max_depth{};
     u64 room_waits{};

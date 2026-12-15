@@ -73,8 +73,15 @@ public:
         });
     }
 
+    /// EDEN_NX2_PORT_CLEAN_UPLOAD (#156): bumps whenever a CPU or tracked write may leave CPU or
+    /// Untracked pages in the tracker, so a clean-upload memo at an older serial is stale.
+    [[nodiscard]] u64 CpuDirtySerial() const noexcept {
+        return cpu_dirty_serial;
+    }
+
     /// Mark region as CPU modified, notifying the device_tracker about this change
     void MarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
+        ++cpu_dirty_serial;
         ForgetSynchronized(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, true, manager->cpu_addr + offset, size);
@@ -85,6 +92,7 @@ public:
     /// constant buffer data): the pages stay tracked, as no guest CPU write needs to be let
     /// through, and the next upload has nothing to track again.
     void MarkRegionAsWrittenTracked(VAddr dirty_cpu_addr, u64 query_size) {
+        ++cpu_dirty_serial;
         ForgetSynchronized(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->MarkWrittenTracked(manager->cpu_addr + offset, size);
@@ -132,6 +140,7 @@ public:
     /// Mark region as modified from the CPU
     /// but don't mark it as modified until FlusHCachedWrites is called.
     void CachedCpuWrite(VAddr dirty_cpu_addr, u64 query_size) {
+        ++cpu_dirty_serial;
         ForgetSynchronized(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [this](Manager* manager, u64 offset, size_t size) {
             const VAddr cpu_address = manager->cpu_addr + offset;
@@ -142,6 +151,7 @@ public:
 
     /// Flushes cached CPU writes, and notify the device_tracker about the deltas
     void FlushCachedWrites(VAddr query_cpu_addr, u64 query_size) noexcept {
+        ++cpu_dirty_serial;
         // Each manager flushes all of its cached writes.
         const VAddr first = Common::AlignDown(query_cpu_addr, HIGHER_PAGE_SIZE);
         const VAddr last = Common::AlignUp(query_cpu_addr + query_size, HIGHER_PAGE_SIZE);
@@ -152,6 +162,9 @@ public:
     }
 
     void FlushCachedWrites() noexcept {
+        if (!cached_pages.empty()) {
+            ++cpu_dirty_serial;
+        }
         // Only the watched ranges in pages whose cached writes become CPU writes now.
         for (auto id : cached_pages) {
             ForgetSynchronized(VAddr{id} << HIGHER_PAGE_BITS, HIGHER_PAGE_SIZE);
@@ -387,6 +400,9 @@ private:
     }
 
     void CreateRegion(std::size_t page_index) {
+        // EDEN_NX2_PORT_CLEAN_UPLOAD (#156): a new manager starts CPU dirty, so a clean-upload
+        // memo recorded before it is stale.
+        ++cpu_dirty_serial;
         const VAddr base_cpu_addr = page_index << HIGHER_PAGE_BITS;
         top_tier[page_index] = GetNewManager(base_cpu_addr);
     }
@@ -407,6 +423,8 @@ private:
     }
 
     std::array<Manager*, NUM_HIGH_PAGES> top_tier{};
+    /// EDEN_NX2_PORT_CLEAN_UPLOAD (#156): bumped when CPU or Untracked pages may appear.
+    u64 cpu_dirty_serial{1};
     std::deque<std::array<Manager, MANAGER_POOL_SIZE>> manager_pool;
     std::deque<Manager*> free_managers;
     ::Common::unordered_set<u32> cached_pages;

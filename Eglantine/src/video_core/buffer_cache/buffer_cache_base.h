@@ -203,6 +203,15 @@ public:
     BufferCacheChannelInfo(const BufferCacheChannelInfo& state) = delete;
     BufferCacheChannelInfo& operator=(const BufferCacheChannelInfo&) = delete;
 
+    /// EDEN_NX2_PORT_GPU_TLB (#156): a 64-entry GPU page TLB for uniform, index and vertex binds.
+    struct GpuBindMemo {
+        const Tegra::MemoryManager* memory{};
+        u64 map_serial{};
+        GPUVAddr gpu_page{};
+        DAddr device_page{};
+    };
+    static constexpr size_t GpuPageTlbSize = 64;
+    std::array<GpuBindMemo, GpuPageTlbSize> gpu_page_tlb{};
     Binding index_buffer;
     std::array<Binding, NUM_VERTEX_BUFFERS> vertex_buffers;
     std::array<std::array<Binding, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_buffers;
@@ -1097,6 +1106,51 @@ private:
         u32 size{};
     };
     std::array<SingleRangeMemo, 64> single_ranges{};
+    /// EDEN_NX2_PORT_CLEAN_UPLOAD (#156): ranges proven clean by UploadModifiedMemory at
+    /// `dirty_serial` (no CPU or Untracked pages).
+    struct CleanUploadMemo {
+        u64 dirty_serial{};
+        DAddr device_addr{};
+        u32 size{};
+    };
+    std::array<CleanUploadMemo, 128> clean_upload_memos{};
+    /// EDEN_NX2_PORT_SSBO_PAGE (#156): 4-slot GPU page -> (device page, host ptr) memo for SSBO
+    /// descriptor reads.
+    struct GpuPageHostMemo {
+        static constexpr size_t Slots = 4;
+        const Tegra::MemoryManager* memory{};
+        u64 host_serial{};
+        std::array<GPUVAddr, Slots> gpu_pages{~GPUVAddr{0}, ~GPUVAddr{0}, ~GPUVAddr{0},
+                                              ~GPUVAddr{0}};
+        std::array<DAddr, Slots> dev_pages{};
+        std::array<const u8*, Slots> host_ptrs{};
+        u32 cursor{};
+
+        [[nodiscard]] std::pair<DAddr, const u8*> Lookup(const Tegra::MemoryManager& mem,
+                                                         GPUVAddr gpu_page) noexcept {
+            const u64 serial = mem.HostPointerSerial();
+            if (memory != &mem || host_serial != serial) [[unlikely]] {
+                memory = &mem;
+                host_serial = serial;
+                gpu_pages.fill(~GPUVAddr{0});
+                cursor = 0;
+            }
+            for (size_t i = 0; i < Slots; ++i) {
+                if (gpu_pages[i] == gpu_page) [[likely]] {
+                    return {dev_pages[i], host_ptrs[i]};
+                }
+            }
+            const auto dev = mem.GpuToCpuAddress(gpu_page);
+            const DAddr dev_page = dev.value_or(0);
+            const u8* const ptr = dev ? mem.GetDevicePointer(*dev) : nullptr;
+            const size_t slot = cursor++ & (Slots - 1);
+            gpu_pages[slot] = gpu_page;
+            dev_pages[slot] = dev_page;
+            host_ptrs[slot] = ptr;
+            return {dev_page, ptr};
+        }
+    };
+    mutable GpuPageHostMemo ssbo_page_memo{};
     /// Counts DeleteBuffer calls: a buffer id older than this count may have been freed or reused.
     u64 buffer_deletions = 0;
     /// buffer_deletions when the bound index buffer was resolved: an older id may be another
@@ -1222,6 +1276,10 @@ private:
     boost::container::small_vector<BufferCopy, 4> upload_copies;
 
     MemoryTracker memory_tracker;
+    // SPEC 29, #156: the buffer cache's port switches, read once when the cache is built.
+    const bool gpu_tlb;
+    const bool ssbo_page;
+    const bool clean_upload;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
 
     /// Whether GPU-written buffer ranges are copied back to guest memory at the next fence;

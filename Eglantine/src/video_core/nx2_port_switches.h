@@ -241,6 +241,29 @@ inline std::atomic<bool> g_rt_failed_cache{false};
 inline std::atomic<bool> g_back_idle_batch{false};
 inline std::atomic<bool> g_inline_collect{false};
 inline std::atomic<bool> g_cb_same_page{false};
+// SPEC 29, #156: the arena clock, the GPU page TLB and the memos of Lichii 6e429eb4c3
+// (zortos293/Lichii nx2, PR 3217). Each behaviour keeps its own switch, off by default, and
+// ReadSwitch reads all of them at start:
+// - EDEN_NX2_PORT_ARENA_FAST=1: the buffer arena clock serves Now() inline and Buffer::MarkUsage
+//   caches the mapped cursor and the known GPU tick for four stamps, with ArenaClock::Mapped and
+//   TickAt reading them.
+// - EDEN_NX2_PORT_GPU_TLB=1: uniform, index and vertex buffer binds translate through a 64-entry
+//   GPU page TLB in the channel, and a vertex bind that matches the bound vertex buffer skips the
+//   buffer lookup.
+// - EDEN_NX2_PORT_SSBO_PAGE=1: SSBO descriptor reads and owed-table checks go through a 4-slot
+//   GPU page to host pointer memo.
+// - EDEN_NX2_PORT_CLEAN_UPLOAD=1: UploadModifiedMemory remembers a range it proved clean at the
+//   tracker's CPU dirty serial and skips it while that serial holds.
+// - EDEN_NX2_PORT_FOLLOWER_FREED=1: the follower's Reserve reads the freed count through a cached
+//   value and reloads it only when the cached value says the ring is full.
+// - EDEN_NX2_PORT_BACK_WAIT_ONCE=1: the back hands ring space back once for a front wait target,
+//   not on every entry at or past it.
+inline std::atomic<bool> g_arena_fast{false};
+inline std::atomic<bool> g_gpu_tlb{false};
+inline std::atomic<bool> g_ssbo_page{false};
+inline std::atomic<bool> g_clean_upload{false};
+inline std::atomic<bool> g_follower_freed{false};
+inline std::atomic<bool> g_back_wait_once{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -355,6 +378,12 @@ inline void ReadSwitch() {
                             std::memory_order_relaxed);
     g_inline_collect.store(Parse("EDEN_NX2_PORT_INLINE_COLLECT"), std::memory_order_relaxed);
     g_cb_same_page.store(Parse("EDEN_NX2_PORT_CB_SAME_PAGE"), std::memory_order_relaxed);
+    g_arena_fast.store(Parse("EDEN_NX2_PORT_ARENA_FAST"), std::memory_order_relaxed);
+    g_gpu_tlb.store(Parse("EDEN_NX2_PORT_GPU_TLB"), std::memory_order_relaxed);
+    g_ssbo_page.store(Parse("EDEN_NX2_PORT_SSBO_PAGE"), std::memory_order_relaxed);
+    g_clean_upload.store(Parse("EDEN_NX2_PORT_CLEAN_UPLOAD"), std::memory_order_relaxed);
+    g_follower_freed.store(Parse("EDEN_NX2_PORT_FOLLOWER_FREED"), std::memory_order_relaxed);
+    g_back_wait_once.store(Parse("EDEN_NX2_PORT_BACK_WAIT_ONCE"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -789,6 +818,49 @@ inline void ReadSwitch() {
 /// memory manager match and pointer translation, as before.
 [[nodiscard]] inline bool CbSamePage() noexcept {
     return g_cb_same_page.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_ARENA_FAST=1: the arena clock serves Now() inline, ArenaClock::Mapped and
+/// TickAt read the cached cursor, and Buffer::MarkUsage caches the mapped cursor and the known
+/// GPU tick for four stamps. Read once when the buffer arena is built. Off, Now() asks the
+/// scheduler when disabled, and MarkUsage checks IsFree on every stamp, as before.
+[[nodiscard]] inline bool ArenaFast() noexcept {
+    return g_arena_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_GPU_TLB=1: uniform, index and vertex buffer binds translate through a 64-entry
+/// GPU page TLB and an unchanged vertex buffer binding skips the buffer lookup. Read once when
+/// the buffer cache is built. Off, every bind walks the page table, as before.
+[[nodiscard]] inline bool GpuTlb() noexcept {
+    return g_gpu_tlb.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SSBO_PAGE=1: SSBO descriptor reads and the owed-table check go through a 4-slot
+/// GPU page to host pointer memo. Read once when the buffer cache is built. Off, every read
+/// translates through the memory manager, as before.
+[[nodiscard]] inline bool SsboPage() noexcept {
+    return g_ssbo_page.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CLEAN_UPLOAD=1: UploadModifiedMemory remembers a range it proved clean at the
+/// tracker's CPU dirty serial and skips it while that serial holds. Read once when the buffer
+/// cache is built. Off, every upload walks the tracker, as before.
+[[nodiscard]] inline bool CleanUpload() noexcept {
+    return g_clean_upload.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FOLLOWER_FREED=1: the follower's Reserve reads the freed count through a cached
+/// value and reloads it only when the cached value says the ring is full. Read once when the
+/// follower is built. Off, every reserve loads the freed count, as before.
+[[nodiscard]] inline bool FollowerFreed() noexcept {
+    return g_follower_freed.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_BACK_WAIT_ONCE=1: the back hands ring space back once for each wait target the
+/// front asks for, not on every entry at or past it. Read once when the back starts. Off, every
+/// entry at or past the target hands back, as before.
+[[nodiscard]] inline bool BackWaitOnce() noexcept {
+    return g_back_wait_once.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

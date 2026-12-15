@@ -250,7 +250,30 @@ void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
     }
     const u64 now = arena->Now();
     if (last_usage_tick != 0 && last_usage_tick != now) {
-        if (arena->IsFree(last_usage_tick)) {
+        // EDEN_NX2_PORT_ARENA_FAST (#156): with the arena's fast clock on, the mapped cursor and
+        // known GPU tick are read once for four stamps, and the cached values decide.
+        if (arena->FastClock()) [[likely]] {
+            const u64 mapped = arena->MappedFast(now);
+            if (last_usage_tick <= mapped || prev_usage_tick == 0 || prev_usage_tick <= mapped) {
+                if (arena->IsFreeFast(last_usage_tick, now)) {
+                    tracker.Reset();
+                    if (prev_usage_tick != 0) {
+                        prev_tracker.Reset();
+                        prev_usage_tick = 0;
+                    }
+                } else {
+                    if (prev_usage_tick != 0 && arena->IsFreeFast(prev_usage_tick, now)) {
+                        prev_tracker.Reset();
+                        prev_usage_tick = 0;
+                    }
+                    if (prev_usage_tick == 0) {
+                        prev_tracker.EnsureSize((std::max<size_t>)(SizeBytes(), 4096));
+                        std::swap(tracker, prev_tracker);
+                        prev_usage_tick = last_usage_tick;
+                    }
+                }
+            }
+        } else if (arena->IsFree(last_usage_tick)) {
             tracker.Reset();
             if (prev_usage_tick != 0) {
                 prev_tracker.Reset();

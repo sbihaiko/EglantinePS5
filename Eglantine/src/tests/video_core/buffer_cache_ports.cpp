@@ -363,6 +363,23 @@ struct BufferCacheTestAccess {
         cache.gpu_memory = &memory;
         return cache.StorageBufferBinding(descriptor, 0, written, native, table, compute);
     }
+    /// Binds graphics uniform buffer 0 at `stage` index from `gpu_addr` (BindGraphicsUniformBuffer).
+    static void BindUniform(Cache& cache, BufferCacheChannelInfo& channel, size_t stage, u32 index,
+                            GPUVAddr gpu_addr, u32 size) {
+        UseChannel(cache, channel);
+        cache.BindGraphicsUniformBuffer(stage, index, gpu_addr, size);
+    }
+    /// Cached CPU write that lands only on FlushCachedWrites.
+    static void CachedWrite(Cache& cache, DAddr address, u64 size) {
+        cache.memory_tracker.CachedCpuWrite(address, size);
+    }
+    static void FlushCached(Cache& cache) {
+        cache.memory_tracker.FlushCachedWrites();
+    }
+    /// A GPU engine write the tracker tracks as modified (MarkRegionAsWrittenTracked).
+    static void WrittenTracked(Cache& cache, DAddr address, u64 size) {
+        cache.memory_tracker.MarkRegionAsWrittenTracked(address, size);
+    }
     template <class C>
     static BufferId Add(C& cache, DAddr address, u32 size, bool mapped = false) {
         const auto id = cache.slot_buffers.insert(cache.runtime, address, size, mapped);
@@ -618,6 +635,22 @@ struct EnvGate {
             SetEnv(name, nullptr);
         }
     }
+    const char* name;
+};
+
+/// Arms one switch through the environment and the central switch read until the scope ends; a
+/// buffer cache reads its switches when it is built, so construct it after this scope.
+struct PortSwitchScope {
+    explicit PortSwitchScope(const char* name_) : name{name_} {
+        SetEnv(name, "1");
+        VideoCore::PortSwitches::ReadSwitch();
+    }
+    ~PortSwitchScope() {
+        SetEnv(name, nullptr);
+        VideoCore::PortSwitches::ReadSwitch();
+    }
+    PortSwitchScope(const PortSwitchScope&) = delete;
+    PortSwitchScope& operator=(const PortSwitchScope&) = delete;
     const char* name;
 };
 
@@ -2910,4 +2943,146 @@ TEST_CASE("Async read-back counts the reading thread's and the GPU side's waits 
     REQUIRE(counters.reader_waits.load() - reader_waits == 1);
     REQUIRE(counters.gpu_side_waits.load() - gpu_side_waits == 1);
     REQUIRE(f.runtime.host_read_waits == 2);
+}
+
+// EDEN_NX2_PORT_GPU_TLB (#156): uniform, index and vertex binds translate through a 64-entry GPU
+// page TLB. The TLB answers every address in a page from one translation, and a remap of the
+// page gives the new device address.
+TEST_CASE("Uniform bind translates through the GPU page TLB behind EDEN_NX2_PORT_GPU_TLB",
+          "[buffer_ports]") {
+    const auto run = [](bool on) {
+        std::optional<PortSwitchScope> scope;
+        if (on) {
+            scope.emplace("EDEN_NX2_PORT_GPU_TLB");
+        }
+        Fixture f;
+        Tegra::Control::ChannelState state{0};
+        state.memory_manager = &*f.memory;
+        state.payload.emplace(f.system, *f.memory, state);
+        VideoCommon::BufferCacheChannelInfo channel{state};
+        Access::BindUniform(*f.cache, channel, 0, 0, 0x100800, 0x100);
+        const auto first = channel.uniform_buffers[0][0];
+        // Same page, another offset: the memo answers with the translated page plus the offset.
+        Access::BindUniform(*f.cache, channel, 0, 1, 0x100840, 0x80);
+        const auto second = channel.uniform_buffers[0][1];
+        // An unmapped address binds the null binding and leaves the memo alone.
+        Access::BindUniform(*f.cache, channel, 0, 2, 0x200000, 0x100);
+        const auto unmapped = channel.uniform_buffers[0][2];
+        Access::BindUniform(*f.cache, channel, 0, 3, 0x100ffc, 0x10);
+        const auto tail = channel.uniform_buffers[0][3];
+        // A remapped page translates through the new mapping.
+        f.memory->Map(0x100000, 0x10000, 0x20000, Tegra::PTEKind::PITCH, true);
+        Access::BindUniform(*f.cache, channel, 0, 4, 0x100800, 0x100);
+        const auto remapped = channel.uniform_buffers[0][4];
+        return std::array<VideoCommon::Binding, 5>{first, second, unmapped, tail, remapped};
+    };
+    const auto off = run(false);
+    const auto on = run(true);
+    CHECK(on[0].device_addr == 0x10800);
+    CHECK(on[0].size == 0x100);
+    CHECK(on[1].device_addr == 0x10840);
+    CHECK(on[1].size == 0x80);
+    CHECK(on[2].device_addr == 0);
+    CHECK(on[2].size == 0);
+    CHECK(on[2].buffer_id == VideoCommon::NULL_BUFFER_ID);
+    CHECK(on[3].device_addr == 0x10ffc);
+    CHECK(on[4].device_addr == 0x20800);
+    for (size_t i = 0; i < on.size(); ++i) {
+        INFO(i);
+        CHECK(on[i].device_addr == off[i].device_addr);
+        CHECK(on[i].size == off[i].size);
+        CHECK(on[i].buffer_id == off[i].buffer_id);
+    }
+}
+
+// EDEN_NX2_PORT_SSBO_PAGE (#156): SSBO descriptor reads inside one page take the host pointer
+// through a 4-slot GPU page memo, see rewritten descriptors, and match the slow path.
+TEST_CASE("SSBO descriptor reads through the page memo behind EDEN_NX2_PORT_SSBO_PAGE",
+          "[buffer_ports]") {
+    const auto run = [](bool on) {
+        std::optional<PortSwitchScope> scope;
+        if (on) {
+            scope.emplace("EDEN_NX2_PORT_SSBO_PAGE");
+        }
+        Fixture f;
+        // A descriptor at the last 16-byte slot inside the page at GPU 0x100000.
+        constexpr GPUVAddr tail = 0x100ff0;
+        const auto write_descriptor = [&](DAddr offset, GPUVAddr gpu_addr, u64 size) {
+            std::memcpy(f.bytes + offset, &gpu_addr, sizeof(gpu_addr));
+            std::memcpy(f.bytes + offset + 8, &size, sizeof(size));
+        };
+        write_descriptor(0xff0, 0x100400, 256);
+        const auto first = Access::Bind(*f.cache, *f.memory, tail);
+        // A rewritten descriptor is read again: the memo caches the translation, not the data.
+        write_descriptor(0xff0, 0x100800, 256);
+        const auto again = Access::Bind(*f.cache, *f.memory, tail);
+        // An absent descriptor binds null.
+        write_descriptor(0xff0, 0, 256);
+        const auto absent = Access::Bind(*f.cache, *f.memory, tail);
+        // A descriptor whose bytes cross the page end takes the slow read.
+        write_descriptor(0xff8, 0x100400, 256);
+        const auto crossing = Access::Bind(*f.cache, *f.memory, 0x100ff8);
+        // An unmapped descriptor page binds null.
+        const auto unmapped = Access::Bind(*f.cache, *f.memory, 0x200000);
+        return std::array<VideoCommon::Binding, 5>{first, again, absent, crossing, unmapped};
+    };
+    const auto off = run(false);
+    const auto on = run(true);
+    CHECK(on[0].gpu_addr == 0x100400);
+    CHECK(on[1].gpu_addr == 0x100800);
+    CHECK(on[2].buffer_id == VideoCommon::NULL_BUFFER_ID);
+    CHECK(on[2].size == 0);
+    CHECK(on[3].gpu_addr == 0x100400);
+    CHECK(on[4].buffer_id == VideoCommon::NULL_BUFFER_ID);
+    CHECK(on[4].size == 0);
+    for (size_t i = 0; i < on.size(); ++i) {
+        INFO(i);
+        CHECK(on[i].device_addr == off[i].device_addr);
+        CHECK(on[i].gpu_addr == off[i].gpu_addr);
+        CHECK(on[i].size == off[i].size);
+        CHECK(on[i].buffer_id == off[i].buffer_id);
+    }
+}
+
+// EDEN_NX2_PORT_CLEAN_UPLOAD (#156): UploadModifiedMemory remembers a range proven clean at the
+// tracker's CPU dirty serial, and any new CPU or tracked mark bumps the serial so the upload
+// still sees the write.
+TEST_CASE("Clean upload memo re-uploads after a CPU or tracked mark behind EDEN_NX2_PORT_CLEAN_UPLOAD",
+          "[buffer_ports]") {
+    const auto run = [](bool on) {
+        std::optional<PortSwitchScope> scope;
+        if (on) {
+            scope.emplace("EDEN_NX2_PORT_CLEAN_UPLOAD");
+        }
+        Fixture f;
+        const auto id = Access::Add(*f.cache, 0x10000, 0x10000);
+        auto& bytes = Access::Get(*f.cache, id).bytes;
+        std::fill(bytes.begin(), bytes.end(), u8{0});
+        // A clean range uploads nothing; the memo records it at this serial.
+        Access::Upload(*f.cache, id, 0x10000, 0x1000);
+        const u32 before = f.runtime.uploads;
+        Access::Upload(*f.cache, id, 0x10000, 0x1000);
+        const u32 repeated = f.runtime.uploads - before;
+        // A guest write marked CPU modified bumps the serial: the upload copies it.
+        f.bytes[0] = 0xAB;
+        Access::MarkCpuModified(*f.cache, 0x10000, 0x1000);
+        Access::Upload(*f.cache, id, 0x10000, 0x1000);
+        const u8 cpu_byte = bytes[0];
+        // A cached CPU write that lands on flush bumps the serial too.
+        f.bytes[0x10] = 0xCD;
+        Access::CachedWrite(*f.cache, 0x10000, 0x1000);
+        Access::FlushCached(*f.cache);
+        Access::Upload(*f.cache, id, 0x10000, 0x1000);
+        const u8 cached_byte = bytes[0x10];
+        // A tracked engine write bumps the serial too.
+        f.bytes[0x20] = 0xEF;
+        Access::WrittenTracked(*f.cache, 0x10000, 0x1000);
+        Access::Upload(*f.cache, id, 0x10000, 0x1000);
+        const u8 tracked_byte = bytes[0x20];
+        return std::array<u8, 4>{static_cast<u8>(repeated), cpu_byte, cached_byte, tracked_byte};
+    };
+    const auto off = run(false);
+    const auto on = run(true);
+    CHECK(off == std::array<u8, 4>{0, 0xAB, 0xCD, 0xEF});
+    CHECK(on == off);
 }

@@ -194,6 +194,20 @@ inline constexpr std::array<const char*, static_cast<size_t>(DrainSite::Count)> 
            read_position != available;
 }
 
+/// EDEN_NX2_PORT_BACK_WAIT_ONCE (#156): on, the handback happens at once only for a front wait
+/// target the back has not notified yet, not for every entry at or past it. Off, any entry at
+/// or past the target hands back, as the 4-argument overload above.
+[[nodiscard]] inline bool Nx2BackHandsBackRingSpace(bool back_wait_once, u64 read_position,
+                                                    u64 available, u64 last_store,
+                                                    u64 wait_target,
+                                                    u64 notified_wait_target) noexcept {
+    const bool hit_wait_target =
+        back_wait_once ? wait_target != notified_wait_target && read_position >= wait_target
+                       : read_position >= wait_target;
+    return (read_position - last_store >= 4096 || hit_wait_target) &&
+           read_position != available;
+}
+
 // Splits the GPU thread in two (NX2_GPU_THREAD_SPLIT.md). The GPU thread (the front) takes the
 // CPU's commands, parses command lists and runs the puller; engine method calls and everything
 // behind them (register state, macros, draws, the rasterizer and its caches) run in order on a

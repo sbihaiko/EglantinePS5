@@ -122,7 +122,8 @@ void RecordFeedback(Scheduler& scheduler, u32 first, HandleArray&& buffers, Vert
 } // Anonymous namespace
 
 BufferArena::BufferArena(const Device& device_, Scheduler& scheduler_)
-    : device{device_}, scheduler{scheduler_}, enabled{scheduler_.BufferArenaEnabled()} {
+    : device{device_}, scheduler{scheduler_}, enabled{scheduler_.BufferArenaEnabled()},
+      arena_fast{VideoCore::PortSwitches::ArenaFast()} {
     checks_records.store(enabled, std::memory_order_relaxed);
     if (enabled) {
         LOG_INFO(Render_Vulkan, "EDEN_NX2_BUFFER_ARENA: buffer commands queued by value");
@@ -299,8 +300,8 @@ void BufferArena::BindTransformFeedback(u32 first, std::span<const VkBuffer> buf
     Submit(Op::BindTransformFeedback, BindFeedbackBody{first}, std::span<const VertexBinding>{bindings});
 }
 
-u64 BufferArena::Now() const noexcept {
-    return enabled ? clock.Now() : scheduler.CurrentTick();
+u64 BufferArena::NowSlow() const noexcept {
+    return scheduler.CurrentTick();
 }
 
 bool BufferArena::IsFree(u64 stamp) const noexcept {
@@ -308,6 +309,23 @@ bool BufferArena::IsFree(u64 stamp) const noexcept {
         return scheduler.IsFree(stamp);
     }
     return clock.IsFree(stamp, [this](u64 tick) { return scheduler.IsFree(tick); });
+}
+
+bool BufferArena::IsFreeFastSlow(u64 stamp, u64 now) const noexcept {
+    // EDEN_NX2_PORT_ARENA_FAST (#156): off, the slow answer is IsFree.
+    if (!arena_fast) {
+        return IsFree(stamp);
+    }
+    if (!enabled) {
+        return scheduler.IsFree(stamp);
+    }
+    back_clock_stamp = now >> 4;
+    back_mapped_cache = clock.Mapped();
+    back_gpu_tick_cache = scheduler.KnownGpuTick();
+    if (stamp > back_mapped_cache) [[likely]] {
+        return false;
+    }
+    return clock.TickAt(stamp, back_mapped_cache) <= back_gpu_tick_cache;
 }
 
 std::optional<u64> BufferArena::TickOf(u64 stamp) const noexcept {

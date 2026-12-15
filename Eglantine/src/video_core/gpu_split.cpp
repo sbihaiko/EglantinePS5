@@ -2496,6 +2496,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     const bool back_reload = VideoCore::PortSwitches::BackReload();
     // EDEN_NX2_PORT_BACK_IDLE_BATCH (#154): read once at the back's start, like BACKLOOP.
     const bool idle_batch = VideoCore::PortSwitches::BackIdleBatch();
+    // EDEN_NX2_PORT_BACK_WAIT_ONCE (#156): read once at the back's start, like BACKLOOP.
+    const bool back_wait_once = VideoCore::PortSwitches::BackWaitOnce();
     const bool idle_trace = BackIdleTrace::Enabled();
     bool is_quiet = back_quiet.load(std::memory_order_relaxed);
     u64 idle_since = 0;
@@ -2578,6 +2580,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             ++render_overlap_entries;
         }
         u32 batch_entries = 0;
+        // EDEN_NX2_PORT_BACK_WAIT_ONCE (#156): the last wait target the back notified, per batch.
+        u64 notified_wait_target = ~u64{0};
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             // A draw packet records beside every entry: the scheduler joins it (JoinRender).
@@ -2643,8 +2647,17 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             // EDEN_NX2_PORT_BACK_RELOAD feeds this same test: a position the reload grew keeps the
             // batch going, and the handback then stores the position the reload passed; one that
             // stayed ends the loop, and the path after it seals and stores the final position.
-            if (Nx2BackHandsBackRingSpace(read_position, available, last_store,
-                                          wait_target.load(std::memory_order_relaxed))) {
+            // EDEN_NX2_PORT_BACK_WAIT_ONCE (#156): hand back once per front wait target, setting
+            // notified_wait_target when the target is hit, instead of on every entry at or past
+            // it.
+            const u64 wt = wait_target.load(std::memory_order_relaxed);
+            const bool hit_wait_target =
+                back_wait_once && wt != notified_wait_target && read_position >= wt;
+            if (Nx2BackHandsBackRingSpace(back_wait_once, read_position, available, last_store, wt,
+                                          notified_wait_target)) {
+                if (hit_wait_target) {
+                    notified_wait_target = wt;
+                }
                 SealFencedEntries(read_position);
                 consumed.store(read_position, std::memory_order_seq_cst);
                 if (two_positions) {
