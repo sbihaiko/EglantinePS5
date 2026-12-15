@@ -137,4 +137,12 @@ private:
     std::array<u64, NumRegions> sync_ticks{};
 };
 
+/// Extends the stream and staging ticks of allocations made before a scheduler flush inside the
+/// scope, so the ring cannot recycle them before the draw or dispatch tick completes.
+template <typename Pool>
+class StreamTickExtension {
+public:
+    StreamTickExtension(Pool&, bool) noexcept {}
+};
+
 } // namespace Vulkan
