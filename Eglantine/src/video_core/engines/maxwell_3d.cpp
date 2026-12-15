@@ -1804,6 +1804,9 @@ struct Maxwell3D::FrontState {
     Regs::ShadowRamControl control{};
     u32 executing_macro{};
     std::vector<u32> parameters;
+    /// EDEN_UP_COND_BACK: per macro, 0 unknown, 1 a render-enable predicate, 2 something else.
+    std::vector<u8> predicate_macros;
+    u64 predicate_generation{~u64{0}};
     u64 calls{};
     /// A method the draw manager handles was sent since the back last ran DrawDeferred: only
     /// then can it have a deferred instanced draw to issue at the end of a macro.
@@ -2499,6 +2502,69 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     }
 }
 
+// EDEN_UP_COND_BACK: a macro that DMA-reads six words, sets render_enable.mode from words 0 and 4
+// and words 1 and 5, and writes nothing else. Runs it on eight word sets to confirm that shape.
+bool Maxwell3D::IsPredicateMacro(FrontState& fs, u32 method, u32 start) {
+    auto& engine = GetNativeMacroEngine();
+    if (fs.predicate_generation != engine.native_code_generation) {
+        fs.predicate_macros.clear();
+        fs.predicate_generation = engine.native_code_generation;
+    }
+    const u32 index = (method - MacroRegistersStart) >> 1;
+    if (index >= fs.predicate_macros.size()) {
+        fs.predicate_macros.resize(index + 1, 0);
+    }
+    u8& known = fs.predicate_macros[index];
+    if (known != 0) {
+        return known == 1;
+    }
+    constexpr u32 mode = MAXWELL3D_REG_INDEX(render_enable.mode);
+    constexpr std::array<u32, 3> start_parameters{0, 0x21, 0x13d60da0};
+    constexpr std::array<std::array<u32, 6>, 8> word_sets{{
+        {0, 0, 0, 0, 0, 0},
+        {1, 0, 0, 0, 0, 0},
+        {0, 0, 0, 0, 1, 0},
+        {1, 0, 0, 0, 1, 0},
+        {0, 1, 0, 0, 0, 0},
+        {0, 0, 0, 0, 0, 1},
+        {5, 0, 0, 0, 0, 0},
+        {2, 3, 7, 9, 2, 3},
+    }};
+    TuringMacroInterpreter dry_run;
+    bool predicate = true;
+    for (const auto& words : word_sets) {
+        std::vector<u32> parameters(start_parameters.begin(), start_parameters.end());
+        std::vector<std::pair<u32, u32>> writes;
+        const auto result = dry_run.Execute(
+            engine.native_code, start, parameters, [](u32) { return 0U; },
+            [&](u32 address, u32 value) {
+                if (address >= MacroRegistersStart || writes.size() >= 16) {
+                    predicate = false;
+                    return false;
+                }
+                writes.emplace_back(address, value);
+                if (address == 0x158) {
+                    parameters.insert(parameters.end(), words.begin(), words.end());
+                }
+                return true;
+            });
+        const u32 expected = words[0] != words[4] || words[1] != words[5] ? 1U : 0U;
+        predicate = predicate && result.success && writes.size() == 4 &&
+                    writes[0] == std::pair<u32, u32>{0x154, start_parameters[1]} &&
+                    writes[1] == std::pair<u32, u32>{0x155, start_parameters[2]} &&
+                    writes[2] == std::pair<u32, u32>{0x158, 6U} &&
+                    writes[3] == std::pair<u32, u32>{mode, expected};
+        if (!predicate) {
+            break;
+        }
+    }
+    known = predicate ? 1 : 2;
+    if (predicate) {
+        LOG_INFO(HW_GPU, "EDEN_UP_COND_BACK: macro at {:#x} is a render-enable predicate", start);
+    }
+    return predicate;
+}
+
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                               FrontState& fs) {
     const u32 method = fs.executing_macro;
@@ -2514,7 +2580,12 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                                    method, engine.native_code, engine.native_code_generation, start,
                                    fs.parameters, native_data_ram, fs.regs)
             : nullptr;
-    const bool on_back = FrontRunOnBack(system, split, fs, engine, start);
+    const int cond_back = VideoCore::AsyncReadback::UpCondBack();
+    const bool predicate_macro = cond_back != 0 && fs.parameters.size() == 3 &&
+                                 fs.parameters[0] == 0 && IsPredicateMacro(fs, method, start);
+    const bool predicate = predicate_macro && cond_back == 1;
+    const bool verify = predicate_macro && cond_back == 2;
+    const bool on_back = !predicate && !verify && FrontRunOnBack(system, split, fs, engine, start);
     if (!on_back) {
         VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
         // EDEN_NX2_PORT_MEM_FAST (#60): without a front hold there is nothing to concretize,
@@ -2526,7 +2597,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             }
         }
         ::Eden::MacroNative::Bench native_bench{engine.native_front_matches, engine.native_code, engine.native_code_generation, start, "front"};
-        if (!::Eden::MacroNative::TryRun(engine.native_front_matches, engine.native_code,
+        if (predicate || !::Eden::MacroNative::TryRun(engine.native_front_matches, engine.native_code,
                 engine.native_code_generation, start, fs.parameters, std::span<u32>{native_data_ram},
                 [&fs](u32 address) { return address < Regs::NUM_REGS ? fs.regs[address] : 0U; },
                 [&](u32 address, u32 value) { ::Eden::MacroNative::EmitBench emit_bench{native_bench}; FrontWrite(split, fs, address, value, true, true); }, "front")) {
@@ -2544,10 +2615,38 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             return value;
         };
         constexpr u32 dma_read = 0x157, dma_read_fifoed = 0x158;
+        constexpr u32 render_mode = MAXWELL3D_REG_INDEX(render_enable.mode);
+        std::array<u32, 6> verify_words{};
         const auto write = [&](u32 address, u32 value) {
+            if (predicate && address == render_mode) [[unlikely]] {
+                FrontWrite(split, fs, MAXWELL3D_REG_INDEX(render_enable.address_high),
+                           fs.regs[0x154] & 0x1ffffff, true, true);
+                FrontWrite(split, fs, MAXWELL3D_REG_INDEX(render_enable.address_low),
+                           fs.regs[0x155], true, true);
+                FrontWrite(split, fs, address,
+                           static_cast<u32>(Regs::RenderEnable::Mode::IfNotEqual), true, true);
+                return;
+            }
+            if (predicate && address == dma_read_fifoed) [[unlikely]] {
+                FrontWrite(split, fs, address, value, true, true);
+                fs.parameters.insert(fs.parameters.end(), std::min<u32>(value, 0x1000), 0U);
+                return;
+            }
             FrontWrite(split, fs, address, value, true, true);
             if (address == dma_read || address == dma_read_fifoed) {
                 FrontDmaRead(split, fs, method, address, value);
+                if (verify && address == dma_read_fifoed && value == verify_words.size() &&
+                    fs.parameters.size() >= verify_words.size()) {
+                    std::copy_n(fs.parameters.end() - verify_words.size(), verify_words.size(),
+                                verify_words.begin());
+                }
+            }
+            if (verify && address == render_mode) {
+                const GPUVAddr source =
+                    (GPUVAddr{fs.regs[0x154] & 0x1ffffff} << 32) | fs.regs[0x155];
+                split.Defer([this, source, value, verify_words] {
+                    VerifyCondBack(source, value, verify_words);
+                });
             }
         };
         const auto traced_emit = [&](u32 address, u32 value) {
@@ -2559,9 +2658,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             return true;
         };
 #ifdef ARCHITECTURE_x86_64
-        const auto compute_fast_track = [&fs, trace]() noexcept {
+        const auto compute_fast_track = [&fs, trace, predicate]() noexcept {
             // A list trace records every read and write; the fast path skips both callbacks.
-            return trace == nullptr && fs.perf_gpu && !fs.verify && fs.state_blocks && fs.skip_same &&
+            return !predicate && trace == nullptr && fs.perf_gpu && !fs.verify &&
+                   fs.state_blocks && fs.skip_same &&
                    (fs.control == Regs::ShadowRamControl::Track ||
                     fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
                    !VideoCommon::Nx2Profile::Enabled() && !VideoCommon::MmeCapture::active;
@@ -2613,8 +2713,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             fast_access.read_mask = fs.fast_read_mask.data();
             fast_access.regs_limit = Regs::NUM_REGS;
             fast_access.control_method = MAXWELL3D_REG_INDEX(shadow_ram_control);
-            if (!VideoCommon::MmeCapture::active && !VideoCommon::Nx2Profile::Enabled() &&
-                fs.skip_same && fs.control != Regs::ShadowRamControl::Replay) {
+            if (!predicate && !VideoCommon::MmeCapture::active &&
+                !VideoCommon::Nx2Profile::Enabled() && fs.skip_same &&
+                fs.control != Regs::ShadowRamControl::Replay) {
                 fast_access.skip_mask = fs.fast_skip_mask.data();
                 if (fs.control == Regs::ShadowRamControl::Track ||
                     fs.control == Regs::ShadowRamControl::TrackWithFilter) {
@@ -3080,6 +3181,28 @@ void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
             gpu_written |= device && Tegra::Nx2IsGpuWritten(*device);
         }
         Tegra::Nx2CmdPageDiag::RecordDmaRead(source, words, changed, gpu_written);
+    }
+}
+
+// EDEN_UP_COND_BACK=2: runs on the back at the point of the mode write. It reads the words from
+// guest memory and logs when they or the mode the front computed from its own copy differ.
+void Maxwell3D::VerifyCondBack(GPUVAddr source, u32 front_mode,
+                               const std::array<u32, 6>& front_words) {
+    static std::atomic<u32> logged{};
+    std::array<u32, 6> back_words{};
+    for (u32 i = 0; i < back_words.size(); ++i) {
+        back_words[i] = memory_manager.Read<u32>(source + u64{i} * sizeof(u32));
+    }
+    const bool differs = back_words[0] != back_words[4] || back_words[1] != back_words[5];
+    const u32 back_mode = differs ? 1U : 0U;
+    if (back_mode == front_mode && back_words == front_words) {
+        return;
+    }
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+        LOG_WARNING(HW_GPU,
+                    "EDEN_UP_COND_BACK verify: back differs from the front read at {:#x}: "
+                    "front mode={}, back mode={}",
+                    source, front_mode, back_mode);
     }
 }
 

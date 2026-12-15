@@ -3591,6 +3591,8 @@ private:
                          u32 amount);
     void FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& state, u32 macro, u32 method,
                       u32 count);
+    bool IsPredicateMacro(FrontState& state, u32 method, u32 start);
+    void VerifyCondBack(GPUVAddr source, u32 front_mode, const std::array<u32, 6>& front_words);
     void FrontNoteReport(VideoCommon::GpuSplit& split, const FrontState& state);
     void FrontVerify(VideoCommon::GpuSplit& split, FrontState& state);
     void FinishFrontMacro(Core::System& system);
