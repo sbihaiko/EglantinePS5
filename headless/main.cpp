@@ -64,6 +64,7 @@ extern "C" void eden_swap_session(int allowed) __attribute__((weak));
 #include "mods.h"
 #include "controller_applet.h"
 #include "env_file.h"
+#include "game_env_file.h"
 #include "error_applet.h"
 #include "frame_gen_gate.h"
 #include "keyboard_applet.h"
@@ -682,6 +683,9 @@ int main(int argc, char** argv) {
         // applies it too: set, non-empty and not "0" turns it on; unset or empty leaves it off.
         [[maybe_unused]] const bool frame_gen_require_lossless =
             Eden::EnvFile::Truthy(std::getenv("EDEN_FRAMEGEN_REQUIRE_LOSSLESS"));
+        // EDEN_ENV_GAME_FILE applies each game's own switch file at its launch (game_env_file.h).
+        // Read here, after env.txt, so env.txt can turn it on; off, every game keeps the env.txt values.
+        const bool game_env_file = Eden::EnvFile::Truthy(std::getenv("EDEN_ENV_GAME_FILE"));
         // The console's defaults for the core's switches (env.txt above wins). Without a fastmem
         // arena every guest read of a GPU-tracked page is a call; a Switch 2 title's reads of
         // pages with nothing to flush answer on the guest core instead of waiting for the GPU
@@ -891,6 +895,20 @@ int main(int argc, char** argv) {
         const uint64_t game_title = 0;
 #endif
         Eden::session_title.store(game_title);
+        // A game's switch file applies over env.txt before the core loads. Its overrides end with
+        // this launch, so the next game starts from the env.txt values.
+        Eden::GameEnv::Overrides game_overrides;
+        if (game_env_file && game_title != 0) {
+            std::vector<Eden::EnvFile::Entry> entries;
+            std::vector<std::string> lines;
+            const std::string title_key = Eden::GameEnv::TitleKey(game_title);
+            if (Eden::EnvFile::Read(Eden::ConfigFile("games/" + title_key + ".env"), entries))
+                game_overrides.Apply(title_key, entries, lines);
+            for (const std::string& line : lines) {
+                std::printf("%s\n", line.c_str());
+                std::fprintf(stderr, "%s\n", line.c_str());
+            }
+        }
         // Ocarina of Time takes the 64-bit fastmem window unless EDEN_FASTMEM64 says otherwise:
         // standing in Kokiri Forest 45-47 FPS against ~41 through the page table.
         if (!std::getenv("EDEN_FASTMEM64"))
