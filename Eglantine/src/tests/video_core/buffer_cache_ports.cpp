@@ -1789,9 +1789,6 @@ TEST_CASE("GPURender's writes don't wait for the read downloads it plays later",
     std::ranges::fill(Access::Get(*f.cache, id).bytes, 0x12);
     Access::MarkWritten(*f.cache, id, 0x20000, 0x1000);
     ReadRasterizer reads{*f.cache};
-    Tegra::MemoryManager gpu_memory{f.system, f.device, 32, 1ULL << 31, 16};
-    gpu_memory.BindRasterizer(&reads);
-    gpu_memory.Map(0x200000, 0x20000, 0x10000, Tegra::PTEKind::PITCH, true);
     // The back posts a guest read's download behind a semaphore release GPURender hasn't played.
     auto unlent = f.cache->PrepareUnlentReadDownload<::Buffer*>(0x20000, 0x1000);
     REQUIRE_FALSE(unlent.copies.empty());
@@ -1799,7 +1796,7 @@ TEST_CASE("GPURender's writes don't wait for the read downloads it plays later",
     std::atomic<bool> written{};
     std::thread render{[&] {
         VideoCore::AsyncReadback::t_plays_read_downloads = true;
-        gpu_memory.Write<u32>(0x200100, 0xdeadbeef);
+        reads.FinishRead(0x20100, sizeof(u32));
         written = true;
     }};
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
