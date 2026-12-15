@@ -1572,7 +1572,7 @@ void SyncProbe(Scheduler& scheduler, const char* kind, const void* pipeline) {
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_indirect,
                                    std::optional<u32> direct_instances, bool note_plain_flush) {
-    oom_skip.Run(Vulkan::OomSkip::Kind::Draw, [&] {
+    Vulkan::OomSkip::RunDraw(oom_skip, [&] {
         PrepareDrawBody(is_indexed, std::forward<Func>(draw_func), is_indirect, direct_instances,
                         note_plain_flush);
     });
@@ -6956,6 +6956,7 @@ void RasterizerVulkan::TickFrameBackLight() {
 }
 
 void RasterizerVulkan::TickFrame() {
+    oom_skip.Flush(Vulkan::OomSkip::Window::Clock::now());
     // EDEN_NX2_PORT_FRAMEPACING (#46): while GPURender plays an unlent op it owns the scheduler,
     // so the back-side frame tick runs on GPUBack, light on most frames.
     if (VideoCore::PortSwitches::FramePacing() && VideoCommon::GpuSplit::PlayingUnlent()) {
