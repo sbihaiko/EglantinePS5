@@ -43,6 +43,7 @@
 #include "video_core/guest_memory.h"
 #include "video_core/texture_cache/writeback_switches.h"
 #include "video_core/texture_cache/clear_targets.h"
+#include "video_core/texture_cache/collector_writeback.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_profile.h"
@@ -516,13 +517,21 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
             bool download_queued = false;
             bool writeback_queued = false;
             // A GPU-written overlap the collector may write back, and whether newer write-backs
-            // already hold all of it (then its data is not lost with it).
+            // already hold all of it (then its data is not lost with it). The GPU drop write-back
+            // shares the overlap download cap and the newer-data check before it queues (#132,
+            // #150).
+            const bool within_overlap_cap =
+                async_downloads || image.guest_size_bytes <= OverlapDownloadMaxBytes();
+            const bool downloadable = IsDownloadable(image) && HasGuestRange(image);
             const bool overlap_writeback =
                 download_overlaps && True(image.flags & ImageFlagBits::BadOverlap) &&
-                (async_downloads || image.guest_size_bytes <= OverlapDownloadMaxBytes()) &&
-                IsDownloadable(image) && HasGuestRange(image);
+                within_overlap_cap && downloadable;
+            const bool drop_candidate = Eden::CollectorWriteback::GpuDropWritebackEligible(
+                WritebackSwitches::GpuDropWriteback(), within_overlap_cap, downloadable);
+            const bool check_newer =
+                Eden::CollectorWriteback::ChecksNewerData(overlap_writeback, drop_candidate);
             const bool covered =
-                overlap_writeback && OverlapHasNewerData(image_id, image, keep, &keep_ticks);
+                check_newer && OverlapHasNewerData(image_id, image, keep, &keep_ticks);
             if (overlap_writeback && !covered) {
                 download_queued = true;
                 NoteOverlapWriteback(image);
@@ -554,8 +563,8 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                 // on a title whose write-backs are off) keeps its contents in guest memory when
                 // EDEN_NX2_TC_GPU_DROP_WRITEBACK=1. Otherwise its pages are marked stale and the
                 // next image over the range takes the stale-page skip and gets zeros (#117).
-                const bool write_back_drop = WritebackSwitches::GpuDropWriteback() && !covered &&
-                                             IsDownloadable(image) && HasGuestRange(image);
+                const bool write_back_drop =
+                    Eden::CollectorWriteback::QueuesGpuDropWriteback(drop_candidate, covered);
                 if (write_back_drop) {
                     QueueWriteBack(image, image_id);
                     writeback_queued = true;
@@ -1414,7 +1423,9 @@ bool TextureCache<P>::OverlapWritebacksEnabled() {
     // (OpenGL) cannot wait, so neither writes back there.
     using DownloadMap = decltype(std::declval<Runtime&>().DownloadStagingBuffer(size_t{}));
     if constexpr (std::is_trivially_destructible_v<DownloadMap>) {
-        return WritebackSwitches::AnyWritebackOn();
+        // The GPU drop write-back on a title whose write-backs are off is a collector write-back
+        // too: record its landed bytes and lost drops so an older drop sees newer data (#150).
+        return WritebackSwitches::AnyWritebackOn() || WritebackSwitches::GpuDropWriteback();
     }
     return false;
 }
