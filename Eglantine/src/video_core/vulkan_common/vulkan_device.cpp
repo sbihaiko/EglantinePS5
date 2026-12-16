@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "dev_vulkan.h"
+#include "headless/mesh_fallback.h"
 #include "performance.h"
 #include <array>
 #include <atomic>
@@ -2244,8 +2245,9 @@ void Device::RemoveUnsuitableExtensions() {
     features.mesh_shader.meshShaderQueries = VK_FALSE;
     extensions.mesh_shader = features.mesh_shader.taskShader && features.mesh_shader.meshShader;
     // EDEN_NX2_FORCE_MESH_FALLBACK=1: leave VK_EXT_mesh_shader disabled, so task/mesh draws take
-    // the compute fallback a device without it uses.
-    if (extensions.mesh_shader && std::getenv("EDEN_NX2_FORCE_MESH_FALLBACK") != nullptr) {
+    // the compute fallback a device without it uses. An explicit 0 or empty keeps native draws.
+    if (extensions.mesh_shader &&
+        Eden::MeshFallback::Requested(std::getenv(Eden::MeshFallback::kSwitch))) {
         LOG_WARNING(Render_Vulkan, "EDEN_NX2_FORCE_MESH_FALLBACK: VK_EXT_mesh_shader disabled");
         extensions.mesh_shader = false;
     }

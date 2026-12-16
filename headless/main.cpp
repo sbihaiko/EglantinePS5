@@ -65,6 +65,7 @@ extern "C" void eden_swap_session(int allowed) __attribute__((weak));
 #include "controller_applet.h"
 #include "env_file.h"
 #include "game_env_file.h"
+#include "mesh_fallback.h"
 #include "error_applet.h"
 #include "frame_gen_gate.h"
 #include "keyboard_applet.h"
@@ -898,6 +899,12 @@ int main(int argc, char** argv) {
         // A game's switch file applies over env.txt before the core loads. Its overrides end with
         // this launch, so the next game starts from the env.txt values.
         Eden::GameEnv::Overrides game_overrides;
+        // The Switch 2 title default for the mesh fallback ends with this launch, so the next game
+        // starts from the env.txt value (a game's own switch file still wins for its title).
+        bool mesh_fallback_ours = false;
+        SCOPE_EXIT {
+            if (mesh_fallback_ours) unsetenv(Eden::MeshFallback::kSwitch);
+        };
         if (game_env_file && game_title != 0) {
             std::vector<Eden::EnvFile::Entry> entries;
             std::vector<std::string> lines;
@@ -1464,30 +1471,34 @@ int main(int argc, char** argv) {
             // Speed against accuracy ("performance" in the settings file, settings_store.h): each
             // one is off unless chosen there, for every game or for this one. The levels start
             // every session at their exact values (above), so one that is not chosen is off.
-            // Ocarina of Time: native task/mesh draws end the process without a signal ~2 s after
-            // its opening movie (the first scene's first mesh draws) on the pinned RADV; the
-            // compute fallback draws the same geometry and the game plays on. Measured with
-            // autoboot.txt + a replayed controller: native died in 5 of 5 runs, the fallback and
-            // EDEN_NX2_NO_MESH ran on. EDEN_NX2_FORCE_MESH_FALLBACK=0 in env.txt keeps native.
+            // Switch 2 titles take the compute fallback for task/mesh draws unless the switch
+            // names another value (#178; Mario Kart World shares the fix). On a base PS5, Hyrule
+            // Warriors: Age of Imprisonment stalled about 29 frames of every 600 for 934 ms on
+            // native task/mesh draws and ran at 59.9 FPS on the fallback. Ocarina of Time also
+            // takes it: native task/mesh draws end the process without a signal ~2 s after its
+            // opening movie (the first scene's first mesh draws) on the pinned RADV; the compute
+            // fallback draws the same geometry and the game plays on. Measured with autoboot.txt
+            // + a replayed controller: native died in 5 of 5 runs, the fallback and
+            // EDEN_NX2_NO_MESH ran on. EDEN_NX2_FORCE_MESH_FALLBACK=0 keeps native.
             {
-                static bool fallback_ours = false;
-                static const bool native_asked = [] {
-                    const char* value = std::getenv("EDEN_NX2_FORCE_MESH_FALLBACK");
-                    return value && value[0] == '0';
-                }();
-                const char* forced = std::getenv("EDEN_NX2_FORCE_MESH_FALLBACK");
-                if (native_asked) {
-                    unsetenv("EDEN_NX2_FORCE_MESH_FALLBACK");
-                } else if (eden_game_title_id(guest) == 0x0400486024DEC000ULL && !forced) {
-                    setenv("EDEN_NX2_FORCE_MESH_FALLBACK", "1", 1);
-                    fallback_ours = true;
-                    Eden::Report("launch", "Ocarina of Time: task/mesh draws take the compute fallback");
+                const uint64_t mesh_title = eden_game_title_id(guest);
+                const auto mesh = Eden::MeshFallback::Decide(
+                    mesh_title, std::getenv(Eden::MeshFallback::kSwitch));
+                if (mesh.title_default) {
+                    setenv(Eden::MeshFallback::kSwitch, "1", 1);
+                    mesh_fallback_ours = true;
+                    if (mesh_title == 0x0400486024DEC000ULL)
+                        Eden::Report("launch", "Ocarina of Time: task/mesh draws take the compute fallback");
+                    else
+                        Eden::Report("launch",
+                                     (std::string("Switch 2 title ") + Eden::GameEnv::TitleKey(mesh_title) +
+                                      ": task/mesh draws take the compute fallback").c_str());
                 }
                 // Its first area runs the 12 GiB pool out: 4 arenas a thread (the heap's cap reads
                 // the switch until it is set) played 131 s past the first scene against 16-30 s.
                 // Its guest memory packs from the start, with a 512 MiB writers' reserve: 117 s past
                 // the first scene against 45 s packing only below 3 GiB free (e99ccb8).
-                if (eden_game_title_id(guest) == 0x0400486024DEC000ULL) {
+                if (mesh_title == 0x0400486024DEC000ULL) {
                     setenv("EDEN_HEAP_THREAD_ARENAS_MAX", "4", 0);
                     // Device memory arrives with whatever the pool held. OoT's water ripple
                     // simulation (compute fb4203a7d928ed42 / e2ce39e630ce65f3, 256x256 ping-pong)
@@ -1532,9 +1543,6 @@ int main(int argc, char** argv) {
                     // memory stayed in place while late in a session allocations failed and waited for writes
                     // (frames of 1.7 s); with 1024 a 25-minute roam had no failed allocation, worst frame 236 ms.
                     setenv("EDEN_CRAM_KEEP_FREE_MIB", "1024", 0);
-                } else if (fallback_ours && eden_game_title_id(guest) != 0x0400486024DEC000ULL) {
-                    unsetenv("EDEN_NX2_FORCE_MESH_FALLBACK");
-                    fallback_ours = false;
                 }
             }
             const auto speed = Eden::LoadPerformance(eden_game_title_id(guest));
