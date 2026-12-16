@@ -3261,7 +3261,9 @@ void SmbSourceChecks(const std::string& smb_url, const fs::path& base) {
     const fs::path catalogs = work / "catalogs";
     AddLuaCatalog(catalogs, "smb-offer", kSmbOfferScript, kFtpSettings);
     std::string error;
-    auto offer = OpenLua(catalogs, "smb-offer", FtpSettings("smb-offer", "", ""), &error);
+    auto offer =
+        OpenLua(catalogs, "smb-offer", FtpSettings("smb-offer", "smb://127.0.0.1/games", "reader-pass"), &error);
+    if (offer == nullptr) std::fprintf(stderr, "smb offer open error: %s\n", error.c_str());
     Expect(offer != nullptr, "AC3: the smb offer script opens");
     if (offer != nullptr) {
         std::vector<SourceGame> games;

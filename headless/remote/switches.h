@@ -32,5 +32,7 @@ bool SourceEditingEnabled();
 bool CatalogLuaAdapterEnabled();
 // EDEN_CATALOG_FTP_READ: the catalog Lua runtime offers ftp.list and ftp.read.
 bool CatalogFtpReadEnabled();
+// EDEN_CATALOG_SMB_READ: the catalog Lua runtime offers smb.list and smb.read.
+bool CatalogSmbReadEnabled();
 
 } // namespace Eden::Remote

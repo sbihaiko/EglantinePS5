@@ -604,6 +604,7 @@ endif()
                 "${EDEN_PORT_DIR}/remote/switches.cpp"
                 "${EDEN_PORT_DIR}/remote/ftp.cpp"
                 "${EDEN_PORT_DIR}/remote/ftp_read.cpp"
+                "${EDEN_PORT_DIR}/remote/smb_read.cpp"
                 "${EDEN_PORT_DIR}/remote/stream_check.cpp"
                 "${EDEN_PORT_DIR}/remote/save_archive.cpp"
                 "${EDEN_PORT_DIR}/remote/save_sync.cpp"
@@ -650,6 +651,23 @@ endif()
             set_target_properties(eglantineps5-lua PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
             target_compile_options(eglantineps5-lua PRIVATE -w)
             target_link_libraries(eden-headless PRIVATE eglantineps5-lua)
+            # The SMB client of the catalog Lua host calls (remote/smb_read.h): libsmb2 5.0.0,
+            # LGPL-2.1-or-later, fetched without Kerberos by make deps (tools/deps.json). Its
+            # config.h is written for PS5 and macOS.
+            set(libsmb2_dir "${PORT_ROOT}/.deps/libsmb2-5.0.0")
+            if(NOT EXISTS "${libsmb2_dir}/lib/init.c")
+                message(FATAL_ERROR "libsmb2 5.0.0 is missing (${libsmb2_dir}): run make deps")
+            endif()
+            file(GLOB libsmb2_sources "${libsmb2_dir}/lib/*.c")
+            list(FILTER libsmb2_sources EXCLUDE REGEX "krb5-wrapper\\.c$")
+            add_library(smb2-client STATIC ${libsmb2_sources})
+            target_include_directories(smb2-client PUBLIC "${libsmb2_dir}/include"
+                "${libsmb2_dir}/include/smb2")
+            target_include_directories(smb2-client PRIVATE "${PORT_ROOT}/third_party/libsmb2" "${libsmb2_dir}")
+            target_compile_definitions(smb2-client PRIVATE HAVE_CONFIG_H)
+            target_compile_options(smb2-client PRIVATE -w -fPIC -ffunction-sections -fdata-sections
+                $<$<COMPILE_LANGUAGE:C>:-std=gnu99>)
+            target_link_libraries(eden-headless PRIVATE smb2-client)
             # The save data's zips (remote/save_archive.h): miniz, as the self-update helper has it.
             add_library(eglantineps5-miniz STATIC
                 "${PORT_ROOT}/third_party/miniz/miniz.c"

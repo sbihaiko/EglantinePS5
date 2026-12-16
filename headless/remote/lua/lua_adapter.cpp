@@ -5,6 +5,7 @@
 #include "remote/catalog.h"
 #include "remote/ftp_read.h"
 #include "remote/http.h"
+#include "remote/smb_read.h"
 #include "remote/source.h"
 #include "remote/switches.h"
 
@@ -923,11 +924,18 @@ int HttpHead(lua_State* L) {
     return 2;
 }
 
-struct FtpCallOptions {
-    FtpLogin login{"anonymous", "anonymous@"};
+const FtpLogin kFtpDefaultLogin{"anonymous", "anonymous@"};
+
+struct RemoteCallOptions {
+    FtpLogin login;
     std::uint64_t offset = 0;
     DownloadOut* out = nullptr;
 };
+
+using FolderLister = bool (*)(const std::string&, const FtpLogin&, const FtpTick&, std::vector<FtpEntry>*,
+                              std::string*);
+using FileReader = bool (*)(const std::string&, const FtpLogin&, std::uint64_t, const FtpTick&, const FtpSink&,
+                            std::string*);
 
 std::string ScrubPassword(std::string text, const std::string& password) {
     if (password.empty()) return text;
@@ -939,7 +947,7 @@ std::string ScrubPassword(std::string text, const std::string& password) {
     return text;
 }
 
-int FtpFail(lua_State* L, const CallContext* ctx, const FtpCallOptions& options, const std::string& message) {
+int RemoteFail(lua_State* L, const CallContext* ctx, const RemoteCallOptions& options, const std::string& message) {
     return FailText(L, ctx, ScrubPassword(message, options.login.password));
 }
 
@@ -956,7 +964,7 @@ bool ReadTextOption(lua_State* L, int table, const char* key, std::string* value
     return ok;
 }
 
-bool ReadFtpOptions(lua_State* L, int options_index, CallContext* ctx, FtpCallOptions* options, std::string* error) {
+bool ReadRemoteOptions(lua_State* L, int options_index, CallContext* ctx, RemoteCallOptions* options, std::string* error) {
     if (lua_isnoneornil(L, options_index)) return true;
     if (!lua_istable(L, options_index)) {
         *error = "the options must be a table";
@@ -992,19 +1000,20 @@ bool ReadFtpOptions(lua_State* L, int options_index, CallContext* ctx, FtpCallOp
     return true;
 }
 
-int FtpListCall(lua_State* L) {
+int ListCall(lua_State* L, const char* name, FolderLister lister, const FtpLogin& default_login) {
     CallContext* ctx = ContextOf(L);
-    if (lua_type(L, 1) != LUA_TSTRING) return FailText(L, ctx, "ftp.list needs a URL");
+    if (lua_type(L, 1) != LUA_TSTRING) return FailText(L, ctx, std::string(name) + " needs a URL");
     size_t url_size = 0;
     const char* url_text = lua_tolstring(L, 1, &url_size);
     const std::string url(url_text, url_size);
-    FtpCallOptions options;
+    RemoteCallOptions options;
+    options.login = default_login;
     std::string error;
-    if (!ReadFtpOptions(L, 2, ctx, &options, &error)) return FailText(L, ctx, error);
+    if (!ReadRemoteOptions(L, 2, ctx, &options, &error)) return FailText(L, ctx, error);
     const FtpTick tick = [ctx](std::string* reason) { return TickCall(*ctx, reason); };
     std::vector<FtpEntry> entries;
-    if (!FtpListFolder(url, options.login, tick, &entries, &error)) return FtpFail(L, ctx, options, error);
-    if (!ctx->failure.empty()) return FtpFail(L, ctx, options, ctx->failure);
+    if (!lister(url, options.login, tick, &entries, &error)) return RemoteFail(L, ctx, options, error);
+    if (!ctx->failure.empty()) return RemoteFail(L, ctx, options, ctx->failure);
     lua_createtable(L, static_cast<int>(entries.size()), 0);
     for (std::size_t i = 0; i < entries.size(); ++i) {
         lua_createtable(L, 0, 3);
@@ -1019,15 +1028,16 @@ int FtpListCall(lua_State* L) {
     return 1;
 }
 
-int FtpReadCall(lua_State* L) {
+int ReadCall(lua_State* L, const char* name, FileReader reader, const FtpLogin& default_login) {
     CallContext* ctx = ContextOf(L);
-    if (lua_type(L, 1) != LUA_TSTRING) return FailText(L, ctx, "ftp.read needs a URL");
+    if (lua_type(L, 1) != LUA_TSTRING) return FailText(L, ctx, std::string(name) + " needs a URL");
     size_t url_size = 0;
     const char* url_text = lua_tolstring(L, 1, &url_size);
     const std::string url(url_text, url_size);
-    FtpCallOptions options;
+    RemoteCallOptions options;
+    options.login = default_login;
     std::string error;
-    if (!ReadFtpOptions(L, 2, ctx, &options, &error)) return FailText(L, ctx, error);
+    if (!ReadRemoteOptions(L, 2, ctx, &options, &error)) return FailText(L, ctx, error);
     const FtpTick tick = [ctx](std::string* reason) { return TickCall(*ctx, reason); };
     std::string body;
     const FtpSink sink = [ctx, &options, &body](const void* data, std::size_t size, std::string* sink_error) {
@@ -1040,8 +1050,8 @@ int FtpReadCall(lua_State* L) {
         if (ctx->op == CallContext::Op::Fetch) ctx->last_progress = Clock::now();
         return true;
     };
-    if (!FtpReadFile(url, options.login, options.offset, tick, sink, &error)) return FtpFail(L, ctx, options, error);
-    if (!ctx->failure.empty()) return FtpFail(L, ctx, options, ctx->failure);
+    if (!reader(url, options.login, options.offset, tick, sink, &error)) return RemoteFail(L, ctx, options, error);
+    if (!ctx->failure.empty()) return RemoteFail(L, ctx, options, ctx->failure);
     if (options.out != nullptr) {
         lua_pushboolean(L, 1);
         return 1;
@@ -1049,6 +1059,11 @@ int FtpReadCall(lua_State* L) {
     lua_pushlstring(L, body.data(), body.size());
     return 1;
 }
+
+int FtpListCall(lua_State* L) { return ListCall(L, "ftp.list", FtpListFolder, kFtpDefaultLogin); }
+int FtpReadCall(lua_State* L) { return ReadCall(L, "ftp.read", FtpReadFile, kFtpDefaultLogin); }
+int SmbListCall(lua_State* L) { return ListCall(L, "smb.list", SmbListFolder, FtpLogin{}); }
+int SmbReadCall(lua_State* L) { return ReadCall(L, "smb.read", SmbReadFile, FtpLogin{}); }
 
 int JsonEncode(lua_State* L) {
     CallContext* ctx = ContextOf(L);
@@ -1169,6 +1184,14 @@ void OpenSandbox(lua_State* L) {
         lua_pushcfunction(L, FtpReadCall);
         lua_setfield(L, -2, "read");
         lua_setglobal(L, "ftp");
+    }
+    if (CatalogSmbReadEnabled()) {
+        lua_newtable(L);
+        lua_pushcfunction(L, SmbListCall);
+        lua_setfield(L, -2, "list");
+        lua_pushcfunction(L, SmbReadCall);
+        lua_setfield(L, -2, "read");
+        lua_setglobal(L, "smb");
     }
     lua_newtable(L);
     lua_pushcfunction(L, JsonEncode);

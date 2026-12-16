@@ -12,9 +12,9 @@ tools/check-romm.py. The SMB read calls (#168) run against a Samba container (SA
 dperson/samba) when the Docker daemon runs; without it the SMB cases are skipped and say why.
 Needs libcurl's headers (libcurl4-openssl-dev), OpenSSL's (libssl-dev) and
 nlohmann/json's (nlohmann-json3-dev, or the copy Eden's build fetched), and the Lua 5.4.7 source
-that `make deps` fetches into .deps; CURL_INCLUDE, JSON_INCLUDE, OPENSSL_INCLUDE, LUA_INCLUDE,
-CURL_LIBRARY and OPENSSL_LIBRARY name other places for them. Without the headers it says so and is
-skipped.
+that `make deps` fetches into .deps, and libsmb2 5.0.0 that it fetches into .deps/libsmb2-5.0.0;
+CURL_INCLUDE, JSON_INCLUDE, OPENSSL_INCLUDE, LUA_INCLUDE, SMB2_DIR, CURL_LIBRARY and
+OPENSSL_LIBRARY name other places for them. Without the headers it says so and is skipped.
 """
 
 import os
@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADLESS = ROOT / "headless"
 LUA = Path(os.environ.get("LUA_INCLUDE") or ROOT / ".deps/lua-5.4.7/src")
 SAMBA_IMAGE = os.environ.get("SAMBA_IMAGE", "dperson/samba")
+SMB2 = Path(os.environ.get("SMB2_DIR") or ROOT / ".deps/libsmb2-5.0.0")
+SMB2_CONFIG = ROOT / "third_party/libsmb2"
 LUA_SOURCES = [
     "lapi.c", "lauxlib.c", "lbaselib.c", "lcode.c", "lctype.c", "ldebug.c", "ldo.c", "ldump.c",
     "lfunc.c", "lgc.c", "llex.c", "lmathlib.c", "lmem.c", "lobject.c", "lopcodes.c", "lparser.c",
@@ -64,6 +66,19 @@ def can_build(compiler, includes, source):
     probe = subprocess.run([compiler, "-x", "c++", "-std=c++20", *includes, "-fsyntax-only", "-"],
                            input=source, text=True, capture_output=True)
     return probe.returncode == 0
+
+
+def build_smb2(work, c_compiler):
+    """The libsmb2 objects of .deps/libsmb2-5.0.0 (the SMB client of remote/smb_read.cpp), without Kerberos."""
+    objects = []
+    for source in sorted((SMB2 / "lib").glob("*.c")):
+        if source.name == "krb5-wrapper.c":
+            continue
+        objects.append(work / f"smb2-{source.stem}.o")
+        subprocess.run([c_compiler, "-std=gnu99", "-w", "-fPIC", "-DHAVE_CONFIG_H", f"-I{SMB2_CONFIG}",
+                        f"-I{SMB2}", f"-I{SMB2 / 'include'}", f"-I{SMB2 / 'include/smb2'}", "-c", str(source),
+                        "-o", str(objects[-1])], check=True)
+    return objects
 
 
 def write_share(share):
@@ -123,6 +138,9 @@ def main():
     if not (LUA / "lua.hpp").exists():
         print(f"check-remote: SKIPPED (Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE)")
         return 0
+    if not (SMB2 / "lib/init.c").exists():
+        print(f"check-remote: SKIPPED (libsmb2 5.0.0 source is missing: run tools/deps.py fetch libsmb2, or set SMB2_DIR)")
+        return 0
     with tempfile.TemporaryDirectory(prefix="remote-check-") as work:
         work = Path(work)
         flags = ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
@@ -146,18 +164,22 @@ def main():
             lua_objects.append(work / f"lua-{name[:-2]}.o")
             subprocess.run([c_compiler, "-std=c99", "-O1", "-w", f"-I{LUA}", "-c", str(LUA / name), "-o",
                             str(lua_objects[-1])], check=True)
+        includes.append(f"-I{SMB2 / 'include'}")
+        includes.append(f"-I{SMB2 / 'include/smb2'}")
+        smb_objects = build_smb2(work, c_compiler)
         binary = work / "remote_check"
         subprocess.run([compiler, "-std=c++20", *flags, "-fno-rtti", *includes,
                         str(HEADLESS / "remote_check.cpp"), str(HEADLESS / "remote/remote.cpp"),
                         str(HEADLESS / "remote/backends.cpp"), str(HEADLESS / "remote/ftp.cpp"),
-                        str(HEADLESS / "remote/ftp_read.cpp"), str(HEADLESS / "remote/stream_check.cpp"),
+                        str(HEADLESS / "remote/ftp_read.cpp"), str(HEADLESS / "remote/smb_read.cpp"),
+                        str(HEADLESS / "remote/stream_check.cpp"),
                         str(HEADLESS / "remote/catalog.cpp"), str(HEADLESS / "remote/file_hash.cpp"),
                         str(HEADLESS / "remote/switches.cpp"),
                         str(HEADLESS / "remote/lua/lua_adapter.cpp"),
                         str(HEADLESS / "remote/romm/romm_client.cpp"), str(HEADLESS / "remote/romm/romm_source.cpp"),
                         str(HEADLESS / "remote/romm/romm_saves.cpp"), str(HEADLESS / "remote/save_archive.cpp"),
                         str(HEADLESS / "remote/save_sync.cpp"), str(http), *map(str, miniz_objects),
-                        *map(str, lua_objects),
+                        *map(str, lua_objects), *map(str, smb_objects),
                         library, openssl_library, "-lm", "-pthread", "-o", str(binary)], check=True)
         port_file = work / "port"
         ftp_port_file = work / "ftp-port"

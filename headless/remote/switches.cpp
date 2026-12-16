@@ -24,6 +24,7 @@ const bool kQueueSourceRemoved = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_S
 const bool kSourceEditing = Eden::EnvFile::Truthy(std::getenv("EDEN_SOURCE_EDITING"));
 const bool kCatalogLuaAdapter = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_LUA_ADAPTER"));
 const bool kCatalogFtpRead = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_FTP_READ"));
+const bool kCatalogSmbRead = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_SMB_READ"));
 
 } // namespace
 
@@ -41,5 +42,6 @@ bool QueueSourceRemovedEnabled() { return kQueueSourceRemoved; }
 bool SourceEditingEnabled() { return kSourceEditing; }
 bool CatalogLuaAdapterEnabled() { return kCatalogLuaAdapter; }
 bool CatalogFtpReadEnabled() { return kCatalogFtpRead; }
+bool CatalogSmbReadEnabled() { return kCatalogSmbRead; }
 
 } // namespace Eden::Remote

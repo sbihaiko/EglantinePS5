@@ -87,6 +87,17 @@
       "creates": ".deps/lua-5.4.7/src/lapi.c"
     },
     {
+      "name": "libsmb2",
+      "about": "libsmb2 5.0.0 source (LGPL-2.1-or-later): the SMB client of the catalog Lua host calls (headless/remote/smb_read). Only lib/, include/ and the licence are kept",
+      "kind": "archive",
+      "url": "https://github.com/sahlberg/libsmb2/archive/refs/tags/v5.0.0.tar.gz",
+      "sha256": "f33a111c6448f8faed62739d16c57ce4d61c3e66463a609401f3e4c602fa5f7d",
+      "extract": ".deps/libsmb2-5.0.0",
+      "strip": 1,
+      "only": ["lib", "include", "COPYING", "LICENCE-LGPL-2.1.txt"],
+      "creates": ".deps/libsmb2-5.0.0/lib/init.c"
+    },
+    {
       "name": "boilerplate",
       "about": "PS5 Native App Boilerplate: Payload SDK v0.42, runtime libc.prx and the native packaging tool",
       "kind": "git",

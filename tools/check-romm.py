@@ -202,8 +202,11 @@ def build(work):
         objects.append(work / f"lua-{name[:-2]}.o")
         subprocess.run([c_compiler, "-std=c99", "-O1", "-w", f"-I{lua}", "-c", str(lua / name), "-o", str(objects[-1])],
                        check=True)
+    includes.append(f"-I{check.SMB2 / 'include'}")
+    includes.append(f"-I{check.SMB2 / 'include/smb2'}")
+    objects.extend(check.build_smb2(work, c_compiler))
     sources = ["romm_live_check.cpp", "remote/remote.cpp", "remote/backends.cpp", "remote/ftp.cpp",
-               "remote/ftp_read.cpp", "remote/stream_check.cpp", "remote/catalog.cpp", "remote/file_hash.cpp", "remote/switches.cpp",
+               "remote/ftp_read.cpp", "remote/smb_read.cpp", "remote/stream_check.cpp", "remote/catalog.cpp", "remote/file_hash.cpp", "remote/switches.cpp",
                "remote/lua/lua_adapter.cpp", "remote/save_archive.cpp", "remote/save_sync.cpp",
                "remote/romm/romm_client.cpp", "remote/romm/romm_source.cpp", "remote/romm/romm_saves.cpp"]
     binary = work / "romm_live_check"
