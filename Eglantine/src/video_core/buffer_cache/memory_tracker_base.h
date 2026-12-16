@@ -79,9 +79,10 @@ public:
         return cpu_dirty_serial;
     }
 
-    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): bumps on every CPU write except a tracked engine write.
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): bumps on every CPU write except tracked engine writes.
+    /// Off, always 0.
     [[nodiscard]] u64 ExternalCpuDirtySerial() const noexcept {
-        return external_cpu_dirty_serial;
+        return write_serial ? external_cpu_dirty_serial : 0;
     }
 
     /// EDEN_NX2_PORT_WRITE_SERIAL (#157): bumps on every engine write recorded as tracked.
@@ -137,7 +138,7 @@ public:
     /// through, and the next upload has nothing to track again.
     void MarkRegionAsWrittenTracked(VAddr dirty_cpu_addr, u64 query_size) {
         ++cpu_dirty_serial;
-        if (query_size != 0) {
+        if (write_serial && query_size != 0) {
             tracked_writes[++tracked_write_serial & (TrackedWriteRingSize - 1)] = {
                 dirty_cpu_addr, dirty_cpu_addr + query_size};
         }

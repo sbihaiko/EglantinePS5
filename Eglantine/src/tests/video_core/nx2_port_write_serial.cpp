@@ -55,6 +55,9 @@ TEST_CASE("CleanSince answers false with EDEN_NX2_PORT_WRITE_SERIAL off",
     DeviceTrackerStub device;
     MemoryTracker tracker{device};
     tracker.UnmarkRegionAsCpuModified(kBase, kPage);
+    tracker.MarkRegionAsWrittenTracked(kBase, kPage);
+    CHECK(tracker.ExternalCpuDirtySerial() == 0);
+    CHECK(tracker.TrackedWriteSerial() == 0);
     CHECK_FALSE(tracker.CleanSince(tracker.ExternalCpuDirtySerial(), tracker.TrackedWriteSerial(),
                                    kBase, kPage));
 }
