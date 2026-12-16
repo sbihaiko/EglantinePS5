@@ -280,11 +280,11 @@ void Writes::PackInto(Maxwell3D& engine, bool events, Packet& packet) {
     if (const u64 wm_all = std::exchange(dirty_words_mask, 0); wm_all != 0) {
         if (VideoCore::PortSwitches::PackOneWord() && (wm_all & (wm_all - 1)) == 0) [[likely]] {
             const u32 word = static_cast<u32>(std::countr_zero(wm_all));
-            const u64 bits = std::exchange(dirty[word], 0);
+            const u64 bits_all = std::exchange(dirty[word], 0);
             const size_t base = packet.words.size();
-            packet.words.resize(base + static_cast<size_t>(std::popcount(bits)),
+            packet.words.resize(base + static_cast<size_t>(std::popcount(bits_all)),
                                 boost::container::default_init);
-            PackDirtyWord(word, bits, reg_array, packet.words.data() + base);
+            PackDirtyWord(word, bits_all, reg_array, packet.words.data() + base);
         } else {
             size_t total_words = 0;
             for (u64 wm = wm_all; wm != 0; wm &= wm - 1) {

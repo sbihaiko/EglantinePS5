@@ -401,6 +401,11 @@ public:
         return memory_tracker.CleanSince(saved_ext_serial, saved_tracked_serial, addr, size);
     }
 
+    /// EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK (#158): forwards the tracker's GPU dirty serial.
+    [[nodiscard]] u64 GpuDirtySerial() const noexcept {
+        return memory_tracker.GpuDirtySerial();
+    }
+
     /// Writes the DownloadMemoryForRead copies over [device_addr, device_addr + size), and those
     /// submitted before them, to guest memory, waiting for the host GPU if it must. Any thread:
     /// the reading one before it reads, the GPU's side before it writes guest memory there. Takes
@@ -1099,6 +1104,20 @@ private:
         u64 deletions{}; ///< buffer_deletions then: the id may be another buffer's since
     };
     std::array<TouchMemo, NUM_VERTEX_BUFFERS> vertex_touches{};
+    /// EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK (#158): the state of the last vertex bind that skipped
+    /// every slot, so the next bind returns when nothing that decides the bind changed.
+    struct VertexBindFastCheck {
+        const Tegra::Engines::Maxwell3D* engine{};
+        size_t channel_id{~size_t{0}};
+        u32 enabled_mask{};
+        u64 vertex_serial{};
+        u64 deletions{};
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 gpu_serial{};
+        u64 frame_tick{};
+        bool valid{};
+    } vertex_bind_fast_check{};
     std::array<std::array<TouchMemo, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_touches{};
     void TouchBufferOnce(TouchMemo& memo, Buffer& buffer, BufferId buffer_id) noexcept;
     void TouchBufferOnce(TouchMemo& memo, BufferId buffer_id) noexcept;
@@ -1294,6 +1313,8 @@ private:
     const bool gpu_tlb;
     const bool ssbo_page;
     const bool clean_upload;
+    // SPEC 29, #158: the vertex bind fast check switch, read once when the cache is built.
+    const bool vertex_bind_fast_check_on;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
 
     /// Whether GPU-written buffer ranges are copied back to guest memory at the next fence;

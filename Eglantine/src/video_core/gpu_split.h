@@ -1311,6 +1311,9 @@ public:
     bool WaitUntil(u64 position, DrainSite site) {
         return WaitFor((std::min)(position, write_position), site);
     }
+    /// EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE (#158): waits on the engine for a targeted acquire
+    /// dependency without forcing BackQuiet(). Returns whether any of it was still queued.
+    bool WaitUntilOnEngine(u64 position, DrainSite site);
     /// Whether the back executed everything sent before `position`. It may tell so a little
     /// late: the back stores its position every few thousand words and when it runs out of work.
     [[nodiscard]] bool Ran(u64 position) const {
@@ -1388,9 +1391,13 @@ public:
     /// every write sent there, shader stores included, and each landed. None, with `why`, where
     /// queued work may still change it or acquires read it elsewhere. Every release the front did
     /// not note must have landed for either. Sends the state writes gathered so far first.
+    /// EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE (#158): `unsettled_target`, when given, receives the
+    /// write position an unsettled word waits for. `current_word`, when given, receives the word
+    /// a queued release leaves or the guest word, where the front knows it.
     [[nodiscard]] std::optional<SettledWord> SettledWordAt(
         const Tegra::MemoryManager& memory, GPUVAddr address, u64 device_address,
-        AcquireUnsettled& why, std::optional<u32>* cache_only_value = nullptr);
+        AcquireUnsettled& why, std::optional<u32>* cache_only_value = nullptr,
+        u64* unsettled_target = nullptr, std::optional<u32>* current_word = nullptr);
     /// A release just sent writes `size` bytes from `device_address` that the front does not
     /// value (a report's timestamp, a mirrored release): noted word by word as unknown, so that
     /// nothing takes memory there for what the back finds until they landed.

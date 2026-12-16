@@ -270,6 +270,19 @@ inline std::atomic<bool> g_back_wait_once{false};
 //   writes, and CleanSince answers whether a range stayed clean since a saved serial pair. Off,
 //   CleanSince always answers false.
 inline std::atomic<bool> g_write_serial{false};
+// SPEC 29, #158: the rest of Lichii 05c43ff125 (zortos293/Lichii nx2, PR 3231). Off by default,
+// read once at start:
+// - EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK=1: the tracker counts GPU modified changes in a serial,
+//   and BindHostVertexBuffers returns early when the vertex state and the tracker serials hold.
+// - EDEN_NX2_PORT_NOTE_TRACKED_WRITE=1: the tracker's NoteTrackedWrite records a tracked write
+//   and bumps the tracked and CPU serials, and an inline memory upload calls it. Off,
+//   NoteTrackedWrite does nothing.
+// - EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE=1: an acquire held back by a queued write waits only for
+//   that write's target on GPUBack and re-checks without a drain, and an at-least release whose
+//   word already matches settles without a drain. Off, both drain as before.
+inline std::atomic<bool> g_vertex_bind_fast_check{false};
+inline std::atomic<bool> g_note_tracked_write{false};
+inline std::atomic<bool> g_wait_until_on_engine{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -391,6 +404,12 @@ inline void ReadSwitch() {
     g_follower_freed.store(Parse("EDEN_NX2_PORT_FOLLOWER_FREED"), std::memory_order_relaxed);
     g_back_wait_once.store(Parse("EDEN_NX2_PORT_BACK_WAIT_ONCE"), std::memory_order_relaxed);
     g_write_serial.store(Parse("EDEN_NX2_PORT_WRITE_SERIAL"), std::memory_order_relaxed);
+    g_vertex_bind_fast_check.store(Parse("EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK"),
+                                   std::memory_order_relaxed);
+    g_note_tracked_write.store(Parse("EDEN_NX2_PORT_NOTE_TRACKED_WRITE"),
+                               std::memory_order_relaxed);
+    g_wait_until_on_engine.store(Parse("EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE"),
+                                 std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -875,6 +894,28 @@ inline void ReadSwitch() {
 /// as dirty.
 [[nodiscard]] inline bool WriteSerial() noexcept {
     return g_write_serial.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK=1: the memory tracker answers GpuDirtySerial and bumps it
+/// on every GPU modified change, and BindHostVertexBuffers returns early when the vertex bind
+/// state and the tracker serials hold. Read once when a tracker and a buffer cache are built. Off,
+/// GpuDirtySerial reads 0 and BindHostVertexBuffers does not skip.
+[[nodiscard]] inline bool VertexBindFastCheck() noexcept {
+    return g_vertex_bind_fast_check.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_NOTE_TRACKED_WRITE=1: NoteTrackedWrite records a tracked write in the write
+/// ring and bumps the tracked and CPU serials, and an inline memory upload calls it. Read once
+/// when a tracker is built. Off, NoteTrackedWrite does nothing.
+[[nodiscard]] inline bool NoteTrackedWrite() noexcept {
+    return g_note_tracked_write.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE=1: an acquire waits only for the queued write's target on
+/// GPUBack and re-checks without draining, and an at-least release whose word already matches
+/// settles without draining. Off, both drain as before.
+[[nodiscard]] inline bool WaitUntilOnEngine() noexcept {
+    return g_wait_until_on_engine.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

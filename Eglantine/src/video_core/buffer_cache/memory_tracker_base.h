@@ -96,6 +96,23 @@ public:
         ++external_cpu_dirty_serial;
     }
 
+    /// EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK (#158): bumps on every GPU modified change. Off,
+    /// always 0.
+    [[nodiscard]] u64 GpuDirtySerial() const noexcept {
+        return gpu_dirty_serial_on ? gpu_dirty_serial : 0;
+    }
+
+    /// EDEN_NX2_PORT_NOTE_TRACKED_WRITE (#158): records a tracked write, bumps the CPU and tracked
+    /// serials and forgets synchronized pages over it. Off, does nothing.
+    void NoteTrackedWrite(VAddr addr, u64 size) noexcept {
+        if (!note_tracked_write || size == 0) {
+            return;
+        }
+        ForgetSynchronized(addr, size);
+        ++cpu_dirty_serial;
+        tracked_writes[++tracked_write_serial & (TrackedWriteRingSize - 1)] = {addr, addr + size};
+    }
+
     /// EDEN_NX2_PORT_WRITE_SERIAL (#157): true when no CPU write and no tracked engine write
     /// overlaps [addr, addr + size) since the saved serials. Off, always false.
     [[nodiscard]] bool CleanSince(u64 saved_ext_serial, u64 saved_tracked_serial, VAddr addr,
@@ -158,6 +175,9 @@ public:
 
     /// Mark region as modified from the host GPU
     void MarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
+        if (gpu_dirty_serial_on) {
+            ++gpu_dirty_serial;
+        }
         ever_synchronized_pages.Mark(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::GPU, true, manager->cpu_addr + offset, size);
@@ -174,6 +194,9 @@ public:
 
     /// Unmark region as modified from the host GPU
     void UnmarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
+        if (gpu_dirty_serial_on) {
+            ++gpu_dirty_serial;
+        }
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::GPU, false, manager->cpu_addr + offset, size);
         });
@@ -280,6 +303,9 @@ public:
     /// Call 'func' for each GPU modified range and unmark those pages as GPU modified
     template <typename Func>
     void ForEachDownloadRange(VAddr query_cpu_range, u64 query_size, bool clear, Func&& func) {
+        if (clear && gpu_dirty_serial_on) {
+            ++gpu_dirty_serial;
+        }
         IteratePages<false>(query_cpu_range, query_size, [&func, clear](Manager* manager, u64 offset, size_t size) {
             manager->ForEachModifiedRange(Type::GPU, clear, manager->cpu_addr + offset, size, func);
         });
@@ -287,6 +313,9 @@ public:
 
     template <typename Func>
     void ForEachDownloadRangeAndClear(VAddr query_cpu_range, u64 query_size, Func&& func) {
+        if (gpu_dirty_serial_on) {
+            ++gpu_dirty_serial;
+        }
         IteratePages<false>(query_cpu_range, query_size, [&func](Manager* manager, u64 offset, size_t size) {
             manager->ForEachModifiedRange(Type::GPU, true, manager->cpu_addr + offset, size, func);
         });
@@ -489,6 +518,10 @@ private:
     };
     std::array<TrackedWrite, TrackedWriteRingSize> tracked_writes{};
     bool write_serial{VideoCore::PortSwitches::WriteSerial()};
+    /// EDEN_NX2_PORT_VERTEX_BIND_FAST_CHECK (#158): bumped on every GPU modified change.
+    u64 gpu_dirty_serial{1};
+    bool gpu_dirty_serial_on{VideoCore::PortSwitches::VertexBindFastCheck()};
+    bool note_tracked_write{VideoCore::PortSwitches::NoteTrackedWrite()};
     std::deque<std::array<Manager, MANAGER_POOL_SIZE>> manager_pool;
     std::deque<Manager*> free_managers;
     ::Common::unordered_set<u32> cached_pages;

@@ -180,6 +180,9 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
     // EDEN_NX2_PORT_PERF_GPU: a shim word whose increment landed is read in memory, and a
     // diverted word settles from the mirror notes. Off, both drain as before the port.
     const bool perf_gpu = VideoCore::PortSwitches::PerfGpu();
+    // EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE (#158): wait for a queued write's target on GPUBack and
+    // re-check, and settle an at-least release whose word already matches, without a drain.
+    const bool wait_until_on_engine = VideoCore::PortSwitches::WaitUntilOnEngine();
     if (perf_gpu &&
         dma_pusher.memory_manager.OverlapsSyncpointShim(acquire.address, sizeof(u32))) {
         const auto syncpoint_id = dma_pusher.memory_manager.SyncpointShimId(acquire.address);
@@ -200,9 +203,13 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
     if (!acquire.WaitsToReach()) {
         VideoCommon::AcquireUnsettled why{};
         std::optional<u32> cache_only_value;
+        std::optional<u32> current_word;
+        u64 unsettled_target = 0;
         const auto settled = split.SettledWordAt(
             dma_pusher.memory_manager, acquire.address, *device, why,
-            VideoCore::PortSwitches::AcquireCacheOnly() ? &cache_only_value : nullptr);
+            VideoCore::PortSwitches::AcquireCacheOnly() ? &cache_only_value : nullptr,
+            wait_until_on_engine ? &unsettled_target : nullptr,
+            wait_until_on_engine ? &current_word : nullptr);
         if (settled) {
             if (acquire.Matches(settled->value)) {
                 if (!settled->release) {
@@ -219,6 +226,28 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
         // early, and the 1 ms safety valve drains if a shader store was due to meet the acquire.
         if (cache_only_value && !acquire.Matches(*cache_only_value)) {
             return AcquireCheck::NotMet;
+        }
+        // EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE (#158): wait only for the unsettled write target on
+        // GPUBack (no BackQuiet, no wait for newer work or unrelated GPURender packets) and
+        // re-check without draining.
+        if (wait_until_on_engine && why == VideoCommon::AcquireUnsettled::Writes &&
+            split.SoftReleasesEnabled() && unsettled_target != 0 &&
+            !Nx2MayBeGpuWritten(*device, sizeof(u32))) {
+            split.WaitUntilOnEngine(unsettled_target, VideoCommon::DrainSite::Acquire);
+            if (!Nx2MayBeGpuWritten(*device, sizeof(u32))) {
+                VideoCommon::AcquireUnsettled re_why{};
+                if (const auto re_settled = split.SettledWordAt(
+                        dma_pusher.memory_manager, acquire.address, *device, re_why)) {
+                    if (acquire.Matches(re_settled->value)) {
+                        if (!re_settled->release) {
+                            return AcquireCheck::Met;
+                        }
+                        release = *re_settled->release;
+                        return AcquireCheck::MetByQueued;
+                    }
+                    return AcquireCheck::NotMet;
+                }
+            }
         }
         VideoCommon::Count(stats.drain_operation);
         VideoCommon::Count(stats.unsettled[static_cast<size_t>(why)]);
@@ -258,10 +287,17 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
         // Else a fenced release the back ran whose fence has yet to run decides nothing: memory
         // does, as once it landed.
         if (!split.Ran(queued->position)) {
-            if (queued->known && !queued->at_least) {
-                // The word will hold the value, which falls short. Waiting without a drain never
-                // passes it early; the 1 ms valve drains for writes the front did not note.
-                return AcquireCheck::NotMet;
+            if (queued->known) {
+                if (!queued->at_least) {
+                    // The word will hold the value, which falls short. Waiting without a drain
+                    // never passes it early; the 1 ms valve drains for writes the front did not
+                    // note.
+                    return AcquireCheck::NotMet;
+                }
+                if (wait_until_on_engine && split.SoftReleasesEnabled() &&
+                    acquire.Matches(read_current())) {
+                    return AcquireCheck::Met;
+                }
             }
             VideoCommon::Count(stats.drain_queued);
             if (VideoCommon::g_acquire_counting && !queued->known) {
