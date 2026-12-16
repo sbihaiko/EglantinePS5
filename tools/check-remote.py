@@ -8,7 +8,9 @@ Builds headless/remote_check.cpp with the host's C++ compiler, libcurl and OpenS
 and runs it: what the download sources and the save sync need no server for, and, against
 tools/romm-mock-server.py and tools/ftp-mock-server.py, the cases a real RomM and ftpsrv do not
 show on demand. Their basic workings are checked against real RomM servers and ftpsrv by
-tools/check-romm.py. Needs libcurl's headers (libcurl4-openssl-dev), OpenSSL's (libssl-dev) and
+tools/check-romm.py. The SMB read calls (#168) run against a Samba container (SAMBA_IMAGE, default
+dperson/samba) when the Docker daemon runs; without it the SMB cases are skipped and say why.
+Needs libcurl's headers (libcurl4-openssl-dev), OpenSSL's (libssl-dev) and
 nlohmann/json's (nlohmann-json3-dev, or the copy Eden's build fetched), and the Lua 5.4.7 source
 that `make deps` fetches into .deps; CURL_INCLUDE, JSON_INCLUDE, OPENSSL_INCLUDE, LUA_INCLUDE,
 CURL_LIBRARY and OPENSSL_LIBRARY name other places for them. Without the headers it says so and is
@@ -16,6 +18,8 @@ skipped.
 """
 
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,6 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADLESS = ROOT / "headless"
 LUA = Path(os.environ.get("LUA_INCLUDE") or ROOT / ".deps/lua-5.4.7/src")
+SAMBA_IMAGE = os.environ.get("SAMBA_IMAGE", "dperson/samba")
 LUA_SOURCES = [
     "lapi.c", "lauxlib.c", "lbaselib.c", "lcode.c", "lctype.c", "ldebug.c", "ldo.c", "ldump.c",
     "lfunc.c", "lgc.c", "llex.c", "lmathlib.c", "lmem.c", "lobject.c", "lopcodes.c", "lparser.c",
@@ -59,6 +64,43 @@ def can_build(compiler, includes, source):
     probe = subprocess.run([compiler, "-x", "c++", "-std=c++20", *includes, "-fsyntax-only", "-"],
                            input=source, text=True, capture_output=True)
     return probe.returncode == 0
+
+
+def write_share(share):
+    """The Samba share "games": the files of remote_check.cpp's Pattern(), the same bytes as the FTP source mock."""
+    def pattern(file_id, size):
+        table = bytes((i * 7 + file_id) & 0xFF for i in range(256))
+        return (table * (size // 256 + 1))[:size]
+    (share / "Saves").mkdir(parents=True)
+    (share / "Saves" / "note.txt").write_text("saves\n")
+    (share / "Alpha Game.nsp").write_bytes(pattern(5, 7000))
+    (share / "Beta.xci").write_bytes(pattern(6, 300))
+    (share / "big.bin").write_bytes(pattern(7, 33 * 1024 * 1024))
+
+
+def start_samba(share):
+    """Start the Samba container on a free local port. Returns (container id, port, "") or (None, None, reason)."""
+    if shutil.which("docker") is None:
+        return None, None, "Docker is not installed"
+    if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
+        return None, None, "the Docker daemon is not running"
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    run = subprocess.run(["docker", "run", "-d", "-p", f"127.0.0.1:{port}:445", "-v", f"{share}:/share",
+                          SAMBA_IMAGE, "-p", "-u", "reader;reader-pass", "-s", "games;/share;no;no;no;reader"],
+                         capture_output=True, text=True, timeout=300)
+    if run.returncode != 0:
+        return None, None, f"docker run failed: {run.stderr.strip()}"
+    container = run.stdout.strip()
+    for _ in range(600):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return container, port, ""
+        except OSError:
+            time.sleep(0.1)
+    subprocess.run(["docker", "rm", "-f", container], capture_output=True)
+    return None, None, "the Samba container did not open port 445 within 60 s"
 
 
 def main():
@@ -127,6 +169,7 @@ def main():
                                     str(catalog_port_file)])
         ftp_source = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-source-mock-server.py"),
                                        str(ftp_source_port_file)])
+        container = None
         try:
             for _ in range(100):
                 if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file, catalog_port_file,
@@ -138,16 +181,25 @@ def main():
             url = f"http://127.0.0.1:{port_file.read_text()}"
             catalog_url = f"http://127.0.0.1:{catalog_port_file.read_text()}"
             ftp_source_url = f"ftp://127.0.0.1:{ftp_source_port_file.read_text()}"
+            share = work / "smb-share"
+            write_share(share)
+            container, smb_port, reason = start_samba(share)
+            if container is None:
+                print(f"check-remote: SMB source checks skipped ({reason}); start Docker to run them against Samba.")
+            smb_url = f"smb://127.0.0.1:{smb_port}/games" if container else "-"
             env = {**os.environ, "EDEN_CATALOG_SOURCES": "1", "EDEN_REMOTE_HASH_CHECK": "1",
                    "EDEN_CATALOG_LUA_ADAPTER": "1", "EDEN_CATALOG_FTP_READ": "1",
+                   "EDEN_CATALOG_SMB_READ": "1",
                    "EDEN_QUEUE_PICKED_FILES": "1", "EDEN_QUEUE_UPDATE_ALONE": "1",
                    "EDEN_QUEUE_DEFAULT_SOURCE": "1", "EDEN_QUEUE_PAUSE_RESUME": "1",
                    "EDEN_QUEUE_REORDER": "1", "EDEN_QUEUE_SOURCE_CHANGE": "1",
                    "EDEN_QUEUE_FINISHED": "1", "EDEN_QUEUE_SPACE_CHECK": "1",
                    "EDEN_QUEUE_SOURCE_REMOVED": "1"}
             return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text(), catalog_url,
-                                   ftp_source_url], timeout=240, env=env).returncode
+                                   ftp_source_url, smb_url], timeout=240, env=env).returncode
         finally:
+            if container is not None:
+                subprocess.run(["docker", "rm", "-f", container], capture_output=True)
             for process in (server, ftp, catalog, ftp_source):
                 process.terminate()
                 process.wait()

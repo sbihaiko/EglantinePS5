@@ -3045,8 +3045,22 @@ nlohmann::json FtpSettings(const std::string& id, const std::string& ftp_url, co
     return {{"type", "catalog:" + id}, {"name", id}, {"url", ftp_url}, {"password", password}};
 }
 
+const char* kFtpHalfStallScript = R"lua(
+function list(settings)
+  return { { id = "stall-game", name = "Stall Game",
+    files = { { id = "half", name = "Half Stall.nsp", size = 200000, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local result, err = ftp.read(settings.url .. "/halfstall.bin",
+    { user = "reader", password = settings.password, offset = offset, to = out })
+  if not result then return nil, err end
+  return true
+end
+)lua";
+
 // AC1, AC2, AC5, AC6, AC7 and AC8 of #168 for the FTP read calls, against the FTP source mock server.
-void FtpSourceChecks(const std::string& ftp_url, const fs::path& base) {
+void FtpSourceChecks(const std::string& ftp_url, const std::string& ftp_port, const fs::path& base) {
     RegisterLuaCatalogAdapter();
     const fs::path work = base / "ftp-source-checks";
     fs::remove_all(work);
@@ -3144,6 +3158,192 @@ void FtpSourceChecks(const std::string& ftp_url, const fs::path& base) {
         Expect(!stopped_ok && elapsed < std::chrono::seconds(2),
                "AC8: a stop request ends a running ftp.read in less than 2 s");
     }
+
+    // AC7: a server that stops sending for the fetch limit gives a Failed item, and the partial
+    // file stays in .remote-downloads/.
+    {
+        const fs::path root = work / "half-stall";
+        fs::remove_all(root);
+        const fs::path catalogs = root / "catalogs";
+        AddLuaCatalog(catalogs, "ftp-stall", kFtpHalfStallScript, kFtpSettings);
+        const Paths paths = MakePaths(root);
+        nlohmann::json source = FtpSettings("ftp-stall", ftp_url, "reader-pass");
+        source["name"] = "Stall";
+        WriteSources(paths, ftp_port, source.dump());
+        LuaCatalogLimits short_fetch = CurrentLuaCatalogLimits();
+        short_fetch.fetch = std::chrono::milliseconds(1000);
+        {
+            LimitsRestore limits(short_fetch);
+            Eden::Remote::Start(paths, CopyCover, ListFolder);
+            const bool stall_online = WaitFor([] { return SourceOf("stall").online && !SourceOf("stall").refreshing; }, 5);
+            Expect(stall_online, "AC7: the half-stall source lists its game");
+            Expect(Enqueue("stall", "stall-game", false) &&
+                       WaitFor([] { return Find(Downloads(), "stall", "stall-game").state == State::failed; }, 10),
+                   "AC7: a server that sends no bytes for the fetch limit gives a Failed item");
+            const Download download = Find(Downloads(), "stall", "stall-game");
+            Expect(download.state == State::failed && download.error.find("time limit") != std::string::npos,
+                   "AC7: the Failed item has the fetch limit as its error text");
+            const fs::path staged = fs::path(paths.downloads) / "stall" / "stall-game" / "Half Stall.nsp";
+            const bool partial =
+                WaitFor([&] { return fs::exists(staged) && fs::file_size(staged) == 4096; }, 3);
+            Expect(partial && Read(staged) == Pattern(9, 200000).substr(0, 4096),
+                   "AC7: the partial file stays in .remote-downloads with the bytes received");
+            Expect(!fs::exists(fs::path(paths.roms) / "Half Stall.nsp"),
+                   "AC7: nothing of the failed file is moved to roms/");
+            Cancel("stall", "stall-game");
+            (void)WaitFor([&] { return !fs::exists(staged); }, 3);
+            Eden::Remote::Stop();
+        }
+    }
+}
+
+const char* kSmbOfferScript = R"lua(
+function list()
+  return { { id = "offer", name = type(smb.list) .. "/" .. type(smb.read),
+    files = { { id = "offer", name = "offer.nsp", size = 0, kind = "game" } } } }
+end
+function cover() return nil end
+function fetch() return true end
+)lua";
+
+const char* kSmbListScript = R"lua(
+function list(settings)
+  local entries, err = smb.list(settings.url, { user = "reader", password = settings.password })
+  if not entries then return nil, err end
+  local games = {}
+  for _, entry in ipairs(entries) do
+    local name = entry.dir and (entry.name .. "/") or entry.name
+    games[#games + 1] = { id = entry.name, name = name,
+      files = { { id = entry.name, name = entry.name, size = entry.size, kind = "game" } } }
+  end
+  return games
+end
+function cover() return nil end
+function fetch() return true end
+)lua";
+
+const char* kSmbWrongLoginScript = R"lua(
+function list(settings)
+  local entries, err = smb.list(settings.url, { user = "reader", password = "wrong-pass" })
+  if not entries then return nil, err end
+  return {}
+end
+function cover() return nil end
+function fetch() return true end
+)lua";
+
+const char* kSmbReadScript = R"lua(
+function list() return {} end
+function cover() return nil end
+function fetch(settings, game, file, offset, out)
+  local to = out
+  if file.id == "body" then to = nil end
+  local result, err = smb.read(settings.url .. "/" .. file.name,
+    { user = "reader", password = settings.password, offset = offset, to = to })
+  if not result then return nil, err end
+  return true
+end
+)lua";
+
+const SourceGame* SmbFindGame(const std::vector<SourceGame>& games, const std::string& name) {
+    for (const SourceGame& game : games) {
+        if (game.name == name) return &game;
+    }
+    return nullptr;
+}
+
+// AC3, AC4, AC5, AC6 and AC8 of #168 for the SMB read calls, against the Samba share at smb_url. Without a
+// share (smb_url empty or "-") only the offer of the calls is checked.
+void SmbSourceChecks(const std::string& smb_url, const fs::path& base) {
+    RegisterLuaCatalogAdapter();
+    const fs::path work = base / "smb-source-checks";
+    fs::remove_all(work);
+    const fs::path catalogs = work / "catalogs";
+    AddLuaCatalog(catalogs, "smb-offer", kSmbOfferScript, kFtpSettings);
+    std::string error;
+    auto offer = OpenLua(catalogs, "smb-offer", FtpSettings("smb-offer", "", ""), &error);
+    Expect(offer != nullptr, "AC3: the smb offer script opens");
+    if (offer != nullptr) {
+        std::vector<SourceGame> games;
+        std::string offer_error;
+        const bool listed = offer->list(&games, &offer_error, [] { return false; });
+        if (!listed) std::fprintf(stderr, "smb offer error: %s\n", offer_error.c_str());
+        Expect(listed && games.size() == 1 && games[0].name == "function/function",
+               "AC3: smb.list and smb.read are offered behind EDEN_CATALOG_SMB_READ");
+    }
+    if (smb_url.empty() || smb_url == "-") return;
+
+    AddLuaCatalog(catalogs, "smb-list", kSmbListScript, kFtpSettings);
+    AddLuaCatalog(catalogs, "smb-wrong", kSmbWrongLoginScript, kFtpSettings);
+    AddLuaCatalog(catalogs, "smb-read", kSmbReadScript, kFtpSettings);
+
+    auto listing = OpenLua(catalogs, "smb-list", FtpSettings("smb-list", smb_url, "reader-pass"), &error);
+    Expect(listing != nullptr, "AC3: the smb list script opens");
+    if (listing != nullptr) {
+        std::vector<SourceGame> games;
+        std::string list_error;
+        const bool listed = listing->list(&games, &list_error, [] { return false; });
+        if (!listed) std::fprintf(stderr, "smb list error: %s\n", list_error.c_str());
+        Expect(listed && games.size() == 4, "AC3: smb.list returns the four entries of the share");
+        const SourceGame* alpha = SmbFindGame(games, "Alpha Game.nsp");
+        Expect(alpha != nullptr && alpha->files[0].size == 7000, "AC3: smb.list keeps the name and size of a file");
+        const SourceGame* saves = SmbFindGame(games, "Saves/");
+        Expect(saves != nullptr && saves->files[0].size == 0, "AC3: smb.list marks a folder");
+    }
+
+    auto wrong = OpenLua(catalogs, "smb-wrong", FtpSettings("smb-wrong", smb_url, "reader-pass"), &error);
+    Expect(wrong != nullptr, "AC6: the smb wrong login script opens");
+    if (wrong != nullptr) {
+        std::vector<SourceGame> games;
+        std::string wrong_error;
+        const bool listed = wrong->list(&games, &wrong_error, [] { return false; });
+        Expect(!listed && !wrong_error.empty(), "AC6: a wrong SMB password gives an error text on the source");
+        Expect(wrong_error.find("wrong-pass") == std::string::npos,
+               "AC6: the SMB error text does not show the password");
+    }
+
+    auto read = OpenLua(catalogs, "smb-read", FtpSettings("smb-read", smb_url, "reader-pass"), &error);
+    Expect(read != nullptr, "AC4: the smb read script opens");
+    if (read != nullptr) {
+        SourceFile alpha;
+        alpha.id = "alpha";
+        alpha.name = "Alpha Game.nsp";
+        alpha.size = 7000;
+        CollectReceiver whole;
+        std::string whole_error;
+        const bool read_whole = read->fetch(SourceGame{}, alpha, 0, whole, &whole_error);
+        Expect(read_whole && whole.data == Pattern(5, 7000), "AC4: smb.read from byte 0 sends the share's file");
+        if (!read_whole) std::fprintf(stderr, "smb read error: %s\n", whole_error.c_str());
+        CollectReceiver resumed;
+        std::string resume_error;
+        const bool read_resumed = read->fetch(SourceGame{}, alpha, 3000, resumed, &resume_error);
+        Expect(read_resumed && resumed.data == Pattern(5, 7000).substr(3000) && resumed.begin_calls == 1 &&
+                   !resumed.saw_from_start,
+               "AC4: smb.read with an offset sends the bytes from the offset on");
+
+        SourceFile big;
+        big.id = "body";
+        big.name = "big.bin";
+        big.size = 33 * 1024 * 1024;
+        CollectReceiver body;
+        std::string body_error;
+        const bool read_body = read->fetch(SourceGame{}, big, 0, body, &body_error);
+        Expect(!read_body && body_error.find("memory limit") != std::string::npos,
+               "AC5: smb.read without to fails when the file is larger than the memory limit");
+
+        SourceFile stream;
+        stream.id = "stream";
+        stream.name = "big.bin";
+        stream.size = big.size;
+        CollectReceiver stopping;
+        stopping.stopped_fn = [&stopping] { return !stopping.data.empty(); };
+        const auto started = std::chrono::steady_clock::now();
+        std::string stop_error;
+        const bool stopped_ok = read->fetch(SourceGame{}, stream, 0, stopping, &stop_error);
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        Expect(!stopped_ok && elapsed < std::chrono::seconds(2) && stopping.data.size() < big.size,
+               "AC8: a stop request ends a running smb.read in less than 2 s");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -3160,7 +3360,8 @@ int main(int argc, char** argv) {
     if (argc >= 4) HashResumeCheck(fs::path(argv[2]), argv[3]);
     if (argc >= 4) QueueChecks(fs::path(argv[2]), argv[3]);
     if (argc >= 5) LuaCatalogChecks(argv[4], fs::path(argv[2]), argv[3]);
-    if (argc >= 6) FtpSourceChecks(argv[5], fs::path(argv[2]));
+    if (argc >= 6) FtpSourceChecks(argv[5], argv[3], fs::path(argv[2]));
+    if (argc >= 6) SmbSourceChecks(argc >= 7 ? argv[6] : "", fs::path(argv[2]));
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;
