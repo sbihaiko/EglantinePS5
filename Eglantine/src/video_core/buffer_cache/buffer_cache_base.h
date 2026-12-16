@@ -387,6 +387,20 @@ public:
         read_run_page_allowed = std::move(filter);
     }
 
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): forwards the tracker's write serials and CleanSince.
+    [[nodiscard]] u64 ExternalCpuDirtySerial() const noexcept {
+        return memory_tracker.ExternalCpuDirtySerial();
+    }
+
+    [[nodiscard]] u64 TrackedWriteSerial() const noexcept {
+        return memory_tracker.TrackedWriteSerial();
+    }
+
+    [[nodiscard]] bool CleanSince(u64 saved_ext_serial, u64 saved_tracked_serial, DAddr addr,
+                                  u64 size) const noexcept {
+        return memory_tracker.CleanSince(saved_ext_serial, saved_tracked_serial, addr, size);
+    }
+
     /// Writes the DownloadMemoryForRead copies over [device_addr, device_addr + size), and those
     /// submitted before them, to guest memory, waiting for the host GPU if it must. Any thread:
     /// the reading one before it reads, the GPU's side before it writes guest memory there. Takes
