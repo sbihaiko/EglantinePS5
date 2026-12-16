@@ -29,6 +29,7 @@
 #include "common/alignment.h"
 #include "common/memory_detect.h"
 #include "common/scope_exit.h"
+#include "video_core/astc_layer_upload.h"
 #include "video_core/gpu_split.h"
 #include "video_core/nx2_port_switches.h"
 #include "common/settings.h"
@@ -87,17 +88,13 @@ inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
     return enabled;
 }
 
-/// (EglantinePS5) EDEN_ASTC_LAYER_UPLOAD_MIB=<MiB> (unset or 0: off), from 1 to 32: a GPU-decoded
-/// ASTC array whose upload is larger than this goes a group of layers at a time, each group through
-/// a staging request of at most this size (one layer when a layer is larger), not through one
-/// request of the whole image. Returns the value in bytes, 0 when off.
+/// (EglantinePS5) EDEN_ASTC_LAYER_UPLOAD_MIB=<MiB>, from 1 to 32 (0: off; unset: 8 for a Switch 2
+/// title, off otherwise): a GPU-decoded ASTC array whose upload is larger than this goes a group of
+/// layers at a time, each group through a staging request of at most this size (one layer when a
+/// layer is larger), not through one request of the whole image. Returns the value in bytes.
 [[nodiscard]] inline u64 AstcLayerUploadBytes() {
-    static const u64 bytes = []() -> u64 {
-        const char* const v = std::getenv("EDEN_ASTC_LAYER_UPLOAD_MIB");
-        const u64 mib = v != nullptr ? std::strtoull(v, nullptr, 10) : 0ULL;
-        return mib == 0 ? 0ULL : (std::min<u64>)(mib, 32) << 20;
-    }();
-    return bytes;
+    static const char* const env = std::getenv("EDEN_ASTC_LAYER_UPLOAD_MIB");
+    return VideoCore::AstcLayerUploadBytesFor(env, Settings::CurrentProgramIsSwitch2());
 }
 
 using Tegra::Texture::TICEntry;
@@ -5539,17 +5536,20 @@ void TextureCache<P>::UploadLayers(Image& image, std::span<const u32> layers) {
         // At most 32 MiB of layers per staging buffer, as UploadInChunks: all of a sparse array's
         // bound layers at once took a 128 MiB one an 8 GB laptop had no memory for (#262).
         // EDEN_ASTC_LAYER_UPLOAD_MIB lowers it for the GPU-decoded arrays (AstcLayerUploadBytes).
-        const u64 ChunkBytes =
-            AstcLayerUploadBytes() != 0 && True(image.flags & ImageFlagBits::AcceleratedUpload)
-                ? AstcLayerUploadBytes()
-                : u64{32_MiB};
+        const bool layer_upload =
+            AstcLayerUploadBytes() != 0 && True(image.flags & ImageFlagBits::AcceleratedUpload);
+        const u64 ChunkBytes = layer_upload ? AstcLayerUploadBytes() : u64{32_MiB};
+        const auto largest_block_hook =
+            Eden::Performance::graphics_memory_largest_block.load(std::memory_order_relaxed);
+        const u64 largest_free =
+            layer_upload && largest_block_hook != nullptr ? largest_block_hook() : u64{0};
         const bool compact = True(image.flags & ImageFlagBits::CompactLayers);
         const u32 first_level = compact ? image.host_level_offset : 0;
         const size_t mip_offset =
             compact ? FullUploadSwizzles(image.info)[first_level].buffer_offset : 0;
         const size_t upload_stride = image.info.layer_stride - mip_offset;
-        const size_t chunk_layers = static_cast<size_t>(
-            (std::max<u64>)(1, ChunkBytes / (std::max<u64>)(upload_stride, 1)));
+        const size_t chunk_layers =
+            VideoCore::AstcLayerGroupLayers(ChunkBytes, upload_stride, largest_free);
         if (layers.size() > chunk_layers) {
             for (size_t first = 0; first < layers.size(); first += chunk_layers) {
                 UploadLayers(image, layers.subspan(first, (std::min)(chunk_layers,

@@ -7,6 +7,8 @@
 #include <atomic>
 #include <cstdlib>
 #include <initializer_list>
+#include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -251,10 +253,13 @@ void StagingBufferPool::Retain(const StagingBufferRef& ref) {
 
 StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
     // Requests of 64 MiB and more need that much contiguous memory in the shared pool: name the
-    // caller (OoT on a standard PS5: a 288 MiB download was refused, then the session crashed).
+    // caller once per size (OoT on a standard PS5: a 288 MiB download was refused, then the session
+    // crashed). At most 64 sizes are named.
     if (size >= (size_t{64} << 20)) {
-        static std::atomic<unsigned> large{0};
-        if (large.fetch_add(1, std::memory_order_relaxed) < 64) {
+        static std::mutex named_mutex;
+        static std::set<size_t> named_sizes;
+        const std::lock_guard named_lock{named_mutex};
+        if (named_sizes.size() < 64 && named_sizes.insert(size >> 20).second) {
             std::fprintf(stderr, "EDEN_STAGING_LARGE size=%zuMiB usage=%u deferred=%d caller=%p anchor=%p\n",
                          size >> 20, unsigned(usage), int(deferred), __builtin_return_address(0),
                          reinterpret_cast<void*>(&StagingRequestAnchor));

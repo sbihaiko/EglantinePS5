@@ -42,6 +42,7 @@ add_executable(video_core_tests
     h264_bit_writer.cpp
     guest_memory_blocks.cpp
     heap_cap.cpp
+    astc_layer_upload.cpp
     lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
     maxwell_bitfield.cpp
