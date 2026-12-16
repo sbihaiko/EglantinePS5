@@ -489,6 +489,9 @@ The switches that bound memory and frame work:
 | `EDEN_STAGING_KEEP_FRAMES` | off | Number of recent frames whose staging buffers the cap does not free |
 | `EDEN_NX2_IDLE_FLUSH_US` | 100 | Microseconds an idle GPU may wait before the deferred work is flushed |
 | `EDEN_NX2_DRAIN_STAMP_AFTER` | on | `0`: a waiting acquire's 1 ms drain valve counts from the poll that drained; unset or `1`: it counts from the end of the drain and its fences |
+| `EDEN_PS5_DRAIN_STATS` | off | `1`: logs one line per second with each `DrainSite`'s drain count and wait time, and the per-draw cost of `UpdateViewportsState` and `GraphicsPipeline::ConfigureImpl`; read once at start |
+| `EDEN_PS5_SAME_VIEWPORTS` | off | `1`: skips recording viewports when the viewport state did not change since the last draw in the same recorded command buffer state |
+| `EDEN_PS5_SAME_CONFIGURE` | off | `1`: skips `GraphicsPipeline::ConfigureImpl` when its inputs did not change since the last draw in the same recorded command buffer state |
 | `EDEN_NX2_DMA_DEFER` | off | `1`: a DMA's command-list copies go to the deferred flush |
 | `EDEN_RADV_KICK_CPU` | off | CPU number for the driver's kick thread |
 | `EDEN_JIT_NO_RUN_TIMER` | off | `1`: the JIT skips the run timers whose counters nothing reads |

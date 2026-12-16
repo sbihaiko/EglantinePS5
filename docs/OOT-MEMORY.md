@@ -931,6 +931,32 @@ in Castle Town Market five times. The shadows must stay correct, and the trace m
 `gc-aggressive` delete for gpu `0x8172fd0000` or `0x8180fa0000`. Compare with
 `EDEN_NX2_TC_KEEP_GPU_DEPTH=0` for the frame rate.
 
+## GPU drain and per-draw state statistics and skips (#179)
+
+Three switches, all off by default. EglantinePS5 reads each one once at start, in
+`VideoCore::CreateGPU`. No existing log field changed.
+
+**`EDEN_PS5_DRAIN_STATS=1`** (`nx2_drain_stats.h`, `gpu_split.cpp`, `vk_rasterizer.cpp`,
+`vk_graphics_pipeline.cpp`): logs one `GpuSplit drains in <s> s by site:` line per second. The line
+gives each `DrainSite`'s count and total wait time in ms, and the call, skip count and average work
+time of `UpdateViewportsState` and `GraphicsPipeline::ConfigureImpl`. Off, the counters and timers
+do nothing.
+
+**`EDEN_PS5_SAME_VIEWPORTS=1`** (`nx2_same_state.h`, `UpdateViewportsState`): skips the viewport
+rebuild when the viewport registers, device limits, resolution scale, jitter, recording epoch and
+render pass serial match the previous recorded draw on the same scheduler. The skip still marks
+scissors dirty.
+
+**`EDEN_PS5_SAME_CONFIGURE=1`** (`nx2_same_state.h`, `GraphicsPipeline::ConfigureImpl`): skips the
+full configure when every state input matches the previous recorded draw in the same recorded
+command buffer epoch and render pass. The gate checks bindings, descriptor payload, descriptor
+buffer generation, separate set, texture and sampler tables, render target serials, buffer cache
+serials, geometry and vertex stream registers, and delta and computed-handle validity.
+
+Not measured on the console. Off, behaviour is unchanged. The host tests in
+`Eglantine/src/tests/video_core/ps5_drain_state.cpp` cover the switches, the window format, the
+cost timer, and every field of both gates.
+
 ## Open
 
 - ~640 MiB of VMA allocations not counted by either cache, and ~460 MiB of block slack in 16 MiB

@@ -19,6 +19,7 @@
 #include <memory>
 #include <limits>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -73,11 +74,13 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_backx.h"
 #include "video_core/nx2_debug_control.h"
+#include "video_core/nx2_drain_stats.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_inline_collect.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_render_view.h"
+#include "video_core/nx2_same_state.h"
 #include "video_core/renderer_vulkan/submission_policy.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
@@ -7885,19 +7888,62 @@ void RasterizerVulkan::HandleTransformFeedback() {
 }
 
 void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs) {
+    VideoCommon::DrainStats::CostTimer drain_cost{VideoCommon::DrainStats::CostKind::Viewports};
     const bool uses_rt_fallback = !regs.viewport_scale_offset_enabled &&
                                   (regs.surface_clip.width == 0 || regs.surface_clip.height == 0);
     const std::array<u32, 2> rt_extent{regs.rt[0].width, regs.rt[0].height};
     const bool fallback_changed = uses_rt_fallback && rt_extent != unclipped_rt_extent;
-    if (!state_tracker.TouchViewports() && !fallback_changed) {
+    const bool viewports_touched = state_tracker.TouchViewports();
+    if (!viewports_touched && !fallback_changed) {
+        drain_cost.Skip();
         return;
     }
+
+    const bool is_rescaling{texture_cache.IsRescaling()};
+    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
+    thread_local VideoCommon::SameState::Gate<VideoCommon::SameState::ViewportState> viewport_gate;
+    if (VideoCommon::SameState::SameViewports() &&
+        VideoCommon::GpuSplit::CanReuseDrawState()) {
+        VideoCommon::SameState::ViewportState state{};
+        state.scheduler = &scheduler;
+        state.device = &device;
+        state.engine = &regs;
+        state.scale_offset_enabled = regs.viewport_scale_offset_enabled != 0;
+        state.uses_rt_fallback = uses_rt_fallback;
+        state.rescaling = is_rescaling;
+        state.scale = scale;
+        state.lower_left = regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft;
+        state.reduce_z = regs.depth_mode == Maxwell::DepthMode::MinusOneToOne;
+        state.nv_swizzle = device.IsNvViewportSwizzleSupported();
+        state.unrestricted_depth = device.IsExtDepthRangeUnrestrictedSupported();
+        state.max_viewports = device.GetMaxViewports();
+        state.clip_x = static_cast<u32>(regs.surface_clip.x);
+        state.clip_y = static_cast<u32>(regs.surface_clip.y);
+        state.clip_width = static_cast<u32>(regs.surface_clip.width);
+        state.clip_height = static_cast<u32>(regs.surface_clip.height);
+        state.rt_width = static_cast<u32>(regs.rt[0].width);
+        state.rt_height = static_cast<u32>(regs.rt[0].height);
+        state.jitter_x = oot_jitter_applied[0];
+        state.jitter_y = oot_jitter_applied[1];
+        static_assert(sizeof(regs.viewport_transform) == sizeof(state.transforms));
+        std::memcpy(state.transforms.data(), &regs.viewport_transform, sizeof(state.transforms));
+        const u64 epoch = scheduler.RecordingEpoch();
+        const u64 render_pass = scheduler.RenderPassSerial();
+        if (viewport_gate.Matches(state, epoch, render_pass)) {
+            unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
+            DrawEngine().dirty.flags[Dirty::Scissors] = true;
+            drain_cost.Skip();
+            return;
+        }
+        viewport_gate.Record(state, epoch, render_pass);
+    } else {
+        viewport_gate.Reset();
+    }
+
     unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
 
     DrawEngine().dirty.flags[Dirty::Scissors] = true;
 
-    const bool is_rescaling{texture_cache.IsRescaling()};
-    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     if (!regs.viewport_scale_offset_enabled) {
         const bool clip_set = regs.surface_clip.width != 0 && regs.surface_clip.height != 0;
         const float clip_width = static_cast<float>(clip_set ? u32{regs.surface_clip.width}

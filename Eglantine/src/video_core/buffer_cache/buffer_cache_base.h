@@ -710,6 +710,26 @@ public:
         current_draw_indirect = current_draw_indirect_;
     }
 
+    [[nodiscard]] bool DrawIndirectActive() const noexcept {
+        return current_draw_indirect != nullptr;
+    }
+
+    [[nodiscard]] u64 FrameTick() const noexcept {
+        return frame_tick;
+    }
+
+    [[nodiscard]] u64 BufferDeletions() const noexcept {
+        return buffer_deletions;
+    }
+
+    [[nodiscard]] u64 VertexBuffersSerial() const noexcept {
+        return vertex_buffers_serial;
+    }
+
+    [[nodiscard]] const void* CurrentChannel() const noexcept {
+        return channel_state;
+    }
+
     [[nodiscard]] std::pair<Buffer*, u32> GetDrawIndirectCount();
 
     [[nodiscard]] std::pair<Buffer*, u32> GetDrawIndirectBuffer();

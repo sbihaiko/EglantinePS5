@@ -42,6 +42,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_back_idle_batch.h"
+#include "video_core/nx2_drain_stats.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_indirect.h"
@@ -80,6 +81,7 @@ const char* DrainSiteName(DrainSite site) noexcept {
     const auto index = static_cast<size_t>(site);
     return index < names.size() ? names[index] : "unknown";
 }
+static_assert(static_cast<size_t>(DrainSite::Count) == DrainStats::SiteCount);
 
 /// EDEN_NX2_FOLLOWER_TRACE=1: the front's parked waits log one line per second (#61).
 bool FollowerTraceOn() {
@@ -114,10 +116,12 @@ BackIdleTrace::FrontState WaitState(DrainSite site) {
 }
 
 // A wait of the front for its back, counted by site while g_acquire_stats counts.
+// EDEN_PS5_DRAIN_STATS=1 counts the same wait and its time in DrainStats, with no profile switch.
 class CountedWait {
 public:
-    explicit CountedWait(DrainSite site_) : site{static_cast<size_t>(site_)} {
-        if (g_acquire_counting) {
+    explicit CountedWait(DrainSite site_)
+        : site{static_cast<size_t>(site_)}, stats{DrainStats::Enabled()} {
+        if (g_acquire_counting || stats) {
             start = std::chrono::steady_clock::now();
         }
     }
@@ -125,15 +129,23 @@ public:
         if (!start) {
             return;
         }
-        Count(g_acquire_stats.site_drains[site]);
-        Count(g_acquire_stats.site_drain_ns[site],
-              static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                   std::chrono::steady_clock::now() - *start)
-                                   .count()));
+        const u64 ns = static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - *start)
+                .count());
+        if (g_acquire_counting) {
+            Count(g_acquire_stats.site_drains[site]);
+            Count(g_acquire_stats.site_drain_ns[site], ns);
+        }
+        if (stats) {
+            DrainStats::AddWait(site, ns);
+            DrainStats::MaybeReport();
+        }
     }
 
 private:
     size_t site;
+    bool stats{};
     std::optional<std::chrono::steady_clock::time_point> start;
 };
 

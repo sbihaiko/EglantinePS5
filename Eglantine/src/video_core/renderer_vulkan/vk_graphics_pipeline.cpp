@@ -45,10 +45,13 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
 #include "shader_recompiler/exception.h"
+#include "video_core/dirty_flags.h"
+#include "video_core/nx2_drain_stats.h"
 #include "video_core/nx2_draw_state_stats.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_same_state.h"
 
 #if defined(__clang__) && defined(NDEBUG)
 #define LAMBDA_FORCEINLINE __attribute__((always_inline))
@@ -1080,6 +1083,8 @@ GraphicsPipeline::GraphicsPipeline(
 void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                                      GuestDescriptorQueue& capture) {
     namespace Profile = VideoCommon::Nx2Profile;
+    configure_gate.Reset();
+    configure_sampled_target = false;
     buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
     {
         Profile::Scope scope{Profile::Zone::ReadHandles};
@@ -1602,8 +1607,180 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transitions.push_back(transition);
 }
 
+VideoCommon::SameState::ConfigureState GraphicsPipeline::CurrentConfigureState(bool is_indexed) {
+    using namespace VideoCommon::SameState;
+    ConfigureState state{};
+    const auto& regs{maxwell3d->regs};
+    state.pipeline = this;
+    state.scheduler = &scheduler;
+    state.engine = maxwell3d;
+    state.memory = gpu_memory;
+    state.is_indexed = is_indexed;
+    state.render_pass_active = scheduler.IsRenderPassActive();
+    state.pipeline_bound = scheduler.BoundGraphicsPipeline() == this;
+    state.built = IsBuilt();
+    state.rescaling = texture_cache.IsRescaling();
+    state.sampled_target = configure_sampled_target;
+    state.has_fragment_barrier = scheduler.HasFragmentBarrier();
+    state.render_pass_has_stores = scheduler.RenderPassHasStores();
+    state.memory_changed =
+        VideoCommon::Nx2FastDraw::g_memory_changed.load(std::memory_order_relaxed);
+    state.changes_landing =
+        VideoCommon::Nx2FastDraw::g_changes_landing.load(std::memory_order_acquire);
+    state.tick = scheduler.CurrentTick();
+    state.render_targets_serial = texture_cache.RenderTargetsSerial();
+    state.fast_draw_serial = VideoCommon::Nx2FastDraw::g_serial.load(std::memory_order_relaxed);
+    state.sync_serial = VideoCommon::Nx2FastDraw::g_sync_serial.load(std::memory_order_relaxed);
+    state.map_serial = gpu_memory->MapSerial();
+    state.host_pointer_serial = gpu_memory->HostPointerSerial();
+    state.sampling_serial = texture_cache.SamplingChangeSerial();
+    state.image_table_changes = texture_cache.GraphicsImageTableChanges();
+    state.sampler_table_changes = texture_cache.GraphicsSamplerTableChanges();
+    state.image_removal_serial = texture_cache.ImageViewRemovalSerial();
+    state.scale_epoch = texture_cache.ScaleEpoch();
+    state.vertex_bindings = buffer_cache.KeptGraphicsBindingsHash(true, false, false);
+    state.storage_bindings = buffer_cache.KeptGraphicsBindingsHash(false, true, false);
+    state.texture_bindings = buffer_cache.KeptGraphicsBindingsHash(false, false, true);
+    state.uniform_bindings = buffer_cache.KeptGraphicsUniformsHash();
+    state.buffer_cpu_dirty_serial = buffer_cache.ExternalCpuDirtySerial();
+    state.buffer_tracked_write_serial = buffer_cache.TrackedWriteSerial();
+    state.buffer_gpu_dirty_serial = buffer_cache.GpuDirtySerial();
+    const DescriptorUpdateEntry* const payload = guest_descriptor_queue.UpdateData();
+    const size_t entries = guest_descriptor_queue.UpdateCount();
+    u64 payload_hash = 0xcbf29ce484222325ULL;
+    if (payload != nullptr) {
+        for (size_t entry = 0; entry < entries; ++entry) {
+            const auto* const bytes = reinterpret_cast<const u8*>(payload + entry);
+            for (size_t byte = 0; byte < sizeof(DescriptorUpdateEntry); ++byte) {
+                payload_hash = (payload_hash ^ bytes[byte]) * 0x100000001b3ULL;
+            }
+        }
+    }
+    state.descriptor_payload_hash = payload_hash;
+    state.descriptor_payload_entries = entries;
+    state.descriptor_payload_address = payload;
+    state.descriptor_generation = descriptor_buffer_ring.CurrentGeneration();
+    state.descriptor_buffer_bound = scheduler.DescriptorBufferBound();
+    state.descriptor_buffer_chunk = scheduler.DescriptorBufferChunk();
+    state.separate_set = current_separate_set.get();
+    state.rescale_up_factor = Settings::values.resolution_info.up_factor;
+    state.rescale_down_factor = Settings::values.resolution_info.down_factor;
+    state.clip_x = static_cast<u32>(regs.surface_clip.x);
+    state.clip_y = static_cast<u32>(regs.surface_clip.y);
+    state.clip_width = static_cast<u32>(regs.surface_clip.width);
+    state.clip_height = static_cast<u32>(regs.surface_clip.height);
+    state.rt0_width = static_cast<u32>(regs.rt[0].width);
+    state.rt0_height = static_cast<u32>(regs.rt[0].height);
+    state.dirty_flags = 0;
+    for (size_t bit = 0; bit < 64; ++bit) {
+        if (bit >= VideoCommon::Dirty::LastCommonEntry ||
+            bit == VideoCommon::Dirty::RescaleViewports ||
+            bit == VideoCommon::Dirty::RescaleScissors ||
+            bit == VideoCommon::Dirty::DepthBiasGlobal) {
+            continue;
+        }
+        if (maxwell3d->dirty.flags[bit]) {
+            state.dirty_flags |= u64{1} << bit;
+        }
+    }
+    state.image_table = texture_cache.GraphicsImageTableKey();
+    state.sampler_table = texture_cache.GraphicsSamplerTableKey();
+    state.tex_header_address = regs.tex_header.Address();
+    state.tex_sampler_address = regs.tex_sampler.Address();
+    state.tex_header_limit = regs.tex_header.limit;
+    state.tex_sampler_limit = regs.tex_sampler.limit;
+    state.via_header_index = regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding;
+    state.fsr_lod_bias = texture_cache.GetRuntime().OcarinaFsrLodBias();
+    state.texture_frame_tick = texture_cache.FrameTick();
+    state.draw_indirect_active = buffer_cache.DrawIndirectActive();
+    const auto& draw = maxwell3d->draw_manager.draw_state;
+    state.inline_index = !draw.inline_index_draw_indexes.empty();
+    state.vertex_repacked = buffer_cache.runtime.AnyVertexRepacked();
+    state.enabled_vertex_buffers = buffer_cache.EnabledVertexBuffersMask();
+    state.topology = static_cast<u32>(draw.topology);
+    state.draw_mode = static_cast<u32>(draw.draw_mode);
+    state.draw_indexed = draw.draw_indexed;
+    state.draw_element_count = draw.draw_element_count;
+    state.base_index = draw.base_index;
+    state.base_instance = draw.base_instance;
+    state.instance_count = draw.instance_count;
+    state.drawn_instances = draw.drawn_instances;
+    state.vertex_buffer_first = draw.vertex_buffer.first;
+    state.vertex_buffer_count = draw.vertex_buffer.count;
+    state.index_buffer_start = draw.index_buffer.StartAddress();
+    state.index_buffer_end = draw.index_buffer.EndAddress();
+    state.index_format = static_cast<u32>(draw.index_buffer.format);
+    state.index_buffer_first = draw.index_buffer.first;
+    state.index_buffer_count = draw.index_buffer.count;
+    state.buffer_frame_tick = buffer_cache.FrameTick();
+    state.buffer_deletions = buffer_cache.BufferDeletions();
+    state.vertex_buffers_serial = buffer_cache.VertexBuffersSerial();
+    state.buffer_channel = buffer_cache.CurrentChannel();
+    u64 vertex_streams = 0xcbf29ce484222325ULL;
+    for (size_t index = 0; index < Maxwell::NumVertexArrays; ++index) {
+        const auto& stream = regs.vertex_streams[index];
+        const u64 words[] = {u64{stream.enable.Value()}, u64{stream.stride.Value()},
+                             u64{stream.address_high}, u64{stream.address_low}, u64{stream.frequency}};
+        for (const u64 word : words) {
+            vertex_streams = (vertex_streams ^ word) * 0x100000001b3ULL;
+        }
+    }
+    state.vertex_streams_hash = vertex_streams;
+    u64 const_buffers = 0xcbf29ce484222325ULL;
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        const auto& stage_state = maxwell3d->state.shader_stages[stage];
+        for (size_t slot = 0; slot < stage_state.const_buffers.size(); ++slot) {
+            const auto& buffer = stage_state.const_buffers[slot];
+            const auto mix = [&const_buffers](u64 value) {
+                const_buffers = (const_buffers ^ value) * 0x100000001b3ULL;
+            };
+            mix(buffer.enabled ? 1ULL : 0ULL);
+            mix(buffer.address);
+            mix(buffer.size);
+            mix(stage_state.const_buffer_bind_tokens[slot]);
+        }
+    }
+    state.const_buffers_hash = const_buffers;
+    return state;
+}
+
 template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBinding>* deferred) {
+    VideoCommon::DrainStats::CostTimer drain_cost{VideoCommon::DrainStats::CostKind::Configure};
+    const bool same_configure = VideoCommon::SameState::SameConfigure();
+    if (same_configure && deferred == nullptr &&
+        VideoCommon::GpuSplit::CanReuseDrawState() &&
+        VideoCommon::Nx2FastDraw::Enabled() && !RecordingSampledTextures() &&
+        !DrawReuseProbeEnabled() && !VideoCommon::DrawStateStats::Enabled() &&
+        !TextureMemoVerify() && !DeltaDescriptorsVerify() && !verify_delta && IsBuilt() &&
+        !Failed() && !mesh_emulation.has_value() && !IsMeshPipeline() && !IsEmulatedMesh() &&
+        !writes_storage && !writes_images && !configure_sampled_target &&
+        maxwell3d->regs.transform_feedback_enabled == 0 &&
+        texture_cache.GetRuntime().OcarinaFsrLodBias() == 0.0f &&
+        !texture_cache.HasA2B10G10R10ColorRT() && !buffer_cache.any_buffer_uploaded &&
+        !VideoCommon::Nx2FastDraw::g_memory_changed.load(std::memory_order_relaxed) &&
+        VideoCommon::Nx2FastDraw::g_changes_landing.load(std::memory_order_acquire) == 0 &&
+        scheduler.IsRenderPassActive() && scheduler.BoundGraphicsPipeline() == this &&
+        !scheduler.HasFragmentBarrier() && !scheduler.RenderPassHasStores() &&
+        delta_blocker == DeltaBlocker::None && delta_views_valid && !DeltaImagesChange() &&
+        !ComputedHandlesChanged() &&
+        !buffer_cache.DrawIndirectActive() && !buffer_cache.runtime.AnyVertexRepacked() &&
+        maxwell3d->draw_manager.draw_state.inline_index_draw_indexes.empty() &&
+        configure_gate.Valid()) {
+        const auto state = CurrentConfigureState(is_indexed);
+        if (configure_gate.Matches(state, scheduler.RecordingEpoch(),
+                                   scheduler.RenderPassSerial())) {
+            if (current_separate_set) {
+                current_separate_set->Use(scheduler.CurrentTick());
+            }
+            capture_delta = false;
+            drain_cost.Skip();
+            return true;
+        }
+    }
+    if (same_configure) {
+        configure_gate.Reset();
+    }
     long long since = ::Eden::Performance::MarkStart();
     boost::container::small_vector<VideoCommon::ImageViewInOut, 160> views;
     // Large handle arrays read from the handle cache: where their views start and a key that is
@@ -2382,8 +2559,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
             sampled_views.insert(sampled_views.end(), view_span.begin() + cursor, view_span.end());
             sampled_span = {sampled_views.data(), sampled_views.size()};
         }
-        mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
-                            texture_cache.SamplesRenderTarget(sampled_span);
+        const bool samples_target = texture_cache.SamplesRenderTarget(sampled_span);
+        configure_sampled_target = samples_target;
+        mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() && samples_target;
         texture_cache.CheckFeedbackLoop(sampled_span, bound_view_serial);
         const bool views_retired = bound_view_serial != texture_cache.ImageViewRemovalSerial();
         const auto fragment_arrays = std::span(range_distinct.data(), range_distinct.size())
@@ -2394,8 +2572,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
             return false;
         }
         if (scheduler.HasFragmentBarrier() &&
-            (scheduler.RenderPassHasStores() || views_retired ||
-             texture_cache.SamplesRenderTarget(sampled_span))) {
+            (scheduler.RenderPassHasStores() || views_retired || samples_target)) {
             scheduler.RequestOutsideRenderPassOperationContext();
         }
     }
@@ -2411,7 +2588,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         }
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area, deferred, mesh_reads_target);
+    const bool configured = ConfigureDraw(rescaling, render_area, deferred, mesh_reads_target);
+    if (configured && same_configure && deferred == nullptr &&
+        VideoCommon::GpuSplit::CanReuseDrawState()) {
+        configure_gate.Record(CurrentConfigureState(is_indexed), scheduler.RecordingEpoch(),
+                              scheduler.RenderPassSerial());
+    }
+    return configured;
 }
 
 void GraphicsPipeline::CheckVertexReads() const {
@@ -2488,6 +2671,8 @@ bool GraphicsPipeline::ComputedHandlesChanged() const {
 
 bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBinding>* deferred) {
     namespace Profile = VideoCommon::Nx2Profile;
+    configure_gate.Reset();
+    configure_sampled_target = false;
     const u64 bound_view_serial = texture_cache.ImageViewRemovalSerial();
     // ConfigureImpl without reading handles and resolving image views, samplers and texture
     // buffers: the buffers are resolved, synchronized and bound as it does.
@@ -3031,7 +3216,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         .descriptor_buffer_offset = descriptor_buffer_offset,
         .descriptor_buffer_chunk = descriptor_buffer_chunk,
         .is_rescaling = texture_cache.IsRescaling(),
-        .separate_set = std::move(current_separate_set),
+        .separate_set = deferred != nullptr ? std::move(current_separate_set)
+                                            : current_separate_set,
     };
     if (can_defer) {
         deferred->emplace(binding);

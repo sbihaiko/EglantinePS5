@@ -22,6 +22,7 @@
 #include "video_core/nx2_download_trace.h"
 #include "video_core/nx2_drain_check.h"
 #include "video_core/nx2_drain_stamp.h"
+#include "video_core/nx2_drain_stats.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_list_indirect_stats.h"
 #include "video_core/nx2_list_macro_trace.h"
@@ -29,6 +30,7 @@
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_same_state.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_null/renderer_null.h"
@@ -100,6 +102,8 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     VideoCommon::WritebackSwitches::ReadSwitch();
     VideoCommon::RecreatedImageSwitches::ReadSwitch();
     VideoCommon::Nx2DrainStamp::ReadSwitch();
+    VideoCommon::DrainStats::ReadSwitch();
+    VideoCommon::SameState::ReadSwitch();
 
     const auto nvdec_value = Settings::values.nvdec_emulation.GetValue();
     const bool use_nvdec = nvdec_value != Settings::NvdecEmulation::Off;

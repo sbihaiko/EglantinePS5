@@ -293,6 +293,14 @@ public:
 
     /// Returns true when the descriptor buffer chunk has to be bound into the command buffer.
     bool UpdateDescriptorBufferChunk(u32 descriptor_chunk);
+    [[nodiscard]] bool DescriptorBufferBound() const {
+        JoinRecorders();
+        return state.descriptor_buffer_bound;
+    }
+    [[nodiscard]] u32 DescriptorBufferChunk() const {
+        JoinRecorders();
+        return state.descriptor_buffer_chunk;
+    }
 
     /// Marks that the active render pass has enabled transform feedback.
     void NoteTransformFeedback() noexcept {

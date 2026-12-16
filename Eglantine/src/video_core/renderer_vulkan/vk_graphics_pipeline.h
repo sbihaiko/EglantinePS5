@@ -25,6 +25,7 @@
 #include "video_core/buffer_cache/command_arena.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/evicted_pointer_slots.h"
+#include "video_core/nx2_same_state.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/pipeline_build.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
@@ -528,6 +529,7 @@ public:
 private:
     template <typename Spec>
     bool ConfigureImpl(bool is_indexed, std::optional<PreparedBinding>* deferred);
+    [[nodiscard]] VideoCommon::SameState::ConfigureState CurrentConfigureState(bool is_indexed);
 
     void KeepImageDescriptors(size_t stage, size_t first_entry);
 
@@ -621,6 +623,8 @@ private:
     bool texture_memo_eligible{};
     VideoCommon::SampledTextureMemo texture_memo;
     bool writes_images{};
+    VideoCommon::SameState::Gate<VideoCommon::SameState::ConfigureState> configure_gate;
+    bool configure_sampled_target{};
 
     DeltaBlocker delta_blocker{};
     bool delta_views_valid{};

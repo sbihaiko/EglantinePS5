@@ -63,6 +63,7 @@ add_executable(video_core_tests
     nx2_render_follower.cpp
     nx2_split_wait.cpp
     pipeline_eviction_policy.cpp
+    ps5_drain_state.cpp
     spirv_image_query_levels.cpp
     spirv_shared_memory_interface.cpp
     split_fence_wait.cpp
