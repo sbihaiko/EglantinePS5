@@ -264,6 +264,12 @@ inline std::atomic<bool> g_ssbo_page{false};
 inline std::atomic<bool> g_clean_upload{false};
 inline std::atomic<bool> g_follower_freed{false};
 inline std::atomic<bool> g_back_wait_once{false};
+// SPEC 29, #157: the write serials of Lichii 53e049bf50 (zortos293/Lichii nx2, PR 3229). Off by
+// default, read once at start:
+// - EDEN_NX2_PORT_WRITE_SERIAL=1: the memory tracker counts CPU writes apart from tracked engine
+//   writes, and CleanSince answers whether a range stayed clean since a saved serial pair. Off,
+//   CleanSince always answers false.
+inline std::atomic<bool> g_write_serial{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -384,6 +390,7 @@ inline void ReadSwitch() {
     g_clean_upload.store(Parse("EDEN_NX2_PORT_CLEAN_UPLOAD"), std::memory_order_relaxed);
     g_follower_freed.store(Parse("EDEN_NX2_PORT_FOLLOWER_FREED"), std::memory_order_relaxed);
     g_back_wait_once.store(Parse("EDEN_NX2_PORT_BACK_WAIT_ONCE"), std::memory_order_relaxed);
+    g_write_serial.store(Parse("EDEN_NX2_PORT_WRITE_SERIAL"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -861,6 +868,13 @@ inline void ReadSwitch() {
 /// entry at or past the target hands back, as before.
 [[nodiscard]] inline bool BackWaitOnce() noexcept {
     return g_back_wait_once.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_WRITE_SERIAL=1: the memory tracker answers CleanSince from its write serials.
+/// Read once when a tracker is built. Off, CleanSince always answers false, so every range reads
+/// as dirty.
+[[nodiscard]] inline bool WriteSerial() noexcept {
+    return g_write_serial.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

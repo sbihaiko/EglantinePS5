@@ -79,9 +79,53 @@ public:
         return cpu_dirty_serial;
     }
 
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): bumps on every CPU write except a tracked engine write.
+    [[nodiscard]] u64 ExternalCpuDirtySerial() const noexcept {
+        return external_cpu_dirty_serial;
+    }
+
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): bumps on every engine write recorded as tracked.
+    [[nodiscard]] u64 TrackedWriteSerial() const noexcept {
+        return tracked_write_serial;
+    }
+
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): counts a CPU write the tracker does not see on its pages.
+    void NoteExternalCpuWrite() noexcept {
+        ++cpu_dirty_serial;
+        ++external_cpu_dirty_serial;
+    }
+
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): true when no CPU write and no tracked engine write
+    /// overlaps [addr, addr + size) since the saved serials. Off, always false.
+    [[nodiscard]] bool CleanSince(u64 saved_ext_serial, u64 saved_tracked_serial, VAddr addr,
+                                  u64 size) const noexcept {
+        if (!write_serial) {
+            return false;
+        }
+        if (external_cpu_dirty_serial != saved_ext_serial) {
+            return false;
+        }
+        const u64 diff = tracked_write_serial - saved_tracked_serial;
+        if (diff == 0 || size == 0) {
+            return true;
+        }
+        if (diff > TrackedWriteRingSize) {
+            return false;
+        }
+        const VAddr end = addr + size;
+        for (u64 s = saved_tracked_serial + 1; s <= tracked_write_serial; ++s) {
+            const TrackedWrite& w = tracked_writes[s & (TrackedWriteRingSize - 1)];
+            if (w.begin < end && addr < w.end) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// Mark region as CPU modified, notifying the device_tracker about this change
     void MarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
         ++cpu_dirty_serial;
+        ++external_cpu_dirty_serial;
         ForgetSynchronized(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, true, manager->cpu_addr + offset, size);
@@ -93,6 +137,10 @@ public:
     /// through, and the next upload has nothing to track again.
     void MarkRegionAsWrittenTracked(VAddr dirty_cpu_addr, u64 query_size) {
         ++cpu_dirty_serial;
+        if (query_size != 0) {
+            tracked_writes[++tracked_write_serial & (TrackedWriteRingSize - 1)] = {
+                dirty_cpu_addr, dirty_cpu_addr + query_size};
+        }
         ForgetSynchronized(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->MarkWrittenTracked(manager->cpu_addr + offset, size);
@@ -141,6 +189,7 @@ public:
     /// but don't mark it as modified until FlusHCachedWrites is called.
     void CachedCpuWrite(VAddr dirty_cpu_addr, u64 query_size) {
         ++cpu_dirty_serial;
+        ++external_cpu_dirty_serial;
         ForgetSynchronized(dirty_cpu_addr, query_size);
         IteratePages<true>(dirty_cpu_addr, query_size, [this](Manager* manager, u64 offset, size_t size) {
             const VAddr cpu_address = manager->cpu_addr + offset;
@@ -152,6 +201,7 @@ public:
     /// Flushes cached CPU writes, and notify the device_tracker about the deltas
     void FlushCachedWrites(VAddr query_cpu_addr, u64 query_size) noexcept {
         ++cpu_dirty_serial;
+        ++external_cpu_dirty_serial;
         // Each manager flushes all of its cached writes.
         const VAddr first = Common::AlignDown(query_cpu_addr, HIGHER_PAGE_SIZE);
         const VAddr last = Common::AlignUp(query_cpu_addr + query_size, HIGHER_PAGE_SIZE);
@@ -164,6 +214,7 @@ public:
     void FlushCachedWrites() noexcept {
         if (!cached_pages.empty()) {
             ++cpu_dirty_serial;
+            ++external_cpu_dirty_serial;
         }
         // Only the watched ranges in pages whose cached writes become CPU writes now.
         for (auto id : cached_pages) {
@@ -403,6 +454,7 @@ private:
         // EDEN_NX2_PORT_CLEAN_UPLOAD (#156): a new manager starts CPU dirty, so a clean-upload
         // memo recorded before it is stale.
         ++cpu_dirty_serial;
+        ++external_cpu_dirty_serial;
         const VAddr base_cpu_addr = page_index << HIGHER_PAGE_BITS;
         top_tier[page_index] = GetNewManager(base_cpu_addr);
     }
@@ -425,6 +477,17 @@ private:
     std::array<Manager*, NUM_HIGH_PAGES> top_tier{};
     /// EDEN_NX2_PORT_CLEAN_UPLOAD (#156): bumped when CPU or Untracked pages may appear.
     u64 cpu_dirty_serial{1};
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): bumped on CPU writes other than tracked engine writes.
+    u64 external_cpu_dirty_serial{1};
+    /// EDEN_NX2_PORT_WRITE_SERIAL (#157): the last 64 tracked engine writes, by serial.
+    u64 tracked_write_serial{0};
+    static constexpr size_t TrackedWriteRingSize = 64;
+    struct TrackedWrite {
+        VAddr begin{};
+        VAddr end{};
+    };
+    std::array<TrackedWrite, TrackedWriteRingSize> tracked_writes{};
+    bool write_serial{VideoCore::PortSwitches::WriteSerial()};
     std::deque<std::array<Manager, MANAGER_POOL_SIZE>> manager_pool;
     std::deque<Manager*> free_managers;
     ::Common::unordered_set<u32> cached_pages;
