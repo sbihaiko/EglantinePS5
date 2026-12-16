@@ -25,7 +25,14 @@ struct SmbUrl {
     std::string server;
     std::string share;
     std::string path;
+    int port = 445;
 };
+
+bool ParsePort(const std::string& text, int* port) {
+    if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos) return false;
+    *port = std::stoi(text);
+    return *port > 0 && *port <= 65535;
+}
 
 bool ParseUrl(const std::string& url, SmbUrl* target, std::string* error) {
     if (url.compare(0, kScheme.size(), kScheme) != 0) {
@@ -35,6 +42,14 @@ bool ParseUrl(const std::string& url, SmbUrl* target, std::string* error) {
     const std::size_t host_end = url.find('/', kScheme.size());
     target->server = url.substr(kScheme.size(),
                                 host_end == std::string::npos ? std::string::npos : host_end - kScheme.size());
+    const std::size_t colon = target->server.rfind(':');
+    if (colon != std::string::npos) {
+        if (!ParsePort(target->server.substr(colon + 1), &target->port)) {
+            *error = "the SMB URL has no valid port";
+            return false;
+        }
+        target->server.resize(colon);
+    }
     if (target->server.empty()) {
         *error = "the SMB URL names no host";
         return false;
@@ -108,6 +123,7 @@ bool Connect(smb2_context* smb2, const SmbUrl& target, const FtpLogin& login, co
              std::string* error) {
     smb2_set_user(smb2, login.user.c_str());
     smb2_set_password(smb2, login.password.c_str());
+    smb2_set_port(smb2, target.port);
     *reply = Reply{};
     if (smb2_connect_share_async(smb2, target.server.c_str(), target.share.c_str(), login.user.c_str(), OnReply,
                                  reply) < 0) {

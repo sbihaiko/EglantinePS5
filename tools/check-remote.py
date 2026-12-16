@@ -32,12 +32,19 @@ LUA = Path(os.environ.get("LUA_INCLUDE") or ROOT / ".deps/lua-5.4.7/src")
 SAMBA_IMAGE = os.environ.get("SAMBA_IMAGE", "dperson/samba")
 SMB2 = Path(os.environ.get("SMB2_DIR") or ROOT / ".deps/libsmb2-5.0.0")
 SMB2_CONFIG = ROOT / "third_party/libsmb2"
+REQUIRED = os.environ.get("REMOTE_CHECK_REQUIRED") == "1"
 LUA_SOURCES = [
     "lapi.c", "lauxlib.c", "lbaselib.c", "lcode.c", "lctype.c", "ldebug.c", "ldo.c", "ldump.c",
     "lfunc.c", "lgc.c", "llex.c", "lmathlib.c", "lmem.c", "lobject.c", "lopcodes.c", "lparser.c",
     "lstate.c", "lstring.c", "lstrlib.c", "ltable.c", "ltablib.c", "ltm.c", "lundump.c",
     "lutf8lib.c", "lvm.c", "lzio.c",
 ]
+
+
+def skipped(reason):
+    """A check that cannot run here: a failure when REMOTE_CHECK_REQUIRED=1 (CI), else a skip."""
+    print(f"check-remote: {'FAILED' if REQUIRED else 'SKIPPED'} ({reason})")
+    return 1 if REQUIRED else 0
 
 
 def find_json():
@@ -127,20 +134,15 @@ def main():
     library = os.environ.get("CURL_LIBRARY", "-lcurl")
     openssl_library = os.environ.get("OPENSSL_LIBRARY", "-lcrypto")
     if not can_build(compiler, includes, "#include <curl/curl.h>\n"):
-        print("check-remote: SKIPPED (no libcurl headers: install libcurl4-openssl-dev or set CURL_INCLUDE)")
-        return 0
+        return skipped("no libcurl headers: install libcurl4-openssl-dev or set CURL_INCLUDE")
     if not can_build(compiler, includes, "#include <openssl/evp.h>\n"):
-        print("check-remote: SKIPPED (no OpenSSL headers: install libssl-dev or set OPENSSL_INCLUDE)")
-        return 0
+        return skipped("no OpenSSL headers: install libssl-dev or set OPENSSL_INCLUDE")
     if not can_build(compiler, includes, "#include <nlohmann/json.hpp>\n"):
-        print("check-remote: SKIPPED (no nlohmann/json.hpp: install nlohmann-json3-dev or set JSON_INCLUDE)")
-        return 0
+        return skipped("no nlohmann/json.hpp: install nlohmann-json3-dev or set JSON_INCLUDE")
     if not (LUA / "lua.hpp").exists():
-        print(f"check-remote: SKIPPED (Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE)")
-        return 0
+        return skipped("Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE")
     if not (SMB2 / "lib/init.c").exists():
-        print(f"check-remote: SKIPPED (libsmb2 5.0.0 source is missing: run tools/deps.py fetch libsmb2, or set SMB2_DIR)")
-        return 0
+        return skipped("libsmb2 5.0.0 source is missing: run tools/deps.py fetch libsmb2, or set SMB2_DIR")
     with tempfile.TemporaryDirectory(prefix="remote-check-") as work:
         work = Path(work)
         flags = ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
@@ -206,6 +208,8 @@ def main():
             share = work / "smb-share"
             write_share(share)
             container, smb_port, reason = start_samba(share)
+            if container is None and REQUIRED:
+                return skipped(f"the SMB source checks need Samba: {reason}")
             if container is None:
                 print(f"check-remote: SMB source checks skipped ({reason}); start Docker to run them against Samba.")
             smb_url = f"smb://127.0.0.1:{smb_port}/games" if container else "-"
