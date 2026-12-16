@@ -31,6 +31,13 @@ sudo install -D -m 0644 "$key" /etc/apt/keyrings/apt.llvm.org.asc
 rm -f "$key"
 echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" |
     sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
+# The runner image ships a Microsoft apt source that this build does not use. When that host
+# refuses the fetch (HTTP 403), apt-get update fails, so drop that source before the update.
+for list in /etc/apt/sources.list.d/*; do
+    if [[ -f $list ]] && grep -q 'packages.microsoft.com' "$list"; then
+        sudo rm -f "$list"
+    fi
+done
 sudo apt-get update
 # shellcheck disable=SC2046 # one package name per word
 sudo apt-get install --yes --no-install-recommends $(grep -v '^#' "$here/ubuntu-24.04-packages.txt")
