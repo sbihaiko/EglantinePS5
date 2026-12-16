@@ -472,6 +472,8 @@ float pad_width(Pad button, float size)
     case Pad::l1:
     case Pad::r1:
         return size * 1.45f;
+    case Pad::options:
+        return size * 1.10f;
     default:
         return size;
     }
@@ -551,6 +553,13 @@ void draw_pad(Canvas &c, Pad button, float x, float cy, float size, float alpha)
                              ink.with_alpha(0.0f), 1.6f, ring);
         draw_text(c, button == Pad::l1 ? "L1" : "R1", cx, cy + size * 0.17f, size * 0.48f,
                   size * 0.48f, ink, Align::center, 0.0f);
+        return;
+    case Pad::options:
+    {
+        // The Options icon: a small rounded rectangle, distinct from L1/R1's bordered rectangle.
+        const float side = size * 0.42f;
+        c.list.bordered_rect({cx - side * 0.5f, cy - side * 0.5f, side, side}, side * 0.30f,
+                             ink.with_alpha(0.0f), 1.6f, ring);
         return;
     }
     }

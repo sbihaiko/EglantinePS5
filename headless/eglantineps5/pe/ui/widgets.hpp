@@ -147,6 +147,8 @@ enum class Pad : std::uint8_t
     leftright,
     l1,
     r1,
+    // The DualSense Options button: a small rounded rectangle, drawn singly (not as a pair like L1/R1).
+    options,
 };
 struct Hint
 {

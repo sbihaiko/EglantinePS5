@@ -53,6 +53,30 @@ constexpr Rect kDialogWindow{592.0f, kDialogRowsTop, 736.0f,
                              kDialogRowPitch * (kDialogRowsShown - 1) + kDialogRowHeight};
 constexpr float kDialogHints = 848.0f;
 
+// The format string held by Game::format is the raw extension ("NSP", "XCI", "NUP" or "DIR",
+// sometimes with a source tag like "NFS NUP"). The screen shows the Switch generation instead:
+// NSP/XCI -> Switch 1, NUP/DIR -> Switch 2. The mapping is presentation-only; game.format itself
+// is unchanged. A value like "NFS NUP" keeps its tag and maps only the format part.
+std::string format_label(const std::string &raw)
+{
+    std::string tag;
+    std::string body = raw;
+    const auto space = raw.find(' ');
+    if (space != std::string::npos)
+    {
+        tag = raw.substr(0, space + 1);
+        body = raw.substr(space + 1);
+    }
+    std::string generation;
+    if (body == "NSP" || body == "XCI")
+        generation = tr("Switch 1");
+    else if (body == "NUP" || body == "DIR")
+        generation = tr("Switch 2");
+    else
+        generation = body;
+    return tag + generation;
+}
+
 // Console mode marks, drawn from lines: a screen on its stand, and a handheld.
 void draw_docked(Canvas &c, float x, float cy, Color ink)
 {
@@ -125,21 +149,6 @@ void Launcher::apply_games(std::vector<Game> games)
     const std::string selected = library_.selected < static_cast<int>(games_.size()) ?
                                      games_[static_cast<std::size_t>(library_.selected)].file :
                                      std::string{};
-    {
-        // A tile starts its game by its path, so the live set is the path of each local game.
-        std::vector<std::string> live_paths;
-        live_paths.reserve(games.size());
-        for (const Game &game : games)
-        {
-            if (game.remote)
-                continue;
-            const std::string path = services_.game_path(game.file);
-            if (!path.empty())
-                live_paths.push_back(path);
-        }
-        for (const std::string &line : services_.sweep_home_shortcuts(live_paths))
-            sys::log("%s", line.c_str());
-    }
     games_ = std::move(games);
     for (Game &game : games_)
         game.name = shown_name(fonts_.font, game.name, game.file);
@@ -147,6 +156,10 @@ void Launcher::apply_games(std::vector<Game> games)
     for (Game &game : games_)
         if (game.title_id != 0)
             count_mods(game, services_.mods(game.title_id));
+    // Restore each game's pin state from its saved settings so pinned games show on the home screen.
+    for (Game &game : games_)
+        if (game.title_id != 0)
+            game.pinned = services_.game_settings(game.title_id).pinned;
     if (!same)
     {
         int index = 0;
@@ -171,6 +184,19 @@ void Launcher::name_home_games()
             if (recent.file == game.file)
                 recent.title = game.name;
     }
+}
+
+// Games pinned to the home screen by the player (library, Options button).
+std::vector<const Game *> Launcher::pinned_home_games() const
+{
+    std::vector<const Game *> out;
+    for (std::size_t i = 0; i < games_.size(); ++i)
+    {
+        const Game &game = games_[i];
+        if (game.pinned && game.title_id != 0)
+            out.push_back(&game);
+    }
+    return out;
 }
 
 void Launcher::read_home()
@@ -422,6 +448,21 @@ void Launcher::press_library(Key key)
         game_rows_.pitch = kDialogRowPitch;
         game_rows_.reset(dialog_rows(Modal::game), 0);
         return;
+    case Key::options:
+        if (game == nullptr || game->title_id == 0)
+        {
+            if (game != nullptr)
+                cue(Cue::error);
+            return;
+        }
+        {
+            Game &chosen = games_[static_cast<std::size_t>(library_.selected)];
+            const bool pinned = services_.set_pinned(chosen.title_id, !chosen.pinned);
+            chosen.pinned = pinned;
+            say(pinned ? tr("Added to the home screen.") : tr("Removed from the home screen."), true);
+            cue(Cue::toggle);
+        }
+        return;
     case Key::cross:
         if (game == nullptr || !home_.setup_ready)
         {
@@ -512,7 +553,7 @@ void Launcher::draw_library(Canvas &c)
             {
                 text_fit(c, game.name, r.x + 86.0f, baseline(r.y, kRowHeight, th().size_text),
                          th().size_text, th().row_name, 560.0f);
-                text(c, game.format, r.x + 730.0f, baseline(r.y, kRowHeight, th().size_small),
+                text(c, format_label(game.format), r.x + 730.0f, baseline(r.y, kRowHeight, th().size_small),
                      th().size_small, th().meta, Align::right);
             }
             list.pop_opacity();
@@ -551,7 +592,7 @@ void Launcher::draw_library(Canvas &c)
         Color color;
     };
     Field fields[] = {
-        {tr("FORMAT"), game != nullptr ? game->format : "-", th().value},
+        {tr("FORMAT"), game != nullptr ? format_label(game->format) : "-", th().value},
         {tr("SIZE"), game != nullptr ? game->size : "-", th().value},
         {tr("ADD-ONS"),
          game != nullptr ? addons_line(game->addons, game->mods, game->mods_on) : "-",
@@ -691,8 +732,9 @@ void Launcher::draw_library(Canvas &c)
                                       {Pad::updown, TR("Browse games")},
                                       {Pad::leftright, TR("Console mode")},
                                       {Pad::square, TR("Mods")},
-                                      {Pad::triangle, TR("Game settings")}};
-    draw_footer(c, kHints, 6);
+                                      {Pad::triangle, TR("Game settings")},
+                                      {Pad::options, TR("Create shortcut")}};
+    draw_footer(c, kHints, 7);
 }
 
 // ---------------------------------------------------------------- game settings dialog

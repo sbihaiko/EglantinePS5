@@ -179,6 +179,13 @@ struct Preferences {
     // Settings > Video: AMD FSR 3.1 (the FidelityFX SDK's upscaler, vk_fsr3_upscaler.cpp) in place of
     // a game's own upscaler where Eglantine has the game's motion and depth (Ocarina of Time).
     bool amd_fsr31 = true;
+    // A name the owner wrote for this game (per-game override, applied via PreferencesFor).
+    // Empty means the ROM's own NACP title is used, as today. Set manually in eglantineps5.json;
+    // no settings screen edits it yet.
+    std::string name_override;
+    // A cover path the owner placed by hand, used instead of the extracted cover. Empty means the
+    // extracted cover is used, as today.
+    std::string cover_override;
 };
 
 inline int KeyIndex(const std::string& value, const char* const* keys, int count, int fallback) {
@@ -558,6 +565,13 @@ struct GameSettings {
         return values;
     }();
     int64_t rng_seed = -1;      // 0 to 4294967295, or -1: no seed (load_address.h)
+    // A name the owner wrote for this game. Empty means the ROM's own NACP title is used, as today.
+    std::string name_override;
+    // A cover path the owner placed by hand, used instead of the extracted cover. Empty means the
+    // extracted cover is used, as today.
+    std::string cover_override;
+    // Pinned to the home screen by the player (library, Options button).
+    bool pinned = false;
 };
 // The seed a typed text names: digits and nothing else, 0 to 4294967295. -1 for any other text.
 inline int64_t RngSeedFromText(std::string_view text) {
@@ -618,6 +632,9 @@ inline GameSettings LoadGameSettings(uint64_t title_id, const std::string& file 
     const Json::json_pointer mapping(base + "/mapping");
     result.own_mapping = document.contains(mapping);
     if (result.own_mapping) result.mapping = Settings::Mapping(document, mapping, kDefaultMapping);
+    result.name_override = Settings::String(document, Json::json_pointer(base + "/name_override"));
+    result.cover_override = Settings::String(document, Json::json_pointer(base + "/cover_override"));
+    result.pinned = Settings::Bool(document, Json::json_pointer(base + "/pinned"), false);
     return result;
 }
 
@@ -667,6 +684,11 @@ inline bool SaveGameSettings(uint64_t title_id, const GameSettings& value, const
     else game["rng_seed"] = value.rng_seed;
     if (value.own_mapping) game["mapping"] = Settings::MappingJson(value.mapping);
     else game.erase("mapping");
+    if (value.name_override.empty()) game.erase("name_override");
+    else game["name_override"] = value.name_override;
+    if (value.cover_override.empty()) game.erase("cover_override");
+    else game["cover_override"] = value.cover_override;
+    game["pinned"] = value.pinned;
     auto& performance = game["performance"];
     if (!performance.is_object()) performance = Settings::Json::object();
     for (int i = 0; i < kPerformanceSwitches; ++i) flag(performance, kPerformanceKeys[i], value.performance[i]);
@@ -694,6 +716,8 @@ inline Preferences PreferencesFor(uint64_t title_id, const std::string& file = S
     if (game.language >= 0) result.language = game.language;
     if (game.own_mapping) result.mapping = game.mapping;
     result.controller = game.controller;
+    result.name_override = game.name_override;
+    result.cover_override = game.cover_override;
     return result;
 }
 

@@ -327,8 +327,31 @@ void Launcher::draw_home(Canvas &c)
     draw_controllers(c);
     end_band();
 
-    // ---- recently played, or what needs attention ----
+    // ---- pinned games ----
     begin_band(2, 28.0f);
+    {
+        const std::vector<const Game *> pinned = pinned_home_games();
+        if (!pinned.empty())
+        {
+            text(c, tr("PINNED TO HOME"), 120.0f, baseline(712.0f, 30.0f, th().size_small),
+                 th().kicker, Align::left, 3.0f);
+            for (int i = 0; i < static_cast<int>(pinned.size()) && i < 4; ++i)
+            {
+                const Game &game = *pinned[static_cast<std::size_t>(i)];
+                const Rect r = tile_rect(i);
+                begin_lift(r, 0.0f, 0.03f);
+                plate(c, tile_plate(), r, 1.0f);
+                cover(c, game.cover, {r.x + 24.0f, r.y + 24.0f, 96.0f, 96.0f}, 10.0f, 0.5f);
+                text_block(c, game.name, r.x + 144.0f, baseline(r.y + 40.0f, 32.0f, th().size_text),
+                           th().size_text, 32.0f, th().tile_title, 232.0f, 2);
+                list.pop_transform();
+            }
+        }
+    }
+    end_band();
+
+    // ---- recently played, or what needs attention ----
+    begin_band(3, 28.0f);
     if (!home_.status.empty())
     {
         const Rect panel{120.0f, 728.0f, 1680.0f, 152.0f};
