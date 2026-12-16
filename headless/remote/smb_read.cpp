@@ -3,9 +3,11 @@
 // Copyright (C) 2026 BlackBearReloaded
 
 #include "remote/smb_read.h"
+#include "remote/switches.h"
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <fcntl.h>
 #include <memory>
 #include <poll.h>
@@ -57,6 +59,13 @@ bool ParseUrl(const std::string& url, SmbUrl* target, std::string* error) {
 std::string ErrorText(smb2_context* smb2, const char* fallback) {
     const char* text = smb2 == nullptr ? nullptr : smb2_get_error(smb2);
     return text != nullptr && *text != '\0' ? text : fallback;
+}
+
+// The console log line of one SMB call when EDEN_CATALOG_SMB_TRACE is on. It names the share
+// address and the result, never the login password.
+void Trace(const char* call, const std::string& url, const std::string& detail) {
+    if (!CatalogSmbTraceEnabled()) return;
+    std::fprintf(stderr, "[remote] %s %s: %s\n", call, url.c_str(), detail.c_str());
 }
 
 // The answer of one asynchronous libsmb2 call. The session holds no pointer past its own destruction.
@@ -122,21 +131,32 @@ bool Connect(smb2_context* smb2, const SmbUrl& target, const FtpLogin& login, co
 bool SmbListFolder(const std::string& url, const FtpLogin& login, const FtpTick& tick,
                    std::vector<FtpEntry>* entries, std::string* error) {
     SmbUrl target;
-    if (!ParseUrl(url, &target, error)) return false;
+    if (!ParseUrl(url, &target, error)) {
+        Trace("smb.list", url, *error);
+        return false;
+    }
     Reply reply;
     SmbContext session(smb2_init_context(), smb2_destroy_context);
     if (!session) {
         *error = "the SMB client could not start";
+        Trace("smb.list", url, *error);
         return false;
     }
     smb2_context* smb2 = session.get();
-    if (!Connect(smb2, target, login, tick, &reply, error)) return false;
+    if (!Connect(smb2, target, login, tick, &reply, error)) {
+        Trace("smb.list", url, *error);
+        return false;
+    }
     reply = Reply{};
     if (smb2_opendir_async(smb2, target.path.c_str(), OnReply, &reply) < 0) {
         *error = ErrorText(smb2, "the SMB folder could not be opened");
+        Trace("smb.list", url, *error);
         return false;
     }
-    if (!Wait(smb2, &reply, tick, error, "the SMB folder could not be opened")) return false;
+    if (!Wait(smb2, &reply, tick, error, "the SMB folder could not be opened")) {
+        Trace("smb.list", url, *error);
+        return false;
+    }
     auto* dir = static_cast<smb2dir*>(reply.data);
     while (const smb2dirent* item = smb2_readdir(smb2, dir)) {
         const std::string name = item->name;
@@ -148,27 +168,39 @@ bool SmbListFolder(const std::string& url, const FtpLogin& login, const FtpTick&
         entries->push_back(entry);
     }
     smb2_closedir(smb2, dir);
+    Trace("smb.list", url, std::to_string(entries->size()) + " entries");
     return true;
 }
 
 bool SmbReadFile(const std::string& url, const FtpLogin& login, std::uint64_t offset, const FtpTick& tick,
                  const FtpSink& sink, std::string* error) {
     SmbUrl target;
-    if (!ParseUrl(url, &target, error)) return false;
+    if (!ParseUrl(url, &target, error)) {
+        Trace("smb.read", url, *error);
+        return false;
+    }
     Reply reply;
     SmbContext session(smb2_init_context(), smb2_destroy_context);
     if (!session) {
         *error = "the SMB client could not start";
+        Trace("smb.read", url, *error);
         return false;
     }
     smb2_context* smb2 = session.get();
-    if (!Connect(smb2, target, login, tick, &reply, error)) return false;
+    if (!Connect(smb2, target, login, tick, &reply, error)) {
+        Trace("smb.read", url, *error);
+        return false;
+    }
     reply = Reply{};
     if (smb2_open_async(smb2, target.path.c_str(), O_RDONLY, OnReply, &reply) < 0) {
         *error = ErrorText(smb2, "the SMB file could not be opened");
+        Trace("smb.read", url, *error);
         return false;
     }
-    if (!Wait(smb2, &reply, tick, error, "the SMB file could not be opened")) return false;
+    if (!Wait(smb2, &reply, tick, error, "the SMB file could not be opened")) {
+        Trace("smb.read", url, *error);
+        return false;
+    }
     // The session frees this handle when it closes the connection. A synchronous close could wait on
     // a server that does not answer, past the call's time limit.
     smb2fh* file = static_cast<smb2fh*>(reply.data);
@@ -180,14 +212,23 @@ bool SmbReadFile(const std::string& url, const FtpLogin& login, std::uint64_t of
         reply = Reply{};
         if (smb2_pread_async(smb2, file, buffer.data(), chunk, at, OnReply, &reply) < 0) {
             *error = ErrorText(smb2, "the SMB file could not be read");
+            Trace("smb.read", url, *error);
             return false;
         }
-        if (!Wait(smb2, &reply, tick, error, "the SMB file could not be read")) return false;
+        if (!Wait(smb2, &reply, tick, error, "the SMB file could not be read")) {
+            Trace("smb.read", url, *error);
+            return false;
+        }
         const int got = reply.status;
         if (got == 0) break;
-        if (!sink(buffer.data(), static_cast<std::size_t>(got), error)) return false;
+        if (!sink(buffer.data(), static_cast<std::size_t>(got), error)) {
+            Trace("smb.read", url, error->empty() ? std::string("the download stopped") : *error);
+            return false;
+        }
         at += static_cast<std::uint64_t>(got);
     }
+    Trace("smb.read", url, "offset=" + std::to_string(offset) + " bytes=" +
+                               std::to_string(at - offset));
     return true;
 }
 

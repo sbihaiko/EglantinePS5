@@ -43,7 +43,7 @@ These work only on this fork, and each switch is off unless `env.txt` sets it:
   - `EDEN_QUEUE_FINISHED=1` keeps the last 50 finished items in a Finished list.
   - `EDEN_QUEUE_SPACE_CHECK=1` checks free space before the queue takes an item.
   - `EDEN_QUEUE_SOURCE_REMOVED=1` marks the items of a removed source as Failed with "source removed".
-- **Catalog sources.** With `EDEN_CATALOG_SOURCES=1`, the app reads `/data/eglantineps5/catalogs/<id>/manifest.json` and offers each valid catalog as a `catalog:<id>` source. `EDEN_REMOTE_HASH_CHECK=1` checks each downloaded file against its source's hash (SHA-256 or CRC32).
+- **Catalog sources.** With `EDEN_CATALOG_SOURCES=1`, the app reads `/data/eglantineps5/catalogs/<id>/manifest.json` and offers each valid catalog as a `catalog:<id>` source. `EDEN_CATALOG_LUA_ADAPTER=1` registers the lua adapter, and `EDEN_CATALOG_SMB_READ=1` offers `smb.list` and `smb.read` to a catalog. `EDEN_CATALOG_SMB_TRACE=1` logs each SMB call and its result to stderr. `EDEN_REMOTE_HASH_CHECK=1` checks each downloaded file against its source's hash (SHA-256 or CRC32). See [docs/SMB-SHARE.md](docs/SMB-SHARE.md) for the Samba share on the Mac and the example SMB catalog.
 
 ## The current build (14 December 2026)
 

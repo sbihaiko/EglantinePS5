@@ -1,0 +1,13 @@
+{
+  "id": "smb-share",
+  "name": "SMB share",
+  "version": "1.0.0",
+  "contract": 1,
+  "adapter": "lua",
+  "entry": "catalog.lua",
+  "settings": [
+    { "key": "url", "label": "Share URL", "type": "url", "required": true },
+    { "key": "user", "label": "User", "type": "text" },
+    { "key": "password", "label": "Password", "type": "secret" }
+  ]
+}
