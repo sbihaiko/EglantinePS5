@@ -143,8 +143,7 @@ def main():
         return skipped("Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE")
     if not (SMB2 / "lib/init.c").exists():
         return skipped("libsmb2 5.0.0 source is missing: run tools/deps.py fetch libsmb2, or set SMB2_DIR")
-    # Samba leaves files in the share that the runner cannot remove; the check result does not depend on them.
-    with tempfile.TemporaryDirectory(prefix="remote-check-", ignore_cleanup_errors=True) as work:
+    with tempfile.TemporaryDirectory(prefix="remote-check-") as work:
         work = Path(work)
         flags = ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
         http = work / "http.o"
@@ -195,6 +194,8 @@ def main():
         ftp_source = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-source-mock-server.py"),
                                        str(ftp_source_port_file)])
         container = None
+        # Outside the temporary folder: Samba makes the share root-owned, and the runner cannot remove it.
+        share = Path(tempfile.mkdtemp(prefix="smb-share-"))
         try:
             for _ in range(100):
                 if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file, catalog_port_file,
@@ -206,7 +207,6 @@ def main():
             url = f"http://127.0.0.1:{port_file.read_text()}"
             catalog_url = f"http://127.0.0.1:{catalog_port_file.read_text()}"
             ftp_source_url = f"ftp://127.0.0.1:{ftp_source_port_file.read_text()}"
-            share = work / "smb-share"
             write_share(share)
             container, smb_port, reason = start_samba(share)
             if container is None and REQUIRED:
@@ -230,6 +230,7 @@ def main():
             for process in (server, ftp, catalog, ftp_source):
                 process.terminate()
                 process.wait()
+            shutil.rmtree(share, ignore_errors=True)
 
 
 if __name__ == "__main__":
