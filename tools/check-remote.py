@@ -143,7 +143,8 @@ def main():
         return skipped("Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE")
     if not (SMB2 / "lib/init.c").exists():
         return skipped("libsmb2 5.0.0 source is missing: run tools/deps.py fetch libsmb2, or set SMB2_DIR")
-    with tempfile.TemporaryDirectory(prefix="remote-check-") as work:
+    # Samba leaves files in the share that the runner cannot remove; the check result does not depend on them.
+    with tempfile.TemporaryDirectory(prefix="remote-check-", ignore_cleanup_errors=True) as work:
         work = Path(work)
         flags = ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
         http = work / "http.o"
