@@ -316,7 +316,7 @@ bool ParseListLine(const std::string& line, FtpEntry* entry) {
     if (name.empty() || name == "." || name == "..") return false;
     entry->name = name;
     entry->dir = line[0] == 'd';
-    entry->size = std::strtoull(size_text.c_str(), nullptr, 10);
+    entry->size = entry->dir ? 0 : std::strtoull(size_text.c_str(), nullptr, 10);
     return true;
 }
 

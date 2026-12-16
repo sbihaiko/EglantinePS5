@@ -11,6 +11,7 @@ Commands: USER, PASS, TYPE, PASV, SIZE, REST, RETR, LIST and QUIT. Paths are abs
 - /games: Alpha Game.nsp (7000 bytes), Beta.xci (300 bytes) and Saves (a folder).
 - /big.bin: 33 MB, more than the Lua memory limit.
 - /stall.bin: the transfer opens and no byte comes until the client closes the data connection.
+- /halfstall.bin: the transfer sends 4096 bytes, then no byte comes until the client closes.
 
 A file's byte i is (i * 7 + id) & 0xFF, the pattern of remote_check.cpp.
 """
@@ -27,6 +28,7 @@ FILES = {
     "/games/Beta.xci": (6, 300),
     "/big.bin": (7, 33 * 1024 * 1024),
     "/stall.bin": (8, 200000),
+    "/halfstall.bin": (9, 200000),
 }
 LISTINGS = {
     "/": [("-", 33 * 1024 * 1024, "big.bin"), ("-", 200000, "stall.bin"), ("d", 4096, "games")],
@@ -42,7 +44,7 @@ def pattern(file_id, start, end):
 
 
 def normalize(argument):
-    return posixpath.normpath("/" + argument.strip())
+    return posixpath.normpath("/" + argument.strip().lstrip("/"))
 
 
 def listing_line(kind, size, name):
@@ -119,8 +121,11 @@ def session(control):
                     data.recv(1)
                 else:
                     file_id, size = FILES[path]
-                    for position in range(rest, size, CHUNK):
-                        data.sendall(pattern(file_id, position, min(position + CHUNK, size)))
+                    end = 4096 if path == "/halfstall.bin" else size
+                    for position in range(rest, end, CHUNK):
+                        data.sendall(pattern(file_id, position, min(position + CHUNK, end)))
+                    if path == "/halfstall.bin":
+                        data.recv(1)
             except OSError:
                 pass
             finally:
