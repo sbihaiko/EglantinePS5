@@ -34,5 +34,7 @@ bool CatalogLuaAdapterEnabled();
 bool CatalogFtpReadEnabled();
 // EDEN_CATALOG_SMB_READ: the catalog Lua runtime offers smb.list and smb.read.
 bool CatalogSmbReadEnabled();
+// EDEN_CATALOG_SMB_TRACE: smb.list and smb.read log each call and its result to stderr.
+bool CatalogSmbTraceEnabled();
 
 } // namespace Eden::Remote
