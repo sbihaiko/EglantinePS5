@@ -236,6 +236,47 @@ void CheckWriteRemoveSweep()
     fs::remove_all(base);
 }
 
+void CheckSweepMatchesBasename()
+{
+    const fs::path base = fs::temp_directory_path() / ("forwarder-basename-" + std::to_string(getpid()));
+    fs::remove_all(base);
+    const fs::path root = base / "homebrew";
+    const auto put = [&](const std::string &id, const std::string &rom) {
+        Spit(root / id / "forwarder.json", ForwarderJson(rom, "EglantinePS5 1.2.3"));
+    };
+
+    // A reinstall, a reboot or a changed assets folder moves the library path: the shortcut stays
+    // when the game's file name is still there. A game the player removed loses its shortcut.
+    put("PPSA99310", "/data/eglantineps5/roms/Zelda.nsp");
+    put("PPSA99311", "/data/eglantineps5/roms/Gone.nsp");
+    std::vector<std::string> logged;
+    const int removed = SweepOrphans(root.string(), {"/mnt/usb0/eden/roms/Zelda.nsp"},
+                                     [&](const std::string &line) { logged.push_back(line); });
+    assert(removed == 1);
+    assert(fs::exists(root / "PPSA99310"));
+    assert(!fs::exists(root / "PPSA99311"));
+    assert(logged.size() == 1 && logged[0].find("PPSA99311") != std::string::npos);
+
+    // Two ROMs with the same file name in different folders: a live file with that name keeps
+    // the shortcut, because a stale path cannot tell which folder still holds the game.
+    put("PPSA99312", "/data/eglantineps5/roms/old/Shared.nsp");
+    put("PPSA99313", "/data/eglantineps5/roms/other/Shared.nsp");
+    assert(SweepOrphans(root.string(),
+                        {"/mnt/usb0/eden/roms/Zelda.nsp", "/mnt/usb0/eden/roms/a/Shared.nsp",
+                         "/mnt/usb0/eden/roms/b/Shared.nsp"},
+                        [&](const std::string &) {}) == 0);
+    assert(fs::exists(root / "PPSA99312"));
+    assert(fs::exists(root / "PPSA99313"));
+
+    // With no live file of that name, both duplicate-name shortcuts are orphans.
+    assert(SweepOrphans(root.string(), {"/mnt/usb0/eden/roms/Zelda.nsp"}, [&](const std::string &) {}) == 2);
+    assert(!fs::exists(root / "PPSA99312"));
+    assert(!fs::exists(root / "PPSA99313"));
+    assert(fs::exists(root / "PPSA99310"));
+
+    fs::remove_all(base);
+}
+
 } // namespace
 
 int main()
@@ -246,6 +287,7 @@ int main()
     CheckPng();
     CheckCoverPng();
     CheckWriteRemoveSweep();
+    CheckSweepMatchesBasename();
     std::puts("forwarder tile check passed");
     return 0;
 }

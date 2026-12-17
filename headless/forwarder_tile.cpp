@@ -586,7 +586,16 @@ int SweepOrphans(const std::string &root, const std::vector<std::string> &live_r
         if (!ParseForwarder(json, target, args) || std::string_view{target} != kTarget)
             continue;
         const std::string rom = RomOf(args);
-        if (rom.empty() || std::find(live_roms.begin(), live_roms.end(), rom) != live_roms.end())
+        if (rom.empty())
+            continue;
+        // A stored full path changes with a reinstall, a reboot or another assets folder, so the
+        // game is matched by its file name. Two games with the same file name keep their shortcut
+        // while either one is present: a stale path cannot say which folder still holds it.
+        const std::string rom_name = fs::path(rom).filename().string();
+        const auto matches = [&](const std::string &live) {
+            return !live.empty() && fs::path(live).filename().string() == rom_name;
+        };
+        if (std::find_if(live_roms.begin(), live_roms.end(), matches) != live_roms.end())
             continue;
         std::error_code remove_ec;
         fs::remove_all(entry.path(), remove_ec);
