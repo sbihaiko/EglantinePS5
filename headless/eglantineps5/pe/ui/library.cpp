@@ -149,6 +149,21 @@ void Launcher::apply_games(std::vector<Game> games)
     const std::string selected = library_.selected < static_cast<int>(games_.size()) ?
                                      games_[static_cast<std::size_t>(library_.selected)].file :
                                      std::string{};
+    {
+        // A tile starts its game by its path, so the live set is the path of each local game.
+        std::vector<std::string> live_paths;
+        live_paths.reserve(games.size());
+        for (const Game &game : games)
+        {
+            if (game.remote)
+                continue;
+            const std::string path = services_.game_path(game.file);
+            if (!path.empty())
+                live_paths.push_back(path);
+        }
+        for (const std::string &line : services_.sweep_home_shortcuts(live_paths))
+            sys::log("%s", line.c_str());
+    }
     games_ = std::move(games);
     for (Game &game : games_)
         game.name = shown_name(fonts_.font, game.name, game.file);
@@ -156,10 +171,8 @@ void Launcher::apply_games(std::vector<Game> games)
     for (Game &game : games_)
         if (game.title_id != 0)
             count_mods(game, services_.mods(game.title_id));
-    // Restore each game's pin state from its saved settings so pinned games show on the home screen.
     for (Game &game : games_)
-        if (game.title_id != 0)
-            game.pinned = services_.game_settings(game.title_id).pinned;
+        game.pinned = !game.remote && services_.home_shortcut(game);
     if (!same)
     {
         int index = 0;
@@ -184,19 +197,6 @@ void Launcher::name_home_games()
             if (recent.file == game.file)
                 recent.title = game.name;
     }
-}
-
-// Games pinned to the home screen by the player (library, Options button).
-std::vector<const Game *> Launcher::pinned_home_games() const
-{
-    std::vector<const Game *> out;
-    for (std::size_t i = 0; i < games_.size(); ++i)
-    {
-        const Game &game = games_[i];
-        if (game.pinned && game.title_id != 0)
-            out.push_back(&game);
-    }
-    return out;
 }
 
 void Launcher::read_home()
@@ -357,6 +357,26 @@ void Launcher::press_library(Key key)
     case Key::circle:
         open(Screen::home, false);
         return;
+    case Key::options:
+        if (game == nullptr || game->remote || !services_.home_shortcut_enabled())
+        {
+            if (game != nullptr)
+                cue(Cue::error);
+            return;
+        }
+        {
+            Game &chosen = games_[static_cast<std::size_t>(library_.selected)];
+            const bool on = !services_.home_shortcut(chosen);
+            const bool done = services_.set_home_shortcut(chosen, on);
+            if (done)
+                chosen.pinned = on;
+            say(!done ? tr("Could not change the home screen shortcut. Please try again.") :
+                on    ? tr("Added to the home screen.") :
+                        tr("Removed from the home screen."),
+                !done);
+            cue(done ? Cue::toggle : Cue::error);
+        }
+        return;
     case Key::up:
     case Key::down:
         if (library_.move(key == Key::down ? 1 : -1))
@@ -447,21 +467,6 @@ void Launcher::press_library(Key key)
         game_rows_.visible = kDialogRowsShown;
         game_rows_.pitch = kDialogRowPitch;
         game_rows_.reset(dialog_rows(Modal::game), 0);
-        return;
-    case Key::options:
-        if (game == nullptr || game->title_id == 0)
-        {
-            if (game != nullptr)
-                cue(Cue::error);
-            return;
-        }
-        {
-            Game &chosen = games_[static_cast<std::size_t>(library_.selected)];
-            const bool pinned = services_.set_home_shortcut(chosen, !chosen.pinned);
-            chosen.pinned = pinned;
-            say(pinned ? tr("Added to the home screen.") : tr("Removed from the home screen."), true);
-            cue(Cue::toggle);
-        }
         return;
     case Key::cross:
         if (game == nullptr || !home_.setup_ready)
@@ -734,7 +739,12 @@ void Launcher::draw_library(Canvas &c)
                                       {Pad::square, TR("Mods")},
                                       {Pad::triangle, TR("Game settings")},
                                       {Pad::options, TR("Create shortcut")}};
-    draw_footer(c, kHints, 7);
+    const bool pinned = game != nullptr && !game->remote && game->pinned;
+    Hint hints[7];
+    for (int i = 0; i < 7; ++i)
+        hints[i] = kHints[i];
+    hints[6].label = pinned ? TR("Remove shortcut") : TR("Create shortcut");
+    draw_footer(c, hints, services_.home_shortcut_enabled() ? 7 : 6);
 }
 
 // ---------------------------------------------------------------- game settings dialog

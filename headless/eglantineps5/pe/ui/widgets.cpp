@@ -554,6 +554,7 @@ void draw_pad(Canvas &c, Pad button, float x, float cy, float size, float alpha)
         draw_text(c, button == Pad::l1 ? "L1" : "R1", cx, cy + size * 0.17f, size * 0.48f,
                   size * 0.48f, ink, Align::center, 0.0f);
         return;
+    }
     case Pad::options:
     {
         // The Options icon: a small rounded rectangle, distinct from L1/R1's bordered rectangle.
