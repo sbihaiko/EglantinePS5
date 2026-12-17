@@ -1246,8 +1246,8 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
     }
     buffer_cache.runtime.SwapDescriptorQueue(queue);
     const size_t entry_count = capture.UpdateCount();
-    ASSERT(entry_count <= direct_entry_capacity);
     if (direct_entries) [[likely]] {
+        ASSERT(entry_count <= direct_entry_capacity);
         half.entries.resize(entry_count, boost::container::default_init);
     } else if (entry_count != 0) {
         static_assert(std::is_trivially_copyable_v<DescriptorUpdateEntry>);
