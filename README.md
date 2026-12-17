@@ -44,6 +44,9 @@ These work only on this fork, and each switch is off unless `env.txt` sets it:
   - `EDEN_QUEUE_SPACE_CHECK=1` checks free space before the queue takes an item.
   - `EDEN_QUEUE_SOURCE_REMOVED=1` marks the items of a removed source as Failed with "source removed".
 - **Catalog sources.** With `EDEN_CATALOG_SOURCES=1`, the app reads `/data/eglantineps5/catalogs/<id>/manifest.json` and offers each valid catalog as a `catalog:<id>` source. `EDEN_REMOTE_HASH_CHECK=1` checks each downloaded file against its source's hash (SHA-256 or CRC32).
+- **Game name and cover override.** `name_override` and `cover_override` in `eglantineps5.json` under `games/<TITLE_ID>` set a game's name and cover by hand. The library scan keeps them across scans. An empty field falls back to the ROM's own title and cover.
+- **Pin a game to the home screen.** The **Options** button in the library creates or removes the home screen shortcut tile for the selected game. The footer shows **Create shortcut** or **Remove shortcut**. Set `EDEN_HOME_SHORTCUT=1` and `EDEN_HOME_SHORTCUT_SWEEP=1` in `env.txt`.
+- **PoorDS4 controller rediscovery.** When a DS4 controller joins after the payload starts, EglantinePS5 writes `/data/poords4/reset-game-pad-bridge`. PoorDS4 reloads its reader and finds the new controller. No `PoorDS4-stop.elf` / `PoorDS4.elf` restart is needed.
 
 ## The current build (14 December 2026)
 
