@@ -586,7 +586,12 @@ int SweepOrphans(const std::string &root, const std::vector<std::string> &live_r
         if (!ParseForwarder(json, target, args) || std::string_view{target} != kTarget)
             continue;
         const std::string rom = RomOf(args);
-        if (rom.empty() || std::find(live_roms.begin(), live_roms.end(), rom) != live_roms.end())
+        if (rom.empty()) continue;
+        const std::string rom_name = fs::path(rom).filename().string();
+        auto matches = [&](const std::string &live) {
+            return !live.empty() && fs::path(live).filename() == rom_name;
+        };
+        if (std::find_if(live_roms.begin(), live_roms.end(), matches) != live_roms.end())
             continue;
         std::error_code remove_ec;
         fs::remove_all(entry.path(), remove_ec);
