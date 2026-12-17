@@ -120,8 +120,9 @@ BackIdleTrace::FrontState WaitState(DrainSite site) {
 class CountedWait {
 public:
     explicit CountedWait(DrainSite site_)
-        : site{static_cast<size_t>(site_)}, stats{DrainStats::Enabled()} {
-        if (g_acquire_counting || stats) {
+        : site{static_cast<size_t>(site_)},
+          plan{DrainStats::PlanWait(g_acquire_counting, DrainStats::Enabled())} {
+        if (plan.time) {
             start = std::chrono::steady_clock::now();
         }
     }
@@ -133,11 +134,11 @@ public:
             std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now() - *start)
                 .count());
-        if (g_acquire_counting) {
+        if (plan.acquire) {
             Count(g_acquire_stats.site_drains[site]);
             Count(g_acquire_stats.site_drain_ns[site], ns);
         }
-        if (stats) {
+        if (plan.drain) {
             DrainStats::AddWait(site, ns);
             DrainStats::MaybeReport();
         }
@@ -145,7 +146,7 @@ public:
 
 private:
     size_t site;
-    bool stats{};
+    DrainStats::WaitPlan plan;
     std::optional<std::chrono::steady_clock::time_point> start;
 };
 

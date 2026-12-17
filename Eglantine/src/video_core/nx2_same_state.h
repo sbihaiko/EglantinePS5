@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "common/common_types.h"
 
@@ -187,5 +188,41 @@ private:
     u64 last_render_pass{};
     bool valid{};
 };
+
+enum class GateStep : u8 {
+    Off,
+    Skip,
+    Record,
+};
+
+/// Off resets the gate, Skip means the same state repeats, Record stores the new state.
+template <typename State>
+[[nodiscard]] GateStep StepGate(Gate<State>& gate, bool enabled, const State& state, u64 epoch,
+                                u64 render_pass) noexcept {
+    if (!enabled) {
+        gate.Reset();
+        return GateStep::Off;
+    }
+    if (gate.Matches(state, epoch, render_pass)) {
+        return GateStep::Skip;
+    }
+    gate.Record(state, epoch, render_pass);
+    return GateStep::Record;
+}
+
+/// The configure gate applies to a call that is not deferred and whose draw state can be reused.
+[[nodiscard]] inline bool ConfigureGateApplies(bool same_configure, bool deferred,
+                                               bool can_reuse_draw_state) noexcept {
+    return same_configure && !deferred && can_reuse_draw_state;
+}
+
+/// Hands the separate set to a binding. A kept set stays on the pipeline for the gate skip.
+template <typename Set>
+[[nodiscard]] Set HandOffSeparateSet(Set& current, bool keep) {
+    if (keep) {
+        return current;
+    }
+    return std::move(current);
+}
 
 } // namespace VideoCommon::SameState

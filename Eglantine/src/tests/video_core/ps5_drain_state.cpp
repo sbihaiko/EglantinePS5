@@ -5,6 +5,7 @@
 // UpdateViewportsState and GraphicsPipeline::ConfigureImpl; EDEN_PS5_SAME_VIEWPORTS and
 // EDEN_PS5_SAME_CONFIGURE skip the work when the state did not change since the last draw.
 
+#include <memory>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -196,6 +197,10 @@ TEST_CASE("DrainStats cost timer counts work and skip paths only when enabled",
     }
     {
         CostTimer configure{CostKind::Configure};
+        volatile u64 sink = 0;
+        for (u64 i = 0; i < 10'000; ++i) {
+            sink = sink + i;
+        }
     }
     const Window window = g_counters.Take();
     g_enabled.store(previous, std::memory_order_relaxed);
@@ -213,6 +218,71 @@ TEST_CASE("SameState switches are off unless set to 1", "[video_core][ps5_drain_
     CHECK_FALSE(VideoCommon::SameState::ParseSwitch("0"));
     CHECK_FALSE(VideoCommon::SameState::ParseSwitch("yes"));
     CHECK(VideoCommon::SameState::ParseSwitch("1"));
+}
+
+TEST_CASE("CountedWait plan times a wait and feeds each stat by its own switch",
+          "[video_core][ps5_drain_state]") {
+    const WaitPlan neither = PlanWait(false, false);
+    CHECK_FALSE(neither.time);
+    CHECK_FALSE(neither.acquire);
+    CHECK_FALSE(neither.drain);
+
+    const WaitPlan acquire = PlanWait(true, false);
+    CHECK(acquire.time);
+    CHECK(acquire.acquire);
+    CHECK_FALSE(acquire.drain);
+
+    const WaitPlan drain = PlanWait(false, true);
+    CHECK(drain.time);
+    CHECK_FALSE(drain.acquire);
+    CHECK(drain.drain);
+
+    const WaitPlan both = PlanWait(true, true);
+    CHECK(both.time);
+    CHECK(both.acquire);
+    CHECK(both.drain);
+}
+
+TEST_CASE("SameState gate step is off with the switch, skips a repeat, and records a change",
+          "[video_core][ps5_drain_state]") {
+    Gate<ViewportState> gate;
+    const ViewportState first = ViewportKey();
+    CHECK(StepGate(gate, false, first, 1, 1) == GateStep::Off);
+    CHECK_FALSE(gate.Valid());
+    CHECK(StepGate(gate, true, first, 1, 1) == GateStep::Record);
+    CHECK(StepGate(gate, true, first, 1, 1) == GateStep::Skip);
+    CHECK(StepGate(gate, true, first, 2, 1) == GateStep::Record);
+
+    ViewportState changed = first;
+    changed.clip_x = 11;
+    CHECK(StepGate(gate, true, changed, 2, 1) == GateStep::Record);
+    CHECK(StepGate(gate, true, changed, 2, 1) == GateStep::Skip);
+    CHECK(StepGate(gate, false, changed, 2, 1) == GateStep::Off);
+    CHECK(StepGate(gate, true, changed, 2, 1) == GateStep::Record);
+}
+
+TEST_CASE("SameState configure gate applies only to a non-deferred call with the gate on",
+          "[video_core][ps5_drain_state]") {
+    CHECK(ConfigureGateApplies(true, false, true));
+    CHECK_FALSE(ConfigureGateApplies(false, false, true));
+    CHECK_FALSE(ConfigureGateApplies(true, true, true));
+    CHECK_FALSE(ConfigureGateApplies(true, false, false));
+}
+
+TEST_CASE("SameState separate set is copied only when the configure gate applies",
+          "[video_core][ps5_drain_state]") {
+    std::shared_ptr<int> pipeline_set = std::make_shared<int>(7);
+    const std::shared_ptr<int> kept = HandOffSeparateSet(pipeline_set, true);
+    CHECK(pipeline_set != nullptr);
+    CHECK(kept == pipeline_set);
+    CHECK(pipeline_set.use_count() == 2);
+
+    std::shared_ptr<int> other = std::make_shared<int>(9);
+    const std::shared_ptr<int> handed = HandOffSeparateSet(
+        other, ConfigureGateApplies(false, false, true));
+    CHECK(other == nullptr);
+    CHECK(handed != nullptr);
+    CHECK(handed.use_count() == 1);
 }
 
 TEST_CASE("SameState viewport gate skips only the same state in the same recorded pass",

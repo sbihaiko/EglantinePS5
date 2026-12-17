@@ -1748,8 +1748,8 @@ template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBinding>* deferred) {
     VideoCommon::DrainStats::CostTimer drain_cost{VideoCommon::DrainStats::CostKind::Configure};
     const bool same_configure = VideoCommon::SameState::SameConfigure();
-    if (same_configure && deferred == nullptr &&
-        VideoCommon::GpuSplit::CanReuseDrawState() &&
+    if (VideoCommon::SameState::ConfigureGateApplies(
+            same_configure, deferred != nullptr, VideoCommon::GpuSplit::CanReuseDrawState()) &&
         VideoCommon::Nx2FastDraw::Enabled() && !RecordingSampledTextures() &&
         !DrawReuseProbeEnabled() && !VideoCommon::DrawStateStats::Enabled() &&
         !TextureMemoVerify() && !DeltaDescriptorsVerify() && !verify_delta && IsBuilt() &&
@@ -2589,8 +2589,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
     const bool configured = ConfigureDraw(rescaling, render_area, deferred, mesh_reads_target);
-    if (configured && same_configure && deferred == nullptr &&
-        VideoCommon::GpuSplit::CanReuseDrawState()) {
+    if (configured &&
+        VideoCommon::SameState::ConfigureGateApplies(
+            same_configure, deferred != nullptr, VideoCommon::GpuSplit::CanReuseDrawState())) {
         configure_gate.Record(CurrentConfigureState(is_indexed), scheduler.RecordingEpoch(),
                               scheduler.RenderPassSerial());
     }
@@ -3216,8 +3217,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         .descriptor_buffer_offset = descriptor_buffer_offset,
         .descriptor_buffer_chunk = descriptor_buffer_chunk,
         .is_rescaling = texture_cache.IsRescaling(),
-        .separate_set = deferred != nullptr ? std::move(current_separate_set)
-                                            : current_separate_set,
+        .separate_set = VideoCommon::SameState::HandOffSeparateSet(
+            current_separate_set,
+            VideoCommon::SameState::ConfigureGateApplies(
+                VideoCommon::SameState::SameConfigure(), deferred != nullptr,
+                VideoCommon::GpuSplit::CanReuseDrawState())),
     };
     if (can_defer) {
         deferred->emplace(binding);

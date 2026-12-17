@@ -7902,9 +7902,12 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
     const bool is_rescaling{texture_cache.IsRescaling()};
     const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     thread_local VideoCommon::SameState::Gate<VideoCommon::SameState::ViewportState> viewport_gate;
-    if (VideoCommon::SameState::SameViewports() &&
-        VideoCommon::GpuSplit::CanReuseDrawState()) {
-        VideoCommon::SameState::ViewportState state{};
+    const bool gated = VideoCommon::SameState::SameViewports() &&
+                       VideoCommon::GpuSplit::CanReuseDrawState();
+    VideoCommon::SameState::ViewportState state{};
+    u64 epoch{};
+    u64 render_pass{};
+    if (gated) {
         state.scheduler = &scheduler;
         state.device = &device;
         state.engine = &regs;
@@ -7927,17 +7930,15 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
         state.jitter_y = oot_jitter_applied[1];
         static_assert(sizeof(regs.viewport_transform) == sizeof(state.transforms));
         std::memcpy(state.transforms.data(), &regs.viewport_transform, sizeof(state.transforms));
-        const u64 epoch = scheduler.RecordingEpoch();
-        const u64 render_pass = scheduler.RenderPassSerial();
-        if (viewport_gate.Matches(state, epoch, render_pass)) {
-            unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
-            DrawEngine().dirty.flags[Dirty::Scissors] = true;
-            drain_cost.Skip();
-            return;
-        }
-        viewport_gate.Record(state, epoch, render_pass);
-    } else {
-        viewport_gate.Reset();
+        epoch = scheduler.RecordingEpoch();
+        render_pass = scheduler.RenderPassSerial();
+    }
+    if (VideoCommon::SameState::StepGate(viewport_gate, gated, state, epoch, render_pass) ==
+        VideoCommon::SameState::GateStep::Skip) {
+        unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
+        DrawEngine().dirty.flags[Dirty::Scissors] = true;
+        drain_cost.Skip();
+        return;
     }
 
     unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};

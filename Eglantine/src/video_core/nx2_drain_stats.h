@@ -170,6 +170,18 @@ inline void AddWait(size_t site, u64 ns) noexcept {
     g_counters.AddWait(site, ns);
 }
 
+/// What one counted drain wait measures and which stats it feeds.
+struct WaitPlan {
+    bool time{};
+    bool acquire{};
+    bool drain{};
+};
+
+/// Acquire stats follow the profile counting; drain stats follow the switch.
+[[nodiscard]] inline WaitPlan PlanWait(bool acquire_counting, bool stats) noexcept {
+    return WaitPlan{acquire_counting || stats, acquire_counting, stats};
+}
+
 enum class CostKind : u8 {
     Viewports,
     Configure,
