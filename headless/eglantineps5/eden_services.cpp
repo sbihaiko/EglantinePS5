@@ -241,6 +241,10 @@ std::string GameTitle(const std::string& filename) {
 // a folder), found by UsbGames. They are shown with the games of roms/, and RomPath gives their real path.
 static std::mutex g_shelf_mutex;
 static std::map<std::string, std::string> g_shelf;
+// The last games() scan read roms/ and every configured NFS share without error and found a
+// game in roms/: only then can the home screen sweep tell a removed game from one a failed scan
+// did not see.
+static std::atomic<bool> g_roms_scan_complete{false};
 static bool ShelfPath(const std::string& file, std::string& path) {
     const std::lock_guard lock(g_shelf_mutex);
     const auto found = g_shelf.find(file);
@@ -967,9 +971,14 @@ static void StartNfs() {
     nfs_mount_begin(8000);
 }
 
-static std::vector<std::string> NfsGames(const std::set<std::string>& local) {
+// complete is false when configured shares did not mount in time or a share could not be listed:
+// a game on such a share is missing from the scan, so the home screen sweep must not remove it.
+static std::vector<std::string> NfsGames(const std::set<std::string>& local, bool& complete) {
+    const bool configured = !ReadNfsText().empty();
+    complete = true;
     for (int waited = 0; nfs_mount_running() && waited < 300; ++waited)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (configured && (nfs_mount_running() || nfs_unmounted() > 0)) complete = false;
     std::vector<std::string> names;
     nfs_alias_begin(Eden::AssetsPath("roms").c_str());
     static char points[NFS_MAX_SHARES][NFS_PATH_MAX];
@@ -982,7 +991,10 @@ static std::vector<std::string> NfsGames(const std::set<std::string>& local) {
             const int count = nfs_list_each(folders[f].c_str(), [](void* user, const char* name, unsigned long long, int dir) {
                 static_cast<std::vector<Entry>*>(user)->push_back({name, dir != 0});
             }, &entries);
-            if (count < 0) continue;
+            if (count < 0) {
+                if (configured) complete = false;
+                continue;
+            }
             for (const Entry& entry : entries) {
                 const std::string& name = entry.name;
                 const std::string path = folders[f] + "/" + name;
@@ -1063,11 +1075,13 @@ std::vector<pe::ui::Game> EdenServices::games() {
     // The launcher reads the list beside its menu (pe/ui/library.cpp), so the metadata reader
     // is used by one thread at a time.
     const std::lock_guard lock(bridge_);
+    g_roms_scan_complete.store(false, std::memory_order_release);
     std::vector<pe::ui::Game> games;
     (void)mkdir(Eden::ConfigDir().c_str(), 0777);
     (void)mkdir(Eden::CoversDir().c_str(), 0777);
     std::error_code directory_error;
     auto entries = Eden::ReadNativeDirectory(Eden::AssetsPath("roms"), directory_error);
+    const bool roms_read = !directory_error;
     // Without a roms folder there are still the download sources' games.
     if (directory_error) entries.clear();
     eden_scan_addons(Eden::AssetsPath("updates").c_str(), Eden::AssetsPath("keys").c_str());
@@ -1083,6 +1097,7 @@ std::vector<pe::ui::Game> EdenServices::games() {
         return sources;
     };
     std::vector<std::string> files;
+    std::size_t roms_games = 0; // games listed from roms/ itself: the rest come from sources and disks
     for (const auto& entry : entries) {
         const std::string name = entry.path().filename().string();
         std::error_code folder_error;
@@ -1092,9 +1107,10 @@ std::vector<pe::ui::Game> EdenServices::games() {
             files.push_back(name);
     }
     std::map<std::string, std::string> source; // where the games that are not in roms/ are, marked in the library
+    bool nfs_complete = true;
     {
         std::set<std::string> taken(files.begin(), files.end());
-        for (std::string& name : NfsGames(taken)) {
+        for (std::string& name : NfsGames(taken, nfs_complete)) {
             source[name] = "NFS";
             taken.insert(name);
             files.push_back(std::move(name));
@@ -1152,6 +1168,7 @@ std::vector<pe::ui::Game> EdenServices::games() {
         } catch (const std::exception& error) {
             Eden::Report("library", (file + ": " + error.what()).c_str());
         }
+        if (!source.contains(file)) ++roms_games;
         games.push_back(std::move(game));
     }
     // Which games of the console a title is: by title ID, by name or by file (Remote::SameAsLocal).
@@ -1188,6 +1205,7 @@ std::vector<pe::ui::Game> EdenServices::games() {
     }
     std::sort(games.begin(), games.end(),
               [](const pe::ui::Game& a, const pe::ui::Game& b) { return a.name < b.name; });
+    g_roms_scan_complete.store(roms_read && roms_games > 0 && nfs_complete, std::memory_order_release);
     return games;
 }
 
@@ -1384,6 +1402,16 @@ std::string HomeShortcutRoot() {
     return std::string{Eden::Forwarder::kHomebrewRoot};
 }
 
+// A game outside roms/ carries its source in the format games() gives it ("USB NSP", "NFS DIR",
+// "NTFS NSP"): a tile of such a game is never swept as an orphan.
+std::string HomeShortcutSource(const std::string& format) {
+    for (const char* label : {"USB", "NFS", "NTFS"}) {
+        const std::string prefix = std::string{label} + " ";
+        if (format.starts_with(prefix)) return label;
+    }
+    return {};
+}
+
 }  // namespace
 
 bool EdenServices::home_shortcut_enabled() {
@@ -1391,31 +1419,35 @@ bool EdenServices::home_shortcut_enabled() {
 }
 
 bool EdenServices::home_shortcut(const pe::ui::Game& game) {
-    return HomeShortcutSwitch() && Eden::Forwarder::Exists(HomeShortcutRoot(), game_path(game.file));
+    return HomeShortcutSwitch() && Eden::Forwarder::Exists(HomeShortcutRoot(), game.file);
 }
 
 bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {
     if (!HomeShortcutSwitch()) return false;
     const std::string root = HomeShortcutRoot();
     const std::string rom = game_path(game.file);
+    const std::string key = Eden::Forwarder::KeyOf(game.file.empty() ? rom : game.file);
+    if (key.empty()) return false;
     if (!on) {
-        Eden::Forwarder::Remove(root, rom);
-        return !Eden::Forwarder::Exists(root, rom);
+        Eden::Forwarder::Remove(root, key);
+        return !Eden::Forwarder::Exists(root, key);
     }
     std::error_code ec;
     if (rom.empty() || !std::filesystem::is_regular_file(rom, ec)) return false;
     std::string png = Eden::Forwarder::CoverPng(game.cover);
     if (png.empty()) png = Eden::Forwarder::PlaceholderPng();
-    const std::string id = Eden::Forwarder::Create(root, Eden::AppFile("forwarder/template"), rom, game.name,
-                                                   "EglantinePS5 " + version(), png);
+    const std::string id = Eden::Forwarder::Create(root, Eden::AppFile("forwarder/template"), key, game.name,
+                                                   "EglantinePS5 " + version(), png, HomeShortcutSource(game.format));
     return !id.empty();
 }
 
 std::vector<std::string> EdenServices::sweep_home_shortcuts(const std::vector<std::string>& live_files) {
     std::vector<std::string> lines;
-    if (HomeShortcutSweepSwitch())
-        Eden::Forwarder::SweepOrphans(HomeShortcutRoot(), live_files,
-                                      [&](const std::string& line) { lines.push_back(line); });
+    if (!HomeShortcutSweepSwitch()) return lines;
+    // A failed roms/ read or an empty list is not a removal of every game: keep every tile.
+    const bool complete = g_roms_scan_complete.load(std::memory_order_acquire) && !live_files.empty();
+    Eden::Forwarder::SweepOrphans(HomeShortcutRoot(), live_files,
+                                  [&](const std::string& line) { lines.push_back(line); }, complete);
     return lines;
 }
 

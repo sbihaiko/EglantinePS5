@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host check of the home screen forwarder (forwarder_tile.h): forwarder.json and param.json as the
-// PS5 Forwarder Format v1 writes them, the title ID choice, the game's cover as a PNG, one game's
-// folder written and removed, and the sweep of folders whose game is gone.
+// PS5 Forwarder Format v1 writes them, the stable ROM key in forwarder.json and in the sweep, the
+// title ID choice, the game's cover as a PNG, one game's folder written and removed, and the sweep
+// of folders whose game is gone.
 #include "forwarder_tile.h"
 #include <cassert>
 #include <cstdint>
@@ -179,6 +180,239 @@ void CheckCoverPng()
     fs::remove_all(base);
 }
 
+struct Fixture
+{
+    fs::path base;
+    fs::path root;
+    fs::path tmpl;
+    std::string icon = "\x89PNG-icon-bytes";
+
+    explicit Fixture(const char *name)
+        : base(fs::temp_directory_path() / (std::string{name} + "-" + std::to_string(getpid()))),
+          root(base / "homebrew"), tmpl(base / "template")
+    {
+        fs::remove_all(base);
+        Spit(tmpl / "eboot.bin", Bytes(4096, 37));
+        Spit(tmpl / "sce_module" / "libc.prx", Bytes(3000, 91));
+        fs::create_directories(root);
+    }
+    ~Fixture() { fs::remove_all(base); }
+};
+
+void CheckKeyOf()
+{
+    // A plain game file gives its name; a legacy extracted folder gives <folder>.dir. A trailing
+    // slash is normalized before the name check (base/ and updates/65536/ end in no file name).
+    assert(KeyOf("/x/Zelda/exefs/main") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda/base/") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda/base") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda/updates/65536/") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda/updates/65536") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda/base/exefs/main") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda/updates/65536/exefs/main") == "Zelda.dir");
+    assert(KeyOf("/x/Mario/exefs/main") == "Mario.dir");
+    assert(KeyOf("/a/roms/Zelda.nsp") == "Zelda.nsp");
+    assert(KeyOf("Zelda.nsp") == "Zelda.nsp");
+    assert(KeyOf("Zelda.dir") == "Zelda.dir");
+    assert(KeyOf("/x/Zelda.nsp/") == "Zelda.nsp");
+    assert(KeyOf("").empty());
+}
+
+void CheckCreateKey()
+{
+    Fixture f{"forwarder-key-check"};
+    // Create writes the stable key, never the absolute path, into forwarder.json.
+    const std::string zelda = Create(f.root.string(), f.tmpl.string(), "/data/eglantineps5/roms/Zelda.nsp",
+                                     "Zelda", "EglantinePS5 1.2.3", f.icon);
+    assert(zelda == "PPSA99200");
+    const std::string zelda_json = Slurp(f.root / zelda / "forwarder.json");
+    assert(zelda_json == ForwarderJson("Zelda.nsp", "EglantinePS5 1.2.3"));
+    assert(zelda_json.find("\"--rom\",\"Zelda.nsp\"") != std::string::npos);
+
+    const std::string mario = Create(f.root.string(), f.tmpl.string(), "/x/Mario/exefs/main", "Mario",
+                                     "EglantinePS5 1.2.3", f.icon);
+    assert(mario == "PPSA99201");
+    const std::string mario_json = Slurp(f.root / mario / "forwarder.json");
+    assert(mario_json == ForwarderJson("Mario.dir", "EglantinePS5 1.2.3"));
+    assert(mario_json.find("\"--rom\",\"Mario.dir\"") != std::string::npos);
+}
+
+void CheckLegacyAbsolutePath()
+{
+    Fixture f{"forwarder-legacy-check"};
+    // A tile of an earlier version stored the absolute ROM path.
+    const std::string legacy = "PPSA99200";
+    Spit(f.root / legacy / "forwarder.json",
+         R"({"format":"ps5-forwarder/1","target":"PPSA98515","args":["--rom","/a/roms/Zelda.nsp"],"creator":"EglantinePS5 1.0.0"})");
+    assert(Exists(f.root.string(), "Zelda.nsp"));
+    assert(Exists(f.root.string(), "/b/roms/Zelda.nsp"));
+    assert(!Exists(f.root.string(), "Mario.nsp"));
+    // Creating the game again finds that folder: there is no duplicate, and the JSON is rewritten
+    // with the stable key.
+    assert(Create(f.root.string(), f.tmpl.string(), "Zelda.nsp", "Zelda", "EglantinePS5 1.2.3", f.icon) == legacy);
+    assert(Slurp(f.root / legacy / "forwarder.json") == ForwarderJson("Zelda.nsp", "EglantinePS5 1.2.3"));
+    assert(Create(f.root.string(), f.tmpl.string(), "/b/roms/Zelda.nsp", "Zelda", "EglantinePS5 1.2.3", f.icon) ==
+           legacy);
+    assert(Slurp(f.root / legacy / "forwarder.json") == ForwarderJson("Zelda.nsp", "EglantinePS5 1.2.3"));
+    std::size_t folders = 0;
+    for (const auto &entry : fs::directory_iterator(f.root))
+        if (entry.is_directory())
+            ++folders;
+    assert(folders == 1);
+    // Removing by the old absolute path removes the legacy tile.
+    assert(Remove(f.root.string(), "/a/roms/Zelda.nsp") == 1);
+    assert(!fs::exists(f.root / legacy));
+    // A legacy tile of another game is matched by its key too.
+    Spit(f.root / "PPSA99201" / "forwarder.json", ForwarderJson("/a/roms/Link.nsp", "EglantinePS5 1.0.0"));
+    assert(Remove(f.root.string(), "Link.nsp") == 1);
+    assert(!fs::exists(f.root / "PPSA99201"));
+}
+
+void CheckExtractedFoldersDistinct()
+{
+    Fixture f{"forwarder-folders-check"};
+    const std::string zelda = Create(f.root.string(), f.tmpl.string(), "/x/Zelda/exefs/main", "Zelda",
+                                     "EglantinePS5 1.2.3", f.icon);
+    const std::string mario = Create(f.root.string(), f.tmpl.string(), "/y/Mario/exefs/main", "Mario",
+                                     "EglantinePS5 1.2.3", f.icon);
+    assert(zelda == "PPSA99200" && mario == "PPSA99201");
+    const std::string zelda_json = Slurp(f.root / zelda / "forwarder.json");
+    const std::string mario_json = Slurp(f.root / mario / "forwarder.json");
+    assert(zelda_json == ForwarderJson("Zelda.dir", "EglantinePS5 1.2.3"));
+    assert(mario_json == ForwarderJson("Mario.dir", "EglantinePS5 1.2.3"));
+    assert(!IsForwarderFor(zelda_json, "/y/Mario/exefs/main"));
+    assert(IsForwarderFor(zelda_json, "/z/Other/Zelda/exefs/main"));
+    // The live list has Zelda only: the sweep removes Mario's folder and keeps Zelda's.
+    std::vector<std::string> logged;
+    const int removed = SweepOrphans(f.root.string(), {"Zelda.dir"},
+                                     [&](const std::string &line) { logged.push_back(line); });
+    assert(removed == 1);
+    assert(fs::exists(f.root / zelda));
+    assert(!fs::exists(f.root / mario));
+    assert(logged.size() == 1 && logged[0].find(mario) != std::string::npos);
+}
+
+void CheckIncompleteSweep()
+{
+    Fixture f{"forwarder-incomplete-check"};
+    const std::string zelda = Create(f.root.string(), f.tmpl.string(), "Zelda.nsp", "Zelda",
+                                     "EglantinePS5 1.2.3", f.icon);
+    assert(zelda == "PPSA99200");
+    std::vector<std::string> logged;
+    const auto log = [&](const std::string &line) { logged.push_back(line); };
+    // An empty live set is a scan that did not finish: nothing is removed.
+    assert(SweepOrphans(f.root.string(), {}, log) == 0);
+    assert(fs::exists(f.root / zelda));
+    // A list with no usable game key is the same.
+    assert(SweepOrphans(f.root.string(), {"", "/"}, log) == 0);
+    assert(fs::exists(f.root / zelda));
+    // An incomplete scan keeps every tile even when the list names another game.
+    assert(SweepOrphans(f.root.string(), {"Mario.nsp"}, log, false) == 0);
+    assert(fs::exists(f.root / zelda));
+    assert(logged.empty());
+    // A complete scan with the game gone removes it.
+    assert(SweepOrphans(f.root.string(), {"Mario.nsp"}, log, true) == 1);
+    assert(!fs::exists(f.root / zelda));
+}
+
+void CheckSourceTile()
+{
+    Fixture f{"forwarder-source-check"};
+    const std::string usb = Create(f.root.string(), f.tmpl.string(), "/mnt/usb0/games/Zelda.nsp", "Zelda",
+                                   "EglantinePS5 1.2.3", f.icon, "USB");
+    assert(usb == "PPSA99200");
+    const std::string json = Slurp(f.root / usb / "forwarder.json");
+    assert(json == ForwarderJson("Zelda.nsp", "EglantinePS5 1.2.3", "USB"));
+    assert(json.find("\"source\":\"USB\"") != std::string::npos);
+    const std::string nfs = Create(f.root.string(), f.tmpl.string(), "/nfs/nas/roms/Link.nsp", "Link",
+                                   "EglantinePS5 1.2.3", f.icon, "NFS");
+    const std::string ntfs = Create(f.root.string(), f.tmpl.string(), "/ntfs/disk/games/Samus.nsp", "Samus",
+                                    "EglantinePS5 1.2.3", f.icon, "NTFS");
+    assert(nfs == "PPSA99201" && ntfs == "PPSA99202");
+    // The library does not see USB/NFS/NTFS games every time: their tiles stay.
+    std::vector<std::string> logged;
+    const auto log = [&](const std::string &line) { logged.push_back(line); };
+    assert(SweepOrphans(f.root.string(), {"Mario.nsp"}, log) == 0);
+    assert(fs::exists(f.root / usb) && fs::exists(f.root / nfs) && fs::exists(f.root / ntfs));
+    assert(logged.empty());
+    // A local tile of a game that is gone is still removed beside them.
+    const std::string local = Create(f.root.string(), f.tmpl.string(), "Kirby.nsp", "Kirby",
+                                     "EglantinePS5 1.2.3", f.icon);
+    assert(!local.empty());
+    assert(SweepOrphans(f.root.string(), {"Mario.nsp"}, log) == 1);
+    assert(fs::exists(f.root / usb) && fs::exists(f.root / nfs) && fs::exists(f.root / ntfs));
+    assert(!fs::exists(f.root / local));
+    assert(logged.size() == 1 && logged[0].find(local) != std::string::npos);
+    // Removing the shortcut by hand still removes a tile with a source tag.
+    assert(Remove(f.root.string(), "Zelda.nsp") == 1);
+    assert(!fs::exists(f.root / usb));
+}
+
+void CheckLegacySourceTiles()
+{
+    Fixture f{"forwarder-legacy-source-check"};
+    // A tile from before the source tag holds the absolute path on the disk or share, with no tag.
+    const char *ids[] = {"PPSA99200", "PPSA99201", "PPSA99202"};
+    const char *roms[] = {"/mnt/usb0/games/Zelda.nsp", "/nfs/nas/roms/Link.nsp", "/ntfs/disk/games/Samus.nsp"};
+    const char *keys[] = {"Zelda.nsp", "Link.nsp", "Samus.nsp"};
+    const char *sources[] = {"USB", "NFS", "NTFS"};
+    for (int i = 0; i < 3; ++i)
+        Spit(f.root / ids[i] / "forwarder.json", ForwarderJson(roms[i], "EglantinePS5 1.0.0"));
+    // A complete sweep keeps every untagged tile whose path is on a USB drive, NFS share or NTFS disk.
+    std::vector<std::string> logged;
+    const auto log = [&](const std::string &line) { logged.push_back(line); };
+    assert(SweepOrphans(f.root.string(), {"Mario.nsp"}, log) == 0);
+    for (const char *id : ids)
+        assert(fs::exists(f.root / id));
+    assert(logged.empty());
+    // Create finds each legacy tile by KeyOf, returns the same title ID and rewrites forwarder.json
+    // with the stable key and the source tag.
+    for (int i = 0; i < 3; ++i) {
+        assert(Create(f.root.string(), f.tmpl.string(), keys[i], "Game", "EglantinePS5 1.2.3", f.icon, sources[i]) ==
+               ids[i]);
+        assert(Slurp(f.root / ids[i] / "forwarder.json") ==
+               ForwarderJson(keys[i], "EglantinePS5 1.2.3", sources[i]));
+        assert(fs::exists(f.root / ids[i]));
+    }
+    // After the migration the tagged tiles stay through another complete sweep.
+    assert(SweepOrphans(f.root.string(), {"Mario.nsp"}, log) == 0);
+    for (const char *id : ids)
+        assert(fs::exists(f.root / id));
+    assert(Remove(f.root.string(), "Link.nsp") == 1);
+    assert(!fs::exists(f.root / "PPSA99201"));
+}
+
+void CheckExtractedLayouts()
+{
+    Fixture f{"forwarder-extracted-layout-check"};
+    // Legacy tiles written with .../base/ and .../updates/<n>/ resolve to <folder>.dir.
+    Spit(f.root / "PPSA99200" / "forwarder.json",
+         R"({"format":"ps5-forwarder/1","target":"PPSA98515","args":["--rom","/a/roms/Zelda/base/"],"creator":"EglantinePS5 1.0.0"})");
+    Spit(f.root / "PPSA99201" / "forwarder.json",
+         R"({"format":"ps5-forwarder/1","target":"PPSA98515","args":["--rom","/a/roms/Mario/updates/65536/"],"creator":"EglantinePS5 1.0.0"})");
+    Spit(f.root / "PPSA99202" / "forwarder.json",
+         R"({"format":"ps5-forwarder/1","target":"PPSA98515","args":["--rom","/a/roms/Kirby/updates/65536/"],"creator":"EglantinePS5 1.0.0"})");
+    assert(Exists(f.root.string(), "Zelda.dir"));
+    assert(Exists(f.root.string(), "Mario.dir"));
+    assert(Exists(f.root.string(), "/x/Other/Zelda/updates/65536/"));
+    std::vector<std::string> logged;
+    const auto log = [&](const std::string &line) { logged.push_back(line); };
+    assert(SweepOrphans(f.root.string(), {"Zelda.dir", "Mario.dir"}, log) == 1);
+    assert(fs::exists(f.root / "PPSA99200") && fs::exists(f.root / "PPSA99201"));
+    assert(!fs::exists(f.root / "PPSA99202"));
+    assert(logged.size() == 1 && logged[0].find("PPSA99202") != std::string::npos);
+    // Create migrates both legacy layouts to the key and keeps the same title ID.
+    assert(Create(f.root.string(), f.tmpl.string(), "/a/roms/Zelda/base/", "Zelda", "EglantinePS5 1.2.3", f.icon) ==
+           "PPSA99200");
+    assert(Slurp(f.root / "PPSA99200" / "forwarder.json") == ForwarderJson("Zelda.dir", "EglantinePS5 1.2.3"));
+    assert(Create(f.root.string(), f.tmpl.string(), "/a/roms/Mario/updates/65536/", "Mario", "EglantinePS5 1.2.3",
+                  f.icon) == "PPSA99201");
+    assert(Slurp(f.root / "PPSA99201" / "forwarder.json") == ForwarderJson("Mario.dir", "EglantinePS5 1.2.3"));
+    // A migrated extracted tile whose game left the live list is swept.
+    assert(SweepOrphans(f.root.string(), {"Zelda.dir"}, log) == 1);
+    assert(fs::exists(f.root / "PPSA99200") && !fs::exists(f.root / "PPSA99201"));
+}
+
 void CheckWriteRemoveSweep()
 {
     const fs::path base = fs::temp_directory_path() / ("forwarder-check-" + std::to_string(getpid()));
@@ -286,6 +520,14 @@ int main()
     CheckTitleIds();
     CheckPng();
     CheckCoverPng();
+    CheckKeyOf();
+    CheckCreateKey();
+    CheckLegacyAbsolutePath();
+    CheckExtractedFoldersDistinct();
+    CheckIncompleteSweep();
+    CheckSourceTile();
+    CheckLegacySourceTiles();
+    CheckExtractedLayouts();
     CheckWriteRemoveSweep();
     CheckSweepMatchesBasename();
     std::puts("forwarder tile check passed");

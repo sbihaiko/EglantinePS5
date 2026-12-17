@@ -16,6 +16,7 @@
 #include <exception>
 #include "assets_dir.h"
 #include "forwarded_launch.h"
+#include "forwarder_tile.h"
 #include "gpu_failure.h"
 #include "guest_fault.h"
 #include "jit_list.h"
@@ -80,6 +81,8 @@ extern "C" void eden_swap_session(int allowed) __attribute__((weak));
 #ifdef PS5_NATIVE
 #include "native_directory.h"
 #include "extracted_game.h"
+#include "nfs/nfs.h"
+#include "ntfs/ntfsfs.h"
 #include "cache_budget.h"
 #include "guest_clock.h"
 #include "performance.h"
@@ -240,6 +243,109 @@ static void MoveGameFilesOutOfTheApp() {
     if (!saved.empty()) (void)Eden::SaveAssetsDir(to);
     Eden::Report("game files", (std::to_string(moved) + " folders moved from " + from + " to " + to +
                                 ", where an update of the app leaves them alone").c_str());
+}
+#endif
+
+#ifdef PS5_NATIVE
+// The game file at a path: the file itself, or the exefs/main of an extracted folder (also when
+// the path is a key <folder>.dir or a legacy <Game>/base/, <Game>/updates/<n>/).
+static std::string LaunchPathFor(const std::string& path) {
+    std::string trimmed = path;
+    while (!trimmed.empty() && trimmed.back() == '/') trimmed.pop_back();
+    if (trimmed.empty()) return {};
+    for (const char* suffix : {"/base/exefs/main", "/exefs/main"})
+        if (Eden::FileExists(trimmed + suffix)) return trimmed + suffix;
+    if (trimmed.size() > 4 && trimmed.ends_with(".dir")) {
+        if (const std::string main = Eden::ExtractedGameMain(trimmed.substr(0, trimmed.size() - 4)); !main.empty())
+            return main;
+    }
+    if (const std::string main = Eden::ExtractedGameMain(trimmed); !main.empty()) return main;
+    if (Eden::FileExists(trimmed)) return trimmed;
+    return {};
+}
+
+// The game with this key under a games root (USB or NTFS <mount>/games, or an NFS share root):
+// the file with that name, or the exefs/main of a folder <name>.dir. Looks one folder down, as
+// UsbGames and NfsGames do.
+static std::string FindLaunchGameInRoot(const std::string& root, const std::string& key) {
+    if (root.empty() || key.empty() || !Eden::DirectoryExists(root)) return {};
+    std::vector<std::string> folders{root};
+    for (std::size_t f = 0; f < folders.size(); ++f) {
+        std::error_code error;
+        for (const auto& entry : Eden::ReadNativeDirectory(folders[f], error)) {
+            const std::string name = entry.path().filename().string();
+            const std::string path = folders[f] + "/" + name;
+            struct stat info {};
+            if (stat(path.c_str(), &info) != 0) continue;
+            if (S_ISREG(info.st_mode)) {
+                if (name == key && Eden::ValidRomFilename(name) && !(name.size() > 4 && name.ends_with(".dir")))
+                    return path;
+            } else if (S_ISDIR(info.st_mode)) {
+                if (name + ".dir" == key) {
+                    if (const std::string main = Eden::ExtractedGameMain(path); !main.empty()) return main;
+                } else if (f == 0 && folders.size() < 64) {
+                    folders.push_back(path);
+                }
+            }
+        }
+    }
+    return {};
+}
+
+// Mounts the NFS shares of config/nfs.txt (the addresses Settings > NFS shares writes) so a
+// forwarded launch finds a game kept there.
+static void MountNfsSharesAtLaunch() {
+    std::string text;
+    if (std::ifstream file{Eden::ConfigFile("nfs.txt")}) {
+        std::string line;
+        while (std::getline(file, line)) {
+            if (const auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);
+            while (!line.empty() &&
+                   (line.back() == ' ' || line.back() == '\t' || line.back() == '\r' || line.back() == '\n'))
+                line.pop_back();
+            const auto first = line.find_first_not_of(" \t");
+            if (first == std::string::npos) continue;
+            text += (text.empty() ? "" : "\n") + line.substr(first);
+        }
+    }
+    if (text.empty()) return;
+    nfs_set_index_dir((Eden::ConfigDir() + "/nfs-index").c_str());
+    char error[512]{};
+    (void)nfs_set_shares(text.c_str(), error, sizeof(error));
+    (void)nfs_mount_all(8000);
+}
+
+// The forwarded game path: as written (in roms/ or absolute), then by its stable key in roms/,
+// on the NFS shares (mounted first), on the USB drives and on NTFS disks, in the library's order.
+static std::string ResolveLaunchRom(const std::string& rom) {
+    std::string wanted = rom;
+    while (!wanted.empty() && (wanted.back() == ' ' || wanted.back() == '\r' || wanted.back() == '\n'))
+        wanted.pop_back();
+    if (wanted.empty()) return {};
+    const std::string roms_dir = Eden::AssetsPath("roms");
+    if (const std::string direct = Eden::ResolveForwardedRom(wanted, roms_dir); !direct.empty())
+        if (const std::string found = LaunchPathFor(direct); !found.empty()) return found;
+    const std::string key = Eden::Forwarder::KeyOf(wanted);
+    if (key.empty()) return {};
+    if (const std::string found = LaunchPathFor(roms_dir + "/" + key); !found.empty()) return found;
+    // NFS shares are mounted first, then searched at the share root and one folder down.
+    MountNfsSharesAtLaunch();
+    static char shares[NFS_MAX_SHARES][NFS_PATH_MAX];
+    const int share_count = nfs_mount_points(shares, NFS_MAX_SHARES);
+    for (int i = 0; i < share_count; ++i)
+        if (const std::string found = FindLaunchGameInRoot(shares[i], key); !found.empty()) return found;
+    for (int drive = 0; drive < 8; ++drive)
+        if (const std::string found = FindLaunchGameInRoot("/mnt/usb" + std::to_string(drive) + "/games", key);
+            !found.empty())
+            return found;
+    // NTFS disks are read by the app: look for them (a disk may be plugged in), then search each.
+    (void)ntfsfs_scan();
+    static char volumes[NTFSFS_MAX_VOLUMES][NTFSFS_PATH_MAX];
+    const int volume_count = ntfsfs_mount_points(volumes, NTFSFS_MAX_VOLUMES);
+    for (int i = 0; i < volume_count; ++i)
+        if (const std::string found = FindLaunchGameInRoot(std::string{volumes[i]} + "/games", key); !found.empty())
+            return found;
+    return {};
 }
 #endif
 
@@ -543,10 +649,12 @@ int main(int argc, char** argv) {
         std::string forwarded_game;
         bool forwarded_session = false;
         if (!forwarded.rom.empty() && last_crash.report.empty()) {
-            std::string path = Eden::ResolveForwardedRom(forwarded.rom, Eden::AssetsPath("roms"));
-            if (const auto main = Eden::ExtractedGameMain(path); !main.empty()) path = main;
-            if (!path.empty() && Eden::FileExists(path)) forwarded_game = path;
-            else launch_error = "Forwarded game not found: " + (path.empty() ? forwarded.rom : path);
+            if (std::string path = ResolveLaunchRom(forwarded.rom); !path.empty() && Eden::FileExists(path))
+                forwarded_game = path;
+            else {
+                const std::string missing = Eden::ResolveForwardedRom(forwarded.rom, Eden::AssetsPath("roms"));
+                launch_error = "Forwarded game not found: " + (missing.empty() ? forwarded.rom : missing);
+            }
             Eden::BootTrace::Line("forwarded game: %s", forwarded_game.empty() ? "not found" : "found");
         }
         // One-shot test launch without a controller: /data/eglantineps5/autoboot.txt names a game
@@ -559,9 +667,8 @@ int main(int argc, char** argv) {
             if (std::getline(request_file, rom)) {
                 request_file.close();
                 if (std::remove(request_path.c_str()) == 0) {
-                    std::string path = Eden::ResolveForwardedRom(rom, Eden::AssetsPath("roms"));
-                    if (const auto main = Eden::ExtractedGameMain(path); !main.empty()) path = main;
-                    if (!path.empty() && Eden::FileExists(path)) forwarded_game = path;
+                    if (const std::string path = ResolveLaunchRom(rom); !path.empty() && Eden::FileExists(path))
+                        forwarded_game = path;
                     Eden::BootTrace::Line("autoboot.txt game: %s", forwarded_game.empty() ? "not found" : "found");
                 }
             }

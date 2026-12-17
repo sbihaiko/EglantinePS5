@@ -187,14 +187,17 @@ struct Json
     }
 };
 
-// The target and the arguments of a forwarder.json. Other keys are skipped.
-bool ParseForwarder(std::string_view text, std::string &target, std::vector<std::string> &args)
+// The target, the arguments and the source of a forwarder.json. Other keys are skipped.
+bool ParseForwarder(std::string_view text, std::string &target, std::vector<std::string> &args,
+                    std::string *source = nullptr)
 {
     Json json{text};
     if (!json.Eat('{'))
         return false;
     bool has_target = false;
     args.clear();
+    if (source != nullptr)
+        source->clear();
     if (json.Eat('}'))
         return false;
     for (;;)
@@ -226,6 +229,11 @@ bool ParseForwarder(std::string_view text, std::string &target, std::vector<std:
                         return false;
                 }
             }
+        }
+        else if (key == "source" && source != nullptr)
+        {
+            if (!json.String(*source))
+                return false;
         }
         else if (!json.Skip())
         {
@@ -354,10 +362,14 @@ std::string ZlibStored(const std::string &raw)
 
 } // namespace
 
-std::string ForwarderJson(std::string_view rom, std::string_view creator)
+std::string ForwarderJson(std::string_view rom, std::string_view creator, std::string_view source)
 {
-    return "{\"format\":" + Quote(kFormat) + ",\"target\":" + Quote(kTarget) + ",\"args\":[\"--rom\"," + Quote(rom) +
-           "],\"creator\":" + Quote(creator) + "}";
+    std::string json = "{\"format\":" + Quote(kFormat) + ",\"target\":" + Quote(kTarget) + ",\"args\":[\"--rom\"," +
+                       Quote(rom) + "],\"creator\":" + Quote(creator);
+    if (!source.empty())
+        json += ",\"source\":" + Quote(source);
+    json += '}';
+    return json;
 }
 
 std::string ParamJson(std::string_view title_id, std::string_view name)
@@ -404,7 +416,8 @@ bool IsForwarderFor(std::string_view forwarder_json, std::string_view rom)
     std::vector<std::string> args;
     if (!ParseForwarder(forwarder_json, target, args) || std::string_view{target} != kTarget)
         return false;
-    return !rom.empty() && RomOf(args) == rom;
+    const std::string key = KeyOf(rom);
+    return !key.empty() && key == KeyOf(RomOf(args));
 }
 
 std::string PlaceholderPng()
@@ -503,10 +516,19 @@ std::string CoverPng(const std::string &tga_path)
 }
 
 std::string Create(const std::string &root, const std::string &template_dir, std::string_view rom,
-                   std::string_view name, std::string_view creator, std::string_view png)
+                   std::string_view name, std::string_view creator, std::string_view png,
+                   std::string_view source)
 {
-    if (std::string existing = FolderFor(root, rom); !existing.empty())
+    const std::string key = KeyOf(rom);
+    if (key.empty())
+        return {};
+    if (std::string existing = FolderFor(root, key); !existing.empty())
+    {
+        // A tile from an earlier version may still hold the absolute path or no source tag: rewrite
+        // its forwarder.json with the stable key and the source, keeping its title ID.
+        (void)WriteFile(fs::path{root} / existing / "forwarder.json", ForwarderJson(key, creator, source));
         return existing;
+    }
     if (png.empty())
         return {};
 
@@ -535,7 +557,7 @@ std::string Create(const std::string &root, const std::string &template_dir, std
                   fs::copy_options::overwrite_existing, ec);
     if (ec)
         return abandon();
-    if (!WriteFile(stage / "forwarder.json", ForwarderJson(rom, creator)) ||
+    if (!WriteFile(stage / "forwarder.json", ForwarderJson(key, creator, source)) ||
         !WriteFile(stage / "sce_sys" / "param.json", ParamJson(id, name)) ||
         !WriteFile(stage / "sce_sys" / "icon0.png", png))
         return abandon();
@@ -571,8 +593,20 @@ int Remove(const std::string &root, std::string_view rom)
 }
 
 int SweepOrphans(const std::string &root, const std::vector<std::string> &live_roms,
-                 const std::function<void(const std::string &)> &log)
+                 const std::function<void(const std::string &)> &log, bool complete)
 {
+    if (!complete || live_roms.empty())
+        return 0;
+    std::vector<std::string> live_keys;
+    live_keys.reserve(live_roms.size());
+    for (const std::string &live : live_roms)
+    {
+        std::string key = KeyOf(live);
+        if (!key.empty())
+            live_keys.push_back(std::move(key));
+    }
+    if (live_keys.empty())
+        return 0;
     int removed = 0;
     std::error_code ec;
     for (const fs::directory_entry &entry : fs::directory_iterator(root, ec))
@@ -582,20 +616,17 @@ int SweepOrphans(const std::string &root, const std::vector<std::string> &live_r
         if (!entry.is_directory(is_dir_ec) || !ReadFile(entry.path() / "forwarder.json", json))
             continue;
         std::string target;
+        std::string source;
         std::vector<std::string> args;
-        if (!ParseForwarder(json, target, args) || std::string_view{target} != kTarget)
+        if (!ParseForwarder(json, target, args, &source) || std::string_view{target} != kTarget)
             continue;
+        // A game on USB, NFS or NTFS is not in every scan: its tile stays until the user removes it.
         const std::string rom = RomOf(args);
-        if (rom.empty())
+        if (!source.empty() || rom.starts_with("/mnt/usb") || rom.starts_with("/nfs/") ||
+            rom.starts_with("/ntfs/"))
             continue;
-        // A stored full path changes with a reinstall, a reboot or another assets folder, so the
-        // game is matched by its file name. Two games with the same file name keep their shortcut
-        // while either one is present: a stale path cannot say which folder still holds it.
-        const std::string rom_name = fs::path(rom).filename().string();
-        const auto matches = [&](const std::string &live) {
-            return !live.empty() && fs::path(live).filename().string() == rom_name;
-        };
-        if (std::find_if(live_roms.begin(), live_roms.end(), matches) != live_roms.end())
+        const std::string key = KeyOf(rom);
+        if (key.empty() || std::find(live_keys.begin(), live_keys.end(), key) != live_keys.end())
             continue;
         std::error_code remove_ec;
         fs::remove_all(entry.path(), remove_ec);
