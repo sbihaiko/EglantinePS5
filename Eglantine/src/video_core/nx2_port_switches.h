@@ -280,9 +280,16 @@ inline std::atomic<bool> g_write_serial{false};
 // - EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE=1: an acquire held back by a queued write waits only for
 //   that write's target on GPUBack and re-checks without a drain, and an at-least release whose
 //   word already matches settles without a drain. Off, both drain as before.
+// - EDEN_NX2_PORT_GPU_CHANGED=1: the graphics back handle cache keeps its resolved handles over
+//   a GPU dirty serial change and revalidates only the watched constant buffer spans. Off, the
+//   back reads handles again as before.
+// - EDEN_NX2_PORT_CUR_DEL=1: the back reads BufferDeletions once after the buffer updates and
+//   stores the new serial in its cache. Off, the pre-PR two-read update runs when the cache is on.
 inline std::atomic<bool> g_vertex_bind_fast_check{false};
 inline std::atomic<bool> g_note_tracked_write{false};
 inline std::atomic<bool> g_wait_until_on_engine{false};
+inline std::atomic<bool> g_gpu_changed{false};
+inline std::atomic<bool> g_cur_del{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -410,6 +417,8 @@ inline void ReadSwitch() {
                                std::memory_order_relaxed);
     g_wait_until_on_engine.store(Parse("EDEN_NX2_PORT_WAIT_UNTIL_ON_ENGINE"),
                                  std::memory_order_relaxed);
+    g_gpu_changed.store(Parse("EDEN_NX2_PORT_GPU_CHANGED"), std::memory_order_relaxed);
+    g_cur_del.store(Parse("EDEN_NX2_PORT_CUR_DEL"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -916,6 +925,20 @@ inline void ReadSwitch() {
 /// settles without draining. Off, both drain as before.
 [[nodiscard]] inline bool WaitUntilOnEngine() noexcept {
     return g_wait_until_on_engine.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_GPU_CHANGED=1: the graphics back handle cache survives a GPU dirty serial change
+/// and revalidates only its watched constant buffer spans. Read once when a pipeline is built.
+/// Off, the back resolves every handle on each draw, as before.
+[[nodiscard]] inline bool GpuChanged() noexcept {
+    return g_gpu_changed.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_CUR_DEL=1: the back reads BufferDeletions once after the buffer updates and
+/// stores the new serial in its cache. Read once when a pipeline is built. Off, the pre-PR
+/// two-read update runs when the back cache is on.
+[[nodiscard]] inline bool CurDel() noexcept {
+    return g_cur_del.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

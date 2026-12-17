@@ -25,6 +25,8 @@
 #include "video_core/buffer_cache/command_arena.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/evicted_pointer_slots.h"
+#include "video_core/nx2_back_cache.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_same_state.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/pipeline_build.h"
@@ -640,6 +642,29 @@ private:
     std::array<std::array<std::pair<u16, u16>, Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
                NUM_STAGES>
         handle_word_index{};
+    /// EDEN_NX2_PORT_GPU_CHANGED (#158): a handle read that goes through an indirect storage
+    /// pointer or a handle program, so a GPU or tracked write can change it.
+    bool back_has_indirect_reads{};
+    /// Per-pipeline ConfigureBack cache: reuses the resolved texture and image handles while the
+    /// watched constant buffer spans and dirty serials hold. A GPU dirty serial change does not
+    /// discard the cache; each watched span is revalidated against the GPU-written bitmap.
+    struct BackCache {
+        const Tegra::Engines::Maxwell3D* engine{};
+        const Tegra::MemoryManager* memory{};
+        const void* channel_id{};
+        u64 host_serial{};
+        u64 deletions{};
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 gpu_serial{};
+        u64 sync_serial{};
+        boost::container::small_vector<VideoCommon::Nx2BackCache::CbufSnapshot, 8> cbufs;
+        boost::container::small_vector<u32, 24> handles;
+        bool valid{};
+    } back_cache{};
+    /// Switches of Lichii PR 3231 (#158), read once when the pipeline is built.
+    bool back_gpu_changed_on{VideoCore::PortSwitches::GpuChanged()};
+    bool back_cur_del_on{VideoCore::PortSwitches::CurDel()};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
     std::vector<VideoCommon::SamplerId> delta_samplers;
     /// A descriptor whose handles the captured Configure computed at draw time: the descriptor
