@@ -457,7 +457,7 @@ void Launcher::press_library(Key key)
         }
         {
             Game &chosen = games_[static_cast<std::size_t>(library_.selected)];
-            const bool pinned = services_.set_pinned(chosen.title_id, !chosen.pinned);
+            const bool pinned = services_.set_home_shortcut(chosen, !chosen.pinned);
             chosen.pinned = pinned;
             say(pinned ? tr("Added to the home screen.") : tr("Removed from the home screen."), true);
             cue(Cue::toggle);

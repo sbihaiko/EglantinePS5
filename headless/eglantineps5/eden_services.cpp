@@ -1296,12 +1296,12 @@ bool EdenServices::set_docked(std::uint64_t title_id, bool docked) {
     return Eden::SaveGameDocked(title_id, docked);
 }
 
-bool EdenServices::set_pinned(std::uint64_t title_id, bool pinned) {
-    if (!title_id) return false;
-    const GameSettings saved = Eden::LoadGameSettings(title_id);
+bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool pinned) {
+    if (!game.title_id) return false;
+    const GameSettings saved = Eden::LoadGameSettings(game.title_id);
     GameSettings value = saved;
     value.pinned = pinned;
-    return Eden::SaveGameSettings(title_id, value);
+    return Eden::SaveGameSettings(game.title_id, value);
 }
 
 static_assert(pe::ui::kGameButtons == Eden::kGameButtons && pe::ui::kPadButtons == Eden::kPadButtons &&
