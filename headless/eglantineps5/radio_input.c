@@ -2,8 +2,10 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define INPUT_QUEUE_SIZE 64U
 #define PAD_SAMPLE_SIZE 120U
@@ -15,6 +17,10 @@
 #define STICK_REPEAT_MS UINT64_C(110)
 #define MAX_PLAYERS 4U
 #define USER_SCAN_MS UINT64_C(500)
+/* PoorDS4 (v0.2.0) reloads its reader and rediscovery when this file appears. */
+#define POORDS4_SUPERVISOR_FILE "/data/poords4/game-pad-bridge-supervisor.txt"
+#define POORDS4_RESET_FILE "/data/poords4/reset-game-pad-bridge"
+#define POORDS4_RESET_COOLDOWN_MS UINT64_C(2000)
 
 typedef struct {
     uint32_t button;
@@ -73,6 +79,12 @@ static int32_t player_user[MAX_PLAYERS] = {-1, -1, -1, -1};
 static int32_t player_handle[MAX_PLAYERS] = {-1, -1, -1, -1};
 static unsigned connected_players;
 static uint64_t user_scan_at;
+/* A change in the signed-in users or the connected pads asks PoorDS4 to rediscover controllers. */
+static int32_t seen_users[MAX_PLAYERS] = {-1, -1, -1, -1};
+static unsigned seen_players;
+static int have_poor_snapshot;
+static int have_player_snapshot;
+static uint64_t poor_reset_at;
 
 static uint64_t monotonic_milliseconds(void)
 {
@@ -164,12 +176,32 @@ static void close_player(unsigned player)
     connected_players &= ~(1U << player);
 }
 
+/* Asks a running PoorDS4 to reload its reader and rediscover controllers (its own reset file,
+   the same action as holding L1 + R1 + L2 + R2). Without PoorDS4 the file is never created. */
+static void poords4_request_reset(void)
+{
+    const uint64_t now = monotonic_milliseconds();
+    if(have_poor_snapshot && now < poor_reset_at + POORDS4_RESET_COOLDOWN_MS) return;
+    poor_reset_at = now;
+    if(access(POORDS4_SUPERVISOR_FILE, F_OK) != 0) return;
+    FILE * trigger = fopen(POORDS4_RESET_FILE, "wb");
+    if(trigger != NULL) fclose(trigger);
+}
+
 /* Players 2-4 follow the signed-in users: one leaves when their user signs out, and a new user
    takes the first free slot. */
 static void scan_users(void)
 {
     login_user_list_t list = {{-1, -1, -1, -1}};
     if(sceUserServiceGetLoginUserIdList(&list) < 0) return;
+    if(have_poor_snapshot) {
+        for(unsigned i = 0; i < MAX_PLAYERS; ++i) {
+            if(list.user_id[i] == seen_users[i]) continue;
+            poords4_request_reset();
+            break;
+        }
+    }
+    for(unsigned i = 0; i < MAX_PLAYERS; ++i) seen_users[i] = list.user_id[i];
     for(unsigned player = 1; player < MAX_PLAYERS; ++player) {
         if(player_handle[player] < 0) continue;
         bool signed_in = false;
@@ -213,6 +245,10 @@ static void poll_players(void)
         else
             connected_players &= ~(1U << player);
     }
+    if(have_player_snapshot && have_poor_snapshot && connected_players != seen_players)
+        poords4_request_reset();
+    seen_players = connected_players;
+    have_player_snapshot = 1;
 }
 
 #ifdef EDEN_DEV_ROM_ID
@@ -246,7 +282,20 @@ bool radio_input_init(void)
     player_user[0] = user_id;
     player_handle[0] = pad_handle;
     connected_players = 0;
+    seen_players = 0;
     user_scan_at = 0;
+    have_poor_snapshot = 0;
+    have_player_snapshot = 0;
+    poor_reset_at = 0;
+    {
+        login_user_list_t list = {{-1, -1, -1, -1}};
+        if(sceUserServiceGetLoginUserIdList(&list) == 0) {
+            for(unsigned i = 0; i < MAX_PLAYERS; ++i) seen_users[i] = list.user_id[i];
+        } else {
+            for(unsigned i = 0; i < MAX_PLAYERS; ++i) seen_users[i] = -1;
+        }
+    }
+    have_poor_snapshot = 1;
     return true;
 }
 
