@@ -11,10 +11,10 @@ adapter offers when `EDEN_CATALOG_SMB_READ=1`. The example catalog is in
 2. Run the script from the repository root:
 
    ```sh
-   python3 -B tools/start-samba-share.py
+   sh tools/start-samba-share.sh
    ```
 
-   The script serves the folder `.scratch/smb-share` with the known test file `smb-test.nsp`
+   The shell script runs `tools/start-samba-share.py`. The script serves the folder `.scratch/smb-share` with the known test file `smb-test.nsp`
    (4096 bytes, SHA-256
    `7486da8f1e13943fae21a0b043f1e99640d7d8ebafb25266478b5cddae1272b5`). It starts the
    container `eglantineps5-smb-share` from the image `dperson/samba` and prints the address and
