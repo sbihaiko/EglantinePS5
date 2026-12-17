@@ -717,15 +717,15 @@ jobs:
       # #139: every other case of tests runs here, before the source is reverted. The empty ICD
       # paths give the loader no driver, so each device case skips (its helper skips when no device
       # starts) and each device-free case runs and must pass. The device runs above keep lavapipe.
-      # The [gpu_split_dependencies] cases start a GpuSplit back thread that drives GPURender and
-      # crash without a Vulkan device; they are device cases and stay on the lavapipe runs above.
-      # The [buffer_ports] cases build Tegra::GPU/MemoryManager state that aborts without a
-      # Vulkan device; they are device cases too and stay on the lavapipe runs above.
+      # The [gpu_split_dependencies] and [gpu_split_dispatch] cases start a GpuSplit back thread
+      # that drives GPURender and crash without a Vulkan device; they are device cases and stay on
+      # the lavapipe runs above. The [buffer_ports] cases build Tegra::GPU/MemoryManager state that
+      # aborts without a Vulkan device; they are device cases too and stay on the lavapipe runs above.
       - name: Run every device-free case of tests
         run: |
           start=$SECONDS
           VK_ICD_FILENAMES=/nonexistent/no-icd.json VK_DRIVER_FILES=/nonexistent/no-icd.json \
-            "$RUNNER_TEMP/build-vulkan/bin/tests" "~[gpu_split_dependencies]" "~[buffer_ports]" \
+            "$RUNNER_TEMP/build-vulkan/bin/tests" "~[gpu_split_dependencies]" "~[gpu_split_dispatch]" "~[buffer_ports]" \
             > "$RUNNER_TEMP/device-free.log" 2>&1 || {
             cat "$RUNNER_TEMP/device-free.log"; exit 1; }
           tail -n 3 "$RUNNER_TEMP/device-free.log"
