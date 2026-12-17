@@ -2022,6 +2022,14 @@ class CollectReceiver final : public Receiver {
     }
     bool take(const void* bytes, std::size_t size) override {
         if (stopped_fn && stopped_fn()) return false;
+        if (stop_after != 0) {
+            if (data.size() >= stop_after) return false;
+            const std::size_t room = stop_after - data.size();
+            if (size >= room) {
+                data.append(static_cast<const char*>(bytes), room);
+                return false;
+            }
+        }
         data.append(static_cast<const char*>(bytes), size);
         return true;
     }
@@ -2031,6 +2039,7 @@ class CollectReceiver final : public Receiver {
     int begin_calls = 0;
     bool saw_from_start = false;
     bool reject_begin = false;
+    std::size_t stop_after = 0;
     std::function<bool()> stopped_fn;
 };
 
@@ -3348,6 +3357,126 @@ void SmbSourceChecks(const std::string& smb_url, const fs::path& base) {
     }
 }
 
+// The example HTTP directory catalog (#165) against a temporary folder served as a directory
+// listing with Range support. The catalog is copied from tools/catalog-examples/http-directory, so
+// the host check uses the same files a player uploads to the console.
+void ExampleCatalogCheck(const fs::path& example, const std::string& url, const fs::path& directory,
+                         const fs::path& base, const std::string& ftp_port) {
+    RegisterLuaCatalogAdapter();
+    const fs::path work = base / "example-catalog-check";
+    fs::remove_all(work);
+    const fs::path catalogs = work / "catalogs";
+    fs::create_directories(catalogs);
+    std::error_code copy_error;
+    fs::copy(example, catalogs / "http-directory", fs::copy_options::recursive, copy_error);
+    Expect(!copy_error, "#165: the example catalog folder copies to the test catalogs folder");
+    if (copy_error) std::fprintf(stderr, "example catalog copy error: %s\n", copy_error.message().c_str());
+
+    std::string error;
+    auto source = OpenLua(catalogs, "http-directory",
+                          {{"type", "catalog:http-directory"}, {"name", "HTTP Directory"}, {"url", url}}, &error);
+    if (source == nullptr) std::fprintf(stderr, "example catalog open error: %s\n", error.c_str());
+    Expect(source != nullptr, "#165: the example lua catalog opens through the registry and adapter");
+    if (source == nullptr) return;
+
+    std::vector<SourceGame> games;
+    std::string list_error;
+    const bool listed = source->list(&games, &list_error, [] { return false; });
+    if (!listed) std::fprintf(stderr, "example catalog list error: %s\n", list_error.c_str());
+    Expect(listed && games.size() == 1, "#165: the example catalog lists the folder's one game");
+    if (!listed || games.size() != 1) return;
+
+    const std::string game_name = "Example Game [0100000000010000][v0].nsp";
+    const std::string update_name = "Example Game [0100000000010800][v65536].nsp";
+    const SourceGame& game = games[0];
+    const SourceFile* game_file = nullptr;
+    const SourceFile* update_file = nullptr;
+    for (const SourceFile& file : game.files) {
+        if (file.name == game_name && file.kind == FileKind::game) game_file = &file;
+        if (file.name == update_name && file.kind == FileKind::update) update_file = &file;
+    }
+    Expect(game.id == "0100000000010000" && game.name == "Example Game" &&
+               game.title_id == "0100000000010000" && !game.identified && game.ids.empty() &&
+               game.cover.empty(),
+           "#165: the example catalog uses the file's name and title ID and sets no cover or identified field");
+    const std::size_t game_size = 10u * 1024u * 1024u;
+    Expect(game.files.size() == 2 && game_file != nullptr && game_file->size == game_size &&
+               game_file->hash_algorithm == HashAlgorithm::none && game_file->hash.empty() &&
+               update_file != nullptr && update_file->size == 4567 &&
+               update_file->hash_algorithm == HashAlgorithm::none && update_file->hash.empty(),
+           "#165: the example catalog lists the game and its update with HEAD sizes and no hashes or DLC");
+    if (game_file == nullptr || update_file == nullptr || game.files.size() != 2) return;
+
+    std::string picture;
+    const bool covered = source->cover(game, &picture, [] { return false; });
+    Expect(!covered, "#165: the example catalog has no covers");
+
+    const std::string expected = Read(directory / game_name);
+    Expect(!expected.empty(), "#165: the served folder holds the game file's bytes");
+    if (expected.empty()) return;
+
+    const fs::path downloads = work / "downloads";
+    fs::create_directories(downloads);
+    const fs::path full_path = downloads / "full.nsp";
+    DiskReceiver full_receiver(full_path);
+    std::string fetch_error;
+    const bool fetched = source->fetch(game, *game_file, 0, full_receiver, &fetch_error);
+    full_receiver.close();
+    if (!fetched) std::fprintf(stderr, "example catalog fetch error: %s\n", fetch_error.c_str());
+    Expect(fetched && !full_receiver.saw_from_start && full_receiver.begin_calls == 1 &&
+               Read(full_path) == expected,
+           "#165 AC10: the example catalog's full download equals the file in the folder");
+
+    const std::size_t cutoff = expected.size() / 2;
+    CollectReceiver stop_receiver;
+    stop_receiver.stop_after = cutoff;
+    std::string stop_error;
+    const bool stopped = source->fetch(game, *game_file, 0, stop_receiver, &stop_error);
+    Expect(!stopped && stop_receiver.data.size() == cutoff &&
+               stop_receiver.data == expected.substr(0, cutoff),
+           "#165 AC10: the example catalog download stops in the middle");
+
+    const fs::path resume_path = downloads / "resume.nsp";
+    Write(resume_path, stop_receiver.data);
+    DiskReceiver resume_receiver(resume_path);
+    std::string resume_error;
+    const bool resumed = source->fetch(game, *game_file, cutoff, resume_receiver, &resume_error);
+    resume_receiver.close();
+    if (!resumed) std::fprintf(stderr, "example catalog resume error: %s\n", resume_error.c_str());
+    Expect(resumed && !resume_receiver.saw_from_start && resume_receiver.begin_calls == 1 &&
+               Read(resume_path) == expected,
+           "#165 AC10: resuming from an offset gives a file on disk equal to the file in the folder");
+
+    // Seam 1: the download sources facade queues the example catalog's game, stops it in the
+    // middle, resumes it, and writes the whole file to the game files folder.
+    const Paths paths = MakePaths(work);
+    WriteSources(paths, ftp_port, nlohmann::json{{"type", "catalog:http-directory"}, {"name", "HTTP"}, {"url", url}}.dump());
+    Eden::Remote::Start(paths, CopyCover, ListFolder);
+    const bool online = WaitFor([] { return SourceOf("http").online && !SourceOf("http").refreshing; }, 5);
+    Expect(online, "#165: the remote facade lists the example catalog's games");
+    if (online) {
+        Game remote_game;
+        Expect(Find("http", game.id, &remote_game) && remote_game.name == "Example Game" &&
+                   remote_game.file == game_name,
+               "#165: the remote facade has the example catalog's game");
+        Expect(Enqueue("http", game.id, false), "#165: the example catalog's game is queued");
+        const std::uint64_t stop_at = 6u * 1024u * 1024u;
+        Expect(WaitFor([&] {
+                   const Download download = Find(Downloads(), "http", game.id);
+                   return download.state == State::downloading && download.done >= stop_at;
+               }, 10),
+               "#165: the example catalog's download starts");
+        Expect(Pause("http", game.id) &&
+                   WaitFor([&] { return Find(Downloads(), "http", game.id).state == State::paused; }, 10),
+               "#165 AC10: the example catalog's download stops in the middle");
+        Expect(Resume("http", game.id) && WaitFor([&] { return !Queued("http", game.id); }, 20),
+               "#165 AC10: the example catalog's download resumes and finishes");
+        Expect(Read(fs::path(paths.roms) / game_name) == expected,
+               "#165 AC10: the resumed file on disk equals the file in the folder");
+    }
+    Eden::Remote::Stop();
+}
+
 int main(int argc, char** argv) {
     Identity();
     RommBackend();
@@ -3364,6 +3493,8 @@ int main(int argc, char** argv) {
     if (argc >= 5) LuaCatalogChecks(argv[4], fs::path(argv[2]), argv[3]);
     if (argc >= 6) FtpSourceChecks(argv[5], argv[3], fs::path(argv[2]));
     if (argc >= 6) SmbSourceChecks(argc >= 7 ? argv[6] : "", fs::path(argv[2]));
+    if (argc >= 10)
+        ExampleCatalogCheck(fs::path(argv[7]), argv[8], fs::path(argv[9]), fs::path(argv[2]), argv[3]);
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;

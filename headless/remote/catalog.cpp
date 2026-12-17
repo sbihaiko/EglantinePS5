@@ -3,6 +3,7 @@
 #include "remote/catalog.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -34,6 +35,11 @@ Registry& State() {
 std::map<std::string, CatalogAdapter*>& Adapters() {
     static auto* adapters = new std::map<std::string, CatalogAdapter*>;
     return *adapters;
+}
+
+std::string Lower(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
 }
 
 std::string TextOf(const Json& object, const char* key) {
@@ -294,6 +300,14 @@ const char* SettingTypeName(SettingType type) {
     case SettingType::boolean: return "bool";
     }
     return "text";
+}
+
+bool GameFileName(const std::string& name) {
+    if (name.size() < 5 || name.size() > 240) return false;
+    for (const unsigned char c : name)
+        if (c < 32 || c == 127 || c == '/' || c == '\\') return false;
+    const std::string extension = Lower(name.substr(name.size() - 4));
+    return extension == ".nsp" || extension == ".xci" || extension == ".nup";
 }
 
 void RegisterCatalogAdapter(const std::string& name, CatalogAdapter* adapter) {

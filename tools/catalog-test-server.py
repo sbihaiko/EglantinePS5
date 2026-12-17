@@ -2,7 +2,7 @@
 # EglantinePS5 - A local HTTP test server for the lua catalog adapter (#163).
 # Copyright (C) 2026 BlackBearReloaded
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""catalog-test-server.py <port file>
+"""catalog-test-server.py <port file> [<folder> [<chunk delay ms>]]
 
 For tools/check-remote.py: the HTTP answers headless/remote_check.cpp needs and a real server
 does not show on demand. Serves on 127.0.0.1 and a free port it writes to <port file>:
@@ -18,13 +18,20 @@ does not show on demand. Serves on 127.0.0.1 and a free port it writes to <port 
 - /stall: sends 64 KB of a 200 KB file, then nothing.
 - /never: sends headers for a 200 KB file, then nothing.
 - /slow: sends a few bytes every 100 ms, so not stopped and not resumable.
+
+With <folder>, serves a directory listing like python3 -m http.server and serves each file in
+that folder with HEAD, GET and Range (206), for the example catalog (#165). The optional
+<chunk delay ms> pauses that long after each 64 KiB block, so a download can stop in the middle.
 """
 
 import hashlib
+import html
 import http.server
+import os
 import re
 import sys
 import time
+import urllib.parse
 
 
 def pattern(file_id, size):
@@ -143,9 +150,105 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_body(404, b"not found", "text/plain")
 
 
+class DirectoryHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    directory = ""
+    chunk_delay = 0.0
+
+    def log_message(self, *args):
+        pass
+
+    def send_body(self, status, body, content_type, head_only, headers=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
+
+    def listing(self):
+        links = []
+        for name in sorted(os.listdir(self.directory)):
+            if not os.path.isfile(os.path.join(self.directory, name)):
+                continue
+            quoted = urllib.parse.quote(name)
+            links.append('<li><a href="%s">%s</a></li>' % (quoted, html.escape(name)))
+        return ("<!DOCTYPE html><html><body><ul>%s</ul></body></html>" % "".join(links)).encode()
+
+    def target(self):
+        rel = urllib.parse.unquote(self.path.split("?", 1)[0]).lstrip("/")
+        if not rel:
+            return None
+        base = os.path.realpath(self.directory)
+        path = os.path.realpath(os.path.join(base, rel))
+        if os.path.commonpath([base, path]) != base or not os.path.isfile(path):
+            return None
+        return path
+
+    def serve(self, head_only):
+        target = self.target()
+        if target is None and self.path.split("?", 1)[0] == "/":
+            self.send_body(200, self.listing(), "text/html; charset=utf-8", head_only)
+            return
+        if target is None:
+            self.send_body(404, b"not found", "text/plain", head_only)
+            return
+        size = os.path.getsize(target)
+        start = 0
+        status = 200
+        headers = {}
+        match = re.match(r"bytes=(\d+)-$", self.headers.get("Range", ""))
+        if match:
+            start = int(match.group(1))
+            if start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status = 206
+            headers["Content-Range"] = "bytes %d-%d/%d" % (start, size - 1, size)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size - start))
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        if head_only:
+            return
+        try:
+            with open(target, "rb") as handle:
+                handle.seek(start)
+                while True:
+                    block = handle.read(65536)
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    self.wfile.flush()
+                    if self.chunk_delay:
+                        time.sleep(self.chunk_delay)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_HEAD(self):
+        self.serve(True)
+
+    def do_GET(self):
+        self.serve(False)
+
+
 def main():
     port_file = sys.argv[1]
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if len(sys.argv) > 2:
+        DirectoryHandler.directory = os.path.abspath(sys.argv[2])
+        if len(sys.argv) > 3:
+            DirectoryHandler.chunk_delay = float(sys.argv[3]) / 1000.0
+        handler = DirectoryHandler
+    else:
+        handler = Handler
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
     with open(port_file, "w") as out:
         out.write(str(server.server_port))

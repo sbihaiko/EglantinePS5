@@ -1,0 +1,13 @@
+{
+  "id": "http-directory",
+  "name": "HTTP directory listing",
+  "version": "1.0.0",
+  "contract": 1,
+  "adapter": "lua",
+  "entry": "catalog.lua",
+  "settings": [
+    { "key": "url", "label": "Folder URL", "type": "url", "required": true },
+    { "key": "user", "label": "User", "type": "text" },
+    { "key": "password", "label": "Password", "type": "secret" }
+  ]
+}

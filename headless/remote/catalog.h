@@ -37,6 +37,10 @@ struct CatalogType {
     std::vector<CatalogSetting> settings;
 };
 
+// True when a file name is one the console accepts for a game file: an NSP, XCI or NUP with a
+// plain name (no path separators or control characters, at most 240 characters).
+bool GameFileName(const std::string& name);
+
 // A catalog folder the registry refused, with why (English).
 struct RefusedCatalog {
     std::string id; // its folder name

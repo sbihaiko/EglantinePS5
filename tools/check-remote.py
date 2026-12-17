@@ -88,16 +88,29 @@ def build_smb2(work, c_compiler):
     return objects
 
 
+def pattern(file_id, size):
+    """The bytes remote_check.cpp's Pattern() makes: the same file on the host check and a server."""
+    return bytes(((i * 7 + file_id) & 0xFF) for i in range(size))
+
+
 def write_share(share):
     """The Samba share "games": the files of remote_check.cpp's Pattern(), the same bytes as the FTP source mock."""
-    def pattern(file_id, size):
-        table = bytes((i * 7 + file_id) & 0xFF for i in range(256))
-        return (table * (size // 256 + 1))[:size]
     (share / "Saves").mkdir(parents=True)
     (share / "Saves" / "note.txt").write_text("saves\n")
     (share / "Alpha Game.nsp").write_bytes(pattern(5, 7000))
     (share / "Beta.xci").write_bytes(pattern(6, 300))
     (share / "big.bin").write_bytes(pattern(7, 33 * 1024 * 1024))
+
+
+def write_example_games(games):
+    """The folder the example HTTP directory catalog (#165) reads: a game, its update, a DLC and a subfolder."""
+    games.mkdir(parents=True)
+    (games / "extra").mkdir()
+    (games / "Example Game [0100000000010000][v0].nsp").write_bytes(pattern(3, 10 * 1024 * 1024))
+    (games / "Example Game [0100000000010800][v65536].nsp").write_bytes(pattern(4, 4567))
+    (games / "Example Game [0100000000010801].nsp").write_bytes(pattern(5, 777))
+    (games / "extra" / "Other Game [0100000000020000][v0].nsp").write_bytes(pattern(6, 123))
+    (games / "readme.txt").write_text("not a game")
 
 
 def start_samba(share):
@@ -187,10 +200,15 @@ def main():
         ftp_port_file = work / "ftp-port"
         catalog_port_file = work / "catalog-port"
         ftp_source_port_file = work / "ftp-source-port"
+        directory_port_file = work / "directory-port"
+        example_games = work / "example-games"
+        write_example_games(example_games)
         server = subprocess.Popen([sys.executable, str(ROOT / "tools/romm-mock-server.py"), str(port_file)])
         ftp = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-mock-server.py"), str(ftp_port_file)])
         catalog = subprocess.Popen([sys.executable, str(ROOT / "tools/catalog-test-server.py"),
                                     str(catalog_port_file)])
+        directory = subprocess.Popen([sys.executable, str(ROOT / "tools/catalog-test-server.py"),
+                                      str(directory_port_file), str(example_games), "5"])
         ftp_source = subprocess.Popen([sys.executable, str(ROOT / "tools/ftp-source-mock-server.py"),
                                        str(ftp_source_port_file)])
         container = None
@@ -199,7 +217,7 @@ def main():
         try:
             for _ in range(100):
                 if all(f.exists() and f.read_text() for f in (port_file, ftp_port_file, catalog_port_file,
-                                                             ftp_source_port_file)):
+                                                             ftp_source_port_file, directory_port_file)):
                     break
                 time.sleep(0.05)
             files = work / "files"
@@ -207,6 +225,7 @@ def main():
             url = f"http://127.0.0.1:{port_file.read_text()}"
             catalog_url = f"http://127.0.0.1:{catalog_port_file.read_text()}"
             ftp_source_url = f"ftp://127.0.0.1:{ftp_source_port_file.read_text()}"
+            directory_url = f"http://127.0.0.1:{directory_port_file.read_text()}/"
             write_share(share)
             container, smb_port, reason = start_samba(share)
             if container is None and REQUIRED:
@@ -223,11 +242,12 @@ def main():
                    "EDEN_QUEUE_FINISHED": "1", "EDEN_QUEUE_SPACE_CHECK": "1",
                    "EDEN_QUEUE_SOURCE_REMOVED": "1"}
             return subprocess.run([str(binary), url, str(files), ftp_port_file.read_text(), catalog_url,
-                                   ftp_source_url, smb_url], timeout=240, env=env).returncode
+                                   ftp_source_url, smb_url, str(ROOT / "tools/catalog-examples/http-directory"),
+                                   directory_url, str(example_games)], timeout=240, env=env).returncode
         finally:
             if container is not None:
                 subprocess.run(["docker", "rm", "-f", container], capture_output=True)
-            for process in (server, ftp, catalog, ftp_source):
+            for process in (server, ftp, catalog, directory, ftp_source):
                 process.terminate()
                 process.wait()
             shutil.rmtree(share, ignore_errors=True)

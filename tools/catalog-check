@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# EglantinePS5 - Runs one lua catalog on the host against contract v1, as the emulator runs it (#165).
+# Copyright (C) 2026 BlackBearReloaded
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""catalog-check <catalog folder> [--set key=value]... [--save-dir DIR]
+
+Builds headless/catalog_check.cpp with the host's C++ compiler, the way tools/check-remote.py
+builds the emulator's download code, and runs the catalog in <folder> through the catalog registry
+and the lua adapter. Each operation (list, cover, fetch) prints as pass or fail. The exit code is 0
+only when every operation passes. A catalog the registry refuses exits 1 with the registry's
+reason. A build that lacks an input exits 2 and names the input. --save-dir writes the file that
+fetch assembled after a stop and a resume.
+
+Needs the inputs of tools/check-remote.py: libcurl and OpenSSL headers and libraries,
+nlohmann/json (nlohmann-json3-dev, or JSON_INCLUDE), the Lua 5.4.7 source (.deps after
+tools/deps.py fetch lua, or LUA_INCLUDE) and libsmb2 5.0.0 (.deps/libsmb2-5.0.0 after
+tools/deps.py fetch libsmb2, or SMB2_DIR). CURL_INCLUDE, OPENSSL_INCLUDE, CURL_LIBRARY and
+OPENSSL_LIBRARY name other places for them. The built binary is cached in the system temp folder.
+"""
+
+import hashlib
+import importlib.util
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HEADLESS = ROOT / "headless"
+CACHE = Path(tempfile.gettempdir()) / "eglantineps5-catalog-check"
+FLAGS = ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
+CPP_SOURCES = [
+    "catalog_check.cpp", "remote/catalog.cpp", "remote/lua/lua_adapter.cpp",
+    "remote/ftp_read.cpp", "remote/smb_read.cpp", "remote/switches.cpp",
+]
+C_SOURCES = ["remote/http.c"]
+
+
+def load_check_remote():
+    spec = importlib.util.spec_from_file_location("check_remote", ROOT / "tools/check-remote.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fail_build(reason):
+    print(f"catalog-check: cannot build: {reason}", file=sys.stderr)
+    sys.exit(2)
+
+
+def run(command):
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError:
+        fail_build("the compiler or linker stopped; its output is above")
+
+
+def inputs(remote):
+    paths = [
+        Path(__file__), HEADLESS / "catalog_check.cpp", *HEADLESS.glob("remote/**/*.h"),
+        *(HEADLESS / source for source in CPP_SOURCES + C_SOURCES),
+        *(remote.LUA / name for name in remote.LUA_SOURCES), *remote.LUA.glob("*.h"),
+        remote.SMB2_CONFIG / "config.h", *remote.SMB2.glob("lib/*.c"), *remote.SMB2.glob("lib/*.h"),
+        *remote.SMB2.glob("include/**/*.h"), *remote.SMB2.glob("include/*.h"),
+    ]
+    return sorted({path for path in paths if path.exists()})
+
+
+def cache_key(remote, includes):
+    digest = hashlib.sha256(repr((FLAGS, includes, str(remote.LUA), str(remote.SMB2))).encode())
+    for path in inputs(remote):
+        digest.update(str(path).encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def check_inputs(remote, compiler, includes):
+    if not remote.can_build(compiler, includes, "#include <curl/curl.h>\n"):
+        fail_build("no libcurl headers: install libcurl4-openssl-dev or set CURL_INCLUDE")
+    if not remote.can_build(compiler, includes, "#include <openssl/evp.h>\n"):
+        fail_build("no OpenSSL headers: install libssl-dev or set OPENSSL_INCLUDE")
+    if not remote.can_build(compiler, includes, "#include <nlohmann/json.hpp>\n"):
+        fail_build("no nlohmann/json.hpp: install nlohmann-json3-dev or set JSON_INCLUDE")
+    if not (remote.LUA / "lua.hpp").exists():
+        fail_build("the Lua 5.4 source is missing: run tools/deps.py fetch lua, or set LUA_INCLUDE")
+    if not (remote.SMB2 / "lib/init.c").exists():
+        fail_build("libsmb2 5.0.0 source is missing: run tools/deps.py fetch libsmb2, or set SMB2_DIR")
+
+
+def compile_binary(remote, work):
+    compiler = os.environ.get("HOST_CXX", "c++")
+    c_compiler = os.environ.get("HOST_CC", "cc")
+    includes = remote.includes_from_env([f"-I{HEADLESS}"])
+    if not os.environ.get("JSON_INCLUDE") and (json := remote.find_json()):
+        includes.append(f"-I{json}")
+    check_inputs(remote, compiler, includes)
+    includes.append(f"-I{remote.LUA}")
+    includes.append(f"-I{remote.SMB2 / 'include'}")
+    includes.append(f"-I{remote.SMB2 / 'include/smb2'}")
+
+    objects = []
+    for source in C_SOURCES:
+        objects.append(work / f"{source.replace('/', '_')}.o")
+        run([c_compiler, *FLAGS, "-DREMOTE_HTTP_HOST=1", *includes, "-c", str(HEADLESS / source), "-o",
+             str(objects[-1])])
+    for name in remote.LUA_SOURCES:
+        objects.append(work / f"lua-{name[:-2]}.o")
+        run([c_compiler, "-std=c99", "-O1", "-w", f"-I{remote.LUA}", "-c", str(remote.LUA / name), "-o",
+             str(objects[-1])])
+    objects.extend(remote.build_smb2(work, c_compiler))
+    for source in CPP_SOURCES:
+        objects.append(work / f"{source.replace('/', '_')}.o")
+        run([compiler, "-std=c++20", *FLAGS, "-fno-rtti", *includes, "-c", str(HEADLESS / source), "-o",
+             str(objects[-1])])
+    binary = work / "catalog-check"
+    run([compiler, *map(str, objects), *shlex.split(os.environ.get("CURL_LIBRARY", "-lcurl")),
+         *shlex.split(os.environ.get("OPENSSL_LIBRARY", "-lcrypto")), "-lm", "-pthread", "-o", str(binary)])
+    return binary
+
+
+def cached_binary():
+    remote = load_check_remote()
+    includes = remote.includes_from_env([f"-I{HEADLESS}"])
+    if not os.environ.get("JSON_INCLUDE") and (json := remote.find_json()):
+        includes.append(f"-I{json}")
+    key = cache_key(remote, includes)
+    binary = CACHE / key / "catalog-check"
+    if binary.exists():
+        return binary
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="build-", dir=CACHE) as work:
+        built = compile_binary(remote, Path(work))
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built, binary)
+    return binary
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    return subprocess.run([str(cached_binary()), *argv]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

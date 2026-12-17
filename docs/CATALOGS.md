@@ -59,9 +59,22 @@ Example, from `tools/catalog-examples/http-directory/manifest.json`:
 
 ## Contract v1
 
-Contract v1 defines three operations. The script returns a table that holds them:
+Contract v1 defines three operations. A script defines three local functions and returns a table
+that holds them:
 
 ```lua
+local function list(settings)
+  -- returns an array of games
+end
+
+local function cover(settings, game)
+  -- returns PNG or JPEG bytes, or nil and a reason
+end
+
+local function fetch(settings, game, file, offset, out)
+  -- sends the bytes of file from offset to out
+end
+
 return { list = list, cover = cover, fetch = fetch }
 ```
 
@@ -290,11 +303,18 @@ Exit codes:
 
 Secret values print as `***`.
 
-The tool needs libcurl and OpenSSL headers and libraries, nlohmann/json, and the Lua 5.4.7 source.
-Run `python3 tools/deps.py fetch lua` to fetch Lua. Set `JSON_INCLUDE` for nlohmann/json,
-`OPENSSL_INCLUDE` and `OPENSSL_LIBRARY` for OpenSSL, and `CURL_INCLUDE` and `CURL_LIBRARY` for
-libcurl when they live in other places. The built binary is cached in the system temp folder, so
-the tool writes nothing into the repository.
+The tool needs libcurl and OpenSSL headers and libraries, nlohmann/json, the Lua 5.4.7 source, and
+libsmb2 5.0.0. Run `python3 tools/deps.py fetch lua` and `python3 tools/deps.py fetch libsmb2` to
+fetch Lua and libsmb2. Set `JSON_INCLUDE` for nlohmann/json, `OPENSSL_INCLUDE` and
+`OPENSSL_LIBRARY` for OpenSSL, `CURL_INCLUDE` and `CURL_LIBRARY` for libcurl, `LUA_INCLUDE` for
+Lua, and `SMB2_DIR` for libsmb2 when they live in other places. The built binary is cached in the
+system temp folder, so the tool writes nothing into the repository.
+
+The example catalog reads one folder at `url` and does not read subfolders. Each `.nsp` or `.xci`
+file is one game. The game name is the file name without the bracket parts and the extension. The
+`title_id` is the 16-hex-digit ID in square brackets. A file whose ID ends in `800` is an `update`
+of the game whose ID ends in `000`. The catalog lists no DLC, covers, or hashes. It reads each size
+with `http.head` and sets no `identified` field.
 
 To test the example catalog, serve a folder with `.nsp` or `.xci` files over HTTP:
 
@@ -303,6 +323,8 @@ python3 -m http.server 8000 --directory /path/to/games
 ```
 
 Then run `tools/catalog-check` as shown above. The tests are in `tools/test_catalog_check.py`.
+`tools/check-remote.py` also serves a temporary folder as an HTTP directory listing and runs the
+example catalog through the host check with a full download and a resume from an offset.
 
 ## Upload to the console
 
