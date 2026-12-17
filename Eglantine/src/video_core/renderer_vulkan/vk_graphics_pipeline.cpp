@@ -1373,13 +1373,13 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
     if (gpu_changed_on || cur_del_on) {
         if (cur_del_on) {
             if (const u64 cur_del = VideoCommon::Nx2BackCache::RefreshDeletions(
-                    true, deletions, [&buffer_cache] { return buffer_cache.BufferDeletions(); });
+                    true, deletions, [this] { return buffer_cache.BufferDeletions(); });
                 cur_del != deletions) {
                 back_cache.deletions = cur_del;
             }
         } else {
             const u64 cur_del = VideoCommon::Nx2BackCache::RefreshDeletions(
-                false, deletions, [&buffer_cache] { return buffer_cache.BufferDeletions(); });
+                false, deletions, [this] { return buffer_cache.BufferDeletions(); });
             if (cur_del != deletions) {
                 back_cache.deletions = cur_del;
             }
