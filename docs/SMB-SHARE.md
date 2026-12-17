@@ -69,8 +69,8 @@ adapter offers when `EDEN_CATALOG_SMB_READ=1`. The example catalog is in
    smb.list` line and one `[remote] smb.read` line for each call. The catalog also calls `log()`
    for its own lines.
 
-3. Add the source to `/data/eglantineps5/sources.json`. Put this object in the `sources` list,
-   and use the address the script printed:
+3. Add the source to `/data/eglantineps5/config/remote/sources.json`. Put this object in the
+   `sources` list, and use the address the script printed:
 
    ```json
    {

@@ -6,7 +6,8 @@ The Mac script starts a Samba share and the PS5 reads one file from it through a
 that calls smb.list and smb.read. This check pins the shipped example catalog against the
 contract v1 manifest rules, pins the smb.list/smb.read calls and log lines in the Lua script,
 pins the EDEN_CATALOG_SMB_TRACE switch (read once at start, default off) and its trace lines in
-headless/remote/smb_read.cpp, and checks that the docs and the CI workflow name the setup.
+headless/remote/smb_read.cpp, and checks that the docs name the real sources.json path and the CI
+workflow names the setup commands.
 """
 
 import ast
@@ -26,6 +27,7 @@ SWITCHES_H = ROOT / "headless" / "remote" / "switches.h"
 SWITCHES_CPP = ROOT / "headless" / "remote" / "switches.cpp"
 SMB_READ = ROOT / "headless" / "remote" / "smb_read.cpp"
 ENV_FILE = ROOT / "headless" / "game_env_file.h"
+SERVICES = ROOT / "headless" / "eglantineps5" / "eden_services.cpp"
 README = ROOT / "README.md"
 DOC = ROOT / "docs" / "SMB-SHARE.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
@@ -212,6 +214,15 @@ def main():
                    "smb.read", "smb-test.nsp"):
         if needle not in doc:
             return fail(f"docs/SMB-SHARE.md does not mention {needle}")
+
+    if 'Eden::ConfigFile("remote/sources.json")' not in SERVICES.read_text():
+        return fail("eden_services.cpp does not set the sources.json path to config/remote")
+    if "/data/eglantineps5/config/remote/sources.json" not in doc:
+        return fail("docs/SMB-SHARE.md does not give the sources.json path "
+                    "/data/eglantineps5/config/remote/sources.json")
+    if "/data/eglantineps5/sources.json" in doc:
+        return fail("docs/SMB-SHARE.md gives /data/eglantineps5/sources.json, "
+                    "but the app reads config/remote/sources.json")
 
     workflow = WORKFLOW.read_text()
     for command in ("python3 -B tools/check-smb-share.py",
