@@ -784,6 +784,8 @@ private:
     bool fast_draw_on{};
     /// EDEN_DRAW_OOM_SKIP: a draw whose buffer allocation runs out of device memory is skipped.
     Vulkan::OomSkip::Window oom_skip{Vulkan::OomSkip::Enabled()};
+    /// The playing thread's window. PlayUnlentDraw runs on that thread, apart from oom_skip.
+    Vulkan::OomSkip::Window unlent_oom_skip{Vulkan::OomSkip::Enabled()};
     bool fast_draw_verify{};
     /// EDEN_NX2_FAST_DRAW_VERIFY: this draw passed DeltaStillHolds, so UpdateVertexInput compares
     /// the vertex input recorded last with what the registers give now.

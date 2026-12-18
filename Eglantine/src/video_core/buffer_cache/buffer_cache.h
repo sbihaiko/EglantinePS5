@@ -23,6 +23,7 @@
 #include <fmt/ranges.h>
 
 #include "common/range_sets.inc"
+#include "common/scope_exit.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "performance.h"
 #include "video_core/buffer_cache/compute_write_grid.h"
@@ -4216,10 +4217,14 @@ void BufferCache<P>::UpdateVertexBuffers() {
         return;
     }
     flags[Dirty::VertexBuffers] = false;
+    const auto update = [&](u32 index) {
+        RollbackOnThrow([&] { UpdateVertexBuffer(index); },
+                        [&] { flags[Dirty::VertexBuffers] = true; });
+    };
 
     if (!VideoCore::PortSwitches::Phase11()) {
         for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
-            UpdateVertexBuffer(index);
+            update(index);
         }
         return;
     }
@@ -4238,7 +4243,7 @@ void BufferCache<P>::UpdateVertexBuffers() {
     while (dirty_mask != 0) {
         const u32 index = static_cast<u32>(std::countr_zero(dirty_mask));
         dirty_mask &= dirty_mask - 1;
-        UpdateVertexBuffer(index);
+        update(index);
     }
 }
 
@@ -5167,8 +5172,13 @@ BufferId BufferCache<P>::CreateBuffer(DAddr device_addr, u32 wanted_size, bool s
                      overlap.ids.size(), joined >> 20, overlap.has_stream_leap ? ", stream leap" : "");
         }
     }
-    const BufferId new_buffer_id =
-        slot_buffers.insert(runtime, overlap.begin, size, sparse_compatible);
+    const BufferId new_buffer_id = RollbackOnThrow(
+        [&] { return slot_buffers.insert(runtime, overlap.begin, size, sparse_compatible); },
+        [&] {
+            for (const BufferId overlap_id : overlap.ids) {
+                slot_buffers[overlap_id].Unpick();
+            }
+        });
     frame_created_buffers.push_back(new_buffer_id);
     auto& new_buffer = slot_buffers[new_buffer_id];
     const size_t size_bytes = new_buffer.SizeBytes();

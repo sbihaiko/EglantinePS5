@@ -80,3 +80,13 @@ constexpr ScopeGuard<F> operator+(ScopeGuardOnExit, F&& f) {
  * \endcode
  */
 #define SCOPE_EXIT auto ANONYMOUS_VARIABLE(SCOPE_EXIT_STATE_) = SCOPE_GUARD
+
+template <typename Make, typename Undo>
+decltype(auto) RollbackOnThrow(Make&& make, Undo&& undo) {
+    try {
+        return std::forward<Make>(make)();
+    } catch (...) {
+        std::forward<Undo>(undo)();
+        throw;
+    }
+}

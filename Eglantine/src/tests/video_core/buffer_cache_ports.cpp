@@ -42,12 +42,34 @@
 
 namespace {
 
+/// Buffers the next allocations build before one throws. -1 never throws.
+int buffers_until_failure = -1;
+
+/// Stands in for vk::Exception when a device memory allocation fails.
+struct InjectedFailure {};
+
+struct FailureScope {
+    explicit FailureScope(int buffers) {
+        buffers_until_failure = buffers;
+    }
+    ~FailureScope() {
+        buffers_until_failure = -1;
+    }
+};
+
 struct Runtime;
 
 struct Buffer : VideoCommon::BufferBase {
     Buffer(Runtime&, VideoCommon::NullBufferParams params) : BufferBase{params} {}
     Buffer(Runtime&, DAddr address, u32 size, bool mapped)
-        : BufferBase{address, size}, bytes(size), host_mapped{mapped} {}
+        : BufferBase{address, size}, bytes(size), host_mapped{mapped} {
+        if (buffers_until_failure == 0) {
+            throw InjectedFailure{};
+        }
+        if (buffers_until_failure > 0) {
+            --buffers_until_failure;
+        }
+    }
 
     Buffer* Handle() {
         return this;
@@ -386,6 +408,12 @@ struct BufferCacheTestAccess {
         cache.Register(id);
         cache.memory_tracker.ForEachUploadRange(address, size, [](auto, auto) {});
         return id;
+    }
+    static BufferId Find(Cache& cache, DAddr address, u32 size) {
+        return cache.FindBuffer(address, size, false);
+    }
+    static void UpdateVertexBuffers(Cache& cache) {
+        cache.UpdateVertexBuffers();
     }
     template <class C>
     static Buffer& Get(C& cache, BufferId id) {
@@ -3085,4 +3113,44 @@ TEST_CASE("Clean upload memo re-uploads after a CPU or tracked mark behind EDEN_
     const auto on = run(true);
     CHECK(off == std::array<u8, 4>{0, 0xAB, 0xCD, 0xEF});
     CHECK(on == off);
+TEST_CASE("A skipped buffer allocation leaves no overlap picked", "[oom_skip_rollback]") {
+    Fixture f;
+    const VideoCommon::BufferId overlap = Access::Add(*f.cache, 0x10000, 0x10000);
+    const FailureScope fail{0};
+    REQUIRE_THROWS_AS(Access::Find(*f.cache, 0x18000, 0x10000), InjectedFailure);
+    REQUIRE_FALSE(Access::Get(*f.cache, overlap).IsPicked());
+}
+
+TEST_CASE("A skipped vertex buffer update sets the vertex buffer dirty flags again",
+          "[oom_skip_rollback]") {
+    Fixture f;
+    Tegra::Control::ChannelState state{0};
+    state.memory_manager = &*f.memory;
+    state.payload.emplace(f.system, *f.memory, state);
+    VideoCommon::BufferCacheChannelInfo channel{state};
+    Access::UseChannel(*f.cache, channel);
+    auto& maxwell = channel.maxwell3d;
+    auto& flags = maxwell.dirty.flags;
+    // One stream per 64 KiB of guest memory: each stream is in a caching page of its own at both
+    // caching page sizes (4 KiB and 64 KiB), so stream 0's buffer never covers stream 1.
+    f.memory->Map(0x110000, 0x20000, 0x30000, Tegra::PTEKind::PITCH, true);
+    for (u32 index = 0; index < 3; ++index) {
+        const GPUVAddr begin = 0x110000 + index * 0x10000;
+        maxwell.regs.vertex_streams[index].enable.Assign(1);
+        maxwell.regs.vertex_streams[index].address_low = static_cast<u32>(begin);
+        maxwell.regs.vertex_stream_limits[index].address_low = static_cast<u32>(begin + 0xff);
+        flags.set(VideoCommon::Dirty::VertexBuffer0 + index);
+    }
+    flags.set(VideoCommon::Dirty::VertexBuffers);
+    {
+        // Stream 0 builds its buffer, stream 1 runs out of device memory.
+        const FailureScope fail{1};
+        REQUIRE_THROWS_AS(Access::UpdateVertexBuffers(*f.cache), InjectedFailure);
+    }
+    REQUIRE(flags[VideoCommon::Dirty::VertexBuffers]);
+
+    Access::UpdateVertexBuffers(*f.cache);
+    REQUIRE_FALSE(flags[VideoCommon::Dirty::VertexBuffers]);
+    REQUIRE(channel.vertex_buffers[1].buffer_id != VideoCommon::BufferId{});
+    REQUIRE(channel.vertex_buffers[2].buffer_id != VideoCommon::BufferId{});
 }

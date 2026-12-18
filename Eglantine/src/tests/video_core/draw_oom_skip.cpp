@@ -155,3 +155,17 @@ TEST_CASE("A throw from inside the rasterizer draw path skips the draw and runs 
     REQUIRE_FALSE(recorded);
     REQUIRE(window.Pending().draws == 1);
 }
+// PlayUnlentDraw runs on the playing thread, so it skips through a window of its own: a Window
+// keeps plain counts and is not safe to share between threads.
+TEST_CASE("The playing thread's skip window skips a device memory failure too",
+          "[video_core][oom_skip]") {
+    SkipWindow playing{true};
+    bool drawn = false;
+    REQUIRE_FALSE(playing.Run(Kind::Draw, [&] {
+        FailingAllocation();
+        drawn = true;
+    }));
+    REQUIRE_FALSE(drawn);
+    REQUIRE(playing.Pending().draws == 1);
+}
+

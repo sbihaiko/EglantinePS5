@@ -634,6 +634,7 @@ jobs:
           run_cases "[video_core][vulkan][scheduler]" "$RUNNER_TEMP/clear-rescale.log" 1
           retain_start=$SECONDS
           run_cases "[vulkan_staging_retain]" "$RUNNER_TEMP/staging-retain.log" 1
+          run_cases "[oom_skip_rollback]" "$RUNNER_TEMP/oom-skip-rollback.log" 2
           ran=$SECONDS
           run_cases "[video_core][d24s8_download]" "$RUNNER_TEMP/d24s8-download.log" 4
           run_cases "[vulkan_d24s8_pack_off]" "$RUNNER_TEMP/d24s8-pack-off.log" 1
