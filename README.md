@@ -223,6 +223,26 @@ Local-wireless multiplayer through Eden rooms is experimental. See the [setup gu
 - **Updates from the menu** - when a newer release is listed on [prosperostore.net](https://prosperostore.net/app/PPSA98515/), EglantinePS5 offers it each time it opens.
 - **Crash reports** - a report with that session's logs, kept in `/data/eglantineps5/logs`.
 
+## Controllers from other pads (octet and PoorDS4)
+
+EglantinePS5 reads the console's DualSense pads. Two companion payloads on
+the same PS5 bring other controllers to it, and to every other app that reads
+DualSense:
+
+- **octet** (`sbihaiko/octet`, a fork of [sub0x00001/octet](https://github.com/sub0x00001/octet)): a USB
+  controller becomes a virtual DualSense. It covers Atari, 8BitDo, Switch,
+  Xbox and other USB pads, and binds each pad to a named PS5 user. The fork adds
+  the controller maps and named-user binding of this console. See its
+  [controller map](https://github.com/sbihaiko/octet/blob/main/docs/CONTROLLER-MAP.md).
+- **PoorDS4** ([ItsBlurf/PoorDS4](https://github.com/ItsBlurf/PoorDS4)): a DualShock 4 stays a DS4,
+  and PoorDS4 forwards its input to the running app (EglantinePS5, Eden or a
+  PS5 game). EglantinePS5 asks it to rediscover a DS4 that joins later by
+  writing `/data/poords4/reset-game-pad-bridge`.
+
+octet and PoorDS4 are separate payloads and are not part of EglantinePS5. Both
+start from the console's autoload list. A USB pad through octet reaches
+EglantinePS5 as an ordinary DualSense; a DS4 reaches it through PoorDS4.
+
 ## Install
 
 > [!TIP]
