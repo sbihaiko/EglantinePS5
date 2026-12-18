@@ -157,15 +157,48 @@ TEST_CASE("A throw from inside the rasterizer draw path skips the draw and runs 
 }
 // PlayUnlentDraw runs on the playing thread, so it skips through a window of its own: a Window
 // keeps plain counts and is not safe to share between threads.
-TEST_CASE("The playing thread's skip window skips a device memory failure too",
+TEST_CASE("The playing thread's unlent draw skips a device memory failure and is not played",
           "[video_core][oom_skip]") {
     SkipWindow playing{true};
     bool drawn = false;
-    REQUIRE_FALSE(playing.Run(Kind::Draw, [&] {
+    REQUIRE_FALSE(Vulkan::OomSkip::RunDraw(playing, [&] {
         FailingAllocation();
         drawn = true;
     }));
     REQUIRE_FALSE(drawn);
     REQUIRE(playing.Pending().draws == 1);
+}
+
+// RasterizerVulkan::Draw hands its GpuSplit unlend to DrawUnlendOrLend. The host build cannot link
+// the rasterizer, so these cases drive the same helper with the unlend and the lend as lambdas.
+TEST_CASE("A GpuSplit draw whose unlend runs out of device memory is skipped and not lent",
+          "[video_core][oom_skip]") {
+    SkipWindow window{true};
+    bool lent = false;
+    Vulkan::OomSkip::DrawUnlendOrLend(
+        window,
+        [] {
+            FailingAllocation();
+            return true;
+        },
+        [&] { lent = true; });
+    CHECK_FALSE(lent);
+    REQUIRE(window.Pending().draws == 1);
+}
+
+TEST_CASE("A GpuSplit draw that unlends is not lent", "[video_core][oom_skip]") {
+    SkipWindow window{true};
+    bool lent = false;
+    Vulkan::OomSkip::DrawUnlendOrLend(window, [] { return true; }, [&] { lent = true; });
+    CHECK_FALSE(lent);
+    CHECK(window.Pending().draws == 0);
+}
+
+TEST_CASE("A GpuSplit draw that does not unlend is lent", "[video_core][oom_skip]") {
+    SkipWindow window{true};
+    bool lent = false;
+    Vulkan::OomSkip::DrawUnlendOrLend(window, [] { return false; }, [&] { lent = true; });
+    CHECK(lent);
+    CHECK(window.Pending().draws == 0);
 }
 
