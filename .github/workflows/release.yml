@@ -113,10 +113,10 @@ jobs:
 
       # The release build is PS5-native, where headless/CMakeLists.txt does not define the
       # host-only eden-*-check binaries. These checks are header-only and guard the env.txt
-      # switch parsing, the frame-generation gate, EDEN_AUTOSTART_GAME's boot decision, the game
-      # language order, audio input, the guest clock's rate decision, PS5 sysmix readiness and the
-      # Switch 2 mesh fallback, so compile and run them here.
-      - name: Run the env.txt, frame generation gate, autostart, game language, audio input, guest clock, library format and override, PS5 sysmix and mesh fallback checks
+      # switch parsing, the frame-generation gate, EDEN_AUTOSTART_GAME's boot decision, the PoorDS4
+      # restart decision, the game language order, audio input, the guest clock's rate decision, PS5
+      # sysmix readiness and the Switch 2 mesh fallback, so compile and run them here.
+      - name: Run the env.txt, frame generation gate, autostart, PoorDS4 restart, game language, audio input, guest clock, library format and override, PS5 sysmix and mesh fallback checks
         run: |
           clang++-18 -std=c++20 -I headless headless/env_file_check.cpp -o /tmp/eden-env-file-check
           /tmp/eden-env-file-check
@@ -124,6 +124,8 @@ jobs:
           /tmp/eden-frame-gen-gate-check
           clang++-18 -std=c++20 -I headless headless/autostart_check.cpp -o /tmp/eden-autostart-check
           /tmp/eden-autostart-check
+          clang++-18 -std=c++20 -Wall -Wextra -I headless headless/poords4_bridge_check.cpp -o /tmp/eden-poords4-bridge-check
+          /tmp/eden-poords4-bridge-check
           clang++-18 -std=c++20 -I headless headless/game_language_check.cpp -o /tmp/eden-game-language-check
           /tmp/eden-game-language-check
           clang++-18 -std=c++20 -I headless headless/audio_in_check.cpp -o /tmp/eden-audio-in-check
@@ -771,6 +773,10 @@ jobs:
             Eglantine/src/video_core/renderer_vulkan/blit_image.h
             Eglantine/src/video_core/renderer_vulkan/vk_rasterizer.cpp
           )
+          # 0bc253d22e moved the EDEN_NX2_CLEAR_FIXES read per core in blit_image.cpp and
+          # vk_rasterizer.cpp; reverse those renderer hunks first so the #52 hunks apply in
+          # reverse. The reverted tree then holds the old clear behaviour the cases check.
+          git diff 0bc253d22e^ 0bc253d22e -- "${paths[@]}" | git apply -R
           for commit in d97b77e06e fde97f411a a5887dbdd8; do
             patch="$RUNNER_TEMP/clear-revert-$commit.patch"
             git diff "$commit^" "$commit" -- "${paths[@]}" > "$patch"

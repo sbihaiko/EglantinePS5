@@ -333,7 +333,7 @@ if(PS5_NATIVE)
     add_executable(eden-headless "${EDEN_PORT_DIR}/main.cpp" "${PORT_ROOT}/src/aligned_alloc.c"
         "${EDEN_PORT_DIR}/heap_pages.cpp" "${EDEN_PORT_DIR}/performance.cpp"
         "${EDEN_PORT_DIR}/crash_report.cpp" "${EDEN_PORT_DIR}/stop_limit.cpp"
-        "${EDEN_PORT_DIR}/elevation/elevation.cpp"
+        "${EDEN_PORT_DIR}/elevation/elevation.cpp" "${EDEN_PORT_DIR}/poords4_restart.cpp"
         "${eden_app_crt}" "${PORT_ROOT}/src/lifecycle.c" "${PORT_ROOT}/src/direct_memory.c"
         "${PORT_ROOT}/src/fast_memcmp.c" "${PORT_BUILD_DIR}/app_heap.c")
     target_compile_definitions(eden-headless PRIVATE PS5_NATIVE=1
@@ -392,6 +392,9 @@ else()
     # Frame generation refused while Lossless.dll is missing (frame_gen_gate.h), with assert().
     add_executable(eden-frame-gen-gate-check "${EDEN_PORT_DIR}/frame_gen_gate_check.cpp")
     target_compile_options(eden-frame-gen-gate-check PRIVATE -UNDEBUG)
+    # PoorDS4 restarted on the next app launch after an app-close stop (poords4_bridge.h).
+    add_executable(eden-poords4-bridge-check "${EDEN_PORT_DIR}/poords4_bridge_check.cpp")
+    target_compile_options(eden-poords4-bridge-check PRIVATE -UNDEBUG)
     # PS5 microphone capture (audio_in_capture.h): switch, open format, conversion, resampling
     # and the null-stream fallback, with assert().
     add_executable(eden-audio-in-check "${EDEN_PORT_DIR}/audio_in_check.cpp")
