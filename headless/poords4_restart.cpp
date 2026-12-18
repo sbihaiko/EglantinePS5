@@ -33,6 +33,7 @@ extern "C"
     int sceNetSetsockopt(int socket, int level, int option, const void* value, std::uint32_t size);
     int sceNetSocket(const char* name, int domain, int type, int protocol);
     int sceNetSocketClose(int socket);
+    int sceKernelUsleep(unsigned int microseconds);
 }
 
 bool send_all(int socket, const char* data, std::size_t length) noexcept
@@ -48,20 +49,16 @@ bool send_all(int socket, const char* data, std::size_t length) noexcept
     return true;
 }
 
-bool SendElf(const std::string& path, std::string* error, std::uint64_t* bytes)
+Eden::PoorDS4::Outcome SendOnce(const std::string& path)
 {
     const int program = open(path.c_str(), O_RDONLY);
     if (program < 0)
-    {
-        *error = "open:" + std::to_string(errno);
-        return false;
-    }
+        return {false, "open:" + std::to_string(errno)};
     const int socket = sceNetSocket("poords4_restart", 2, 1, 6);
     if (socket < 0)
     {
         (void)close(program);
-        *error = "socket";
-        return false;
+        return {false, "socket"};
     }
 
     constexpr int kSocketLevel = 0xffff;
@@ -84,14 +81,15 @@ bool SendElf(const std::string& path, std::string* error, std::uint64_t* bytes)
                                  0,
                                  {0}};
     bool sent = false;
+    std::string error;
     std::uint64_t total = 0;
     if (!configured)
     {
-        *error = "setsockopt";
+        error = "setsockopt";
     }
     else if (sceNetConnect(socket, &endpoint, sizeof(endpoint)) < 0)
     {
-        *error = "connect";
+        error = "connect";
     }
     else
     {
@@ -104,13 +102,13 @@ bool SendElf(const std::string& path, std::string* error, std::uint64_t* bytes)
                 break;
             if (count < 0)
             {
-                *error = "read:" + std::to_string(errno);
+                error = "read:" + std::to_string(errno);
                 sent = false;
                 break;
             }
             if (!send_all(socket, buffer.data(), static_cast<std::size_t>(count)))
             {
-                *error = "send";
+                error = "send";
                 sent = false;
                 break;
             }
@@ -118,7 +116,7 @@ bool SendElf(const std::string& path, std::string* error, std::uint64_t* bytes)
         }
         if (sent && total == 0)
         {
-            *error = "empty";
+            error = "empty";
             sent = false;
         }
     }
@@ -126,8 +124,13 @@ bool SendElf(const std::string& path, std::string* error, std::uint64_t* bytes)
     (void)sceNetSocketClose(socket);
     (void)close(program);
     if (sent)
-        *bytes = total;
-    return sent;
+        return {true, std::to_string(total)};
+    return {false, error};
+}
+
+void SleepMs(int milliseconds)
+{
+    sceKernelUsleep(static_cast<unsigned int>(milliseconds) * 1000u);
 }
 
 } // namespace
@@ -138,18 +141,6 @@ void Eden::PoorDS4::RestartStoppedAtStart()
         Eden::Report,
         [](const std::string& elf)
         {
-            std::string error;
-            std::uint64_t bytes = 0;
-            if (SendElf(elf, &error, &bytes))
-            {
-                Eden::Report("poords4", ("EDEN_POORDS4_RESTART result=ok elf=" + elf +
-                                         " bytes=" + std::to_string(bytes))
-                                            .c_str());
-                return true;
-            }
-            Eden::Report("poords4", ("EDEN_POORDS4_RESTART result=error elf=" + elf +
-                                     " error=" + error)
-                                        .c_str());
-            return false;
+            return Eden::PoorDS4::SendWithRetry(SendOnce, elf, SleepMs);
         });
 }

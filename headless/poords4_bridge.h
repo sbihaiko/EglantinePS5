@@ -3,9 +3,12 @@
 // for an app close (#194). The supervisor writes /data/poords4/game-pad-bridge-supervisor.txt and
 // leaves for good when the system reports ShellUI shutdown in progress: state=stopped,
 // lifecycle_reason=4 (LIFECYCLE_REASON_STATE_STATUS) and lifecycle_shutdown=1 (also written as
-// lifecycle_status_shutdown=1 in PoorDS4 0.2.0). The app reads the record once at start, and with
-// the switch on sends PoorDS4.elf to the payload loader on loopback port 9021
-// (poords4_restart.cpp). Unset, nothing changes.
+// lifecycle_status_shutdown=1 in PoorDS4 0.2.0; when both keys appear they must agree). The app
+// reads the record once at start, and with the switch on sends PoorDS4.elf to the payload loader
+// on loopback port 9021 (poords4_restart.cpp). A refused connection is retried a bounded number
+// of times with a short delay; any other failure sends once. The session logs
+// EDEN_POORDS4_RESTART action=... for the decision and result=ok|error for the send. Unset,
+// nothing changes.
 #pragma once
 #include "env_file.h"
 #include <charconv>
@@ -116,8 +119,10 @@ inline bool ParseInt(std::string_view value, int* out)
     return true;
 }
 
-// The supervisor fields from its key=value lines. Both lifecycle_shutdown= and PoorDS4's own
-// lifecycle_status_shutdown= name the shutdown flag; the shorter name wins when both appear.
+// The supervisor fields from its key=value lines. PoorDS4 0.2.0 writes lifecycle_status_shutdown=
+// and the shorter lifecycle_shutdown= names the same flag. When both appear and agree, that value
+// is the flag; when both appear and disagree, lifecycle_shutdown is -1 and the record is not an
+// app-close stop.
 inline Record ParseRecord(std::string_view text)
 {
     Record record;
@@ -125,6 +130,7 @@ inline Record ParseRecord(std::string_view text)
     int named_shutdown = -1;
     int status_shutdown = -1;
     bool has_named_shutdown = false;
+    bool has_status_shutdown = false;
     std::size_t begin = 0;
     while (begin <= text.size())
     {
@@ -163,7 +169,10 @@ inline Record ParseRecord(std::string_view text)
             {
                 int parsed = 0;
                 if (ParseInt(value, &parsed))
+                {
                     status_shutdown = parsed;
+                    has_status_shutdown = true;
+                }
             }
         }
         if (end == text.size())
@@ -171,7 +180,13 @@ inline Record ParseRecord(std::string_view text)
         begin = end + 1;
     }
     record.lifecycle_reason = reason;
-    record.lifecycle_shutdown = has_named_shutdown ? named_shutdown : status_shutdown;
+    if (has_named_shutdown && has_status_shutdown)
+        record.lifecycle_shutdown =
+            named_shutdown == status_shutdown ? named_shutdown : -1;
+    else if (has_named_shutdown)
+        record.lifecycle_shutdown = named_shutdown;
+    else if (has_status_shutdown)
+        record.lifecycle_shutdown = status_shutdown;
     return record;
 }
 
@@ -250,9 +265,49 @@ inline int ReportLine(const Decision& decision, ReportFn&& report)
     return 1;
 }
 
-// The session's start: one reading of the switch, its one line, and, when the record names the
-// app-close stop, one send of the payload path through send. main.cpp calls this once at start,
-// after env.txt applies and after elevation gave storage access. Returns send's result.
+// The outcome of one send and the detail its result line names: the byte count on success, the
+// error name on failure (for example "connect").
+struct Outcome
+{
+    bool ok = false;
+    std::string detail;
+};
+
+// The result line of one send, with fixed fields in a fixed order: bytes on success, error name
+// on failure. The session logs it right after the decision line.
+inline std::string ResultLine(bool ok, const std::string& elf, const std::string& detail)
+{
+    if (ok)
+        return "EDEN_POORDS4_RESTART result=ok elf=" + elf + " bytes=" + detail;
+    return "EDEN_POORDS4_RESTART result=error elf=" + elf + " error=" + detail;
+}
+
+// A refused connection means the payload loader may still be starting: the console side retries
+// the send a bounded number of times, this far apart, and only while the failure is connect.
+inline constexpr int kConnectAttempts = 5;
+inline constexpr int kConnectRetryDelayMs = 500;
+
+// Sends the payload, trying again after sleep(delay_ms) while the failure is "connect", up to
+// attempts sends in all. Any other failure is final.
+template <typename SendFn, typename SleepFn>
+inline Outcome SendWithRetry(SendFn&& send, const std::string& elf, SleepFn&& sleep,
+                             int attempts = kConnectAttempts,
+                             int delay_ms = kConnectRetryDelayMs)
+{
+    Outcome outcome = send(elf);
+    for (int attempt = 1; attempt < attempts && !outcome.ok && outcome.detail == "connect";
+         ++attempt)
+    {
+        sleep(delay_ms);
+        outcome = send(elf);
+    }
+    return outcome;
+}
+
+// The session's start: one reading of the switch, its decision line, and, when the record names
+// the app-close stop, one send of the payload path through send followed by its result line.
+// main.cpp calls this once at start, after env.txt applies and after elevation gave storage
+// access. Returns the send's result (false when nothing was sent).
 template <typename ReportFn, typename SendFn>
 inline bool Start(ReportFn&& report, SendFn&& send, Lookup lookup = Getenv,
                   ReadFile read_file = ReadRecordFile, Readable readable = ElfReadable)
@@ -261,7 +316,9 @@ inline bool Start(ReportFn&& report, SendFn&& send, Lookup lookup = Getenv,
     ReportLine(decision, report);
     if (decision.action != Action::Restart)
         return false;
-    return send(decision.elf);
+    const Outcome outcome = send(decision.elf);
+    report("poords4", ResultLine(outcome.ok, decision.elf, outcome.detail).c_str());
+    return outcome.ok;
 }
 
 } // namespace Eden::PoorDS4
