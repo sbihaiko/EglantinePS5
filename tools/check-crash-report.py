@@ -16,11 +16,15 @@ process and logs folder:
   memory that cannot be read                        answered, not faulted on
   what the next start does (TakeLast)               the logs move beside the report, the notice
                                                     comes once, five reports stay
+  a guest write the service refused                 with EDEN_CRASH_GUEST_REFUSAL=1 the report
+                                                    names the address, why and slot state;
+                                                    without it the report is as before
 
 and the functions are named from the report with tools/symbolize-crash.py (--show prints that
 report).
 """
 import datetime
+import os
 import pathlib
 import re
 import runpy
@@ -29,10 +33,14 @@ import sys
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
+CRASH_REPORT = root / 'headless' / 'crash_report.cpp'
+README = root / 'README.md'
+SWAP_DOC = root / 'docs' / 'GUEST-MEMORY-SWAP.md'
 
 PROGRAM = r'''
 #include "crash_report.h"
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -57,6 +65,14 @@ extern "C" int eden_exit_app(void) {
     if (refuse) return -1;
     (void)!write(1, "EXIT\n", 5);
     _exit(43);
+}
+// src/guest_memory_service.inc: the last guest write the service refused (issue #197).
+static std::uintptr_t refused_address = 0;
+static unsigned refused_why = 0, refused_state = 0;
+extern "C" std::uintptr_t eden_guest_write_refused(unsigned* why, unsigned* state) {
+    *why = refused_why;
+    *state = refused_state;
+    return refused_address;
 }
 #ifdef PS5_NATIVE
 // The console calls the report makes.
@@ -165,6 +181,11 @@ int main(int argc, char** argv) {
     const std::string logs = argc > 2 ? argv[2] : ".";
     if (mode == "takelast") return TakeLastCheck(logs);
     refuse = mode == "refused";
+    if (mode == "guest-refused" || mode == "guest-refused-repeat") {
+        refused_address = std::uintptr_t{0x81b0e00000ull};
+        refused_why = mode == "guest-refused" ? 2 : 1;
+        refused_state = mode == "guest-refused" ? 4 : 0;
+    }
     // As headless/main.cpp does: the exception's text goes into the report.
     std::set_terminate([] {
         const char* detail = "no active exception";
@@ -233,10 +254,15 @@ def functions(binary):
     return found
 
 
-def run(binary, mode, console):
+def run(binary, mode, console, extra_env=None):
     """Runs one case in a fresh logs folder; returns (exit status, stdout, stderr, reports, note)."""
     logs = pathlib.Path(tempfile.mkdtemp(prefix=f'crash-{mode}-', dir=binary.parent))
-    result = subprocess.run([str(binary), mode, str(logs)], capture_output=True, text=True, timeout=60)
+    env = dict(os.environ)
+    env.pop('EDEN_CRASH_GUEST_REFUSAL', None)
+    if extra_env:
+        env.update(extra_env)
+    result = subprocess.run([str(binary), mode, str(logs)], capture_output=True, text=True, timeout=60,
+                            env=env)
     reports = sorted(logs.glob('crash-2*.txt'))
     note = (logs / 'crash-note.txt').read_text() if (logs / 'crash-note.txt').exists() else ''
     return result.returncode, result.stdout, result.stderr, reports, note
@@ -339,10 +365,54 @@ def check(binary, console):
     assert status == -11 and out == '' and len(reports) == 1, (status, out)
     assert 'EDEN_CRASH the app did not start again; the system handles the crash' in err
 
+    # The guest write the service refused (issue #197): with EDEN_CRASH_GUEST_REFUSAL=1 the report
+    # names it between "what:" and "where:"; without the switch the report is as before.
+    status, out, err, reports, note = run(binary, 'guest-refused', console)
+    report = reports[0].read_text() if reports else ''
+    assert status == 42 and len(reports) == 1 and 'guest write refused:' not in report, report[:600]
+    assert re.search(r'^what: SIGSEGV \(invalid memory access\), code \d+, address 0x0000000000000010\nwhere: eboot\+0x',
+                     report, re.M), report[:600]
+    status, out, err, reports, note = run(binary, 'guest-refused', console, {'EDEN_CRASH_GUEST_REFUSAL': '1'})
+    report = reports[0].read_text() if reports else ''
+    assert status == 42 and len(reports) == 1, (status, err[-400:])
+    assert re.search(
+        r'^what: SIGSEGV \(invalid memory access\), code \d+, address 0x0000000000000010\n'
+        r'guest write refused: address 0x00000081b0e00000, why 2 \(no block was left for its slot\), '
+        r'slot state 4 \(Packed\)\nwhere: eboot\+0x', report, re.M), report[:700]
+    status, out, err, reports, note = run(binary, 'guest-refused-repeat', console,
+                                          {'EDEN_CRASH_GUEST_REFUSAL': '1'})
+    report = reports[0].read_text() if reports else ''
+    assert status == 42 and len(reports) == 1, (status, err[-400:])
+    assert ('\nguest write refused: address 0x00000081b0e00000, why 1 '
+            '(it faulted again and again with nothing to change), slot state 0 (Zero)\nwhere: eboot+0x') in report, \
+        report[:700]
+    status, out, err, reports, note = run(binary, 'thread', console, {'EDEN_CRASH_GUEST_REFUSAL': '1'})
+    report = reports[0].read_text() if reports else ''
+    assert status == 42 and len(reports) == 1 and 'guest write refused:' not in report, report[:600]
+
     for mode, answer in (('readable', 'READABLE_OK\n'), ('takelast', 'TAKELAST_OK\n')):
         status, out, err, reports, note = run(binary, mode, console)
         assert status == 0 and out == answer, (mode, status, err[-600:])
 
+
+# The guest refusal switch (issue #197): read once at Install, exact "1", default off; the report
+# calls the service's export and the switch is documented.
+crash_source = CRASH_REPORT.read_text()
+crash_code = re.sub(r'\s+', ' ', crash_source)
+if crash_source.count('getenv("EDEN_CRASH_GUEST_REFUSAL")') != 1:
+    sys.exit("headless/crash_report.cpp does not read EDEN_CRASH_GUEST_REFUSAL once")
+READ_ONCE = re.compile(
+    r'const char\* const value = std::getenv\("EDEN_CRASH_GUEST_REFUSAL"\); '
+    r"show_guest_refusal = value != nullptr && value\[0\] == '1' && value\[1\] == '\\0';")
+if not READ_ONCE.search(crash_code):
+    sys.exit("headless/crash_report.cpp does not read EDEN_CRASH_GUEST_REFUSAL once, off by default")
+if crash_source.count('eden_guest_write_refused(') != 2:
+    sys.exit("headless/crash_report.cpp does not declare and call eden_guest_write_refused once")
+if 'const std::uintptr_t refused = eden_guest_write_refused(&why, &state);' not in crash_code:
+    sys.exit("headless/crash_report.cpp does not call eden_guest_write_refused for the report")
+for path in (README, SWAP_DOC):
+    if 'EDEN_CRASH_GUEST_REFUSAL' not in path.read_text():
+        sys.exit(f"{path.relative_to(root)} does not document EDEN_CRASH_GUEST_REFUSAL")
 
 with tempfile.TemporaryDirectory(prefix='eden-crash-') as work:
     work = pathlib.Path(work)
@@ -350,4 +420,5 @@ with tempfile.TemporaryDirectory(prefix='eden-crash-') as work:
     check(build(work, 'console-calls', ['-DPS5_NATIVE']), True)
 print('Crash report: signal, address, thread, session, registers and calls; abort, illegal instruction and '
       'uncaught exception; one report for many threads; no restart loop; refusal falls back to the system; '
-      'unreadable memory; logs kept beside five reports; functions named from the report PASS')
+      'unreadable memory; logs kept beside five reports; functions named from the report; guest refusal '
+      'behind EDEN_CRASH_GUEST_REFUSAL PASS')

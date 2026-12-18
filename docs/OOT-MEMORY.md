@@ -982,3 +982,50 @@ Four changes in `src/guest_memory_service.inc`, none measured on the console. Ro
   request takes slots unwritten for that long at once. A slow frame is accepted in place of
   `VK_ERROR_OUT_OF_DEVICE_MEMORY`. Suggested first value: 30, with
   `EDEN_SWAP_LAST_RESORT_PROBE_S` as before.
+
+## Fault handler's wait for a block (issue #197, 2026-12-18)
+
+The installed build `b70765fa10` ended with SIGSEGV code 2 at `0x81b0e00000` (the start of guest
+slot `0xD87`) on `CPUCore_1`, with the rip in generated code. The largest free block was 1 MiB of
+12224 MiB, pool free was 1-14 MiB for minutes, and the worst frame was 3072 ms.
+
+A written slot's fault handler (`HandleGuestWriteFault`) locks the slot and calls `WaitForBlock`.
+`WaitForBlock` calls `RecoverMemory(2 * SparseSlot, false, false, 0, 0)` every 20 ms for up to
+2 s. That call has `driver=false, wait=false`, so the own-slot last resort gated on `driver && wait`
+(`EDEN_SWAP_LAST_RESORT_OWN_S`) never ran for it. When no Idle slot was older than
+`EDEN_CRAM_URGENT_IDLE_S` (2 s), the wait failed, the handler recorded `Refused(address, 2, state)`
+and returned false, and the SIGSEGV handler wrote the crash report: about 2 s of the 3072 ms frame
+plus the refusal.
+
+Two switches, both off by default, both read once:
+
+- `EDEN_SWAP_FAULT_LAST_RESORT_OWN_S=<s>`: the fault handler's wait uses the same Own-slot and
+  Clean-slot reclaim as a waiting request, with `<s>` as its cold limit. The gate is the pure
+  `Eden::GuestMemory::FaultReclaim::OwnColdSeconds` (`src/fault_reclaim.h`). Suggested first value:
+  30. The same risk as `EDEN_SWAP_LAST_RESORT_OWN_S` applies: unwritten is not unread.
+- `EDEN_CRASH_GUEST_REFUSAL=1`: the crash report adds a `guest write refused:` line naming the
+  address, why and slot state from `eden_guest_write_refused`, so a refusal is told apart from a
+  real guest fault.
+
+Not measured on the console yet. `tools/check-fault-reclaim.py` and
+`tools/check-crash-report.py` cover the gate and the report line.
+
+## Renderer thread write fault in the same wait (issue #197, 2026-12-19)
+
+The build `d227424258` ended with SIGSEGV code 2 at `0x83709f5040`, inside guest slot `0x1B84`
+(offset `0x1F5040`), on the `GPUBack` thread. The address is in the guest sparse range
+`0x8000000000`, and the trap error `0x7` speaks for a write to a present read-only page. The
+stack scan of the crash report points at `BufferCache::WriteReadDownloads` and
+`Tegra::MemoryManager::GetSubmappedRangeImpl` (`llvm-nm -n` on the build symbols; the DWARF
+line table did not match the offsets). The largest free block was 1 MiB of 12224 MiB, the swap
+store held 2378 MiB of 16384, and the frame rate was 1.696 FPS worst 4066 ms.
+
+The path is the same as the 2026-12-18 crash. A GPU readback copies its result into guest memory
+from a host thread. When the destination slot is Zero, Shared, Packed or Clean, the write faults
+on the read-only mapping and `ServiceSignal` calls `HandleGuestWriteFault` on the `GPUBack`
+thread. The handler promotes the slot and calls `WaitForBlock`. With no block left, the same
+`driver=false, wait=false` call skipped the own-slot last resort and refused the write, so the
+signal handler returned false and the process died. The `GPUBack` thread is not a guest core, so
+the refusal looks like a host crash in the renderer. `EDEN_SWAP_FAULT_LAST_RESORT_OWN_S=30` and
+`EDEN_CRASH_GUEST_REFUSAL=1` apply to this path without a code change: the switch gates
+`RecoverMemory` for every thread that reaches `HandleGuestWriteFault`.

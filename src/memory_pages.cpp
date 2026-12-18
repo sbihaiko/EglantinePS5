@@ -31,6 +31,9 @@
 // guest_memory_service.inc, included below (line 824), which must name them `::Eden::GuestMemory`
 // from inside namespace Common. Include the header here, at global scope.
 #include "guest_recovery_plan.h"
+// Eden::GuestMemory::FaultReclaim::OwnColdSeconds: the fault handler's last-resort reclaim of Own
+// slots (issue #197). Included here, at global scope, for guest_memory_service.inc below.
+#include "fault_reclaim.h"
 // EDEN_HEAP_CAP_MB: the heap's fault-injection ceiling, spent by the heap's committed range and
 // by the guest's committed memory together (issue #19).
 #include "heap_cap.h"
