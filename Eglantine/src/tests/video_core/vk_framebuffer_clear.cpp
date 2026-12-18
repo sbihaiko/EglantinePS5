@@ -11,6 +11,7 @@
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 
 #include "tests/video_core/vulkan_test_device.h"
+#include "video_core/nx2_clear_fixes.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
@@ -37,7 +38,11 @@ struct ClearHarness {
           blit(*test.device, scheduler, tracker, descriptors), render_passes(*test.device),
           queue(*test.device, Vulkan::UpdateDescriptorQueue::COMPUTE_FRAME_PAYLOAD_SIZE),
           runtime(*test.device, scheduler, allocator, staging, blit, render_passes, descriptors,
-                  queue) {}
+                  queue) {
+        // The clear cases run both sides of EDEN_NX2_CLEAR_FIXES; the core reads it in CreateGPU,
+        // which this harness does not build.
+        VideoCommon::ClearFixes::ReadSwitch();
+    }
 
     VideoCore::Tests::VulkanTestDevice test;
     Vulkan::MemoryAllocator allocator;

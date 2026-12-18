@@ -40,6 +40,8 @@ struct ClearColorPipelineKey {
     VkRenderPass renderpass;
     u32 color_slot;
     u32 num_slots;
+    // The depth-stencil state follows EDEN_NX2_CLEAR_FIXES; keep the two pipelines apart.
+    bool clear_fixes;
 };
 
 struct BlitDepthStencilPipelineKey {

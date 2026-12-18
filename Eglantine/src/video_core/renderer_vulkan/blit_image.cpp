@@ -1106,6 +1106,7 @@ void BlitImageHelper::ClearColor(const Framebuffer* dst_framebuffer, u32 color_s
         .renderpass = dst_framebuffer->RenderPass(),
         .color_slot = clear_fixes ? color_slot : 0,
         .num_slots = clear_fixes ? NumColorSlots(dst_framebuffer) : 1,
+        .clear_fixes = clear_fixes,
     };
     const VkPipeline pipeline = FindOrEmplaceClearColorPipeline(key);
     const VkPipelineLayout layout = *clear_color_pipeline_layout;
