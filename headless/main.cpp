@@ -1162,6 +1162,7 @@ int main(int argc, char** argv) {
         [[maybe_unused]] bool dev_astc_cpu = false;   // dev-settings astc=cpu
         [[maybe_unused]] bool dev_astc_full = false;  // dev-settings astc_textures=full
         [[maybe_unused]] bool dev_gpu_clock = false;  // dev-settings gpu_clock=...: the settings do not change it
+        [[maybe_unused]] bool dev_guest_clock_off = false;  // dev-settings guest_clock=off
 #ifdef EDEN_DEV_PROFILE
         // One-run A/B switches written by the development runner; absent = defaults.
         {
@@ -1209,6 +1210,7 @@ int main(int argc, char** argv) {
                 } else if (entry == "guest_clock=off") {
                     // The guest tick counter keeps the clock's rate when frames are late (guest_clock.h).
                     Eden::GuestClock::enabled = false;
+                    dev_guest_clock_off = true;
                 } else if (entry.starts_with("compose_delay_us=")) {
                     // Guest vsync signalled first, composition N us later (VI conductor; 0 = upstream).
                     Eden::Performance::compose_delay_us = std::stoi(entry.substr(17));
@@ -1392,6 +1394,15 @@ int main(int argc, char** argv) {
         Eden::Report("launch", docked ? "Console mode: Docked" : "Console mode: Handheld");
 #endif
 #endif
+        // The guest clock switches apply at each game launch, over env.txt (guest_clock.h). A new
+        // session starts with no measured periods.
+        Eden::GuestClock::ReadSwitches(!dev_guest_clock_off);
+        if (Eden::GuestClock::recover.load(std::memory_order_relaxed) ||
+            Eden::GuestClock::log_changes.load(std::memory_order_relaxed)) {
+            // The new guest clock switches start a session with no measured periods; with both
+            // off the pacing state stays as it was.
+            Eden::GuestClock::ResetForSession();
+        }
 #if defined(PS5_NATIVE) && defined(EDEN_PS5_OPENGL)
         {
             // Settings > Video: internal resolution and the filter scaling it to the output.

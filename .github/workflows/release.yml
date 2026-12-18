@@ -114,9 +114,9 @@ jobs:
       # The release build is PS5-native, where headless/CMakeLists.txt does not define the
       # host-only eden-*-check binaries. These checks are header-only and guard the env.txt
       # switch parsing, the frame-generation gate, EDEN_AUTOSTART_GAME's boot decision, the game
-      # language order, audio input, PS5 sysmix readiness and the Switch 2 mesh fallback, so
-      # compile and run them here.
-      - name: Run the env.txt, frame generation gate, autostart, game language, audio input, library format and override, PS5 sysmix and mesh fallback checks
+      # language order, audio input, the guest clock's rate decision, PS5 sysmix readiness and the
+      # Switch 2 mesh fallback, so compile and run them here.
+      - name: Run the env.txt, frame generation gate, autostart, game language, audio input, guest clock, library format and override, PS5 sysmix and mesh fallback checks
         run: |
           clang++-18 -std=c++20 -I headless headless/env_file_check.cpp -o /tmp/eden-env-file-check
           /tmp/eden-env-file-check
@@ -134,6 +134,8 @@ jobs:
           /tmp/eden-game-format-check
           clang++-18 -std=c++20 -Wall -Wextra -I headless headless/library_overrides_check.cpp -o /tmp/eden-library-overrides-check
           /tmp/eden-library-overrides-check
+          clang++-18 -std=c++20 -Wall -Wextra -I headless -I Eglantine/src headless/guest_clock_check.cpp -o /tmp/eden-guest-clock-check
+          /tmp/eden-guest-clock-check
           python3 -B tools/check-ps5-sysmix-ready.py
           python3 -B tools/check-switch2-mesh-fallback.py
 

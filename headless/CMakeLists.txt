@@ -425,6 +425,10 @@ else()
     target_compile_options(eden-game-format-check PRIVATE -UNDEBUG)
     add_executable(eden-library-overrides-check "${EDEN_PORT_DIR}/library_overrides_check.cpp")
     target_compile_options(eden-library-overrides-check PRIVATE -UNDEBUG)
+    # The guest clock's rate decision and recovery step (guest_clock.h), written with assert().
+    add_executable(eden-guest-clock-check "${EDEN_PORT_DIR}/guest_clock_check.cpp")
+    target_include_directories(eden-guest-clock-check PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_compile_options(eden-guest-clock-check PRIVATE -UNDEBUG)
 endif()
 target_include_directories(eden-headless PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # The app version has one home, sce_sys/param.json (contentVersion), which the package carries as

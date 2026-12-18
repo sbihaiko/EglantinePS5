@@ -49,3 +49,21 @@ Ocarina of Time, with the depth switch on for the map shadows in [#120](https://
 ```
 EDEN_NX2_TC_KEEP_GPU_DEPTH=1
 ```
+
+DBZ, with the guest clock recovery on. The app reads this switch at each launch:
+
+`games/<TITLE_ID>.env`
+
+```
+# DBZ: guest clock recovery on
+EDEN_GUEST_CLOCK_RECOVER=1
+```
+
+A game with the guest clock off. The guest tick counter then follows the clock. The app reads this switch at each launch:
+
+`games/<TITLE_ID>.env`
+
+```
+# Guest clock off
+EDEN_GUEST_CLOCK=0
+```
