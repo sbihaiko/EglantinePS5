@@ -195,8 +195,18 @@ inline std::atomic<bool> g_flush_guard{false};
 //   cache holds its mapped cursor and known GPU tick for 64 stamps instead of 16, and
 //   BufferArena::GpuTickFast returns the cached GPU completed tick. Off, the cache keeps the
 //   16-stamp window of PR 3217, as before.
+// - EDEN_NX2_PORT_STAGES_CLEAN=1: ShaderCache::StagesClean reports whether the last valid
+//   RefreshStages still describes the shader stages, and
+//   PipelineCache::CurrentGraphicsPipeline keeps its current pipeline without refreshing the
+//   stages when the stages are clean, the key unchanged, no vertex input lent and the draw not a
+//   native mesh draw. Off, the lookup refreshes the stages and the key as before.
+// - EDEN_NX2_PORT_STAGING_UNSHARED=1: StagingBufferPool's unshared flag disables the shared
+//   stream pool, so a pool owned by one thread keeps its stream buffer to itself. Off, the flag
+//   changes nothing and the base shared-pool rule answers, as before.
 inline std::atomic<bool> g_mem_tlb_large{false};
 inline std::atomic<bool> g_arena_tick64{false};
+inline std::atomic<bool> g_stages_clean{false};
+inline std::atomic<bool> g_staging_unshared{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
@@ -366,6 +376,8 @@ inline void ReadSwitch() {
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
     g_mem_tlb_large.store(Parse("EDEN_NX2_PORT_MEM_TLB_LARGE"), std::memory_order_relaxed);
     g_arena_tick64.store(Parse("EDEN_NX2_PORT_ARENA_TICK64"), std::memory_order_relaxed);
+    g_stages_clean.store(Parse("EDEN_NX2_PORT_STAGES_CLEAN"), std::memory_order_relaxed);
+    g_staging_unshared.store(Parse("EDEN_NX2_PORT_STAGING_UNSHARED"), std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
     g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
@@ -650,6 +662,21 @@ inline void ReadSwitch() {
 /// the buffer arena is built. Off, the cache keeps its 16-stamp window.
 [[nodiscard]] inline bool ArenaTick64() noexcept {
     return g_arena_tick64.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_STAGES_CLEAN=1: ShaderCache::StagesClean reports whether the last valid
+/// RefreshStages still describes the shader stages, and PipelineCache::CurrentGraphicsPipeline
+/// keeps its current pipeline without refreshing the stages when the stages are clean. Off, the
+/// lookup refreshes the stages and the key as before.
+[[nodiscard]] inline bool StagesClean() noexcept {
+    return g_stages_clean.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_STAGING_UNSHARED=1: a staging buffer pool built with unshared=true does not
+/// share its stream buffer with the render threads. Read once when the pool is built. Off, the
+/// unshared flag changes nothing and the base shared-pool rule answers, as before.
+[[nodiscard]] inline bool StagingUnshared() noexcept {
+    return g_staging_unshared.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the

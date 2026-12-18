@@ -37,10 +37,12 @@ public:
 
     /// clock: the buffer side's pool (EDEN_NX2_BUFFER_ARENA) tags its memory with the arena's
     /// stamps instead of scheduler ticks. Two pools share one stream buffer's size (divisor 2).
+    /// unshared: true for a pool owned exclusively by one thread (e.g. GPURender uniform stream).
+    /// EDEN_NX2_PORT_STAGING_UNSHARED (#38) makes it turn the shared pool off.
     explicit StagingBufferPool(const Device& device, MemoryAllocator& memory_allocator,
                                Scheduler& scheduler,
                                const VideoCommon::ArenaClock* clock = nullptr,
-                               u32 stream_divisor = 1);
+                               u32 stream_divisor = 1, bool unshared = false);
     ~StagingBufferPool();
 
     StagingBufferRef Request(size_t size, MemoryUsage usage, bool deferred = false);

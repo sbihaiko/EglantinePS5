@@ -65,6 +65,7 @@
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_stages_clean.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/async_draw_policy.h"
@@ -1247,6 +1248,20 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool key_unchanged) {
     if (VideoCommon::GpuSplit::TracksGraphicsLookups()) {
         ++graphics_lookups;
         last_lookup_kept = false;
+    }
+    // EDEN_NX2_PORT_STAGES_CLEAN (#38): the switch gates the state reads with a short-circuit &&
+    // so with it off the base path runs unchanged.
+    if (VideoCore::PortSwitches::StagesClean() &&
+        VideoCommon::Nx2KeepCurrentGraphicsPipeline(
+            key_unchanged, current_pipeline != nullptr, vertex_input_lent, StagesClean(),
+            maxwell3d->GetNativeMacroEngine().native_turing && maxwell3d->regs.IsMeshEnabled()))
+        [[likely]] {
+        last_lookup_kept = true;
+        current_pipeline->MarkUsed(frame_count);
+        if (current_pipeline->IsBuilt()) [[likely]] {
+            return current_pipeline;
+        }
+        return BuiltPipeline(current_pipeline);
     }
     std::array<u64, 6> hashes;
     if (key_unchanged) {
