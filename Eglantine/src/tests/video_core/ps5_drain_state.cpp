@@ -5,11 +5,15 @@
 // UpdateViewportsState and GraphicsPipeline::ConfigureImpl; EDEN_PS5_SAME_VIEWPORTS and
 // EDEN_PS5_SAME_CONFIGURE skip the work when the state did not change since the last draw.
 
+#include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
+#include "video_core/nx2_clear_fixes.h"
 #include "video_core/nx2_drain_stats.h"
 #include "video_core/nx2_same_state.h"
 
@@ -218,6 +222,37 @@ TEST_CASE("SameState switches are off unless set to 1", "[video_core][ps5_drain_
     CHECK_FALSE(VideoCommon::SameState::ParseSwitch("0"));
     CHECK_FALSE(VideoCommon::SameState::ParseSwitch("yes"));
     CHECK(VideoCommon::SameState::ParseSwitch("1"));
+}
+
+TEST_CASE("ClearFixes is on unless set to 0 and is read again per core",
+          "[video_core][ps5_drain_state]") {
+    using VideoCommon::ClearFixes::Enabled;
+    using VideoCommon::ClearFixes::ReadSwitch;
+    const char* const previous = std::getenv("EDEN_NX2_CLEAR_FIXES");
+    const std::optional<std::string> previous_value =
+        previous != nullptr ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        if (previous_value) {
+            setenv("EDEN_NX2_CLEAR_FIXES", previous_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_CLEAR_FIXES");
+        }
+        ReadSwitch();
+    };
+
+    unsetenv("EDEN_NX2_CLEAR_FIXES");
+    ReadSwitch();
+    REQUIRE(Enabled());
+
+    // A game's switch file is applied after static initialization: the next ReadSwitch sees it.
+    setenv("EDEN_NX2_CLEAR_FIXES", "0", 1);
+    REQUIRE(Enabled());
+    ReadSwitch();
+    REQUIRE_FALSE(Enabled());
+
+    setenv("EDEN_NX2_CLEAR_FIXES", "1", 1);
+    ReadSwitch();
+    REQUIRE(Enabled());
 }
 
 TEST_CASE("CountedWait plan times a wait and feeds each stat by its own switch",

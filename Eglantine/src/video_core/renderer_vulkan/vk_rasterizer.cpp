@@ -80,6 +80,7 @@
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_render_view.h"
+#include "video_core/nx2_clear_fixes.h"
 #include "video_core/nx2_same_state.h"
 #include "video_core/renderer_vulkan/submission_policy.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -131,9 +132,6 @@ using VideoCommon::ImageViewType;
 
 
 namespace {
-
-// EDEN_NX2_CLEAR_FIXES=0 restores the clears from before the slot fixes, for an A/B on the console.
-const bool clear_fixes = VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_CLEAR_FIXES");
 
 /// read_gpu_memory: the first address space (the bound channel's first) that maps the whole range,
 /// read as the GPU reads it, without flushing GPU caches.
@@ -3776,8 +3774,9 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
                 // per slot of the render pass key.
                 scheduler.DeferColorClear(framebuffer, regs.clear_surface.RT, clear_value);
             } else {
-                const u32 color_slot =
-                    clear_fixes ? u32(regs.clear_surface.RT) : *color_attachment;
+                const u32 color_slot = VideoCommon::ClearFixes::Enabled()
+                                           ? u32(regs.clear_surface.RT)
+                                           : *color_attachment;
                 scheduler.Record([color_slot, clear_value, clear_rect](vk::CommandBuffer cmdbuf) {
                     const VkClearAttachment attachment{
                         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,

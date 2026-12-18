@@ -8,6 +8,7 @@
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/fsr.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_clear_fixes.h"
 
 #include "common/div_ceil.h"
 #include "common/settings.h"
@@ -60,9 +61,6 @@ namespace Vulkan {
 using VideoCommon::ImageViewType;
 
 namespace {
-
-// EDEN_NX2_CLEAR_FIXES=0 restores the masked clear from before the slot fixes, for an A/B.
-const bool clear_fixes = VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_CLEAR_FIXES");
 
 [[nodiscard]] VkImageAspectFlags AspectMaskFromFormat(VideoCore::Surface::PixelFormat format) {
     using VideoCore::Surface::SurfaceType;
@@ -1103,6 +1101,7 @@ void BlitImageHelper::ConvertS8D24ToABGR8(const Framebuffer* dst_framebuffer,
 void BlitImageHelper::ClearColor(const Framebuffer* dst_framebuffer, u32 color_slot,
                                  u8 color_mask, const std::array<f32, 4>& clear_color,
                                  const Region2D& dst_region) {
+    const bool clear_fixes = VideoCommon::ClearFixes::Enabled();
     const ClearColorPipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(),
         .color_slot = clear_fixes ? color_slot : 0,
@@ -1696,8 +1695,9 @@ VkPipeline BlitImageHelper::FindOrEmplaceClearColorPipeline(const ClearColorPipe
         .pViewportState = &PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         .pRasterizationState = &PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .pMultisampleState = &PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .pDepthStencilState = clear_fixes ? &PIPELINE_NO_DEPTH_STENCIL_STATE_CREATE_INFO
-                                          : &PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .pDepthStencilState = VideoCommon::ClearFixes::Enabled()
+                                  ? &PIPELINE_NO_DEPTH_STENCIL_STATE_CREATE_INFO
+                                  : &PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .pColorBlendState = &color_blend_state_generic_create_info,
         .pDynamicState = &PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .layout = *clear_color_pipeline_layout,

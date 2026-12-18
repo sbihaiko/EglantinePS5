@@ -18,6 +18,7 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_backx.h"
+#include "video_core/nx2_clear_fixes.h"
 #include "video_core/nx2_cmdpage_diag.h"
 #include "video_core/nx2_download_trace.h"
 #include "video_core/nx2_drain_check.h"
@@ -104,6 +105,7 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     VideoCommon::Nx2DrainStamp::ReadSwitch();
     VideoCommon::DrainStats::ReadSwitch();
     VideoCommon::SameState::ReadSwitch();
+    VideoCommon::ClearFixes::ReadSwitch();
 
     const auto nvdec_value = Settings::values.nvdec_emulation.GetValue();
     const bool use_nvdec = nvdec_value != Settings::NvdecEmulation::Off;
