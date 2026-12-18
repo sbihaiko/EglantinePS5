@@ -22,5 +22,6 @@ start cannot change per game; `docs/GAME-ENV-FILE.md` names the list.
 | `0400486024DEC000` | The Legend of Zelda: Ocarina of Time | #120 | Keeps a GPU-written depth image out of the aggressive drop: the map shadows stay after the map closes. |
 | `0400C3F00006E000` | Mario Kart World (Switch 2) | #153, #173, #178 | Memory profile, mesh fallback and the switches that the crash and FPS runs changed. |
 | `010065D018172000` | Moving Out 2 | #190 | Texture flicker A/B: four texture switches off. Not yet confirmed; see the file. |
+| `0100C4C00E73E000` | Moving Out | #190 | Same texture flicker A/B as Moving Out 2: four texture switches off. Not yet confirmed. |
 
 A file without a line for a switch keeps the `env.txt` value of that switch.
