@@ -761,7 +761,9 @@ jobs:
       # fixes; tools/ci/shim-clear-revert.py gives the old ClearColor the slot argument the cases
       # pass and drops it. A skip exits 0 and a crash writes no report, so the run must fail with
       # a failed assertion in its JUnit report. The green run and the atom-inc run above keep the
-      # unreverted tree.
+      # unreverted tree. Later commits on the same paths (the EDEN_NX2_CLEAR_FIXES switch reads of
+      # #190 and the clear pipeline key) are reverted first, newest first, so the three fix
+      # patches apply to the source they were written against.
       - name: "Rebuild and run vk_framebuffer_clear with the three #52 fix commits reverted"
         run: |
           cd "$GITHUB_WORKSPACE"
@@ -771,7 +773,11 @@ jobs:
             Eglantine/src/video_core/renderer_vulkan/blit_image.h
             Eglantine/src/video_core/renderer_vulkan/vk_rasterizer.cpp
           )
-          for commit in d97b77e06e fde97f411a a5887dbdd8; do
+          later=()
+          while read -r commit; do
+            later+=("$commit")
+          done < <(git log --format=%H a5887dbdd8..HEAD -G'ClearFixes|clear_fixes' -- "${paths[@]}")
+          for commit in "${later[@]}" a5887dbdd8 fde97f411a d97b77e06e; do
             patch="$RUNNER_TEMP/clear-revert-$commit.patch"
             git diff "$commit^" "$commit" -- "${paths[@]}" > "$patch"
             if [ -s "$patch" ]; then
