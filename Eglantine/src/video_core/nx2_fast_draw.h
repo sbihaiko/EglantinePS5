@@ -138,8 +138,13 @@ inline std::atomic<u32> g_last_break{};
 /// bumped the serial since that read, more change nothing it compares, so they skip the locked
 /// add (every changed 3D register breaks). Threads that never read it (the front's puller, guest
 /// CPU write traps, unmaps) always bump. From lucastaonline's 865afaa4f3 (#1161).
-inline thread_local bool t_reads_serial{};
-inline thread_local bool t_serial_bumped{};
+/// The two flags share one thread_local struct so a reference to it reads and writes both with
+/// one emulated-TLS address lookup (PS5).
+struct SerialThread {
+    bool reads;
+    bool bumped;
+};
+inline thread_local SerialThread t_serial_thread{};
 
 /// Bumped where the guest CPU may have synchronised with the GPU: fences, semaphores, syncpoints,
 /// reports, frames, other engines and requests from other threads. After one the guest may have
@@ -147,19 +152,20 @@ inline thread_local bool t_serial_bumped{};
 /// keeps read their buffers again. As with the serial above, the thread that reads it skips the
 /// locked add once it bumped it since that read (every method of another engine notes a sync).
 alignas(64) inline std::atomic<u64> g_sync_serial{1};
-inline thread_local bool t_reads_sync_serial{};
-inline thread_local bool t_sync_serial_bumped{};
+inline thread_local SerialThread t_sync_serial_thread{};
 
 inline void NoteSync() {
-    if (!(t_reads_sync_serial && t_sync_serial_bumped)) {
+    SerialThread& sync = t_sync_serial_thread;
+    if (!(sync.reads && sync.bumped)) {
         g_sync_serial.fetch_add(1, std::memory_order_relaxed);
-        t_sync_serial_bumped = t_reads_sync_serial;
+        sync.bumped = sync.reads;
     }
 }
 
 [[nodiscard]] inline u64 SyncSerial() {
-    t_reads_sync_serial = true;
-    t_sync_serial_bumped = false;
+    SerialThread& sync = t_sync_serial_thread;
+    sync.reads = true;
+    sync.bumped = false;
     return g_sync_serial.load(std::memory_order_acquire);
 }
 
@@ -249,9 +255,10 @@ inline void Break(Reason reason, u32 method = 0) {
         return;
     }
     g_last_break.store(static_cast<u32>(reason) | (method << 8), std::memory_order_relaxed);
-    if (!(t_reads_serial && t_serial_bumped)) {
+    SerialThread& serial = t_serial_thread;
+    if (!(serial.reads && serial.bumped)) {
         g_serial.fetch_add(1, std::memory_order_relaxed);
-        t_serial_bumped = t_reads_serial;
+        serial.bumped = serial.reads;
     }
 }
 
@@ -263,8 +270,9 @@ inline void BreakUnsplit(Reason reason) {
 /// The thread that draws: what it compares fast draws with (and from then on its next break
 /// bumps the serial again).
 inline u64 Serial() {
-    t_reads_serial = true;
-    t_serial_bumped = false;
+    SerialThread& serial = t_serial_thread;
+    serial.reads = true;
+    serial.bumped = false;
     return g_serial.load(std::memory_order_relaxed);
 }
 

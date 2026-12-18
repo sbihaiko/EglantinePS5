@@ -875,11 +875,11 @@ TEST_CASE("Fast draw breaks skip the add only on the drawing thread, after its f
 }
 
 TEST_CASE("Unsplit callbacks end draw reuse before they execute", "[fast_draw][unsplit_fast_draw]") {
-    const bool previous_reads_serial = FastDraw::t_reads_serial;
-    const bool previous_serial_bumped = FastDraw::t_serial_bumped;
+    const bool previous_reads_serial = FastDraw::t_serial_thread.reads;
+    const bool previous_serial_bumped = FastDraw::t_serial_thread.bumped;
     SCOPE_EXIT {
-        FastDraw::t_reads_serial = previous_reads_serial;
-        FastDraw::t_serial_bumped = previous_serial_bumped;
+        FastDraw::t_serial_thread.reads = previous_reads_serial;
+        FastDraw::t_serial_thread.bumped = previous_serial_bumped;
     };
     FastDrawFixture f;
     VideoCommon::GpuSplit split;
