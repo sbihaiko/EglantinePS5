@@ -290,6 +290,9 @@ inline std::atomic<bool> g_note_tracked_write{false};
 inline std::atomic<bool> g_wait_until_on_engine{false};
 inline std::atomic<bool> g_gpu_changed{false};
 inline std::atomic<bool> g_cur_del{false};
+/// EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE=1: suppress outer Break(Reason::Method) for known HLE
+/// macro start offsets that don't change fast-draw-relevant state.
+inline std::atomic<bool> g_fast_draw_macro_hle{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -419,6 +422,8 @@ inline void ReadSwitch() {
                                  std::memory_order_relaxed);
     g_gpu_changed.store(Parse("EDEN_NX2_PORT_GPU_CHANGED"), std::memory_order_relaxed);
     g_cur_del.store(Parse("EDEN_NX2_PORT_CUR_DEL"), std::memory_order_relaxed);
+    g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
+                                std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -834,6 +839,13 @@ inline void ReadSwitch() {
     return g_rt_failed_cache.load(std::memory_order_relaxed);
 }
 
+/// EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE=1: suppress the outer Break(Reason::Method) for known HLE
+/// macro start offsets (0x16d, 0x15b, 0x13e, 0x194, ...) that don't change fast-draw-relevant
+/// state. Off, every macro emits a Method break as before.
+[[nodiscard]] inline bool FastDrawMacroHle() noexcept {
+    return g_fast_draw_macro_hle.load(std::memory_order_relaxed);
+}
+
 /// EDEN_NX2_PORT_BACK_IDLE_BATCH=1: the back checks for an idle hook request every 16 entries of
 /// a batch and once after it, and every 32 spin iterations while it waits. Off, it checks after
 /// every entry and every spin, as before.
@@ -939,6 +951,12 @@ inline void ReadSwitch() {
 /// two-read update runs when the back cache is on.
 [[nodiscard]] inline bool CurDel() noexcept {
     return g_cur_del.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE=1: suppress outer Break(Reason::Method) for known HLE
+/// macro start offsets that don't change fast-draw-relevant state.
+[[nodiscard]] inline bool FastDrawMacroHle() noexcept {
+    return g_fast_draw_macro_hle.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

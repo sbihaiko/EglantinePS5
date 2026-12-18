@@ -1683,10 +1683,22 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
     };
     // HLE programs write registers directly, without the 3D engine's fast draw breaks.
     namespace FastDraw = VideoCommon::Nx2FastDraw;
+    // Macro start offsets that are not register methods but are passed to MacroEngine::Execute.
+    // These are profiled as 0x16d, 0x15b, 0x13e, 0x194 in DBZ round-2.
+    auto IsFastDrawMacroHle = [](u32 method) noexcept -> bool {
+        static constexpr std::array<u32, 4> kHleMacroStartOffsets = {0x16d, 0x15b, 0x13e, 0x194};
+        return std::ranges::find(kHleMacroStartOffsets, method) != kHleMacroStartOffsets.end();
+    };
+    bool suppress_method_break = VideoCore::PortSwitches::FastDrawMacroHle() && IsFastDrawMacroHle(method);
+
     if (auto const it = macro_cache.find(method); it != macro_cache.end()) {
-        FastDraw::Break(FastDraw::Reason::Method, method);
+        if (!suppress_method_break) {
+            FastDraw::Break(FastDraw::Reason::Method, method);
+        }
         execute_variant(it->second.program);
-        FastDraw::Break(FastDraw::Reason::Method, method);
+        if (!suppress_method_break) {
+            FastDraw::Break(FastDraw::Reason::Method, method);
+        }
         return;
     }
 
@@ -1727,9 +1739,13 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         ci.program = Compile(system, maxwell3d, code);
     }
 
-    FastDraw::Break(FastDraw::Reason::Method, method);
+    if (!suppress_method_break) {
+        FastDraw::Break(FastDraw::Reason::Method, method);
+    }
     execute_variant(ci.program);
-    FastDraw::Break(FastDraw::Reason::Method, method);
+    if (!suppress_method_break) {
+        FastDraw::Break(FastDraw::Reason::Method, method);
+    }
     if (Settings::values.dump_macros) {
         Dump(ci.hash, code, !std::holds_alternative<std::monostate>(ci.program));
     }
