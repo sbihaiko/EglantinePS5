@@ -148,6 +148,102 @@ TEST_CASE("GpuToCpuSpan steps through big and small mapped pages", "[video_core]
     }
 }
 
+TEST_CASE("Large Fibonacci page TLB keeps translations correct behind EDEN_NX2_PORT_MEM_TLB_LARGE",
+          "[video_core][memory_manager][tlb]") {
+    const char* const previous = std::getenv("EDEN_NX2_PORT_MEM_TLB_LARGE");
+    const auto restore_switch = [&] {
+        if (previous != nullptr) {
+            setenv("EDEN_NX2_PORT_MEM_TLB_LARGE", previous, 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_MEM_TLB_LARGE");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+    SCOPE_EXIT {
+        restore_switch();
+    };
+    unsetenv("EDEN_NX2_PORT_MEM_TLB_LARGE");
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::MemTlbLarge());
+
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    constexpr u64 big_page_bits = 16;
+    constexpr u64 big_page = 1ULL << big_page_bits;
+    constexpr u64 small_page = 0x1000;
+    constexpr size_t big_count = 300;
+    constexpr size_t small_count = 600;
+    constexpr GPUVAddr big_window = 0x4000'0000;
+    constexpr DAddr big_dev = 0x1000'0000;
+    constexpr GPUVAddr small_window = 0x5000'0000;
+    constexpr DAddr small_dev = 0x2000'0000;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, big_page_bits};
+    memory.BindRasterizer(&rasterizer);
+    memory.Map(big_window, big_dev, big_count * big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(small_window, small_dev, small_count * small_page, Tegra::PTEKind::PITCH, false);
+
+    const auto check_translations = [&](bool remapped) {
+        for (size_t i = 0; i < big_count; ++i) {
+            const DAddr expected =
+                remapped && i == 150 ? big_dev + 0x4000'0000 : big_dev + i * big_page;
+            const auto device =
+                memory.GpuToCpuAddress(big_window + i * big_page + 0x120);
+            REQUIRE(device.has_value());
+            REQUIRE(*device == expected + 0x120);
+        }
+        for (size_t i = 0; i < small_count; ++i) {
+            const DAddr expected =
+                remapped && i == 300 ? small_dev + 0x4000'0000 : small_dev + i * small_page;
+            const auto device =
+                memory.GpuToCpuAddress(small_window + i * small_page + 0x80);
+            REQUIRE(device.has_value());
+            REQUIRE(*device == expected + 0x80);
+        }
+    };
+    check_translations(false);
+
+    setenv("EDEN_NX2_PORT_MEM_TLB_LARGE", "1", 1);
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE(VideoCore::PortSwitches::MemTlbLarge());
+    check_translations(false);
+    {
+        const auto [device, step] = memory.GpuToCpuSpan(small_window + 0x100, 0x3000);
+        REQUIRE(device.has_value());
+        REQUIRE(*device == small_dev + 0x100);
+        REQUIRE(step == 0xf00);
+    }
+
+    // A remap changes the serial, so the large TLB and the last-translation cache drop old entries.
+    memory.Map(big_window + 150 * big_page, big_dev + 0x4000'0000, big_page,
+               Tegra::PTEKind::PITCH, true);
+    memory.Unmap(small_window + 300 * small_page, small_page);
+    memory.Map(small_window + 300 * small_page, small_dev + 0x4000'0000, small_page,
+               Tegra::PTEKind::PITCH, false);
+    {
+        const auto big = memory.GpuToCpuAddress(big_window + 150 * big_page + 0x120);
+        REQUIRE(big.has_value());
+        REQUIRE(*big == big_dev + 0x4000'0000 + 0x120);
+        const auto neighbor = memory.GpuToCpuAddress(big_window + 10 * big_page + 0x120);
+        REQUIRE(neighbor.has_value());
+        REQUIRE(*neighbor == big_dev + 10 * big_page + 0x120);
+        const auto small = memory.GpuToCpuAddress(small_window + 300 * small_page + 0x80);
+        REQUIRE(small.has_value());
+        REQUIRE(*small == small_dev + 0x4000'0000 + 0x80);
+        const auto small_neighbor =
+            memory.GpuToCpuAddress(small_window + 301 * small_page + 0x80);
+        REQUIRE(small_neighbor.has_value());
+        REQUIRE(*small_neighbor == small_dev + 301 * small_page + 0x80);
+    }
+
+    unsetenv("EDEN_NX2_PORT_MEM_TLB_LARGE");
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::MemTlbLarge());
+    check_translations(true);
+}
+
 TEST_CASE("ReadBlockUnsafe copies across mapped big and small pages behind EDEN_NX2_PORT_SPAN_READ",
           "[video_core][memory_manager][span]") {
     const char* const previous = std::getenv("EDEN_NX2_PORT_SPAN_READ");

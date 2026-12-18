@@ -384,26 +384,36 @@ inline void SmallCopyBytes(u8* dst, const void* src_void, std::size_t size) noex
     std::memcpy(dst, src, size);
 }
 
-// Direct-mapped thread-local L1d TLBs for big-page (128 entries, 4 KiB) and small-page
-// (256 entries, 8 KiB) translations. Invalidated automatically on any Map/Unmap via map_serial;
-// keyed by unique_identifier + 1.
+// Direct-mapped thread-local L1d TLBs for big-page and small-page translations. Invalidated
+// automatically on any Map/Unmap via map_serial; keyed by unique_identifier + 1.
+// EDEN_NX2_PORT_MEM_TLB_LARGE=1: 512 big-page and 1024 small-page entries with Fibonacci hashing
+// and a one-entry last-translation cache. Off, the base keeps 128 big pages and 256 small pages
+// with the original XOR index and no last-translation cache.
 struct alignas(32) PageTlbEntry {
     u64 owner_id{};
     u64 serial{};
     u64 page{};
     DAddr dev_base{};
 };
-constexpr size_t BigTlbSize = 128;
-constexpr size_t SmallTlbSize = 256;
+constexpr size_t BigTlbSize = 512;
+constexpr size_t SmallTlbSize = 1024;
+constexpr u64 TlbFibMul = 0x9E3779B97F4A7C15ULL;
+thread_local PageTlbEntry last_tlb{};
 thread_local std::array<PageTlbEntry, BigTlbSize> big_tlb{};
 thread_local std::array<PageTlbEntry, SmallTlbSize> small_tlb{};
 
-inline size_t BigTlbIndex(u64 big_page) noexcept {
-    return static_cast<size_t>((big_page ^ (big_page >> 7)) & (BigTlbSize - 1));
+inline size_t BigTlbIndex(u64 big_page, bool large) noexcept {
+    if (large) {
+        return static_cast<size_t>((big_page * TlbFibMul) >> 55);
+    }
+    return static_cast<size_t>((big_page ^ (big_page >> 7)) & 127);
 }
 
-inline size_t SmallTlbIndex(u64 small_page) noexcept {
-    return static_cast<size_t>((small_page ^ (small_page >> 8)) & (SmallTlbSize - 1));
+inline size_t SmallTlbIndex(u64 small_page, bool large) noexcept {
+    if (large) {
+        return static_cast<size_t>((small_page * TlbFibMul) >> 54);
+    }
+    return static_cast<size_t>((small_page ^ (small_page >> 8)) & 255);
 }
 } // Anonymous namespace
 
@@ -415,21 +425,32 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     // every translation walks the page tables, as before the ports.
     const bool page_tlb = VideoCore::PortSwitches::PageTlb();
     const bool mem_fast = VideoCore::PortSwitches::MemFast();
+    const bool large_tlb = VideoCore::PortSwitches::MemTlbLarge();
     const u64 owner_id = unique_identifier + 1;
     const u64 serial = map_serial.load(std::memory_order_acquire);
+    const u64 small_page = gpu_addr >> page_bits;
+    if (large_tlb && last_tlb.owner_id == owner_id && last_tlb.serial == serial &&
+        last_tlb.page == small_page) [[likely]] {
+        return last_tlb.dev_base + (gpu_addr & page_mask);
+    }
     const u64 big_page = gpu_addr >> big_page_bits;
-    PageTlbEntry& big_slot = big_tlb[BigTlbIndex(big_page)];
+    PageTlbEntry& big_slot = big_tlb[BigTlbIndex(big_page, large_tlb)];
     if (page_tlb && big_slot.owner_id == owner_id && big_slot.serial == serial &&
         big_slot.page == big_page) [[likely]] {
-        return big_slot.dev_base + (gpu_addr & big_page_mask);
+        const DAddr result = big_slot.dev_base + (gpu_addr & big_page_mask);
+        if (large_tlb) {
+            last_tlb = PageTlbEntry{owner_id, serial, small_page, result & ~DAddr{page_mask}};
+        }
+        return result;
     }
-    u64 small_page = 0;
     PageTlbEntry* small_slot = nullptr;
     if (mem_fast) {
-        small_page = gpu_addr >> page_bits;
-        small_slot = &small_tlb[SmallTlbIndex(small_page)];
+        small_slot = &small_tlb[SmallTlbIndex(small_page, large_tlb)];
         if (small_slot->owner_id == owner_id && small_slot->serial == serial &&
             small_slot->page == small_page) {
+            if (large_tlb) {
+                last_tlb = *small_slot;
+            }
             return small_slot->dev_base + (gpu_addr & page_mask);
         }
     }
@@ -445,6 +466,9 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
         if (small_slot != nullptr &&
             map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
             *small_slot = PageTlbEntry{owner_id, serial, small_page, dev_base};
+            if (large_tlb) {
+                last_tlb = *small_slot;
+            }
         }
         return dev_addr;
     }
@@ -456,6 +480,10 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     }
     if (page_tlb && map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
         big_slot = PageTlbEntry{owner_id, serial, big_page, dev_base};
+        if (large_tlb) {
+            last_tlb = PageTlbEntry{owner_id, serial, small_page,
+                                    dev_addr & ~DAddr{page_mask}};
+        }
     }
     return dev_addr;
 }
@@ -478,17 +506,18 @@ std::pair<std::optional<DAddr>, u64> MemoryManager::GpuToCpuSpan(GPUVAddr gpu_ad
     if (max_size == 0 || !IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
         return {std::nullopt, max_size};
     }
+    const bool large_tlb = VideoCore::PortSwitches::MemTlbLarge();
     const u64 owner_id = unique_identifier + 1;
     const u64 serial = map_serial.load(std::memory_order_acquire);
     const u64 big_page = gpu_addr >> big_page_bits;
-    PageTlbEntry& big_slot = big_tlb[BigTlbIndex(big_page)];
+    PageTlbEntry& big_slot = big_tlb[BigTlbIndex(big_page, large_tlb)];
     if (big_slot.owner_id == owner_id && big_slot.serial == serial &&
         big_slot.page == big_page) [[likely]] {
         const u64 rem = big_page_size - (gpu_addr & big_page_mask);
         return {big_slot.dev_base + (gpu_addr & big_page_mask), (std::min)(max_size, rem)};
     }
     const u64 small_page = gpu_addr >> page_bits;
-    PageTlbEntry& small_slot = small_tlb[SmallTlbIndex(small_page)];
+    PageTlbEntry& small_slot = small_tlb[SmallTlbIndex(small_page, large_tlb)];
     if (small_slot.owner_id == owner_id && small_slot.serial == serial &&
         small_slot.page == small_page) [[likely]] {
         const u64 rem = page_size - (gpu_addr & page_mask);
@@ -521,6 +550,9 @@ std::pair<std::optional<DAddr>, u64> MemoryManager::GpuToCpuSpan(GPUVAddr gpu_ad
     }
     if (map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
         small_slot = PageTlbEntry{owner_id, serial, small_page, dev_base};
+        if (large_tlb) {
+            last_tlb = small_slot;
+        }
     }
     return {dev_addr, step};
 }

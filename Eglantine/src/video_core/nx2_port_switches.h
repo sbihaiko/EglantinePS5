@@ -185,6 +185,13 @@ inline std::atomic<bool> g_stream_fast{false};
 inline std::atomic<bool> g_handle_cache{false};
 inline std::atomic<bool> g_span_read{false};
 inline std::atomic<bool> g_flush_guard{false};
+// SPEC 29, #38: the rest of the MemoryManager hunk of Lichii cc549b0d15 (zortos293/Lichii nx2,
+// PR 3246):
+// - EDEN_NX2_PORT_MEM_TLB_LARGE=1: the page TLB grows to 512 big-page and 1024 small-page entries
+//   with Fibonacci hashing, and a one-entry last-translation cache serves repeated translations.
+//   Off, the TLB keeps its 128 and 256 entries and walks the table on every translation, as
+//   before.
+inline std::atomic<bool> g_mem_tlb_large{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
@@ -352,6 +359,7 @@ inline void ReadSwitch() {
     g_handle_cache.store(Parse("EDEN_NX2_PORT_HANDLE_CACHE"), std::memory_order_relaxed);
     g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
+    g_mem_tlb_large.store(Parse("EDEN_NX2_PORT_MEM_TLB_LARGE"), std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
     g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
@@ -622,6 +630,13 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_FLUSH_GUARD=1: an unlent draw skips FlushCaching while no cached write waits.
 [[nodiscard]] inline bool FlushGuard() noexcept {
     return g_flush_guard.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_MEM_TLB_LARGE=1: the page TLB grows to 512 big-page and 1024 small-page entries
+/// with Fibonacci hashing, and a one-entry last-translation cache serves repeated translations.
+/// Off, the TLB keeps its 128 and 256 entries, as before.
+[[nodiscard]] inline bool MemTlbLarge() noexcept {
+    return g_mem_tlb_large.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the
