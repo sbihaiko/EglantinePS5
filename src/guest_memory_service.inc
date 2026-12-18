@@ -5183,6 +5183,23 @@ std::size_t EnvOr(const char* name, std::size_t fallback) noexcept {
     const char* value = std::getenv(name);
     return value != nullptr && *value ? static_cast<std::size_t>(std::strtoull(value, nullptr, 10)) : fallback;
 }
+// (EglantinePS5) EDEN_SWAP_LAST_RESORT_OWN_S (0: off): the own-slot last resort of a waiting
+// request for memory (driver && wait). Read once.
+std::size_t RequestOwnColdSeconds() noexcept {
+    static const std::size_t seconds = EnvOr("EDEN_SWAP_LAST_RESORT_OWN_S", 0);
+    return seconds;
+}
+// (EglantinePS5) EDEN_SWAP_FAULT_LAST_RESORT_OWN_S (0: off, issue #197): the own-slot last resort
+// for a written slot's fault handler. WaitForBlock calls RecoverMemory(2 * SparseSlot, false,
+// false, 0, 0), which is not a waiting request, so EDEN_SWAP_LAST_RESORT_OWN_S never ran there:
+// with the pool nearly full and no Idle slot old enough, the wait failed and the refused write
+// reached the SIGSEGV handler. With this switch set, that call takes Own slots unwritten for that
+// many seconds (and Clean slots) as the request does, with the same bounds and risk (unwritten is
+// not unread). Read once.
+std::size_t FaultOwnColdSeconds() noexcept {
+    static const std::size_t seconds = EnvOr("EDEN_SWAP_FAULT_LAST_RESORT_OWN_S", 0);
+    return seconds;
+}
 std::size_t PackBelowLargest() noexcept {
     return EnvOr("EDEN_CRAM_PACK_BELOW_MIB", 3072) << 20; // (EglantinePS5: read each time, as ReserveTarget)
 }
@@ -7502,13 +7519,18 @@ std::size_t RecoverMemory(std::size_t bytes, bool wait, bool driver = true, int 
     // the request lacks, as the forced probe above.
     // (Every waiting request comes here, not the driver's alone: eden_memory_recover is also what
     // a failed heap allocation, a pipeline build and the code area's growth call. Each of them ends
-    // the session when it gets nothing.)
+    // the session when it gets nothing. EDEN_SWAP_FAULT_LAST_RESORT_OWN_S does the same for a
+    // written slot's fault handler (WaitForBlock calls RecoverMemory with driver=false, wait=false,
+    // issue #197), with the same bounds and risk.)
     std::size_t own_taken = 0;
-    if (idle_mode && driver && wait && !cut && freed + given < bytes) {
-        static const std::size_t own_cold = EnvOr("EDEN_SWAP_LAST_RESORT_OWN_S", 0);
+    const std::size_t own_cold = ::Eden::GuestMemory::FaultReclaim::OwnColdSeconds(
+        idle_mode, cut, freed, given, bytes, driver, wait,
+        driver && wait ? RequestOwnColdSeconds() : 0,
+        !driver && !wait ? FaultOwnColdSeconds() : 0);
+    if (own_cold != 0) {
         static std::uint32_t own_at = 0; // (pack_mutex)
         static std::size_t own_rotor = 0;
-        if (own_cold != 0 && own_at != now) {
+        if (own_at != now) {
             own_at = now;
             const std::size_t slots = cold_since.size();
             if (own_rotor >= slots) own_rotor = 0; // (another game's range)

@@ -34,6 +34,10 @@ std::size_t eden_heap_large_held(unsigned* blocks);
 // this session, slots the budget refused, slots its size refused); 0 not opened, 1 on, 2 off.
 int eden_swap_numbers(unsigned long long numbers[5]);
 #endif
+// src/guest_memory_service.inc: the last write the guest memory service refused (issue #197):
+// its address, 0 for none, why (1: it faulted again and again with nothing to change, 2: no block
+// was left for its slot) and the slot's state.
+std::uintptr_t eden_guest_write_refused(unsigned* why, unsigned* state);
 // The app's code, from the link (tools/unwind.ld).
 extern const char __eden_text_start[];
 extern const char __eden_text_end[];
@@ -74,6 +78,7 @@ std::atomic<bool> game_started{false};
 
 bool installed = false;
 bool restarted_process = false;
+bool show_guest_refusal = false;  // EDEN_CRASH_GUEST_REFUSAL=1, read once at Install
 std::time_t started_at = 0;
 long utc_offset = 0;
 char logs[200];
@@ -284,6 +289,27 @@ const char* ThreadName(std::uintptr_t thread) noexcept {
     return "not named";
 }
 
+const char* SlotStateName(unsigned state) noexcept {
+    switch (state) {
+    case 0: return "Zero";
+    case 1: return "Own";
+    case 2: return "Shared";
+    case 3: return "Fine";
+    case 4: return "Packed";
+    case 5: return "Idle";
+    case 6: return "Clean";
+    default: return "unknown";
+    }
+}
+
+const char* RefusalReason(unsigned why) noexcept {
+    switch (why) {
+    case 1: return "it faulted again and again with nothing to change";
+    case 2: return "no block was left for its slot";
+    default: return "unknown";
+    }
+}
+
 void PutRegister(const char* before, const char* name, std::uint64_t value) noexcept {
     report.Put(before);
     report.Put(name);
@@ -332,6 +358,23 @@ void Compose(const Kind* kind, int code, std::uint64_t address, const Registers&
     if (reason && *reason) {
         t.Put("\nreason: ");
         t.Put(reason);
+    }
+    if (show_guest_refusal) {
+        unsigned why = 0, state = 0;
+        const std::uintptr_t refused = eden_guest_write_refused(&why, &state);
+        if (refused != 0) {
+            t.Put("\nguest write refused: address ");
+            t.Address(refused);
+            t.Put(", why ");
+            t.Dec(why);
+            t.Put(" (");
+            t.Put(RefusalReason(why));
+            t.Put("), slot state ");
+            t.Dec(state);
+            t.Put(" (");
+            t.Put(SlotStateName(state));
+            t.Put(')');
+        }
     }
     t.Put("\nwhere: ");
     t.Address(r.rip);
@@ -562,6 +605,8 @@ bool Readable(const void* address, std::size_t bytes) noexcept {
 
 void Install(const std::string& logs_folder, const char* app_version, bool restarted) {
     if (installed) return;
+    const char* const value = std::getenv("EDEN_CRASH_GUEST_REFUSAL");
+    show_guest_refusal = value != nullptr && value[0] == '1' && value[1] == '\0';
     CopyText(logs, sizeof(logs), logs_folder.c_str());
     CopyText(version, sizeof(version), app_version);
     CopyText(sessions[0], sizeof(sessions[0]), "starting");

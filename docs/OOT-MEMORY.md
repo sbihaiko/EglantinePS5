@@ -982,3 +982,30 @@ Four changes in `src/guest_memory_service.inc`, none measured on the console. Ro
   request takes slots unwritten for that long at once. A slow frame is accepted in place of
   `VK_ERROR_OUT_OF_DEVICE_MEMORY`. Suggested first value: 30, with
   `EDEN_SWAP_LAST_RESORT_PROBE_S` as before.
+
+## Fault handler's wait for a block (issue #197, 2026-12-18)
+
+The installed build `b70765fa10` ended with SIGSEGV code 2 at `0x81b0e00000` (the start of guest
+slot `0xD87`) on `CPUCore_1`, with the rip in generated code. The largest free block was 1 MiB of
+12224 MiB, pool free was 1-14 MiB for minutes, and the worst frame was 3072 ms.
+
+A written slot's fault handler (`HandleGuestWriteFault`) locks the slot and calls `WaitForBlock`.
+`WaitForBlock` calls `RecoverMemory(2 * SparseSlot, false, false, 0, 0)` every 20 ms for up to
+2 s. That call has `driver=false, wait=false`, so the own-slot last resort gated on `driver && wait`
+(`EDEN_SWAP_LAST_RESORT_OWN_S`) never ran for it. When no Idle slot was older than
+`EDEN_CRAM_URGENT_IDLE_S` (2 s), the wait failed, the handler recorded `Refused(address, 2, state)`
+and returned false, and the SIGSEGV handler wrote the crash report: about 2 s of the 3072 ms frame
+plus the refusal.
+
+Two switches, both off by default, both read once:
+
+- `EDEN_SWAP_FAULT_LAST_RESORT_OWN_S=<s>`: the fault handler's wait uses the same Own-slot and
+  Clean-slot reclaim as a waiting request, with `<s>` as its cold limit. The gate is the pure
+  `Eden::GuestMemory::FaultReclaim::OwnColdSeconds` (`src/fault_reclaim.h`). Suggested first value:
+  30. The same risk as `EDEN_SWAP_LAST_RESORT_OWN_S` applies: unwritten is not unread.
+- `EDEN_CRASH_GUEST_REFUSAL=1`: the crash report adds a `guest write refused:` line naming the
+  address, why and slot state from `eden_guest_write_refused`, so a refusal is told apart from a
+  real guest fault.
+
+Not measured on the console yet. `tools/check-fault-reclaim.py` and
+`tools/check-crash-report.py` cover the gate and the report line.
