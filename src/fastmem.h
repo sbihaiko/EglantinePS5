@@ -78,4 +78,8 @@ inline std::uint64_t& ContextRsp(void* context) noexcept {
 #endif
 }
 
+// Test harness only, never called by the service: puts the guest write fault handler back after a
+// test case replaced it. The handler the first install captured stays the chained one.
+void ReinstallGuestWriteSignalForTest() noexcept;
+
 } // namespace Eden::Fastmem

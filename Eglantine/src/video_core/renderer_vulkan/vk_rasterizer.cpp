@@ -2351,8 +2351,8 @@ struct RasterizerVulkan::UnlentDraw {
     std::unique_ptr<OcarinaDrawFacts> ocarina;
 
     void operator()() {
-        rasterizer->unlent_oom_skip.Run(Vulkan::OomSkip::Kind::Draw,
-                                        [this] { rasterizer->PlayUnlentDraw(*this); });
+        Vulkan::OomSkip::RunDraw(rasterizer->unlent_oom_skip,
+                                 [this] { rasterizer->PlayUnlentDraw(*this); });
     }
 };
 
@@ -2915,16 +2915,12 @@ bool RasterizerVulkan::RunDrawDebugHooks(bool is_indexed) {
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
+        const auto lend = [&] { VideoCommon::GpuSplit::Get().LendRender([&] { Draw(is_indexed, instance_count); }); };
         if (VideoCommon::GpuSplit::Unlends()) {
-            bool unlent = false;
-            const bool ran = oom_skip.Run(Vulkan::OomSkip::Kind::Draw, [&] {
-                unlent = TryUnlendDraw(is_indexed, instance_count);
-            });
-            if (!ran || unlent) {
-                return;
-            }
+            Vulkan::OomSkip::DrawUnlendOrLend(oom_skip, [&] { return TryUnlendDraw(is_indexed, instance_count); }, lend);
+        } else {
+            lend();
         }
-        VideoCommon::GpuSplit::Get().LendRender([&] { Draw(is_indexed, instance_count); });
         return;
     }
     // An indexed draw past the 128 MiB index binding (BufferCache::UpdateIndexBuffer) is dropped: its

@@ -128,4 +128,14 @@ bool RunDraw(WindowType& window, Fn&& fn) {
     return window.Run(Kind::Draw, std::forward<Fn>(fn));
 }
 
+/// The GpuSplit unlend of a draw. A device memory failure skips the draw and does not lend it.
+/// Lend runs only when the unlend did not take the draw.
+template <typename WindowType, typename TryUnlend, typename Lend>
+void DrawUnlendOrLend(WindowType& window, TryUnlend&& try_unlend, Lend&& lend) {
+    bool unlent = false;
+    const bool ran = window.Run(Kind::Draw, [&] { unlent = try_unlend(); });
+    if (!ran || unlent) return;
+    lend();
+}
+
 } // namespace Vulkan::OomSkip

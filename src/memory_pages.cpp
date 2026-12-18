@@ -1549,3 +1549,9 @@ void CodeRangeUsage(std::size_t* reserved, std::size_t* committed) noexcept {
     *committed = code_committed.load(std::memory_order_relaxed);
 }
 } // namespace Common
+
+namespace Eden::Fastmem {
+void ReinstallGuestWriteSignalForTest() noexcept {
+    Common::ReinstallServiceSignal();
+}
+} // namespace Eden::Fastmem
