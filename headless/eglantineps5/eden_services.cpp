@@ -17,6 +17,7 @@
 #include "extracted_game.h"
 #include "env_file.h"
 #include "forwarder_tile.h"
+#include "library_overrides.h"
 #include "pe/core/strings.hpp"
 #include "radio_input.h"
 #include "remote/backends.h"
@@ -1143,22 +1144,21 @@ std::vector<pe::ui::Game> EdenServices::games() {
             const auto prefs = Eden::PreferencesFor(game.title_id);
             const int metadata = IsFolderGame(file) ? 0 : eden_extract_game_metadata(path.c_str(), Eden::AssetsPath("keys").c_str(),
                                                             staged.c_str(), title, sizeof(title));
-            if (!prefs.name_override.empty()) {
-                game.name = prefs.name_override;
-            } else if (metadata & EDEN_METADATA_TITLE) {
-                game.name = title;
-                SaveTitle(file, game.name);
-            }
-            if (!prefs.cover_override.empty()) {
-                game.cover = prefs.cover_override;
+            // A hand-set name or cover wins over the ROM's metadata (#183). A game with no cover
+            // of its own (a .nup, a folder) keeps the cover already in covers/, as the home screen does.
+            const auto shown = Eden::LibraryOverrides::Resolve(
+                {prefs.name_override, prefs.cover_override},
+                {CleanTitle(file), (metadata & EDEN_METADATA_TITLE) != 0, title,
+                 (metadata & EDEN_METADATA_COVER) != 0},
+                cover, Eden::FileExists(cover));
+            game.name = shown.name;
+            if (shown.save_title) SaveTitle(file, game.name);
+            game.cover = shown.cover;
+            if (shown.rename_cover) {
+                if (std::rename(staged.c_str(), cover.c_str()) == 0) game.cover = cover;
+                else (void)std::remove(staged.c_str());
+            } else if (shown.remove_staged)
                 (void)std::remove(staged.c_str());
-            } else if ((metadata & EDEN_METADATA_COVER) && std::rename(staged.c_str(), cover.c_str()) == 0) {
-                game.cover = cover;
-            } else
-                (void)std::remove(staged.c_str());
-            // A game with no cover of its own (a .nup, a folder) keeps the cover already in covers/,
-            // as the home screen does.
-            if (game.cover.empty() && Eden::FileExists(cover)) game.cover = cover;
             // The game's own language (Library > Game settings > Language) or Settings > Language.
             const GameLanguage language = LanguageFor(path, game.title_id, prefs.language);
             game.addons = AddOnSummary(game.title_id);
@@ -1402,16 +1402,6 @@ std::string HomeShortcutRoot() {
     return std::string{Eden::Forwarder::kHomebrewRoot};
 }
 
-// A game outside roms/ carries its source in the format games() gives it ("USB NSP", "NFS DIR",
-// "NTFS NSP"): a tile of such a game is never swept as an orphan.
-std::string HomeShortcutSource(const std::string& format) {
-    for (const char* label : {"USB", "NFS", "NTFS"}) {
-        const std::string prefix = std::string{label} + " ";
-        if (format.starts_with(prefix)) return label;
-    }
-    return {};
-}
-
 }  // namespace
 
 bool EdenServices::home_shortcut_enabled() {
@@ -1437,7 +1427,7 @@ bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {
     std::string png = Eden::Forwarder::CoverPng(game.cover);
     if (png.empty()) png = Eden::Forwarder::PlaceholderPng();
     const std::string id = Eden::Forwarder::Create(root, Eden::AppFile("forwarder/template"), key, game.name,
-                                                   "EglantinePS5 " + version(), png, HomeShortcutSource(game.format));
+                                                   "EglantinePS5 " + version(), png, Eden::Forwarder::SourceTag(game.format));
     return !id.empty();
 }
 

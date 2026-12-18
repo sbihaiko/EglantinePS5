@@ -70,6 +70,19 @@ inline std::string KeyOf(std::string_view rom)
         return std::string{parts.back()};
     return std::string{parts[count - 1]} + ".dir";
 }
+// The source tag of a game outside roms/, from the format the library gives it ("USB NSP",
+// "NFS DIR", "NTFS NSP"): "USB", "NFS" or "NTFS". Empty for a game in roms/. A tile with a source
+// is never swept as an orphan.
+inline std::string SourceTag(std::string_view format)
+{
+    for (const char *label : {"USB", "NFS", "NTFS"})
+    {
+        const std::string prefix = std::string{label} + " ";
+        if (format.starts_with(prefix))
+            return label;
+    }
+    return {};
+}
 // The source tags a tile of a game outside roms/ ("USB", "NFS" or "NTFS"); it is empty for a game in roms/.
 std::string ForwarderJson(std::string_view rom, std::string_view creator, std::string_view source = {});
 std::string ParamJson(std::string_view title_id, std::string_view name);

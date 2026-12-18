@@ -420,6 +420,11 @@ else()
     add_executable(eden-forwarder-tile-check
         "${EDEN_PORT_DIR}/forwarder_tile_check.cpp" "${EDEN_PORT_DIR}/forwarder_tile.cpp")
     target_compile_options(eden-forwarder-tile-check PRIVATE -UNDEBUG)
+    # The library's Switch generation label (#184) and the hand-set name and cover (#183).
+    add_executable(eden-game-format-check "${EDEN_PORT_DIR}/game_format_check.cpp")
+    target_compile_options(eden-game-format-check PRIVATE -UNDEBUG)
+    add_executable(eden-library-overrides-check "${EDEN_PORT_DIR}/library_overrides_check.cpp")
+    target_compile_options(eden-library-overrides-check PRIVATE -UNDEBUG)
 endif()
 target_include_directories(eden-headless PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # The app version has one home, sce_sys/param.json (contentVersion), which the package carries as

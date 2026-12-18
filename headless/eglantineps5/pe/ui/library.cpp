@@ -6,6 +6,8 @@
 
 #include "pe/core/log.hpp"
 
+#include "game_format.h"
+
 #include <cctype>
 #include <algorithm>
 #include <chrono>
@@ -55,26 +57,11 @@ constexpr float kDialogHints = 848.0f;
 
 // The format string held by Game::format is the raw extension ("NSP", "XCI", "NUP" or "DIR",
 // sometimes with a source tag like "NFS NUP"). The screen shows the Switch generation instead:
-// NSP/XCI -> Switch 1, NUP/DIR -> Switch 2. The mapping is presentation-only; game.format itself
-// is unchanged. A value like "NFS NUP" keeps its tag and maps only the format part.
+// NSP/XCI -> Switch 1, NUP/DIR -> Switch 2 (game_format.h). The mapping is presentation-only;
+// game.format itself is unchanged. A value like "NFS NUP" keeps its tag and maps only the format part.
 std::string format_label(const std::string &raw)
 {
-    std::string tag;
-    std::string body = raw;
-    const auto space = raw.find(' ');
-    if (space != std::string::npos)
-    {
-        tag = raw.substr(0, space + 1);
-        body = raw.substr(space + 1);
-    }
-    std::string generation;
-    if (body == "NSP" || body == "XCI")
-        generation = tr("Switch 1");
-    else if (body == "NUP" || body == "DIR")
-        generation = tr("Switch 2");
-    else
-        generation = body;
-    return tag + generation;
+    return Eden::GameFormat::Label(raw, tr("Switch 1"), tr("Switch 2"));
 }
 
 // Console mode marks, drawn from lines: a screen on its stand, and a handheld.

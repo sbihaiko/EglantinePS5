@@ -511,6 +511,65 @@ void CheckSweepMatchesBasename()
     fs::remove_all(base);
 }
 
+void CheckLibraryPin()
+{
+    // The library's pin action (#185): Options in the library creates the game's home screen tile
+    // and removes it again. The tile on disk is the pin state: nothing else remembers it, so a
+    // fresh read of the homebrew folder (a reload) sees the same state.
+    Fixture f{"forwarder-library-pin"};
+    const std::string file = "Moving Out 2 [010065D018172000].nsp";
+    const std::string name = "Moving Out 2";
+    const std::string creator = "EglantinePS5 1.000.004";
+
+    // Not pinned: no tile for the game.
+    assert(!Exists(f.root.string(), file));
+
+    // Pin: the tile appears for that game, named by the game's name.
+    const std::string id = Create(f.root.string(), f.tmpl.string(), file, name, creator, f.icon);
+    assert(id == "PPSA99200");
+    assert(Exists(f.root.string(), file));
+    assert(Exists(f.root.string(), KeyOf(file)));
+    assert(Slurp(f.root / id / "forwarder.json") == ForwarderJson(file, creator));
+    assert(Slurp(f.root / id / "sce_sys" / "param.json") == ParamJson(id, name));
+    // A reload reads the folder from disk again: the pin is still there, another game is not.
+    assert(Exists(f.root.string(), file));
+    assert(!Exists(f.root.string(), "Other.nsp"));
+
+    // Pin again: the same tile, not a second one.
+    assert(Create(f.root.string(), f.tmpl.string(), file, name, creator, f.icon) == id);
+    int tiles = 0;
+    for (const auto &entry : fs::directory_iterator(f.root))
+        if (entry.is_directory() && entry.path().filename().string().rfind("PPSA99", 0) == 0)
+            ++tiles;
+    assert(tiles == 1);
+
+    // Unpin: the tile goes and the game is no longer pinned.
+    assert(Remove(f.root.string(), file) == 1);
+    assert(!Exists(f.root.string(), file));
+    assert(!fs::exists(f.root / id));
+    assert(Remove(f.root.string(), file) == 0);
+
+    // Pin again after the unpin makes a tile again.
+    assert(Create(f.root.string(), f.tmpl.string(), file, name, creator, f.icon) == id);
+    assert(Exists(f.root.string(), file));
+
+    // A game outside roms/ carries its source tag in the tile, so a sweep never removes it.
+    assert(SourceTag("USB NSP") == "USB");
+    assert(SourceTag("NFS DIR") == "NFS");
+    assert(SourceTag("NTFS XCI") == "NTFS");
+    assert(SourceTag("NSP").empty() && SourceTag("NUP").empty() && SourceTag("").empty());
+    assert(SourceTag("USBX NSP").empty() && SourceTag("NFS").empty());
+    const std::string usb_file = "Unrailed! [010042C011476000].nsp";
+    const std::string usb_format = "USB NSP";
+    const std::string usb = Create(f.root.string(), f.tmpl.string(), usb_file, "Unrailed!", creator, f.icon,
+                                   SourceTag(usb_format));
+    assert(!usb.empty());
+    assert(Slurp(f.root / usb / "forwarder.json") == ForwarderJson(usb_file, creator, "USB"));
+    std::vector<std::string> logs;
+    assert(SweepOrphans(f.root.string(), {file}, [&](const std::string &line) { logs.push_back(line); }) == 0);
+    assert(fs::exists(f.root / usb) && fs::exists(f.root / id));
+}
+
 } // namespace
 
 int main()
@@ -530,6 +589,7 @@ int main()
     CheckExtractedLayouts();
     CheckWriteRemoveSweep();
     CheckSweepMatchesBasename();
+    CheckLibraryPin();
     std::puts("forwarder tile check passed");
     return 0;
 }

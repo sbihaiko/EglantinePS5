@@ -139,6 +139,51 @@ int main() {
     assert(!Eden::SaveGameDocked(0, true, file));
     assert(Read(file).find("\"0100000000010000\"") != std::string::npos);
 
+    // A game name and cover set by hand (#183): kept in the title's "games" entry, read back by
+    // PreferencesFor for the library scan, kept when another field of the title is saved, and
+    // erased when cleared.
+    assert(Eden::PreferencesFor(racer, file).name_override.empty() &&
+           Eden::PreferencesFor(racer, file).cover_override.empty());
+    {
+        auto settings = Eden::LoadGameSettings(racer, file);
+        settings.name_override = "Hyrule Warriors";
+        settings.cover_override = "/data/eglantineps5/covers/04003F40232DE000.tga";
+        assert(Eden::SaveGameSettings(racer, settings, file));
+        assert(Read(file).find("\"name_override\": \"Hyrule Warriors\"") != std::string::npos);
+        assert(Read(file).find("\"cover_override\": \"/data/eglantineps5/covers/04003F40232DE000.tga\"") !=
+               std::string::npos);
+        assert(Eden::PreferencesFor(racer, file).name_override == "Hyrule Warriors");
+        assert(Eden::PreferencesFor(racer, file).cover_override ==
+               "/data/eglantineps5/covers/04003F40232DE000.tga");
+        assert(Eden::PreferencesFor(quest, file).name_override.empty() &&
+               Eden::PreferencesFor(quest, file).cover_override.empty());
+
+        // Saving another field of the same title keeps both overrides (the launcher reads the
+        // record back, changes one field and saves it again).
+        auto again = Eden::LoadGameSettings(racer, file);
+        again.volume = 55;
+        assert(Eden::SaveGameSettings(racer, again, file));
+        assert(Eden::PreferencesFor(racer, file).name_override == "Hyrule Warriors" &&
+               Eden::PreferencesFor(racer, file).cover_override ==
+                   "/data/eglantineps5/covers/04003F40232DE000.tga");
+
+        // Clearing one override erases only its key; the other stays.
+        again = Eden::LoadGameSettings(racer, file);
+        again.name_override.clear();
+        assert(Eden::SaveGameSettings(racer, again, file));
+        assert(Eden::PreferencesFor(racer, file).name_override.empty() &&
+               Eden::PreferencesFor(racer, file).cover_override ==
+                   "/data/eglantineps5/covers/04003F40232DE000.tga");
+        assert(Read(file).find("\"name_override\"") == std::string::npos);
+        again = Eden::LoadGameSettings(racer, file);
+        again.cover_override.clear();
+        assert(Eden::SaveGameSettings(racer, again, file));
+        assert(Eden::PreferencesFor(racer, file).cover_override.empty());
+        assert(Read(file).find("\"cover_override\"") == std::string::npos);
+        // The volume saved above stays with the title.
+        assert(Eden::PreferencesFor(racer, file).volume == 55);
+    }
+
     // Resolution and upscaling filter (Settings > Video).
     auto video = Eden::LoadPreferences(file);
     assert(video.resolution == Eden::kNativeResolution && video.upscaling_filter == 0);
