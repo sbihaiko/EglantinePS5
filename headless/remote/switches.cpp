@@ -23,6 +23,7 @@ const bool kQueueSpaceCheck = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SPAC
 const bool kQueueSourceRemoved = Eden::EnvFile::Truthy(std::getenv("EDEN_QUEUE_SOURCE_REMOVED"));
 const bool kSourceEditing = Eden::EnvFile::Truthy(std::getenv("EDEN_SOURCE_EDITING"));
 const bool kCatalogLuaAdapter = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_LUA_ADAPTER"));
+const bool kCatalogHttpAdapter = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_HTTP_ADAPTER"));
 const bool kCatalogFtpRead = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_FTP_READ"));
 const bool kCatalogSmbRead = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_SMB_READ"));
 const bool kCatalogSmbTrace = Eden::EnvFile::Truthy(std::getenv("EDEN_CATALOG_SMB_TRACE"));
@@ -42,6 +43,7 @@ bool QueueSpaceCheckEnabled() { return kQueueSpaceCheck; }
 bool QueueSourceRemovedEnabled() { return kQueueSourceRemoved; }
 bool SourceEditingEnabled() { return kSourceEditing; }
 bool CatalogLuaAdapterEnabled() { return kCatalogLuaAdapter; }
+bool CatalogHttpAdapterEnabled() { return kCatalogHttpAdapter; }
 bool CatalogFtpReadEnabled() { return kCatalogFtpRead; }
 bool CatalogSmbReadEnabled() { return kCatalogSmbRead; }
 bool CatalogSmbTraceEnabled() { return kCatalogSmbTrace; }

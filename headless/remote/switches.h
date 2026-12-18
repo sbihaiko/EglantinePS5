@@ -30,6 +30,8 @@ bool QueueSourceRemovedEnabled();
 bool SourceEditingEnabled();
 // EDEN_CATALOG_LUA_ADAPTER: registers the lua catalog adapter at start.
 bool CatalogLuaAdapterEnabled();
+// EDEN_CATALOG_HTTP_ADAPTER: registers the http catalog adapter at start.
+bool CatalogHttpAdapterEnabled();
 // EDEN_CATALOG_FTP_READ: the catalog Lua runtime offers ftp.list and ftp.read.
 bool CatalogFtpReadEnabled();
 // EDEN_CATALOG_SMB_READ: the catalog Lua runtime offers smb.list and smb.read.

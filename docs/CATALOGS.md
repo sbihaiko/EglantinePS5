@@ -5,11 +5,12 @@ catalogs from `/data/eglantineps5/catalogs/<id>/` on the console. Each catalog f
 `manifest.json` and one Lua script. The script calls the host API to list games, read covers, and
 fetch files.
 
-Release 1 runs only `lua` catalogs. Each switch turns on one part. Set each switch that you need
-to `1`:
+A catalog uses the `lua` adapter or the `http` adapter. Each switch turns on one part. Set each
+switch that you need to `1`:
 
 - `EDEN_CATALOG_SOURCES` enables catalog sources.
 - `EDEN_CATALOG_LUA_ADAPTER` enables the Lua adapter.
+- `EDEN_CATALOG_HTTP_ADAPTER` enables the HTTP adapter.
 - `EDEN_CATALOG_FTP_READ` gives a script the `ftp.list` and `ftp.read` calls.
 - `EDEN_CATALOG_SMB_READ` gives a script the `smb.list` and `smb.read` calls.
 
@@ -25,8 +26,8 @@ Each switch defaults to off. The emulator reads each switch once at start.
 | `name`     | no       | Display name. Defaults to `id`.                                   |
 | `version`  | no       | Text.                                                             |
 | `contract` | yes      | Must be `1`.                                                      |
-| `adapter`  | yes      | Must be `lua`.                                                    |
-| `entry`    | yes      | File name of the Lua script in the same folder.                   |
+| `adapter`  | yes      | `lua`, or `http` (needs `EDEN_CATALOG_HTTP_ADAPTER`).             |
+| `entry`    | yes      | `lua`: file name of the script in the same folder. `http`: the service's base URL, `http://` or `https://`. |
 | `settings` | no       | List of settings the user fills in. See below.                    |
 
 Each setting is an object with these fields:
@@ -86,6 +87,83 @@ return { list = list, cover = cover, fetch = fetch }
 
 Every game needs an `id`, a `name`, and at least one file that the emulator accepts. The emulator
 accepts `.nsp`, `.xci`, and `.nup` file names. A failing operation returns nil and a reason text.
+
+## HTTP adapter
+
+The `http` adapter calls a web service. It runs no script. The manifest `entry` is the base URL of
+the service, for example `https://nas.local:8080/games`. The adapter makes three requests:
+
+- `GET <entry>/list` returns the games as JSON.
+- `GET <entry>/cover?game=<id>` returns the picture bytes, PNG or JPEG. Any answer that is not 2xx
+  means no picture.
+- `GET <entry>/fetch?game=<id>&file=<id>` returns the bytes of the file. When the emulator asks
+  from an offset above 0, it sends `Range: bytes=<offset>-`.
+
+Only `list` returns JSON. `cover` and `fetch` return raw bytes.
+
+A 206 answer continues the file. A 200 answer to a range request sends the whole file, so the
+emulator restarts the file from byte 0.
+
+A non-2xx answer fails the call with `the service answered status <code>`. When the JSON answer has
+a text `error` field, its text follows after a colon.
+
+The manifest for an `http` catalog has the same fields as for `lua`, with `adapter` set to `http`
+and `entry` set to the base URL:
+
+```json
+{
+  "id": "home-nas",
+  "name": "Home NAS",
+  "version": "1.0.0",
+  "contract": 1,
+  "adapter": "http",
+  "entry": "https://nas.local:8080/games",
+  "settings": [
+    { "key": "user", "label": "User", "type": "text" },
+    { "key": "password", "label": "Password", "type": "secret" }
+  ]
+}
+```
+
+When the source sets `user` or `password`, the adapter sends `Authorization: Basic` with them. The
+emulator replaces each `secret` value with `***` in every error text. A `secret` value is stored as
+plain text in `sources.json`.
+
+The time limits match the Lua adapter (see Limits). A `list` or `cover` call that passes its limit
+fails with `time limit`. A `fetch` fails with `time limit` when no bytes arrive for 30 seconds.
+
+The JSON answer of `list` is an array of games:
+
+```json
+[
+  {
+    "id": "g1",
+    "name": "HTTP Game",
+    "title_id": "0100000000010000",
+    "ids": { "igdb": "1234" },
+    "identified": true,
+    "cover": "c-1",
+    "files": [
+      {
+        "id": "f1",
+        "name": "HTTP Game [0100000000010000][v0].nsp",
+        "size": 7000,
+        "kind": "game",
+        "hash": { "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }
+      }
+    ]
+  }
+]
+```
+
+- `id` and `name` are text.
+- `title_id`, `ids`, `identified`, `cover`, and `hash` are optional.
+- `ids` holds text values, for example `"igdb": "1234"`.
+- `identified` is `true` when the name comes from a metadata provider, not from a file name.
+- `cover` is the service's own id for the picture.
+- `size` is a whole number of bytes. `0` means unknown.
+- `kind` is `game`, `update`, or `dlc`.
+- `hash` names one algorithm: `sha256`, `sha1`, `md5`, or `crc32`, with lower-case hex text.
 
 ## Host API
 

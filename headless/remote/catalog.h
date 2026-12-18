@@ -59,8 +59,7 @@ struct CatalogManifest {
 };
 
 // Turns a catalog and one source's entry in sources.json into a Source; nullptr with *error when
-// it cannot (the error becomes the source's error, with secrets masked). Release 1 ships no
-// adapter: the lua adapter comes with #163.
+// it cannot (the error becomes the source's error, with secrets masked).
 class CatalogAdapter {
   public:
     virtual ~CatalogAdapter() = default;
@@ -68,8 +67,8 @@ class CatalogAdapter {
                                          std::string* error) = 0;
 };
 
-// Registers an adapter under its manifest "adapter" name ("lua"); nullptr removes it. Release 1
-// accepts only "lua"; a manifest whose adapter has none is refused.
+// Registers an adapter under its manifest "adapter" name ("lua", "http"); nullptr removes it. A
+// manifest whose adapter has none is refused.
 void RegisterCatalogAdapter(const std::string& name, CatalogAdapter* adapter);
 CatalogAdapter* FindCatalogAdapter(const std::string& name);
 

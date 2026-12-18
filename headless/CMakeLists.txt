@@ -626,7 +626,8 @@ endif()
                 "${EDEN_PORT_DIR}/remote/romm/romm_client.cpp"
                 "${EDEN_PORT_DIR}/remote/romm/romm_saves.cpp"
                 "${EDEN_PORT_DIR}/remote/romm/romm_source.cpp"
-                "${EDEN_PORT_DIR}/remote/lua/lua_adapter.cpp")
+                "${EDEN_PORT_DIR}/remote/lua/lua_adapter.cpp"
+                "${EDEN_PORT_DIR}/remote/http_catalog/http_adapter.cpp")
             # The lua catalog adapter's interpreter (remote/lua/lua_adapter.h): Lua 5.4, built as a
             # static library from the pinned source release (tools/deps.json, make deps). Only the
             # core and the base, table, string, math and utf8 libraries are built; the adapter's

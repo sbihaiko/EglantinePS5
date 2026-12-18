@@ -7,6 +7,7 @@
 #include "catalog.h"
 #include "file_hash.h"
 #include "ftp.h"
+#include "http_catalog/http_adapter.h"
 #include "lua/lua_adapter.h"
 #include "stream_check.h"
 #include "switches.h"
@@ -474,6 +475,7 @@ void AddFinished(Shared& s, const FinishedItem& item) {
 // The sources of sources.json, keeping those whose entry did not change (with their lists).
 void ReadSources(Shared& s) {
     if (CatalogLuaAdapterEnabled() && FindCatalogAdapter("lua") == nullptr) RegisterLuaCatalogAdapter();
+    if (CatalogHttpAdapterEnabled() && FindCatalogAdapter("http") == nullptr) RegisterHttpCatalogAdapter();
     if (CatalogSourcesEnabled()) ReadCatalogs(s.paths.catalogs, s.lister);
     std::vector<std::shared_ptr<SourceState>> sources;
     s.configured = false;

@@ -16,6 +16,7 @@
 #include "remote/file_hash.h"
 #include "remote/ftp.h"
 #include "remote/http.h"
+#include "remote/http_catalog/http_adapter.h"
 #include "remote/lua/lua_adapter.h"
 #include "remote/remote.h"
 #include "remote/romm/romm_client.h"
@@ -842,7 +843,7 @@ void CatalogRegistry(const fs::path& base) {
     fs::create_directories(catalogs);
     AddCatalog(catalogs, "good", Manifest("good", "Good Catalog"));
     AddCatalog(catalogs, "old", Manifest("old", "Old Contract", "[]", "catalog.lua", "lua", "2"));
-    AddCatalog(catalogs, "weird", Manifest("weird", "Other Adapter", "[]", "catalog.lua", "http"));
+    AddCatalog(catalogs, "weird", Manifest("weird", "Other Adapter", "[]", "catalog.lua", "sprx"));
     AddCatalog(catalogs, "badjson", "{not valid json");
     AddCatalog(catalogs, "differs", Manifest("other", "Other Id"));
     AddCatalog(catalogs, "bad_id", Manifest("bad_id", "Bad Id"));
@@ -3477,6 +3478,95 @@ void ExampleCatalogCheck(const fs::path& example, const std::string& url, const 
     Eden::Remote::Stop();
 }
 
+// The http catalog adapter (#162) against tools/catalog-http-test-server.py.
+fs::path AddHttpCatalog(const fs::path& catalogs, const std::string& id, const std::string& entry,
+                        const std::string& settings = "[]") {
+    return AddCatalog(catalogs, id, Manifest(id, "HTTP " + id, settings, entry, "http"), false);
+}
+
+std::unique_ptr<Source> OpenHttp(const fs::path& catalogs, const std::string& id, const nlohmann::json& settings,
+                                 std::string* error) {
+    ReadCatalogs(catalogs.string(), ListFolder);
+    return MakeCatalogSource("catalog:" + id, settings, error);
+}
+
+void HttpCatalogChecks(const std::string& base, const fs::path& work) {
+    RegisterHttpCatalogAdapter();
+    const fs::path catalogs = work / "http-catalogs";
+    const std::string password = "s3cret-pw";
+    const Stopped never = [] { return false; };
+    AddHttpCatalog(catalogs, "ok", base + "/ok");
+    AddHttpCatalog(catalogs, "whole", base + "/whole");
+    AddHttpCatalog(catalogs, "slow", base + "/slow");
+    AddHttpCatalog(catalogs, "stall", base + "/stall");
+    AddHttpCatalog(catalogs, "auth", base + "/auth",
+                   R"([{"key":"user","label":"User","type":"text"},{"key":"password","label":"Password","type":"secret"}])");
+    AddHttpCatalog(catalogs, "bad-entry", "catalog.lua");
+
+    std::string error;
+    auto ok = OpenHttp(catalogs, "ok", nlohmann::json::object(), &error);
+    Expect(ok != nullptr, "AC1: the http catalog opens");
+    std::vector<SourceGame> games;
+    Expect(ok && ok->list(&games, &error, never) && games.size() == 1 && games[0].id == "g1" &&
+               games[0].name == "HTTP Game" && games[0].files.size() == 1 && games[0].files[0].id == "f1" &&
+               games[0].files[0].size == 7000 && games[0].files[0].hash_algorithm == HashAlgorithm::sha256 &&
+               games[0].files[0].hash.size() == 64,
+           "AC1: list returns the game with its file and sha256 hash");
+
+    SourceGame game;
+    game.id = "g1";
+    SourceFile file;
+    file.id = "f1";
+    file.size = 7000;
+
+    std::string picture;
+    Expect(ok && ok->cover(game, &picture, never) && picture == std::string("\x89PNG\r\n\x1a\ncatalog-test-cover", 26),
+           "AC1: cover returns the picture bytes");
+
+    CollectReceiver resumed;
+    Expect(ok && ok->fetch(game, file, 3000, resumed, &error) && !resumed.saw_from_start && resumed.begin_calls == 1 &&
+               resumed.data == Pattern(3, 7000).substr(3000),
+           "AC1, AC2: fetch from an offset sends a range request and resumes the file");
+
+    auto whole = OpenHttp(catalogs, "whole", nlohmann::json::object(), &error);
+    CollectReceiver restarted;
+    Expect(whole && whole->fetch(game, file, 3000, restarted, &error) && restarted.saw_from_start &&
+               restarted.begin_calls == 1 && restarted.data == Pattern(3, 7000),
+           "AC3: a whole-file answer to a range request restarts the file from byte 0");
+
+    LuaCatalogLimits fast;
+    fast.list = std::chrono::milliseconds(500);
+    fast.fetch = std::chrono::milliseconds(500);
+    {
+        LimitsRestore limits(fast);
+        auto slow = OpenHttp(catalogs, "slow", nlohmann::json::object(), &error);
+        std::vector<SourceGame> none;
+        std::string slow_error;
+        Expect(slow && !slow->list(&none, &slow_error, never) && slow_error == "time limit",
+               "AC4: a list past its time limit fails with time limit");
+
+        auto stalled = OpenHttp(catalogs, "stall", nlohmann::json::object(), &error);
+        CollectReceiver waiting;
+        std::string stall_error;
+        Expect(stalled && !stalled->fetch(game, file, 0, waiting, &stall_error) && stall_error == "time limit",
+               "AC4: a fetch without bytes past its time limit fails with time limit");
+    }
+
+    const nlohmann::json login = {{"user", "dev"}, {"password", password}};
+    auto auth = OpenHttp(catalogs, "auth", login, &error);
+    std::vector<SourceGame> refused;
+    std::string auth_error;
+    Expect(auth && !auth->list(&refused, &auth_error, never) &&
+               auth_error == "the service answered status 401: rejected password ***",
+           "AC5: the password setting is sent as basic auth and masked in the error text");
+
+    ReadCatalogs(catalogs.string(), ListFolder);
+    bool entry_refused = false;
+    for (const RefusedCatalog& item : RefusedCatalogs())
+        if (item.id == "bad-entry" && item.reason == "entry is not a URL") entry_refused = true;
+    Expect(entry_refused, "http: an entry that is not a URL is refused with entry is not a URL");
+}
+
 int main(int argc, char** argv) {
     Identity();
     RommBackend();
@@ -3495,6 +3585,7 @@ int main(int argc, char** argv) {
     if (argc >= 6) SmbSourceChecks(argc >= 7 ? argv[6] : "", fs::path(argv[2]));
     if (argc >= 10)
         ExampleCatalogCheck(fs::path(argv[7]), argv[8], fs::path(argv[9]), fs::path(argv[2]), argv[3]);
+    if (argc >= 11) HttpCatalogChecks(argv[10], fs::path(argv[2]));
     if (argc >= 4) MockSpecials(argv[1], argv[2], argv[3]);
     if (failures == 0) std::printf("remote check: PASS\n");
     return failures == 0 ? 0 : 1;

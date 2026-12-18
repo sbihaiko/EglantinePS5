@@ -148,8 +148,7 @@ bool ValidateManifest(const std::string& folder_name, const std::string& folder,
         return false;
     }
     const std::string adapter = TextOf(json, "adapter");
-    // Release 1 accepts adapter: lua only; until #163 no lua adapter is registered in the console.
-    if (adapter != "lua" || FindCatalogAdapter(adapter) == nullptr) {
+    if (FindCatalogAdapter(adapter) == nullptr) {
         *reason = "adapter not supported in this version";
         return false;
     }
@@ -163,7 +162,12 @@ bool ValidateManifest(const std::string& folder_name, const std::string& folder,
         return false;
     }
     const std::string entry = TextOf(json, "entry");
-    if (!SingleFileName(entry) || !IsFile(folder + "/" + entry)) {
+    if (adapter == "http") {
+        if (entry.rfind("http://", 0) != 0 && entry.rfind("https://", 0) != 0) {
+            *reason = "entry is not a URL";
+            return false;
+        }
+    } else if (!SingleFileName(entry) || !IsFile(folder + "/" + entry)) {
         *reason = "entry file is missing";
         return false;
     }
