@@ -27,6 +27,7 @@
 #include "video_core/eden_profile.h"
 #include "video_core/front_skip_same.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_note_pools.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_render_follower.h"
 
@@ -720,7 +721,10 @@ public:
         }
     }
     /// The back, at each unlent draw: GPURender reads the TIC and TSC pools in these ranges.
+    /// EDEN_NX2_PORT_NOTE_POOLS_FAST (#38): with the switch on, the same TIC and TSC pool ranges
+    /// as the last note bump the cached slots' packet and skip the range walk.
     void NotePools(GPUVAddr tic, u64 tic_size, GPUVAddr tsc, u64 tsc_size);
+    void NotePoolsSlow(GPUVAddr tic, u64 tic_size, GPUVAddr tsc, u64 tsc_size);
     /// The back, before it writes guest memory without the caches: waits for GPURender while a
     /// draw it has not played reads a pool there (Fritchii's GuardStreamWrite, e18356afa), and
     /// stamps the pages for CheckRenderRead.
@@ -2014,12 +2018,9 @@ private:
         std::atomic<u64> frees_ahead{};
     };
     UnlendCounts unlend;
-    struct PoolRange {
-        GPUVAddr begin;
-        GPUVAddr end;
-        u64 packet;
-    };
-    std::array<PoolRange, 4> pool_ranges{};
+    using PoolRange = Nx2PoolRange;
+    std::array<PoolRange, Nx2PoolRangeSlots> pool_ranges{};
+    Nx2NotePoolsCache note_pools_cache{};
     void GuardPools(GPUVAddr gpu_addr, u64 size);
     void Stamp(DAddr device_addr, u64 size, Writer writer);
     /// Texture reads ahead by the writer of the stamp, and whether it wrote sparse memory.

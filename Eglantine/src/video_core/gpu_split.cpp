@@ -449,6 +449,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
             count.store(0, std::memory_order_relaxed);
         }
         pool_ranges = {};
+        note_pools_cache = {};
         if (render_unlend) {
             stamps = std::make_unique<std::atomic<u64>[]>(StampSlots);
             for (auto& post : idle_posts) {
@@ -575,6 +576,7 @@ void GpuSplit::Stop() {
         render_follower.reset();
         render_flush_served = false;
         render_flush_active.store(false, std::memory_order_seq_cst);
+        note_pools_cache = {};
         last_quiet_seq = ~u64{0};
         last_stamp_page = ~u64{0};
         two_positions = false;
@@ -2393,22 +2395,21 @@ void GpuSplit::RenderLoop() {
 
 void GpuSplit::NotePools(GPUVAddr tic, u64 tic_size, GPUVAddr tsc, u64 tsc_size) {
     const u64 packet = render_follower->Pushed() + 1;
-    for (const auto& [begin, size] : {std::pair{tic, tic_size}, std::pair{tsc, tsc_size}}) {
-        if (begin == 0 || size == 0) {
-            continue;
-        }
-        PoolRange* slot = &pool_ranges[0];
-        for (PoolRange& range : pool_ranges) {
-            if (range.begin == begin && range.end == begin + size) {
-                slot = &range;
-                break;
-            }
-            if (range.packet < slot->packet) {
-                slot = &range;
-            }
-        }
-        *slot = {begin, begin + size, packet};
+    if (VideoCore::PortSwitches::NotePoolsFast() &&
+        Nx2NotePoolsFast(pool_ranges, note_pools_cache, tic, tic_size, tsc, tsc_size, packet)) {
+        return;
     }
+    NotePoolsSlow(tic, tic_size, tsc, tsc_size);
+}
+
+void GpuSplit::NotePoolsSlow(GPUVAddr tic, u64 tic_size, GPUVAddr tsc, u64 tsc_size) {
+    const u64 packet = render_follower->Pushed() + 1;
+    note_pools_cache.tic = tic;
+    note_pools_cache.tic_size = tic_size;
+    note_pools_cache.tsc = tsc;
+    note_pools_cache.tsc_size = tsc_size;
+    note_pools_cache.tic_slot = Nx2NotePoolRange(pool_ranges, tic, tic_size, packet);
+    note_pools_cache.tsc_slot = Nx2NotePoolRange(pool_ranges, tsc, tsc_size, packet);
 }
 
 void GpuSplit::GuardPools(GPUVAddr gpu_addr, u64 size) {
