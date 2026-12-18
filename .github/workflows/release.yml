@@ -773,6 +773,10 @@ jobs:
             Eglantine/src/video_core/renderer_vulkan/blit_image.h
             Eglantine/src/video_core/renderer_vulkan/vk_rasterizer.cpp
           )
+          # 0bc253d22e moved the EDEN_NX2_CLEAR_FIXES read per core in blit_image.cpp and
+          # vk_rasterizer.cpp; reverse those renderer hunks first so the #52 hunks apply in
+          # reverse. The reverted tree then holds the old clear behaviour the cases check.
+          git diff 0bc253d22e^ 0bc253d22e -- "${paths[@]}" | git apply -R
           for commit in d97b77e06e fde97f411a a5887dbdd8; do
             patch="$RUNNER_TEMP/clear-revert-$commit.patch"
             git diff "$commit^" "$commit" -- "${paths[@]}" > "$patch"
