@@ -119,9 +119,19 @@ if(PS5_NATIVE AND TARGET reshadefx)
 endif()
 # Use the already-qualified no-arena allocation contract in the full core.
 get_target_property(common_sources common SOURCES)
-list(REMOVE_ITEM common_sources host_memory.cpp sparse_large_vector.cpp)
-set_property(TARGET common PROPERTY SOURCES "${common_sources}")
-target_sources(common PRIVATE "${PORT_ROOT}/src/host_memory.cpp" "${PORT_ROOT}/src/memory_pages.cpp")
+# The full host test target (`tests`) carries the core's own HostMemory cases and allocation
+# failure hooks, and builds several guest memory blocks in one process: keep the desktop
+# allocator there (the choice tools/linux/port-support.cmake makes). The port HostMemory serves
+# the console and the port's own host checks, where its fastmem window is tested.
+if(NOT PS5_NATIVE AND TARGET tests)
+    list(REMOVE_ITEM common_sources sparse_large_vector.cpp)
+    set_property(TARGET common PROPERTY SOURCES "${common_sources}")
+    target_sources(common PRIVATE "${EDEN_PORT_DIR}/host_fastmem.cpp" "${PORT_ROOT}/src/memory_pages.cpp")
+else()
+    list(REMOVE_ITEM common_sources host_memory.cpp sparse_large_vector.cpp)
+    set_property(TARGET common PROPERTY SOURCES "${common_sources}")
+    target_sources(common PRIVATE "${PORT_ROOT}/src/host_memory.cpp" "${PORT_ROOT}/src/memory_pages.cpp")
+endif()
 file(READ "${PROJECT_SOURCE_DIR}/src/common/host_memory.h" port_host_memory_header)
 if(port_host_memory_header MATCHES "enum class BackingMode")
     target_compile_definitions(common PRIVATE EDEN_HOST_MEMORY_BACKING_MODE=1)

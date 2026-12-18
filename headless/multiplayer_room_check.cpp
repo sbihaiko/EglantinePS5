@@ -451,6 +451,9 @@ void CheckSocketDelivery(u16 port) {
     const u8 data[]{4, 5, 6};
     packet.data.resize(ZSTD_compressBound(sizeof(data)));
     packet.data.resize(ZSTD_compress(packet.data.data(), packet.data.size(), data, sizeof(data), 1));
+    const auto peer_identity = peer.GetENetIdentity();
+    assert(peer_identity);
+    packet.enet_generation = peer_identity->generation;
     const auto make_socket = [&] {
         auto socket = std::make_shared<Network::ProxySocket>();
         socket->Initialize(Network::Domain::INET, Network::Type::DGRAM, Network::Protocol::UDP);
@@ -592,6 +595,9 @@ void CheckTestRoom(u16 port, TestRoom mode) {
         Network::ProxyPacket packet{};
         packet.protocol = Network::Protocol::UDP;
         packet.data.resize(Eden::Multiplayer::MaxProxyPayloadBytes / 2, 7);
+        const auto member_identity = member->GetENetIdentity();
+        assert(member_identity);
+        packet.enet_generation = member_identity->generation;
         // The peer has stopped processing ENet packets, including acknowledgements.
         for (unsigned i = 0; i < 20 && client.GetSnapshot().phase == Phase::Connected; ++i) {
             member->SendProxyPacket(packet);
@@ -668,6 +674,9 @@ int main(int argc, char** argv) {
         packet.remote_endpoint = {Network::Domain::INET, second.GetFakeIpAddress(), 1234};
         packet.protocol = Network::Protocol::UDP;
         packet.data = {1, 2, 3};
+        const auto first_identity = first.GetENetIdentity();
+        assert(first_identity);
+        packet.enet_generation = first_identity->generation;
         first.SendProxyPacket(packet);
         Wait([&] { return scanned.load() && proxied.load(); });
         second.Leave();

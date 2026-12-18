@@ -797,6 +797,14 @@ bool RoomMember::SendProxyPacket(const ProxyPacket& proxy_packet) {
     if (!room_member_impl->IsConnected()) {
         return false;
     }
+    // A packet built for an earlier join must not reach the room after a rejoin.
+    {
+        std::lock_guard lock{room_member_impl->enet_identity_mutex};
+        if (!room_member_impl->enet_ready ||
+            room_member_impl->enet_generation != proxy_packet.enet_generation) {
+            return false;
+        }
+    }
     Packet packet;
     packet.Write(static_cast<u8>(IdProxyPacket));
 

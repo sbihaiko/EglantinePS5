@@ -301,7 +301,7 @@ private:
 } // Anonymous namespace
 
 TEST_CASE("A 32-bit increment and decrement run on the device at zero, at the limit and past it",
-          "[shader][maxwell][atomic][vulkan]") {
+          "[shader][maxwell][atomic][vulkan][lavapipe]") {
     VideoCore::Tests::VulkanTestDevice device;
     // The compare-exchange helper takes the buffer pointer as a function argument.
     if (!device.device->IsNonUniformStorageBufferPointerSupported()) {

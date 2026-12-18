@@ -34,11 +34,11 @@ TEST_CASE("Native pending draws are never discarded", "[video_core][async_draw]"
     }
 }
 
-/// EDEN_NX2_ASYNC_DISCARD=1: native draws use the legacy heuristic; non-native draws are unchanged.
+/// EDEN_NX2_ASYNC_DISCARD=1: native draws with depth may be skipped; non-native draws are unchanged.
 TEST_CASE("Native pending draws follow the async heuristic when opted in",
           "[video_core][async_draw]") {
     REQUIRE(Vulkan::CanDiscardPendingDraw(true, true, 0, 0, true));
-    REQUIRE(Vulkan::CanDiscardPendingDraw(true, false, 7, 7, true));
+    REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(true, false, 7, 7, true));
     REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(true, false, 6, 100, true));
     REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(true, false, 0, 0, true));
     // The opt-in never changes non-native draws.

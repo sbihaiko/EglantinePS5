@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <bit>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,16 @@ void FreeSparsePages(void* base, std::size_t size) noexcept;
 void CommitSparsePage(std::uintptr_t page) noexcept;
 bool SparseTablesAvailable() noexcept;
 
+template <typename T, typename = void>
+struct DirectMirrorOffsetOf {
+    static constexpr std::size_t value = 0;
+};
+
+template <typename T>
+struct DirectMirrorOffsetOf<T, std::void_t<decltype(T::DIRECT_MIRROR_OFFSET)>> {
+    static constexpr std::size_t value = T::DIRECT_MIRROR_OFFSET;
+};
+
 /// A large page-aligned buffer that has optimized memory usage for zero-writes.
 template <typename T>
     // MSVC doesn't regard structs with atomics as trivially copyable
@@ -48,13 +59,10 @@ public:
     constexpr SparseLargeVector() = default;
 
     explicit SparseLargeVector(std::size_t count) noexcept
-        : alloc_size{count * sizeof(T)}
-    {
-        base_ptr = static_cast<T*>(AllocateSparsePages(alloc_size));
+        : SparseLargeVector(count, DirectMirrorOffsetOf<T>::value) {}
 
-        // each item in vector holds information for 64 pages
-        auto denom = HostPageSize * 64;
-        committed_pages = std::vector<std::atomic<u64>>((alloc_size + denom - 1) / denom);
+    SparseLargeVector(std::size_t count, std::size_t mirror_offset) noexcept {
+        ResizeAndClear(count, mirror_offset);
     }
 
     ~SparseLargeVector() noexcept {
@@ -66,8 +74,13 @@ public:
     SparseLargeVector(SparseLargeVector&& other) = delete;
     SparseLargeVector& operator=(SparseLargeVector&& other) = delete;
 
-    void ResizeAndClear(std::size_t count) noexcept {
-        if (auto const new_size = count * sizeof(T); new_size != alloc_size) {
+    void ResizeAndClear(std::size_t count, std::size_t mirror_offset = DirectMirrorOffsetOf<T>::value) noexcept {
+        ASSERT(mirror_offset % sizeof(T) == 0);
+        const std::size_t mirror = mirror_offset / sizeof(T);
+        const auto new_size = count * sizeof(T) + mirror_offset;
+        logical_size = count;
+        mirror_index = mirror;
+        if (new_size != alloc_size) {
             FreeSparsePages(base_ptr, alloc_size);
             alloc_size = new_size;
             base_ptr = static_cast<T*>(AllocateSparsePages(alloc_size));
@@ -79,7 +92,7 @@ public:
 
     /// Returns a reference to the value of the requested index and allocates memory if needed.
     T& GetAndFault(std::size_t index) noexcept {
-        if (index > alloc_size / sizeof(T)) {
+        if (index >= logical_size) {
             UNREACHABLE_MSG("Out of bounds RW access on SparseLargeVector @ {}", index);
         }
 
@@ -101,7 +114,7 @@ public:
     }
 
     void Set(std::size_t index, const T& value) noexcept {
-        if (index > alloc_size / sizeof(T)) {
+        if (index >= logical_size) {
             LOG_CRITICAL(Common_Memory, "Out of bounds write on SparseLargeVector @ {}", index);
             return;
         }
@@ -158,12 +171,12 @@ public:
     }
 
     [[nodiscard]] constexpr std::size_t size() const noexcept {
-        return alloc_size / sizeof(T);
+        return logical_size;
     }
 
 private:
     [[nodiscard]] constexpr bool IsCommittedPage(std::size_t index) const noexcept {
-        if (index > alloc_size / sizeof(T)) {
+        if (index >= alloc_size / sizeof(T)) {
             LOG_CRITICAL(Common_Memory, "Out of bounds access on large vector @ {}", index);
             return false;
         }
@@ -174,7 +187,8 @@ private:
     }
 
     constexpr bool CommitPage(std::size_t index) noexcept {
-        if (mirror_index != 0 && index < mirror_index && !IsCommittedPage(index + mirror_index))
+        if (mirror_index != 0 && index < logical_size && index + mirror_index < alloc_size / sizeof(T) &&
+            !IsCommittedPage(index + mirror_index))
             CommitPage(index + mirror_index);
         auto page_index = (index * sizeof(T)) >> HostPageBits;
         auto page = reinterpret_cast<uintptr_t>(base_ptr + index) & HostPageMask;
@@ -197,6 +211,7 @@ public:
     std::size_t mirror_index{};
 
 private:
+    std::size_t logical_size{};
     std::size_t alloc_size{};
     T* base_ptr{};
 

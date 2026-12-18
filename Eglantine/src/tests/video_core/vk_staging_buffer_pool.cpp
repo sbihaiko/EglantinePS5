@@ -263,7 +263,7 @@ void CheckTranscodeRetainSmall(bool retain) {
 // start, so each case runs in its own process with the environment it tests: the release job runs
 // [vulkan_staging_retain] with the variable unset and [vulkan_staging_retain_off] with it set to 0.
 TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode completes",
-          "[vulkan_staging_retain]") {
+          "[vulkan_staging_retain][lavapipe]") {
     if (!RetainSwitchInEnvironment()) {
         SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN=0: the retain-off case runs instead");
     }
@@ -272,7 +272,7 @@ TEST_CASE("Vulkan staging: a transcode source upload stays busy until its decode
 }
 
 TEST_CASE("Vulkan staging: with the retain switch off the next upload reuses the transcode source",
-          "[vulkan_staging_retain_off]") {
+          "[vulkan_staging_retain_off][lavapipe]") {
     if (RetainSwitchInEnvironment()) {
         SKIP("EDEN_PS5_TRANSCODE_SOURCE_RETAIN is not 0: the default retain case runs instead");
     }

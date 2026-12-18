@@ -819,7 +819,7 @@ TEST_CASE("Query resets flush deferred instances before updating and resetting t
     }
 }
 
-TEST_CASE("Query reset reuse does not exempt surface clears or render enable methods",
+TEST_CASE("Query reset reuse still breaks on surface clears but keeps render enable methods",
           "[fast_draw][query_reset]") {
     using Enable = Maxwell3D::Regs::RenderEnable;
     for (const bool fast : {false, true}) {
@@ -834,10 +834,18 @@ TEST_CASE("Query reset reuse does not exempt surface clears or render enable met
             f.DrawArrays(0, 3);
             CHECK_FALSE(f.Reusable());
         };
+        const auto keeps = [&](u32 method, u32 value) {
+            f.DrawArrays(0, 3);
+            const u64 serial = FastDraw::Serial();
+            f.Write(method, value);
+            CHECK(FastDraw::Serial() == serial);
+            f.DrawArrays(0, 3);
+            CHECK(f.Reusable());
+        };
         breaks(MAXWELL3D_REG_INDEX(clear_surface), 0x3c);
         // True needs no guest-memory operand and leaves subsequent draws enabled.
-        breaks(MAXWELL3D_REG_INDEX(render_enable.mode), static_cast<u32>(Enable::Mode::True));
-        breaks(MAXWELL3D_REG_INDEX(render_enable.mode), static_cast<u32>(Enable::Mode::True));
+        keeps(MAXWELL3D_REG_INDEX(render_enable.mode), static_cast<u32>(Enable::Mode::True));
+        keeps(MAXWELL3D_REG_INDEX(render_enable.mode), static_cast<u32>(Enable::Mode::True));
     }
 }
 

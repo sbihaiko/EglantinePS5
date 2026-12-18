@@ -169,7 +169,7 @@ VideoCommon::RenderTargets TargetsKey() {
 // Slot 0 unbound and slots 1 and 2 bound: the framebuffer packs slot 2's view as its second
 // attachment, but the subpass lists colour attachments by guest slot.
 TEST_CASE("An in-pass colour clear names the guest slot of its target",
-          "[video_core][vulkan][texture_cache]") {
+          "[video_core][vulkan][texture_cache][lavapipe]") {
     ClearHarness h;
     Target slot1(h.runtime, 0x100000);
     Target slot2(h.runtime, 0x200000);
@@ -202,7 +202,7 @@ TEST_CASE("An in-pass colour clear names the guest slot of its target",
 }
 
 TEST_CASE("A masked colour clear writes only its guest slot",
-          "[video_core][vulkan][texture_cache]") {
+          "[video_core][vulkan][texture_cache][lavapipe]") {
     ClearHarness h;
     Target slot0(h.runtime, 0x100000);
     Target slot2(h.runtime, 0x200000);
@@ -221,7 +221,7 @@ TEST_CASE("A masked colour clear writes only its guest slot",
 // The masked clear's triangle sits at depth 0: with depth and stencil writes on it reset the
 // bound depth buffer under the cleared region.
 TEST_CASE("A masked colour clear leaves the bound depth buffer alone",
-          "[video_core][vulkan][texture_cache]") {
+          "[video_core][vulkan][texture_cache][lavapipe]") {
     ClearHarness h;
     Target color(h.runtime, 0x100000);
     VideoCommon::ImageInfo depth_info = TargetInfo();
@@ -454,7 +454,7 @@ std::vector<u8> Depths(f32 depth) {
 // A full colour clear of slot 2 and masked clears of slots 0 and 2 leave every other slot, channel,
 // depth and stencil texel as the sentinels set them.
 TEST_CASE("A sparse-MRT clear touches only its slot, channels and aspects",
-          "[video_core][vulkan][texture_cache]") {
+          "[video_core][vulkan][texture_cache][lavapipe]") {
     ClearHarness h;
     Target slot0(h.runtime, 0x100000);
     Target slot2(h.runtime, 0x200000);
@@ -498,7 +498,7 @@ TEST_CASE("A sparse-MRT clear touches only its slot, channels and aspects",
 }
 
 TEST_CASE("Rescaling state is defined again after a render pass ends",
-          "[video_core][vulkan][scheduler]") {
+          "[video_core][vulkan][scheduler][lavapipe]") {
     ClearHarness h;
     Target target(h.runtime, 0x100000);
     std::array<Vulkan::ImageView*, VideoCommon::NUM_RT> color_buffers{};

@@ -84,7 +84,7 @@ void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
     const auto now = std::filesystem::file_time_type::clock::now();
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         const auto name = entry.path().filename().string();
-        if (!name.ends_with(".tmp") || !entry.is_regular_file(ec)) {
+        if (!(name.ends_with(".tmp") || name.ends_with(".part")) || !entry.is_regular_file(ec)) {
             continue;
         }
         const auto dash = name.find('-');
@@ -536,7 +536,8 @@ private:
                     std::filesystem::create_directories(cache->spill_dir, ec);
                     // The owner's process ID lets a later run remove files a crashed run left.
                     member.path =
-                        persist ? cache->spill_dir / fmt::format("{}.{:08x}{:08x}.part", Hex(sha256),
+                        persist ? cache->spill_dir / fmt::format("{}-{}.{:08x}{:08x}.part",
+                                                                 CurrentProcessId(), Hex(sha256),
                                                                  random(), random())
                                 : cache->spill_dir / fmt::format("{}-{:08x}{:08x}-{}.tmp",
                                                                  CurrentProcessId(), random(),
@@ -549,9 +550,13 @@ private:
                     }
 #ifndef _WIN32
                     // Unlinked while open: the system frees it when the process ends, even on a
-                    // crash.
-                    std::filesystem::remove(member.path, ec);
-                    member.path.clear();
+                    // crash. A member that is kept needs its path for the rename to the kept
+                    // copy, so only temporary spill files are unlinked.
+                    if (!persist) {
+                        if (std::filesystem::remove(member.path, ec) || !ec) {
+                            member.path.clear();
+                        }
+                    }
 #endif
                 } else {
                     member.data = std::make_unique_for_overwrite<u8[]>(

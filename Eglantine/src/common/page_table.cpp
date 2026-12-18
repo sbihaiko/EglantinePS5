@@ -34,15 +34,11 @@ PageTable::~PageTable() noexcept = default;
 
 void PageTable::Resize(std::size_t address_space_width_in_bits, std::size_t page_bits) {
     auto const num_page_table_entries = 1ULL << (address_space_width_in_bits - page_bits);
-    if (DirectTables()) {
+    const bool direct = DirectTables();
+    if (direct) {
         ASSERT(num_page_table_entries * sizeof(PageEntryData) <= DIRECT_TABLE_OFFSET);
-        constexpr std::size_t mirror = DIRECT_TABLE_OFFSET / sizeof(PageEntryData);
-        entries.ResizeAndClear(mirror + num_page_table_entries);
-        entries.mirror_index = mirror;
-    } else {
-        entries.ResizeAndClear(num_page_table_entries);
-        entries.mirror_index = 0;
     }
+    entries.ResizeAndClear(num_page_table_entries, direct ? DIRECT_TABLE_OFFSET : 0);
     current_address_space_width_in_bits = address_space_width_in_bits;
     current_page_bits = page_bits;
 }

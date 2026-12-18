@@ -106,7 +106,7 @@ TEST_CASE("Nx2MayBeGpuWritten word scan agrees with the bit scan", "[video_core]
     Tegra::Nx2MarkGpuWritten(base + 64 * page, 1);
     for (const bool word_scan : {false, true}) {
         CHECK_FALSE(Tegra::Nx2MayBeGpuWrittenWithScan(base, 64 * page, word_scan));
-        CHECK(Tegra::Nx2MayBeGpuWrittenWithScan(base + 63 * page, 2, word_scan));
+        CHECK(Tegra::Nx2MayBeGpuWrittenWithScan(base + 63 * page, 2 * page, word_scan));
         CHECK(Tegra::Nx2MayBeGpuWrittenWithScan(base + 64 * page, 1, word_scan));
         CHECK_FALSE(Tegra::Nx2MayBeGpuWrittenWithScan(base + 65 * page, 63 * page, word_scan));
     }

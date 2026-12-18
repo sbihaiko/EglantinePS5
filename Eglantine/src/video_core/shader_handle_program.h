@@ -124,17 +124,43 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
 template <typename CbufAddress, typename ReadU32, typename StorageBase>
 u32 EvaluateTextureHandleCached(const Shader::Info& info, u32 program, CbufAddress&& cbuf_address,
                                 ReadU32&& read_u32, StorageBase&& storage_base, u32 element = 0) {
-    return Shader::EvaluateHandleProgram(
-               info.handle_programs[program],
-               [&](u32 index, u32 offset) -> u32 {
-                   const GPUVAddr base{cbuf_address(index)};
-                   return base != 0 ? read_u32(base + offset) : 0U;
-               },
-               [&](u32 binding, u32 offset) -> u32 {
-                   const GPUVAddr base{storage_base(binding)};
-                   return base != 0 ? read_u32(base + offset) : 0U;
-               },
-               element)
+    struct CbufWord {
+        u32 index;
+        u32 offset;
+        u32 value;
+    };
+    // Past CbufWordCache distinct words a read goes to memory, as the plain path reads every word.
+    constexpr size_t CbufWordCache = 16;
+    std::array<CbufWord, CbufWordCache> words;
+    size_t num_words{};
+    std::array<GPUVAddr, Shader::Info::MAX_SSBOS> bases;
+    static_assert(Shader::Info::MAX_SSBOS <= 64);
+    u64 known_bases{};
+    const auto read_cbuf = [&](u32 index, u32 offset) -> u32 {
+        for (size_t word = 0; word < num_words; ++word) {
+            if (words[word].index == index && words[word].offset == offset) {
+                return words[word].value;
+            }
+        }
+        const GPUVAddr base{cbuf_address(index)};
+        const u32 value{base != 0 ? read_u32(base + offset) : 0U};
+        if (num_words < words.size()) {
+            words[num_words++] = {index, offset, value};
+        }
+        return value;
+    };
+    const auto read_storage = [&](u32 binding, u32 offset) -> u32 {
+        if (binding >= bases.size()) {
+            return 0U;
+        }
+        if ((known_bases & (u64{1} << binding)) == 0) {
+            bases[binding] = storage_base(binding);
+            known_bases |= u64{1} << binding;
+        }
+        return bases[binding] != 0 ? read_u32(bases[binding] + offset) : 0U;
+    };
+    return Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf, read_storage,
+                                         element)
         .value_or(0U);
 }
 

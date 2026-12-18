@@ -717,24 +717,34 @@ jobs:
       # #139: every other case of tests runs here, before the source is reverted. The empty ICD
       # paths give the loader no driver, so each device case skips (its helper skips when no device
       # starts) and each device-free case runs and must pass. The device runs above keep lavapipe.
+      # Catch2 ORs separate test spec arguments and ANDs the filters inside one spec, so every
+      # exclusion sits in one argument: a case that carries any excluded tag stays out.
       # The [gpu_split_dependencies] and [gpu_split_dispatch] cases start a GpuSplit back thread
-      # that drives GPURender and crash without a Vulkan device; they are device cases and stay on
-      # the lavapipe runs above. The [buffer_ports] cases build Tegra::GPU/MemoryManager state that
-      # aborts without a Vulkan device; they are device cases too and stay on the lavapipe runs above.
-      # The [sysmix] and [sysmix_sink] cases segfault without a Vulkan device; they are device cases
-      # too and stay on the lavapipe runs above. The [pipeline_cache_files] cases segfault without a
-      # Vulkan device; they are device cases too and stay on the lavapipe runs above. The [streamplay]
-      # cases initialize Vulkan state and segfault without a device; they are device cases too and
-      # stay on the lavapipe runs above.
+      # that drives GPURender and crash without a Vulkan device; they are device cases and stay out
+      # of this run. The [buffer_ports] cases build Tegra::GPU/MemoryManager state that aborts
+      # without a Vulkan device; they are device cases too. The [sysmix] and [sysmix_sink] cases
+      # segfault without a Vulkan device; they are device cases too. The [pipeline_cache_files]
+      # cases segfault without a Vulkan device; they are device cases too. The [streamplay] cases
+      # initialize Vulkan state and segfault without a device; they are device cases too.
+      # The [lavapipe] tag marks the cases the lavapipe steps above run, so they run there only.
+      # The step fails the job when it reaches 300 s or its measured duration passes the 300 s
+      # budget (#139 AC4).
       - name: Run every device-free case of tests
+        timeout-minutes: 5
         run: |
           start=$SECONDS
           VK_ICD_FILENAMES=/nonexistent/no-icd.json VK_DRIVER_FILES=/nonexistent/no-icd.json \
-            "$RUNNER_TEMP/build-vulkan/bin/tests" "~[gpu_split_dependencies]" "~[gpu_split_dispatch]" "~[buffer_ports]" "~[sysmix]" "~[sysmix_sink]" "~[pipeline_cache_files]" "~[streamplay]" \
+            "$RUNNER_TEMP/build-vulkan/bin/tests" \
+            "~[gpu_split_dependencies]~[gpu_split_dispatch]~[buffer_ports]~[sysmix]~[sysmix_sink]~[pipeline_cache_files]~[streamplay]~[lavapipe]" \
             > "$RUNNER_TEMP/device-free.log" 2>&1 || {
             cat "$RUNNER_TEMP/device-free.log"; exit 1; }
           tail -n 3 "$RUNNER_TEMP/device-free.log"
-          echo "::notice title=Host test cases on the device-free run::tests without a Vulkan device $((SECONDS - start)) s"
+          elapsed=$((SECONDS - start))
+          echo "::notice title=Host test cases on the device-free run::tests without a Vulkan device $elapsed s"
+          if [ "$elapsed" -gt 300 ]; then
+            echo "the device-free run took $elapsed s, past the 300 s budget of #139 AC4"
+            exit 1
+          fi
 
       # AC2's red state from the source: revert the three #52 fix commits' renderer hunks in the
       # tree the cases build against, then rebuild and run the cases; they must fail. The cases

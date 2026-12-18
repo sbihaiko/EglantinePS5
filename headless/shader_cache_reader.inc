@@ -29,6 +29,21 @@ void LoadPipelines(
     // A pipeline has at most this many shaders (two vertex programs, tessellation control and
     // evaluation, geometry, fragment).
     constexpr u32 kMostShaders = 6;
+    std::error_code error;
+    if (!std::filesystem::exists(filename, error)) {
+        return;
+    }
+    // Another emulator appending to the cache or rewriting it finishes first, so that what it is
+    // writing is never taken for a damaged record. A cancelled load stops waiting for the lock.
+    const Common::FS::FileLock lock{PipelineCacheLockPath(filename), PipelineCacheLockWait,
+                                    stop_loading};
+    if (stop_loading.stop_requested()) {
+        return;
+    }
+    const bool locked = lock.Held();
+    if (locked) {
+        std::filesystem::remove(RewritePath(filename), error); // A rewrite cut off
+    }
     std::streamoff good = -1;  // the end of the last whole entry; -1: not even the header
     try {
         std::ifstream file(filename, std::ios::binary | std::ios::ate);
@@ -82,12 +97,18 @@ void LoadPipelines(
             good = file.tellg();
         }
         return;
+    } catch (const std::bad_alloc&) {
+        // Memory is short, but the file is fine: it stays as it is.
+        return;
     } catch (const std::ios_base::failure&) {
     } catch (const DamagedCache&) {
-    } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }
-    std::error_code error;
+    if (!locked) {
+        // Another emulator may be appending it: a load that holds the lock cuts it off.
+        return;
+    }
+    error.clear();
     if (good > 0) {
         std::filesystem::resize_file(filename, static_cast<std::uintmax_t>(good), error);
     }

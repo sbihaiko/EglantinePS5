@@ -66,6 +66,8 @@ struct PageTable {
      */
     class PageEntryData {
     public:
+        /// The direct table mirrors each entry this many bytes after it.
+        static constexpr std::size_t DIRECT_MIRROR_OFFSET = PageTable::DIRECT_TABLE_OFFSET;
         // Reserved when mapping ids are exhausted; this id cannot prove span continuity.
         static constexpr u16 INVALID_BLOCK_ID = (std::numeric_limits<u16>::max)();
 

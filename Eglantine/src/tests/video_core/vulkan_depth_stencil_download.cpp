@@ -36,7 +36,7 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
 TEST_CASE("D24S8 downloads place odd-sized mip and layer planes at disjoint aligned offsets",
-          "[video_core][d24s8_download]") {
+          "[video_core][d24s8_download][lavapipe]") {
     const VkBufferImageCopy copy{
         .bufferOffset = 24,
         .bufferRowLength = 5,
@@ -66,7 +66,8 @@ TEST_CASE("D24S8 downloads place odd-sized mip and layer planes at disjoint alig
     CHECK(next.copies[0].bufferOffset == 64);
 }
 
-TEST_CASE("D24S8 scatter skips the row and slice padding", "[video_core][d24s8_download]") {
+TEST_CASE("D24S8 scatter skips the row and slice padding",
+          "[video_core][d24s8_download][lavapipe]") {
     VkBufferImageCopy dst{
         .bufferOffset = 24,
         .bufferRowLength = 5,
@@ -97,7 +98,7 @@ TEST_CASE("D24S8 scatter skips the row and slice padding", "[video_core][d24s8_d
 }
 
 TEST_CASE("D24S8 DMA rejects pitches or origins that cut through a texel",
-          "[video_core][d24s8_download]") {
+          "[video_core][d24s8_download][lavapipe]") {
     CHECK(Vulkan::IsD24S8DmaLayout(12, 16, 4));
     CHECK_FALSE(Vulkan::IsD24S8DmaLayout(12, 13, 4));
     CHECK_FALSE(Vulkan::IsD24S8DmaLayout(10, 16, 4));
@@ -107,7 +108,7 @@ TEST_CASE("D24S8 DMA rejects pitches or origins that cut through a texel",
 }
 
 TEST_CASE("D24S8 CPU packing matches the shader arithmetic and both byte orders",
-          "[video_core][d24s8_download]") {
+          "[video_core][d24s8_download][lavapipe]") {
     CHECK(Vulkan::EncodeD24Depth(-1.0f) == 0u);
     CHECK(Vulkan::EncodeD24Depth(0.0f) == 0u);
     CHECK(Vulkan::EncodeD24Depth(std::numeric_limits<float>::quiet_NaN()) == 0u);
@@ -492,7 +493,7 @@ void CheckDepthStencilPack(bool gpu_pack) {
 // release job runs [vulkan_d24s8_pack_off] with the variable unset and [vulkan_d24s8_pack] with
 // it set to 1.
 TEST_CASE("D24S8 readback keeps the main copy when EDEN_PS5_D24S8_GPU_PACK is off",
-          "[vulkan_d24s8_pack_off]") {
+          "[vulkan_d24s8_pack_off][lavapipe]") {
     if (GpuPackSwitchInEnvironment()) {
         SKIP("EDEN_PS5_D24S8_GPU_PACK=1: the GPU-pack case runs instead");
     }
@@ -511,7 +512,7 @@ TEST_CASE("D24S8 pack switch keeps its start value until ReadSwitch runs again",
 }
 
 TEST_CASE("D24S8 GPU-packed readback bytes equal the CPU path on lavapipe",
-          "[vulkan_d24s8_pack]") {
+          "[vulkan_d24s8_pack][lavapipe]") {
     if (!GpuPackSwitchInEnvironment()) {
         SKIP("EDEN_PS5_D24S8_GPU_PACK is not 1: the CPU-pack case runs instead");
     }

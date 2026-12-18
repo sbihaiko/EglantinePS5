@@ -295,6 +295,10 @@ u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
     if (method == Maxwell3D::RootTables::SelectMethod) {
         return (rng() % 8) | ((rng() % 64 * 4) << 8);
     }
+    if (method == MAXWELL3D_REG_INDEX(index_buffer.format)) {
+        // An indexed draw sizes its index buffer from the format; only 0, 1 and 2 are valid.
+        return rng() % 3;
+    }
     return rng() % 64;
 }
 
