@@ -27,6 +27,10 @@ Some switches are read once, when the app starts, and not again for each game. A
 
 The list of these switches is `kReadOnceAtStart` in `headless/game_env_file.h`.
 
+## Recommended files
+
+The repository keeps one file for each game under `docs/game-config/` (see its README).
+
 ## Examples
 
 To the Moon, with the texture-cache switch off for the check in [#150](https://github.com/sbihaiko/EglantinePS5/issues/150). Replace `<TITLE_ID>` with the title ID of the game:
