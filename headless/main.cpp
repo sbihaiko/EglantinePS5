@@ -101,6 +101,7 @@ extern "C" unsigned long long eden_fastmem_demotion_count() __attribute__((weak)
 extern "C" std::size_t eden_fastmem64_save_sites(const char*, unsigned long long, unsigned long long,
                                                  const unsigned char*) __attribute__((weak));
 #include "crash_report.h"
+#include "poords4_restart.h"
 #include "eglantineps5/frontend.h"
 #include "eglantineps5/version.h"
 extern "C" void ps5_opengl_heap_snapshot(const char*, unsigned);
@@ -786,6 +787,12 @@ int main(int argc, char** argv) {
         // EDEN_AUTOSTART_GAME is read once here, after the env.txt files above applied, and its one
         // line goes to the log for every session, also one that never opens the home screen.
         const Eden::Autostart::Decision autostart = Eden::Autostart::Start(Eden::Report);
+#ifdef PS5_NATIVE
+        // EDEN_POORDS4_AUTO_RESTART is read once here, after env.txt applies and after elevation
+        // gave storage access. When on and PoorDS4's record names an app-close stop, the app sends
+        // PoorDS4.elf to the payload loader on loopback port 9021 (poords4_bridge.h).
+        Eden::PoorDS4::RestartStoppedAtStart();
+#endif
         // EDEN_FRAMEGEN_REQUIRE_LOSSLESS refuses Lossless Scaling frame generation when the user's
         // Lossless.dll cannot run it (frame_gen_gate.h). Read once here, after env.txt, so the file
         // applies it too: set, non-empty and not "0" turns it on; unset or empty leaves it off.
