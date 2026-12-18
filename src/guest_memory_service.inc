@@ -4948,17 +4948,20 @@ void ServiceSignal(int signal, siginfo_t* info, void* context) {
 }
 
 bool InstallServiceSignal() noexcept {
-    static std::once_flag once;
-    static bool installed = false;
-    std::call_once(once, [] {
-        struct sigaction action{};
-        action.sa_sigaction = ServiceSignal;
-        action.sa_flags = SA_SIGINFO | SA_RESTART;
-        sigemptyset(&action.sa_mask);
-        installed = sigaction(SIGSEGV, &action, &service_previous_segv) == 0 &&
-                    sigaction(SIGBUS, &action, &service_previous_bus) == 0;
-    });
-    return installed;
+    // A test harness (Catch2) puts its own handler in place for each test case and restores the one
+    // it found when the test ends. The service installs its handler again whenever SIGSEGV or SIGBUS
+    // is not ServiceSignal any more, so the guest's faults keep reaching it.
+    struct sigaction segv{}, bus{};
+    if (sigaction(SIGSEGV, nullptr, &segv) == 0 && sigaction(SIGBUS, nullptr, &bus) == 0 &&
+        (segv.sa_flags & SA_SIGINFO) != 0 && segv.sa_sigaction == ServiceSignal &&
+        (bus.sa_flags & SA_SIGINFO) != 0 && bus.sa_sigaction == ServiceSignal)
+        return true;
+    struct sigaction action{};
+    action.sa_sigaction = ServiceSignal;
+    action.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&action.sa_mask);
+    return sigaction(SIGSEGV, &action, &service_previous_segv) == 0 &&
+           sigaction(SIGBUS, &action, &service_previous_bus) == 0;
 }
 
 // Gives a range slot states (a guest range, or the self-test's).
@@ -6734,7 +6737,7 @@ void ScannerLoop(SparseRange* range) {
 // resume? A refusal keeps the guest's memory committed when it is handed out, as before.
 bool ServiceAvailable() noexcept {
     int state = service_state.load(std::memory_order_acquire);
-    if (state != 0) return state == 1;
+    if (state != 0) return state == 1 && InstallServiceSignal();
     const char* step = "ok";
     long long fault_ns = -1;
     void* base = nullptr;
