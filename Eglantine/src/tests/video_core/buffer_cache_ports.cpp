@@ -3113,6 +3113,8 @@ TEST_CASE("Clean upload memo re-uploads after a CPU or tracked mark behind EDEN_
     const auto on = run(true);
     CHECK(off == std::array<u8, 4>{0, 0xAB, 0xCD, 0xEF});
     CHECK(on == off);
+}
+
 TEST_CASE("A skipped buffer allocation leaves no overlap picked", "[oom_skip_rollback]") {
     Fixture f;
     const VideoCommon::BufferId overlap = Access::Add(*f.cache, 0x10000, 0x10000);
