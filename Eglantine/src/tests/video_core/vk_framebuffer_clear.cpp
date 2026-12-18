@@ -18,6 +18,7 @@
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/nx2_clear_fixes.h"
 #include "video_core/texture_cache/image_view_info.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
@@ -37,7 +38,11 @@ struct ClearHarness {
           blit(*test.device, scheduler, tracker, descriptors), render_passes(*test.device),
           queue(*test.device, Vulkan::UpdateDescriptorQueue::COMPUTE_FRAME_PAYLOAD_SIZE),
           runtime(*test.device, scheduler, allocator, staging, blit, render_passes, descriptors,
-                  queue) {}
+                  queue) {
+        // VideoCore::CreateGPU reads the switch per core in the app; the harness reads it the same
+        // way so EDEN_NX2_CLEAR_FIXES=0 reaches the renderer it tests.
+        VideoCommon::ClearFixes::ReadSwitch();
+    }
 
     VideoCore::Tests::VulkanTestDevice test;
     Vulkan::MemoryAllocator allocator;
