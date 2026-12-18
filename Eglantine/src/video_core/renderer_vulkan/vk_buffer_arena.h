@@ -11,6 +11,7 @@
 #include "common/common_types.h"
 #include "video_core/buffer_cache/command_arena.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_arena_fast.h"
 #include "video_core/renderer_vulkan/vertex_bind_tracker.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -80,23 +81,29 @@ public:
         return arena_fast;
     }
     /// EDEN_NX2_PORT_ARENA_FAST (#156): returns the cached mapped cursor when fresh, or ~0ULL to
-    /// force a slow check and refresh.
+    /// force a slow check and refresh. EDEN_NX2_PORT_ARENA_TICK64 (#38) widens the cache window
+    /// from 16 to 64 stamps.
     [[nodiscard]] u64 MappedFast(u64 now) const noexcept {
-        if (arena_fast && enabled && (now >> 4) == back_clock_stamp) [[likely]] {
-            return back_mapped_cache;
+        if (arena_fast && enabled && fast_cache.Fresh(now, arena_tick64)) [[likely]] {
+            return fast_cache.Mapped();
         }
         return ~u64{0};
+    }
+    /// EDEN_NX2_PORT_ARENA_TICK64 (#38): returns the cached GPU completed tick (valid after
+    /// MappedFast != ~0ULL or IsFreeFast).
+    [[nodiscard]] u64 GpuTickFast() const noexcept {
+        return fast_cache.GpuTick();
     }
     /// EDEN_NX2_PORT_ARENA_FAST (#156): conservative fast check for buffer usage tracking on the
     /// buffer cache's owner: caches the cross-core mapped cursor and known GPU tick every few
     /// stamps. Off, IsFree answers.
     [[nodiscard]] bool IsFreeFast(u64 stamp, u64 now) const noexcept {
         if (arena_fast) [[likely]] {
-            if (enabled && (now >> 4) == back_clock_stamp) [[likely]] {
-                if (stamp > back_mapped_cache) [[likely]] {
+            if (enabled && fast_cache.Fresh(now, arena_tick64)) [[likely]] {
+                if (stamp > fast_cache.Mapped()) [[likely]] {
                     return false;
                 }
-                return clock.TickAt(stamp, back_mapped_cache) <= back_gpu_tick_cache;
+                return clock.TickAt(stamp, fast_cache.Mapped()) <= fast_cache.GpuTick();
             }
             return IsFreeFastSlow(stamp, now);
         }
@@ -294,12 +301,11 @@ private:
     Scheduler& scheduler;
     const bool enabled;
     const bool arena_fast;
+    const bool arena_tick64;
     VideoCommon::CommandArena queued;
     VideoCommon::CommandArena play;
     VideoCommon::ArenaClock clock;
-    mutable u64 back_clock_stamp{};
-    mutable u64 back_mapped_cache{};
-    mutable u64 back_gpu_tick_cache{};
+    mutable VideoCommon::ArenaFastCache fast_cache;
 
     /// The index buffer bound last, at scheduler recording epoch bound_index_epoch (PR #161).
     VkBuffer bound_index_buffer = VK_NULL_HANDLE;

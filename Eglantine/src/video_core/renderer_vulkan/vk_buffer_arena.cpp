@@ -123,7 +123,8 @@ void RecordFeedback(Scheduler& scheduler, u32 first, HandleArray&& buffers, Vert
 
 BufferArena::BufferArena(const Device& device_, Scheduler& scheduler_)
     : device{device_}, scheduler{scheduler_}, enabled{scheduler_.BufferArenaEnabled()},
-      arena_fast{VideoCore::PortSwitches::ArenaFast()} {
+      arena_fast{VideoCore::PortSwitches::ArenaFast()},
+      arena_tick64{VideoCore::PortSwitches::ArenaTick64()} {
     checks_records.store(enabled, std::memory_order_relaxed);
     if (enabled) {
         LOG_INFO(Render_Vulkan, "EDEN_NX2_BUFFER_ARENA: buffer commands queued by value");
@@ -319,13 +320,11 @@ bool BufferArena::IsFreeFastSlow(u64 stamp, u64 now) const noexcept {
     if (!enabled) {
         return scheduler.IsFree(stamp);
     }
-    back_clock_stamp = now >> 4;
-    back_mapped_cache = clock.Mapped();
-    back_gpu_tick_cache = scheduler.KnownGpuTick();
-    if (stamp > back_mapped_cache) [[likely]] {
+    fast_cache.Refresh(now, arena_tick64, clock.Mapped(), scheduler.KnownGpuTick());
+    if (stamp > fast_cache.Mapped()) [[likely]] {
         return false;
     }
-    return clock.TickAt(stamp, back_mapped_cache) <= back_gpu_tick_cache;
+    return clock.TickAt(stamp, fast_cache.Mapped()) <= fast_cache.GpuTick();
 }
 
 std::optional<u64> BufferArena::TickOf(u64 stamp) const noexcept {

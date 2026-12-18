@@ -191,7 +191,12 @@ inline std::atomic<bool> g_flush_guard{false};
 //   with Fibonacci hashing, and a one-entry last-translation cache serves repeated translations.
 //   Off, the TLB keeps its 128 and 256 entries and walks the table on every translation, as
 //   before.
+// - EDEN_NX2_PORT_ARENA_TICK64=1: with EDEN_NX2_PORT_ARENA_FAST=1, the buffer arena's fast clock
+//   cache holds its mapped cursor and known GPU tick for 64 stamps instead of 16, and
+//   BufferArena::GpuTickFast returns the cached GPU completed tick. Off, the cache keeps the
+//   16-stamp window of PR 3217, as before.
 inline std::atomic<bool> g_mem_tlb_large{false};
+inline std::atomic<bool> g_arena_tick64{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
@@ -360,6 +365,7 @@ inline void ReadSwitch() {
     g_span_read.store(Parse("EDEN_NX2_PORT_SPAN_READ"), std::memory_order_relaxed);
     g_flush_guard.store(Parse("EDEN_NX2_PORT_FLUSH_GUARD"), std::memory_order_relaxed);
     g_mem_tlb_large.store(Parse("EDEN_NX2_PORT_MEM_TLB_LARGE"), std::memory_order_relaxed);
+    g_arena_tick64.store(Parse("EDEN_NX2_PORT_ARENA_TICK64"), std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
     g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
@@ -637,6 +643,13 @@ inline void ReadSwitch() {
 /// Off, the TLB keeps its 128 and 256 entries, as before.
 [[nodiscard]] inline bool MemTlbLarge() noexcept {
     return g_mem_tlb_large.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_ARENA_TICK64=1: with EDEN_NX2_PORT_ARENA_FAST=1, the buffer arena's fast clock
+/// cache holds its mapped cursor and known GPU tick for 64 stamps instead of 16. Read once when
+/// the buffer arena is built. Off, the cache keeps its 16-stamp window.
+[[nodiscard]] inline bool ArenaTick64() noexcept {
+    return g_arena_tick64.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the
