@@ -437,11 +437,7 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     PageTlbEntry& big_slot = big_tlb[BigTlbIndex(big_page, large_tlb)];
     if (page_tlb && big_slot.owner_id == owner_id && big_slot.serial == serial &&
         big_slot.page == big_page) [[likely]] {
-        const DAddr result = big_slot.dev_base + (gpu_addr & big_page_mask);
-        if (large_tlb) {
-            last_tlb = PageTlbEntry{owner_id, serial, small_page, result & ~DAddr{page_mask}};
-        }
-        return result;
+        return big_slot.dev_base + (gpu_addr & big_page_mask);
     }
     PageTlbEntry* small_slot = nullptr;
     if (mem_fast) {
@@ -479,11 +475,8 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
         return std::nullopt;
     }
     if (page_tlb && map_serial.load(std::memory_order_acquire) == serial) [[likely]] {
+        // last_tlb holds only 4 KiB-granular translations, so a big-page slot never fills it.
         big_slot = PageTlbEntry{owner_id, serial, big_page, dev_base};
-        if (large_tlb) {
-            last_tlb = PageTlbEntry{owner_id, serial, small_page,
-                                    dev_addr & ~DAddr{page_mask}};
-        }
     }
     return dev_addr;
 }
