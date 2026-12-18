@@ -53,6 +53,7 @@ add_executable(video_core_tests
     memory_tracker_batch.cpp
     mesh_nan_drop.cpp
     native_layout_override.cpp
+    nx2_arena_tick.cpp
     nx2_draw_state_stats.cpp
     nx2_map_consume.cpp
     nx2_pack_dirty_word.cpp
