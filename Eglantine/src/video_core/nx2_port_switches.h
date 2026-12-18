@@ -953,12 +953,6 @@ inline void ReadSwitch() {
     return g_cur_del.load(std::memory_order_relaxed);
 }
 
-/// EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE=1: suppress outer Break(Reason::Method) for known HLE
-/// macro start offsets that don't change fast-draw-relevant state.
-[[nodiscard]] inline bool FastDrawMacroHle() noexcept {
-    return g_fast_draw_macro_hle.load(std::memory_order_relaxed);
-}
-
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
 [[nodiscard]] inline bool PerfCommon() noexcept {
     static const bool enabled = Parse("EDEN_NX2_PORT_PERF_COMMON");
