@@ -44,23 +44,27 @@ TEST_CASE("A buffer takes the whole-buffer path outside the 64-stamp upload wind
 }
 
 // EDEN_NX2_PORT_WHOLE_USAGE (#38): the fast usage stamp applies only while the last usage tick
-// is still unmapped, and the previous tick is either absent, also unmapped, or still waits on
-// the cached GPU tick. Otherwise the slow path must run.
-TEST_CASE("A usage stamp is reused only while the last use is unmapped and the previous one waits",
+// is still unmapped, and the previous tick is absent, also unmapped, or pinned to the current
+// cached GPU tick. Otherwise the slow path must run.
+TEST_CASE("A usage stamp is reused only while the last use is unmapped and the previous one is free",
           "[video_core][nx2_port_whole_usage]") {
     using VideoCommon::Nx2WholeUsageFastHit;
     // The last use is in the open tick: mapped cursor is behind it.
     CHECK(Nx2WholeUsageFastHit(200, 150, 0, ~u64{0}, 120));
-    // Last use mapped, but the previous use is still in the open tick.
+    // The last use is already mapped: never a fast hit.
     CHECK_FALSE(Nx2WholeUsageFastHit(140, 150, 0, ~u64{0}, 120));
+    CHECK_FALSE(Nx2WholeUsageFastHit(140, 150, 180, ~u64{0}, 120));
+    // The last use is unmapped and the previous use is unmapped too.
     CHECK(Nx2WholeUsageFastHit(200, 150, 180, ~u64{0}, 120));
-    // Both uses mapped: the previous use must wait on the cached GPU tick.
+    // Both uses mapped: the previous use must be pinned to the cached GPU tick.
     CHECK_FALSE(Nx2WholeUsageFastHit(200, 150, 140, ~u64{0}, 120));
-    CHECK_FALSE(Nx2WholeUsageFastHit(200, 150, 140, 120, 120));
+    CHECK(Nx2WholeUsageFastHit(200, 150, 140, 120, 120));
     CHECK_FALSE(Nx2WholeUsageFastHit(200, 150, 140, 130, 120));
-    CHECK(Nx2WholeUsageFastHit(200, 150, 140, 121, 120));
-    // An unmapped last use passes without looking at the previous use.
-    CHECK(Nx2WholeUsageFastHit(200, 199, 140, 0, 120));
+    CHECK_FALSE(Nx2WholeUsageFastHit(200, 150, 140, 121, 120));
+    CHECK_FALSE(Nx2WholeUsageFastHit(200, 150, 140, 0, 120));
+    // An unmapped last use still looks at the pinned GPU tick of a mapped previous use.
+    CHECK_FALSE(Nx2WholeUsageFastHit(200, 199, 140, 0, 120));
+    CHECK(Nx2WholeUsageFastHit(200, 199, 140, 120, 120));
 }
 
 // EDEN_NX2_PORT_WHOLE_USAGE (#38): a range is skipped only when it repeats one of the two last
