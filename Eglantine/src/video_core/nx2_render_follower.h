@@ -559,7 +559,7 @@ private:
             }
         } else {
             // One-second slices, logged: the wait ends when "ready" holds, and the wake path
-            // notifies. A missed notify costs one slice, never a hang.
+            // notifies under trace_mutex (NotifyTraceWaiters), so a notify is never missed.
             const auto start = Clock::now();
             auto next = start + TraceSlice;
             for (;;) {
@@ -628,6 +628,14 @@ private:
                sent.load(std::memory_order_acquire) == read_at;
     }
 
+    /// The traced waits sleep on trace_cv for a whole slice. The waker takes trace_mutex before
+    /// the notify: the waiter asks its predicate under that mutex, so a notify can no longer land
+    /// between the ask and the sleep and cost the waiter a full one-second slice per wait.
+    void NotifyTraceWaiters() {
+        { std::lock_guard lock{trace_mutex}; }
+        trace_cv.notify_all();
+    }
+
     void WakeRender() {
         if (!follower_fast) {
             std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -636,7 +644,7 @@ private:
             r_wake_ptr->fetch_add(1, std::memory_order_seq_cst);
             r_wake_ptr->notify_one();
             if (trace_on.load(std::memory_order_relaxed)) {
-                trace_cv.notify_all();
+                NotifyTraceWaiters();
             }
         }
     }
@@ -649,7 +657,7 @@ private:
             e_wake.fetch_add(1, std::memory_order_seq_cst);
             e_wake.notify_one();
             if (trace_on.load(std::memory_order_relaxed)) {
-                trace_cv.notify_all();
+                NotifyTraceWaiters();
             }
         }
     }
