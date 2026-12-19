@@ -933,7 +933,10 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
     const bool split_front_macros =
         split_active && split.FrontMacros() && VideoCore::PortSwitches::PerfGpu();
     // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH (Lichii cc549b0d15): a macro command header hands its
-    // whole argument batch to the 3D front macro engine directly, without a per-word loop.
+    // whole argument batch to the 3D front macro engine directly, without a per-word loop. The
+    // normal per-word path checks puller.HasPendingAcquire() at the loop bottom and in
+    // RunIncreasing3D; HasPendingAcquire() includes that check and a pending list-copy tick, so
+    // a direct batch does not run past a suspended acquire.
     const bool front_macro_dispatch =
         split_front_macros && VideoCore::PortSwitches::FrontMacroDispatch();
     const auto maxwell_run = [&](u32 method, u32 count, size_t index) {
@@ -945,6 +948,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
         run.semaphore_watch = semaphore_watch;
         run.split_front_macros = front_macro_dispatch;
         run.mme_capture = VideoCommon::MmeCapture::active;
+        run.pending_acquire = HasPendingAcquire();
         run.maxwell3d = subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D;
         if (run.maxwell3d) {
             if (auto* const engine = subchannels[dma_state.subchannel]) {
@@ -1049,7 +1053,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 dma_state.non_incrementing = false;
                 dma_increment_once = false;
                 const u32 count = dma_state.method_count;
-                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                if (front_macro_dispatch && !HasPendingAcquire() &&
                     VideoCommon::Nx2FrontMacroDispatchIncreasing(
                         maxwell_run(dma_state.method, count, index), non_puller_methods,
                         MacroRegistersStart)) {
@@ -1076,9 +1080,10 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 dma_state.non_incrementing = true;
                 dma_increment_once = false;
                 const u32 count = dma_state.method_count;
-                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                if (front_macro_dispatch && !HasPendingAcquire() &&
                     VideoCommon::Nx2FrontMacroDispatchNonIncreasing(
-                        maxwell_run(dma_state.method, count, index), non_puller_methods)) {
+                        maxwell_run(dma_state.method, count, index), non_puller_methods,
+                        MacroRegistersStart)) {
                     auto* const maxwell3d =
                         static_cast<Engines::Maxwell3D*>(subchannels[dma_state.subchannel]);
                     dma_state.dma_word_offset = u64((word_offset + index + 1) * sizeof(u32));
@@ -1096,7 +1101,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 dma_state.method = command_header.method;
                 dma_state.subchannel = command_header.subchannel;
                 dma_state.dma_word_offset = u64(-s64(dma_state.dma_get)); // negate to set address as 0
-                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                if (front_macro_dispatch && !HasPendingAcquire() &&
                     VideoCommon::Nx2FrontMacroDispatchInline(
                         maxwell_run(dma_state.method, 0, index), non_puller_methods)) {
                     auto* const maxwell3d =
@@ -1122,7 +1127,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 dma_state.non_incrementing = false;
                 dma_increment_once = true;
                 const u32 count = dma_state.method_count;
-                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                if (front_macro_dispatch && !HasPendingAcquire() &&
                     VideoCommon::Nx2FrontMacroDispatchOnce(
                         maxwell_run(dma_state.method, count, index), MacroRegistersStart)) {
                     auto* const maxwell3d =

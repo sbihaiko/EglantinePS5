@@ -2656,7 +2656,8 @@ void Maxwell3D::FrontCallIncreasing(Core::System& system, VideoCommon::GpuSplit&
     if (fs.front_macro_dispatch &&
         VideoCommon::Nx2FrontMacroFastTrack(fs.state_blocks, fs.skip_same, fs.verify, tracked,
                                             Profile::Enabled(),
-                                            VideoCommon::MmeCapture::active)) [[likely]] {
+                                            VideoCommon::MmeCapture::active, fs.perf_gpu,
+                                            fs.pending_instances, fs.draw_pending)) [[likely]] {
         const auto* const mflags = fs.method_flags.data();
         u32* const fregs = fs.regs.data();
         u32* const fshadow = fs.shadow.data();
@@ -2919,10 +2920,13 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
              : FrontRunOnBack(system, split, fs, engine, start, parameters));
     if (!on_back) {
         // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH: the interpreter and the predicate path append to
-        // the FIFO vector; the direct span is copied into it only when they need it.
-        if ((predicate_macro || trace != nullptr) &&
-            fs.parameters.data() != parameters.data()) [[unlikely]] {
+        // the FIFO vector; the direct span is copied into it only when they need it. The copy
+        // runs once, before the first dma_read_fifoed append, so later FIFO reads keep the words
+        // the earlier reads appended.
+        bool parameters_copied = fs.parameters.data() == parameters.data();
+        if ((predicate_macro || trace != nullptr) && !parameters_copied) [[unlikely]] {
             fs.parameters.assign(parameters.begin(), parameters.end());
+            parameters_copied = true;
         }
         VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
         // EDEN_NX2_PORT_MEM_FAST (#60): without a front hold there is nothing to concretize,
@@ -2971,9 +2975,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             }
             FrontWrite(split, fs, address, value, true, true);
             if (address == dma_read || address == dma_read_fifoed) {
-                if (address == dma_read_fifoed &&
-                    fs.parameters.data() != parameters.data()) {
+                if (address == dma_read_fifoed && !parameters_copied) {
                     fs.parameters.assign(parameters.begin(), parameters.end());
+                    parameters_copied = true;
                 }
                 FrontDmaRead(split, fs, method, address, value);
                 if (verify && address == dma_read_fifoed && value == verify_words.size() &&
@@ -3001,11 +3005,12 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
 #ifdef ARCHITECTURE_x86_64
         const auto compute_fast_track = [&fs, trace, predicate]() noexcept {
             // A list trace records every read and write; the fast path skips both callbacks.
-            return !predicate && trace == nullptr && fs.perf_gpu && !fs.verify &&
-                   fs.state_blocks && fs.skip_same &&
-                   (fs.control == Regs::ShadowRamControl::Track ||
-                    fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
-                   !VideoCommon::Nx2Profile::Enabled() && !VideoCommon::MmeCapture::active;
+            return VideoCommon::Nx2FrontMacroJitFastTrack(
+                predicate, trace != nullptr, fs.perf_gpu, fs.state_blocks, fs.skip_same,
+                fs.verify,
+                fs.control == Regs::ShadowRamControl::Track ||
+                    fs.control == Regs::ShadowRamControl::TrackWithFilter,
+                VideoCommon::Nx2Profile::Enabled(), VideoCommon::MmeCapture::active);
         };
         bool fast_track = compute_fast_track();
         const auto emit_fast = [&](u32 address, u32 value) {
@@ -3074,6 +3079,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             FrontState* fs;
             VideoCommon::GpuSplit* split;
             bool predicate;
+            bool traced;
             bool fast_track;
             const decltype(write)* write;
         };
@@ -3094,7 +3100,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             }
             auto* const ctx = static_cast<FrontJitCtx*>(st->user);
             auto& fs_ref = *ctx->fs;
-            if (ctx->fast_track) [[likely]] {
+            const bool shadow_control = address == MAXWELL3D_REG_INDEX(shadow_ram_control);
+            if (ctx->fast_track && !shadow_control) [[likely]] {
                 const auto flags = fs_ref.method_flags[address];
                 if (flags.fast_state) [[likely]] {
                     if (fs_ref.regs[address] == value &&
@@ -3145,16 +3152,17 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 }
             }
             (*ctx->write)(address, value);
-            if (address == MAXWELL3D_REG_INDEX(shadow_ram_control)) [[unlikely]] {
+            if (shadow_control) [[unlikely]] {
+                // Mirror Thunks::CallEmit's control_method reset: the write changes the shadow
+                // RAM control, so the JIT fast skip masks and the fast track choice are stale.
                 st->fast_skip_mask = nullptr;
                 st->fast_shadow = nullptr;
-                ctx->fast_track = !ctx->predicate && fs_ref.perf_gpu && !fs_ref.verify &&
-                                  fs_ref.state_blocks && fs_ref.skip_same &&
-                                  (fs_ref.control == Regs::ShadowRamControl::Track ||
-                                   fs_ref.control ==
-                                       Regs::ShadowRamControl::TrackWithFilter) &&
-                                  !VideoCommon::Nx2Profile::Enabled() &&
-                                  !VideoCommon::MmeCapture::active;
+                ctx->fast_track = VideoCommon::Nx2FrontMacroJitFastTrack(
+                    ctx->predicate, ctx->traced, fs_ref.perf_gpu, fs_ref.state_blocks,
+                    fs_ref.skip_same, fs_ref.verify,
+                    fs_ref.control == Regs::ShadowRamControl::Track ||
+                        fs_ref.control == Regs::ShadowRamControl::TrackWithFilter,
+                    VideoCommon::Nx2Profile::Enabled(), VideoCommon::MmeCapture::active);
             }
             if (address == dma_read_fifoed) [[unlikely]] {
                 st->params = st->fifo->data();
@@ -3163,7 +3171,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             return true;
         };
         const auto run_exe_raw = [&]() {
-            FrontJitCtx jit_ctx{this, &fs, &split, predicate, compute_fast_track(), &write};
+            FrontJitCtx jit_ctx{
+                this, &fs, &split, predicate, trace != nullptr, compute_fast_track(), &write};
             return engine.native_jit->ExecuteRaw(start, parameters, fs.parameters, dram,
                                                  &jit_ctx, +front_jit_emit, +front_jit_read,
                                                  fast_access);
