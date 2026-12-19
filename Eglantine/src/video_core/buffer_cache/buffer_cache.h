@@ -4274,6 +4274,49 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
              !memory_tracker.IsRegionGpuModified(binding.device_addr, size));
         if constexpr (!IS_OPENGL) {
             if (use_fast_buffer) {
+                // EDEN_NX2_PORT_DEFERRED_RENDER (#38): a clean compute uniform buffer is
+                // snapshotted into the render inline ring and bound on GPURender.
+                if constexpr (!NEEDS_BIND_UNIFORM_INDEX &&
+                              VideoCommon::StreamUniformReusable<Runtime> &&
+                              requires { runtime.ReserveDeferredUniformEntry(); }) {
+                    constexpr u32 MaxDeferredLarge = 16384;
+                    if (VideoCore::PortSwitches::DeferredRender() &&
+                        deferred_uniforms_out != nullptr && deferred_uniforms_allow_inline &&
+                        size > 0 && size <= MaxDeferredLarge &&
+                        !Nx2Owes(binding.device_addr, size)) {
+                        if constexpr (requires { runtime.AllocRenderInline(size); }) {
+                            const auto [dst, ring_off] = runtime.AllocRenderInline(size);
+                            if (dst != nullptr) [[likely]] {
+                                const u32 page_off =
+                                    static_cast<u32>(binding.device_addr & Core::DEVICE_PAGEMASK);
+                                if (page_off + size <= Core::DEVICE_PAGESIZE) [[likely]] {
+                                    if (const u8* const p =
+                                            device_memory.template GetPointer<u8>(
+                                                binding.device_addr)) [[likely]] {
+                                        std::memcpy(dst, p, size);
+                                    } else {
+                                        device_memory.ReadBlockUnsafe(binding.device_addr, dst,
+                                                                      size);
+                                    }
+                                } else {
+                                    device_memory.ReadBlockUnsafe(binding.device_addr, dst, size);
+                                }
+                                shader_read_pages.Mark(binding.device_addr, size);
+                                const u16 entry_idx = runtime.ReserveDeferredUniformEntry();
+                                deferred_uniforms_out->push_back(
+                                    VideoCommon::DeferredStreamUniform{
+                                        .device_addr =
+                                            (u64{1} << 63) | static_cast<u64>(ring_off),
+                                        .size = size,
+                                        .entry_index = entry_idx,
+                                        .stage = 0,
+                                        .slot = static_cast<u8>(index),
+                                    });
+                                return;
+                            }
+                        }
+                    }
+                }
                 const std::span<u8> span =
                     runtime.BindMappedUniformBuffer(0, binding_index, size);
                 device_memory.ReadBlockUnsafe(binding.device_addr, span.data(), size);
