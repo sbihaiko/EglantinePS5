@@ -115,6 +115,9 @@ struct SynchState final {
     CommandQueue queue;
     u64 last_fence{};
     std::atomic<u64> signaled_fence{};
+    /// GPURender asked for a tick while the CPU command queue was full or locked: the front
+    /// turns it into a ring entry instead of blocking the render thread on write_lock.
+    std::atomic<bool> render_tick_pending{};
 #if !defined(__PROSPERO__) // not PS5
 #else // PS5
     std::mutex fence_mutex;

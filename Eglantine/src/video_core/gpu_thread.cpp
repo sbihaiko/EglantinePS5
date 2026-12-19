@@ -121,6 +121,16 @@ void ThreadManager::RunWorker(VideoCore::RendererBase& renderer, Core::Frontend:
             Profile::Report();
             ::Eden::CpuFrame::Tick(::Eden::CpuFrame::SlotGpu); // EDEN_CPU_FRAME=1
             split.MaybeStart(system);
+            if (state.render_tick_pending.exchange(false, std::memory_order_acq_rel)) {
+                if (split.Active()) {
+                    split.Defer([gpu = &system.GPU()] { gpu->TickWork(); },
+                                VideoCommon::GpuSplit::FastDrawNeutral,
+                                VideoCommon::GpuSplit::Writes::Caches);
+                    split.Publish();
+                } else {
+                    system.GPU().TickWork();
+                }
+            }
             if (VideoCommon::g_acquire_counting) {
                 split.ReportAcquire();
             }
@@ -364,6 +374,25 @@ void ThreadManager::FlushRegion(DAddr addr, u64 size, bool is_async) {
 }
 
 void ThreadManager::TickGPU(bool is_async) {
+    if (VideoCommon::GpuSplit::OnRenderThread()) {
+        // GPURender can run a composite fence action inside a packet the front is waiting for.
+        // Pushing on the CPU queue would wait on write_lock while a guest thread holds it on a
+        // full queue, and the front cannot drain the queue until this packet finishes. Queue a
+        // tick when there is room; otherwise the front turns the flag into a ring entry.
+        std::unique_lock lk{state.write_lock, std::try_to_lock};
+        if (lk.owns_lock()) {
+            const u64 fence = state.last_fence + 1;
+            CommandData tick = GPUTickCommand();
+            if (state.queue.TryEmplace(std::move(tick), fence, false)) {
+                state.last_fence = fence;
+                lk.unlock();
+                Tegra::Nx2PendingWake::Get().Notify();
+                return;
+            }
+        }
+        state.render_tick_pending.store(true, std::memory_order_release);
+        return;
+    }
     PushCommand(GPUTickCommand(), false, is_async);
 }
 
