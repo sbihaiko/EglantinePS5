@@ -95,23 +95,35 @@ TEST_CASE("Stream ring epochs detect a recycled region", "[video_core][stream_ri
         REQUIRE(offset.has_value());
         CHECK(*offset == i * RegionBytes);
         offsets.push_back(*offset);
+        if (i == 0) {
+            const auto [epoch0, epoch1] = ring.RegionEpochs(offsets[0], RegionBytes);
+            REQUIRE(epoch0 == 1);
+            CHECK(epoch0 == epoch1);
+        }
+        if (i == Regions - 2) {
+            const auto [epoch0, epoch1] = ring.RegionEpochs(offsets[0], RegionBytes);
+            CHECK(epoch0 == 1);
+            CHECK(ring.IsRangeReusable(offsets[0], RegionBytes, epoch0, epoch1));
+        }
     }
-    const auto [epoch0, epoch1] = ring.RegionEpochs(offsets[0], RegionBytes);
-    REQUIRE(epoch0 != 0);
-    CHECK(epoch0 == epoch1);
-    CHECK(ring.RegionEpochs(offsets[1], RegionBytes).first != 0);
+    // The last allocation wrapped the cursor back to region 0 in a new epoch.
+    const auto [old_epoch0, old_epoch1] = ring.RegionEpochs(offsets[0], RegionBytes);
+    CHECK(old_epoch0 == 2);
+    CHECK(old_epoch1 == 2);
+    CHECK_FALSE(ring.IsRangeReusable(offsets[0], RegionBytes, 1, 1));
+    CHECK_FALSE(ring.IsRangeReusable(offsets[0], RegionBytes, 0, 0));
 
-    // The cursor wrapped back to the first region, which was handed out in a new epoch.
     const std::optional<size_t> after_wrap = ring.Allocate(RegionBytes, 2, always_free);
     REQUIRE(after_wrap.has_value());
     CHECK(*after_wrap == 0);
-    CHECK(ring.RegionEpochs(0, RegionBytes).first > epoch0);
-    CHECK_FALSE(ring.IsRangeReusable(offsets[0], RegionBytes, epoch0, epoch1));
-
     const auto [live0, live1] = ring.RegionEpochs(*after_wrap, RegionBytes);
+    CHECK(live0 == 2);
     CHECK(ring.IsRangeReusable(*after_wrap, RegionBytes, live0, live1));
     CHECK_FALSE(ring.IsRangeReusable(*after_wrap, 0, live0, live1));
-    CHECK_FALSE(ring.IsRangeReusable(*after_wrap, RegionBytes, 0, 0));
+    ring.TouchRange(*after_wrap, RegionBytes, 7);
+    const auto [touched0, touched1] = ring.RegionEpochs(*after_wrap, RegionBytes);
+    CHECK(touched0 == live0);
+    CHECK(touched1 == live1);
 }
 
 TEST_CASE("Handle program walkers report cbuf spans and storage bindings",

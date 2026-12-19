@@ -1853,10 +1853,22 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
         impl->buffers_to_upload_to.clear();
         for (const auto& [begin, end] : impl->little_cache) {
             const QuerySyncTarget* target = nullptr;
-            if (!t_query_sync_targets.empty()) {
+            const auto match = [&](const QuerySyncTarget& candidate) {
+                if (candidate.begin <= begin && end <= candidate.begin + candidate.bytes) {
+                    target = &candidate;
+                }
+            };
+            if (VideoCore::PortSwitches::QuerySpan()) {
                 for (const QuerySyncTarget& candidate : t_query_sync_targets) {
-                    if (candidate.begin <= begin && end <= candidate.begin + candidate.bytes) {
-                        target = &candidate;
+                    match(candidate);
+                    if (target != nullptr) {
+                        break;
+                    }
+                }
+            } else if (t_query_sync_targets_ptr != nullptr) {
+                for (const QuerySyncTarget& candidate : *t_query_sync_targets_ptr) {
+                    match(candidate);
+                    if (target != nullptr) {
                         break;
                     }
                 }

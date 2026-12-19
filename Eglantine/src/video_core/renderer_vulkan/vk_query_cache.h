@@ -6,6 +6,8 @@
 #pragma once
 
 #include <memory>
+#include <span>
+#include <vector>
 
 #include "video_core/query_cache/query_cache_base.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -34,7 +36,10 @@ struct QuerySyncTarget {
     u64 offset;
 };
 /// GPURender, while it plays such an op: its targets (empty otherwise).
+/// EDEN_NX2_PORT_QUERY_SPAN (#38): on, the targets travel as a span in t_query_sync_targets;
+/// off, as the pointer in t_query_sync_targets_ptr, as before the port.
 inline thread_local std::span<const QuerySyncTarget> t_query_sync_targets{};
+inline thread_local const std::vector<QuerySyncTarget>* t_query_sync_targets_ptr{};
 
 class QueryCacheRuntime {
 public:

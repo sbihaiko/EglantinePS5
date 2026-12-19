@@ -2312,11 +2312,16 @@ void RasterizerVulkan::PostCheckedFence(VideoCommon::GpuSplit::PostedOp kind, Op
         if (!sync.commands.Empty()) {
             buffer_cache_runtime.Arena().PlayCollected(sync.commands, sync.stamp);
         }
-        t_query_sync_targets = {sync.targets.data(), sync.targets.size()};
+        if (VideoCore::PortSwitches::QuerySpan()) {
+            t_query_sync_targets = {sync.targets.data(), sync.targets.size()};
+        } else {
+            t_query_sync_targets_ptr = &sync.targets;
+        }
         posted_fence_playing = true;
         fence_manager.skip_buffer_half = true;
         SCOPE_EXIT {
             t_query_sync_targets = {};
+            t_query_sync_targets_ptr = nullptr;
             posted_fence_playing = false;
             fence_manager.skip_buffer_half = false;
         };
@@ -6204,9 +6209,14 @@ void RasterizerVulkan::WaitForIdle() {
             if (!GpuSplit::QuerySyncEnabled() && query_cache.HasPendingSync()) [[unlikely]] {
                 GpuSplit::Get().NotePostedWaitSynced();
             }
-            t_query_sync_targets = {sync.targets.data(), sync.targets.size()};
+            if (VideoCore::PortSwitches::QuerySpan()) {
+                t_query_sync_targets = {sync.targets.data(), sync.targets.size()};
+            } else {
+                t_query_sync_targets_ptr = &sync.targets;
+            }
             SCOPE_EXIT {
                 t_query_sync_targets = {};
+                t_query_sync_targets_ptr = nullptr;
             };
             WaitForIdle();
         });
