@@ -2097,7 +2097,7 @@ TEST_CASE("An older GPU depth image overlapped by a newer one is not kept",
     f.runtime.allow_cpu_uploads = true;
     constexpr GPUVAddr older_gpu_addr = 0x100000;
     constexpr DAddr older_cpu_addr = 0x10000;
-    constexpr GPUVAddr newer_gpu_addr = 0x140000;
+    constexpr GPUVAddr newer_gpu_addr = 0x104000;
     constexpr DAddr newer_cpu_addr = 0x14000;
     auto depth_info = MakeInfo();
     depth_info.format = PixelFormat::D32_FLOAT;
@@ -2111,6 +2111,7 @@ TEST_CASE("An older GPU depth image overlapped by a newer one is not kept",
 
     const auto older = Access::Insert(cache, depth_info, older_gpu_addr, older_cpu_addr);
     auto& older_image = Access::Image(cache, older);
+    const size_t older_guest_size = older_image.guest_size_bytes;
     Access::WriteGpu(cache, older,
                      std::vector<u8>(older_image.unswizzled_size_bytes, 0xA5));
     older_image.flags |= ImageFlagBits::TrimmedLevels;
@@ -2126,7 +2127,7 @@ TEST_CASE("An older GPU depth image overlapped by a newer one is not kept",
     Access::LinkOverlap(cache, older, newer);
 
     Access::CollectAggressive(cache);
-    CHECK(Access::ImagesIn(cache, older_cpu_addr, older_image.guest_size_bytes) == 0);
+    CHECK(Access::ImagesIn(cache, older_cpu_addr, older_guest_size) == 0);
     CHECK(Access::ImagesIn(cache, newer_cpu_addr, newer_guest_size) == 1);
     CHECK(Access::Find(cache, depth_info, newer_gpu_addr) == newer);
 }
