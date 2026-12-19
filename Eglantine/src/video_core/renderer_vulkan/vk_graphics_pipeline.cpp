@@ -1301,7 +1301,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                         }
                         const DAddr dev_addr = *dev_page + first_page_off;
                         if (Tegra::Nx2MayBeGpuWritten(dev_addr, watch_size) ||
-                            buffer_cache.Nx2Owes(dev_addr, watch_size)) {
+                            buffer_cache.Nx2OwesForRender(dev_addr, watch_size)) {
                             handles_deferred = false;
                             break;
                         }
@@ -1342,7 +1342,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                         }
                         const DAddr dev_addr = *dev_page + page_off;
                         if (Tegra::Nx2MayBeGpuWritten(dev_addr, chunk) ||
-                            buffer_cache.Nx2Owes(dev_addr, chunk)) {
+                            buffer_cache.Nx2OwesForRender(dev_addr, chunk)) {
                             handles_deferred = false;
                             break;
                         }

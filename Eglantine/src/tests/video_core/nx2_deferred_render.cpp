@@ -59,10 +59,10 @@ private:
 
 TEST_CASE("Deferred render switches default off and read the environment",
           "[video_core][nx2][deferred_render]") {
-    const ScopedEnv deferred{"EDEN_NX2_PORT_DEFERRED_RENDER"};
-    const ScopedEnv split_fast{"EDEN_NX2_PORT_GPUSPLIT_FAST"};
-    const ScopedEnv front_fast{"EDEN_NX2_PORT_FRONT_FAST"};
-    const ScopedEnv query_span{"EDEN_NX2_PORT_QUERY_SPAN"};
+    ScopedEnv deferred{"EDEN_NX2_PORT_DEFERRED_RENDER"};
+    ScopedEnv split_fast{"EDEN_NX2_PORT_GPUSPLIT_FAST"};
+    ScopedEnv front_fast{"EDEN_NX2_PORT_FRONT_FAST"};
+    ScopedEnv query_span{"EDEN_NX2_PORT_QUERY_SPAN"};
 
     deferred.Set(nullptr);
     split_fast.Set(nullptr);

@@ -714,6 +714,11 @@ public:
         return shader_read_pages.Any(addr, size);
     }
 
+    /// Whether [device_addr, +size) holds GPU-written list words owed over their placeholders.
+    [[nodiscard]] bool Nx2OwesForRender(DAddr device_addr, u64 size) const {
+        return Nx2Owes(device_addr, size);
+    }
+
     [[nodiscard]] const u8* GetDevicePointer(DAddr device_addr) const noexcept {
         return device_memory.template GetPointer<u8>(device_addr);
     }
