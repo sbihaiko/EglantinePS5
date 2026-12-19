@@ -37,6 +37,7 @@
 #include "video_core/nx2_cmdpage_diag.h"
 #include "video_core/nx2_constant_buffer_match.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_front_macro_dispatch.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_list_indirect_stats.h"
 #include "video_core/nx2_list_macro_trace.h"
@@ -1973,10 +1974,15 @@ struct Maxwell3D::FrontState {
         bool fast_state : 1;
         bool fast_cb_data : 1;
         bool fast_cb_bind : 1;
+        /// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH: this write keeps a ready instance coalesce.
+        bool keeps_instance_coalesce : 1;
     };
     std::array<MethodFlags, Regs::NUM_REGS> method_flags{};
     /// EDEN_NX2_PORT_CB_BIND, read once in Front(): front bind_groups writes go to CbBind.
     bool cb_bind{};
+    /// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH, read once in Front(): the front macro run takes its
+    /// argument span directly, and the x64 run uses ExecuteRaw with the fast emit.
+    bool front_macro_dispatch{};
     struct BoundCbState {
         GPUVAddr address{};
         u64 map_serial{};
@@ -2006,12 +2012,22 @@ struct Maxwell3D::FrontState {
                method < BindGroupBase + Regs::MaxShaderStage * BindGroupStride &&
                (method - BindGroupBase) % BindGroupStride == 0;
     }
+    /// Methods whose state write keeps a ready instance coalesce (Lichii cc549b0d15).
+    static constexpr std::array<u32, 5> InstanceCoalesceMethods{
+        MAXWELL3D_REG_INDEX(draw.end),
+        MAXWELL3D_REG_INDEX(vertex_buffer.first),
+        MAXWELL3D_REG_INDEX(vertex_buffer.count),
+        MAXWELL3D_REG_INDEX(index_buffer.first),
+        MAXWELL3D_REG_INDEX(index_buffer.count),
+    };
     void UpdateFastFlags(u32 method) noexcept {
         auto& f = method_flags[method];
         f.fast_state = !f.executable && !f.back_owned && !f.loop_method &&
                        method != DmaRead && method != DmaReadFifoed;
         f.fast_cb_data = !f.back_owned && method >= CbDataBase && method < CbDataBase + 16;
         f.fast_cb_bind = cb_bind && !f.back_owned && IsBindGroupConfig(method);
+        f.keeps_instance_coalesce =
+            VideoCommon::Nx2FrontMacroKeepsInstanceCoalesce(method, InstanceCoalesceMethods);
     }
     /// EDEN_NX2_PORT_PERF_GPU: the method-flag fast write, the x64 macro fast path and the
     /// coalesced instance increments. Read once in Front().
@@ -2266,6 +2282,7 @@ Maxwell3D::FrontState& Maxwell3D::FrontSlow(Core::System& system, VideoCommon::G
         front->split_start = split.Starts();
         front_split_start = front->split_start;
         front->perf_gpu = VideoCore::PortSwitches::PerfGpu();
+        front->front_macro_dispatch = VideoCore::PortSwitches::FrontMacroDispatch();
         front->verify = FrontVerifyEnabled();
         // EDEN_NX2_PORT_PAGE_TLB: with the switch on, the parameter mask is cached in the method
         // flags and rebuilt only when the dynamic mask moves. Off, every write asks
@@ -2425,11 +2442,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             if (fs.pending_instances != 0) [[unlikely]] {
                 FrontFlushInstances(split, fs);
             }
-            if (method != MAXWELL3D_REG_INDEX(draw.end) &&
-                method != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
-                method != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
-                method != MAXWELL3D_REG_INDEX(index_buffer.first) &&
-                method != MAXWELL3D_REG_INDEX(index_buffer.count)) {
+            if (!flags.keeps_instance_coalesce) [[likely]] {
                 fs.instance_coalesce_ready = false;
             }
             fs.shadow[method] = argument;
@@ -2462,8 +2475,9 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         fs.control_writes[fs.control_count++ % fs.control_writes.size()] = {
             argument, static_cast<u32>(fs.control), from_macro ? 2U : 1U};
     }
-    if (execution_mask[method] &&
-        FrontSkipsLoopWrite(fs, method, value, shadow_kept, from_macro)) {
+    const bool loop_method =
+        fs.front_macro_dispatch ? flags.loop_method : execution_mask[method];
+    if (loop_method && FrontSkipsLoopWrite(fs, method, value, shadow_kept, from_macro)) {
         if (Profile::Enabled()) [[unlikely]] {
             Profile::Add(Profile::Counter::SameValueWrites, 1);
         }
@@ -2612,10 +2626,16 @@ void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& spl
     if (method >= MacroRegistersStart) {
         if (fs.executing_macro == 0) {
             fs.executing_macro = method;
+            // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH: a single-argument macro call runs straight from
+            // the argument word without a FIFO copy. Off, the argument is pushed as before.
+            if (fs.front_macro_dispatch && is_last_call && fs.parameters.empty()) [[likely]] {
+                FrontRunMacro(system, split, fs, std::span<const u32>{&argument, 1});
+                return;
+            }
         }
         fs.parameters.push_back(argument);
         if (is_last_call) {
-            FrontRunMacro(system, split, fs);
+            FrontRunMacro(system, split, fs, fs.parameters);
         }
         return;
     }
@@ -2625,10 +2645,69 @@ void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& spl
 void Maxwell3D::FrontCallIncreasing(Core::System& system, VideoCommon::GpuSplit& split,
                                     u32 start_method, const u32* arguments, u32 count,
                                     u32 method_count) {
+    namespace Profile = VideoCommon::Nx2Profile;
     auto& fs = Front(system, split);
+    const bool tracked = fs.control == Regs::ShadowRamControl::Track ||
+                         fs.control == Regs::ShadowRamControl::TrackWithFilter;
+    // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH (Lichii cc549b0d15): an increasing batch takes the fast
+    // state loop when the fast emit preconditions hold: a same-value state write is dropped, a
+    // changed state write goes to split.StateWrite without the generic FrontWrite checks. Off,
+    // every word goes through FrontWrite, as before.
+    if (fs.front_macro_dispatch &&
+        VideoCommon::Nx2FrontMacroFastTrack(fs.state_blocks, fs.skip_same, fs.verify, tracked,
+                                            Profile::Enabled(),
+                                            VideoCommon::MmeCapture::active)) [[likely]] {
+        const auto* const mflags = fs.method_flags.data();
+        u32* const fregs = fs.regs.data();
+        u32* const fshadow = fs.shadow.data();
+        for (u32 i = 0; i < count; ++i) {
+            const u32 method = start_method + i;
+            const u32 argument = arguments[i];
+            const auto flags = mflags[method];
+            if (flags.fast_state) [[likely]] {
+                if (fregs[method] == argument && fshadow[method] == argument) [[likely]] {
+                    continue;
+                }
+                if (fs.pending_instances != 0) [[unlikely]] {
+                    FrontFlushInstances(split, fs);
+                }
+                if (!flags.keeps_instance_coalesce) [[likely]] {
+                    fs.instance_coalesce_ready = false;
+                }
+                fshadow[method] = argument;
+                fregs[method] = argument;
+                split.StateWrite(this, method, argument, {flags.dirty0, flags.dirty1},
+                                 !FastDrawParameter(fs, method), fs.draw_pending);
+                fs.sink_pending = false;
+                continue;
+            }
+            if (flags.fast_cb_bind) {
+                FrontCbBind(split, fs, method, argument);
+                continue;
+            }
+            FrontWrite(split, fs, method, argument, (method_count - i) <= 1, false);
+        }
+        return;
+    }
     for (u32 i = 0; i < count; ++i) {
         FrontWrite(split, fs, start_method + i, arguments[i], (method_count - i) <= 1, false);
     }
+}
+
+void Maxwell3D::FrontCallMacroDirect(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
+                                     const u32* arguments, u32 count) {
+    auto& fs = Front(system, split);
+    if (fs.executing_macro == 0 && fs.parameters.empty()) [[likely]] {
+        fs.executing_macro = method;
+        FrontRunMacro(system, split, fs, std::span<const u32>{arguments, count});
+        return;
+    }
+    if (fs.executing_macro == 0) {
+        fs.executing_macro = method;
+    }
+    fs.parameters.insert(fs.parameters.end(), arguments, arguments + count);
+    FrontRunMacro(system, split, fs, fs.parameters);
+    fs.parameters.clear();
 }
 
 void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split,
@@ -2638,10 +2717,17 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     if (method >= MacroRegistersStart) {
         if (fs.executing_macro == 0) {
             fs.executing_macro = method;
+            // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH: a complete macro batch runs straight from the
+            // command words without a FIFO copy. Off, the words are pushed as before.
+            if (fs.front_macro_dispatch && amount == methods_pending && fs.parameters.empty())
+                [[likely]] {
+                FrontRunMacro(system, split, fs, std::span<const u32>{base_start, amount});
+                return;
+            }
         }
         fs.parameters.insert(fs.parameters.end(), base_start, base_start + amount);
         if (amount == methods_pending) {
-            FrontRunMacro(system, split, fs);
+            FrontRunMacro(system, split, fs, fs.parameters);
         }
         return;
     }
@@ -2803,8 +2889,8 @@ bool Maxwell3D::IsPredicateMacro(FrontState& fs, u32 method, u32 start) {
     return predicate;
 }
 
-void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
-                              FrontState& fs) {
+void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& fs,
+                              std::span<const u32> parameters) {
     const u32 method = fs.executing_macro;
     fs.executing_macro = 0;
     auto& engine = GetNativeMacroEngine();
@@ -2816,11 +2902,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         ListTrace::g_enabled
             ? ListTrace::BeginCall(ListTrace::Engine::Maxwell3D, static_cast<EngineInterface*>(this),
                                    method, engine.native_code, engine.native_code_generation, start,
-                                   fs.parameters, native_data_ram, fs.regs)
+                                   parameters, native_data_ram, fs.regs)
             : nullptr;
     const int cond_back = VideoCore::AsyncReadback::UpCondBack();
-    const bool predicate_macro = cond_back != 0 && fs.parameters.size() == 3 &&
-                                 fs.parameters[0] == 0 && IsPredicateMacro(fs, method, start);
+    const bool predicate_macro = cond_back != 0 && parameters.size() == 3 &&
+                                 parameters[0] == 0 && IsPredicateMacro(fs, method, start);
     const bool predicate = predicate_macro && cond_back == 1;
     const bool verify = predicate_macro && cond_back == 2;
     const bool on_back =
@@ -2830,8 +2916,14 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                  start < fs.back_macro_kind.size() && fs.back_macro_kind[start] == 1 &&
                  fs.back_escapes.load(std::memory_order_relaxed) == fs.back_escapes_seen
              ? false
-             : FrontRunOnBack(system, split, fs, engine, start));
+             : FrontRunOnBack(system, split, fs, engine, start, parameters));
     if (!on_back) {
+        // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH: the interpreter and the predicate path append to
+        // the FIFO vector; the direct span is copied into it only when they need it.
+        if ((predicate_macro || trace != nullptr) &&
+            fs.parameters.data() != parameters.data()) [[unlikely]] {
+            fs.parameters.assign(parameters.begin(), parameters.end());
+        }
         VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
         // EDEN_NX2_PORT_MEM_FAST (#60): without a front hold there is nothing to concretize,
         // so the channel lookup is skipped. Off, the lookup always runs, as before the port.
@@ -2843,12 +2935,12 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         }
         ::Eden::MacroNative::Bench native_bench{engine.native_front_matches, engine.native_code, engine.native_code_generation, start, "front"};
         if (predicate || !::Eden::MacroNative::TryRun(engine.native_front_matches, engine.native_code,
-                engine.native_code_generation, start, fs.parameters, std::span<u32>{native_data_ram},
+                engine.native_code_generation, start, parameters, std::span<u32>{native_data_ram},
                 [&fs](u32 address) { return address < Regs::NUM_REGS ? fs.regs[address] : 0U; },
                 [&](u32 address, u32 value) { ::Eden::MacroNative::EmitBench emit_bench{native_bench}; FrontWrite(split, fs, address, value, true, true); }, "front")) {
         engine.native_interpreter.active_dram = &native_data_ram;
 
-        const auto parameter_count = fs.parameters.size();
+        const auto parameter_count = parameters.size();
         const auto read = [&](u32 address) {
             return address >= Regs::NUM_REGS ? 0U
                    : fs.method_flags[address].back_owned ? FrontRegister(split, fs, address)
@@ -2879,6 +2971,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             }
             FrontWrite(split, fs, address, value, true, true);
             if (address == dma_read || address == dma_read_fifoed) {
+                if (address == dma_read_fifoed &&
+                    fs.parameters.data() != parameters.data()) {
+                    fs.parameters.assign(parameters.begin(), parameters.end());
+                }
                 FrontDmaRead(split, fs, method, address, value);
                 if (verify && address == dma_read_fifoed && value == verify_words.size() &&
                     fs.parameters.size() >= verify_words.size()) {
@@ -2930,11 +3026,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                     if (fs.pending_instances != 0) [[unlikely]] {
                         FrontFlushInstances(split, fs);
                     }
-                    if (address != MAXWELL3D_REG_INDEX(draw.end) &&
-                        address != MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
-                        address != MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
-                        address != MAXWELL3D_REG_INDEX(index_buffer.first) &&
-                        address != MAXWELL3D_REG_INDEX(index_buffer.count)) {
+                    if (!flags.keeps_instance_coalesce) [[likely]] {
                         fs.instance_coalesce_ready = false;
                     }
                     fs.shadow[address] = value;
@@ -2972,16 +3064,125 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 }
             }
         }
-        const auto result = trace == nullptr
-                                ? engine.native_jit->Execute(start, fs.parameters, dram, read,
-                                                             emit_fast, nullptr, fast_access)
-                            : trace->data_ram
-                                ? engine.native_interpreter.Execute(
-                                      engine.native_code, start, fs.parameters, traced_read,
-                                      traced_emit)
-                                : engine.native_jit->Execute(start, fs.parameters, dram,
-                                                             traced_read, traced_emit);
+        // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH (Lichii cc549b0d15): on the untraced run the x64
+        // macro engine calls back through a bare function pointer pair (ExecuteRaw), so the
+        // front macro run builds no thunk template per call site, and a fallback to the generic
+        // write reloads the FIFO after a FIFO-growing emit. Off, the emit and read lambdas go
+        // through the generic Execute, as before.
+        struct FrontJitCtx {
+            Maxwell3D* self;
+            FrontState* fs;
+            VideoCommon::GpuSplit* split;
+            bool predicate;
+            bool fast_track;
+            const decltype(write)* write;
+        };
+        const auto front_jit_read = [](TuringMacroJit::State* st, u32 address) -> u32 {
+            auto* const ctx = static_cast<FrontJitCtx*>(st->user);
+            if (address >= Regs::NUM_REGS) [[unlikely]] {
+                return 0U;
+            }
+            auto& fs_ref = *ctx->fs;
+            return fs_ref.method_flags[address].back_owned
+                       ? ctx->self->FrontRegister(*ctx->split, fs_ref, address)
+                       : fs_ref.regs[address];
+        };
+        const auto front_jit_emit = [](TuringMacroJit::State* st, u32 address,
+                                       u32 value) -> bool {
+            if (address >= MacroRegistersStart) [[unlikely]] {
+                return false;
+            }
+            auto* const ctx = static_cast<FrontJitCtx*>(st->user);
+            auto& fs_ref = *ctx->fs;
+            if (ctx->fast_track) [[likely]] {
+                const auto flags = fs_ref.method_flags[address];
+                if (flags.fast_state) [[likely]] {
+                    if (fs_ref.regs[address] == value &&
+                        fs_ref.shadow[address] == value) [[likely]] {
+                        return true;
+                    }
+                    if (fs_ref.pending_instances != 0) [[unlikely]] {
+                        ctx->self->FrontFlushInstances(*ctx->split, fs_ref);
+                    }
+                    if (!flags.keeps_instance_coalesce) [[likely]] {
+                        fs_ref.instance_coalesce_ready = false;
+                    }
+                    fs_ref.shadow[address] = value;
+                    fs_ref.regs[address] = value;
+                    ctx->split->StateWrite(ctx->self, address, value,
+                                           {flags.dirty0, flags.dirty1},
+                                           !ctx->self->FastDrawParameter(fs_ref, address),
+                                           fs_ref.draw_pending);
+                    fs_ref.sink_pending = false;
+                    return true;
+                }
+                // EDEN_NX2_PORT_CB_DATA: the constant buffer data fast write keeps its own
+                // switch inside the macro fast emit.
+                if (flags.fast_cb_data && VideoCore::PortSwitches::CbData()) {
+                    if (fs_ref.pending_instances != 0) [[unlikely]] {
+                        ctx->self->FrontFlushInstances(*ctx->split, fs_ref);
+                    }
+                    fs_ref.instance_coalesce_ready = false;
+                    fs_ref.shadow[address] = value;
+                    fs_ref.regs[address] = value;
+                    const u32 offset = fs_ref.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)];
+                    fs_ref.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] =
+                        offset + sizeof(u32);
+                    const GPUVAddr cb_base =
+                        (GPUVAddr{fs_ref.regs[MAXWELL3D_REG_INDEX(
+                             const_buffer.address_high)]}
+                         << 32) |
+                        fs_ref.regs[MAXWELL3D_REG_INDEX(const_buffer.address_low)];
+                    ctx->split->CbDataWrite(ctx->self, ctx->self->memory_manager,
+                                            address - FrontState::CbDataBase,
+                                            cb_base + offset, value, fs_ref.draw_pending);
+                    fs_ref.sink_pending = false;
+                    return true;
+                }
+                if (flags.fast_cb_bind) {
+                    ctx->self->FrontCbBind(*ctx->split, fs_ref, address, value);
+                    return true;
+                }
+            }
+            (*ctx->write)(address, value);
+            if (address == MAXWELL3D_REG_INDEX(shadow_ram_control)) [[unlikely]] {
+                st->fast_skip_mask = nullptr;
+                st->fast_shadow = nullptr;
+                ctx->fast_track = !ctx->predicate && fs_ref.perf_gpu && !fs_ref.verify &&
+                                  fs_ref.state_blocks && fs_ref.skip_same &&
+                                  (fs_ref.control == Regs::ShadowRamControl::Track ||
+                                   fs_ref.control ==
+                                       Regs::ShadowRamControl::TrackWithFilter) &&
+                                  !VideoCommon::Nx2Profile::Enabled() &&
+                                  !VideoCommon::MmeCapture::active;
+            }
+            if (address == dma_read_fifoed) [[unlikely]] {
+                st->params = st->fifo->data();
+                st->params_size = static_cast<u32>(st->fifo->size());
+            }
+            return true;
+        };
+        const auto run_exe_raw = [&]() {
+            FrontJitCtx jit_ctx{this, &fs, &split, predicate, compute_fast_track(), &write};
+            return engine.native_jit->ExecuteRaw(start, parameters, fs.parameters, dram,
+                                                 &jit_ctx, +front_jit_emit, +front_jit_read,
+                                                 fast_access);
+        };
+        const auto result =
+            fs.front_macro_dispatch && trace == nullptr
+                ? run_exe_raw()
+            : trace == nullptr
+                ? engine.native_jit->Execute(start, parameters, fs.parameters, dram, read,
+                                             emit_fast, nullptr, fast_access)
+            : trace->data_ram
+                ? engine.native_interpreter.Execute(engine.native_code, start, fs.parameters,
+                                                    traced_read, traced_emit)
+                : engine.native_jit->Execute(start, fs.parameters, dram, traced_read,
+                                             traced_emit);
 #else
+        if (fs.parameters.data() != parameters.data()) {
+            fs.parameters.assign(parameters.begin(), parameters.end());
+        }
         const auto result = engine.native_interpreter.Execute(engine.native_code, start,
                                                                fs.parameters, traced_read,
                                                                traced_emit);
@@ -3021,10 +3222,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
 // until the front writes them (FrontTakeOver) or needs them (FrontRegister). Returns whether the
 // call went to the back.
 bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& fs,
-                               const MacroEngine& engine, u32 start) {
+                               const MacroEngine& engine, u32 start,
+                               std::span<const u32> parameters) {
     using DrainSite = VideoCommon::DrainSite;
     using BackMacro = FrontState::BackMacro;
-    if (fs.parameters.size() > 0x1000) {
+    if (parameters.size() > 0x1000) {
         return false;
     }
     // A macro the back ran wrote another register: the front's copies may be stale anywhere. It
@@ -3142,7 +3344,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
                 AsyncReadback::MaybeReport();
             }
         },
-        fs.parameters, VideoCommon::GpuSplit::Writes::Caches,
+        parameters, VideoCommon::GpuSplit::Writes::Caches,
         // The macro's own writes end fast draw reuse where a write sent directly would: the
         // call itself changes nothing a draw resolves to (EDEN_NX2_FAST_DRAW_MORE).
         VideoCommon::Nx2FastDraw::More() ? VideoCommon::GpuSplit::FastDrawNeutral : 0);

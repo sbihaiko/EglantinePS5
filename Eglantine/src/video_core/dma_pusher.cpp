@@ -50,6 +50,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_cmdpage_diag.h"
+#include "video_core/nx2_front_macro_dispatch.h"
 #include "video_core/nx2_list_indirect.h"
 #include "video_core/nx2_list_indirect_stats.h"
 #include "video_core/nx2_list_macro_trace.h"
@@ -931,6 +932,28 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
     const bool split_active = split.Active();
     const bool split_front_macros =
         split_active && split.FrontMacros() && VideoCore::PortSwitches::PerfGpu();
+    // EDEN_NX2_PORT_FRONT_MACRO_DISPATCH (Lichii cc549b0d15): a macro command header hands its
+    // whole argument batch to the 3D front macro engine directly, without a per-word loop.
+    const bool front_macro_dispatch =
+        split_front_macros && VideoCore::PortSwitches::FrontMacroDispatch();
+    const auto maxwell_run = [&](u32 method, u32 count, size_t index) {
+        VideoCommon::Nx2FrontMacroRun run{};
+        run.method = method;
+        run.count = count;
+        run.index = index;
+        run.size = commands.size();
+        run.semaphore_watch = semaphore_watch;
+        run.split_front_macros = front_macro_dispatch;
+        run.mme_capture = VideoCommon::MmeCapture::active;
+        run.maxwell3d = subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D;
+        if (run.maxwell3d) {
+            if (auto* const engine = subchannels[dma_state.subchannel]) {
+                run.native_turing =
+                    static_cast<Engines::Maxwell3D*>(engine)->GetNativeMacroEngine().native_turing;
+            }
+        }
+        return run;
+    };
     for (size_t index = 0; index < commands.size();) {
         // Data word of methods command
         if (dma_state.method_count && dma_state.non_incrementing) {
@@ -1025,23 +1048,66 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 SetState(command_header);
                 dma_state.non_incrementing = false;
                 dma_increment_once = false;
-                auto& split = VideoCommon::GpuSplit::Get();
                 const u32 count = dma_state.method_count;
+                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                    VideoCommon::Nx2FrontMacroDispatchIncreasing(
+                        maxwell_run(dma_state.method, count, index), non_puller_methods,
+                        MacroRegistersStart)) {
+                    auto* const maxwell3d =
+                        static_cast<Engines::Maxwell3D*>(subchannels[dma_state.subchannel]);
+                    maxwell3d->FrontCallIncreasing(
+                        system, split, dma_state.method,
+                        reinterpret_cast<const u32*>(&commands[index + 1]), count, count);
+                    dma_state.dma_word_offset = u64((word_offset + index + count) * sizeof(u32));
+                    dma_state.is_last_call = true;
+                    dma_state.method += count;
+                    dma_state.method_count = 0;
+                    index += count + 1;
+                    continue;
+                }
                 if (split.Active() && split.FrontMacros() && count > 1 &&
                     RunIncreasing3D(commands.subspan(index + 1), word_offset + index + 1)) {
                     index += count;
                 }
                 break;
             }
-            case SubmissionMode::NonIncreasing:
+            case SubmissionMode::NonIncreasing: {
                 SetState(command_header);
                 dma_state.non_incrementing = true;
                 dma_increment_once = false;
+                const u32 count = dma_state.method_count;
+                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                    VideoCommon::Nx2FrontMacroDispatchNonIncreasing(
+                        maxwell_run(dma_state.method, count, index), non_puller_methods)) {
+                    auto* const maxwell3d =
+                        static_cast<Engines::Maxwell3D*>(subchannels[dma_state.subchannel]);
+                    dma_state.dma_word_offset = u64((word_offset + index + 1) * sizeof(u32));
+                    maxwell3d->FrontCallMultiMethod(
+                        system, split, dma_state.method,
+                        reinterpret_cast<const u32*>(&commands[index + 1]), count, count);
+                    dma_state.method_count = 0;
+                    dma_state.is_last_call = true;
+                    index += count + 1;
+                    continue;
+                }
                 break;
+            }
             case SubmissionMode::Inline:
                 dma_state.method = command_header.method;
                 dma_state.subchannel = command_header.subchannel;
                 dma_state.dma_word_offset = u64(-s64(dma_state.dma_get)); // negate to set address as 0
+                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                    VideoCommon::Nx2FrontMacroDispatchInline(
+                        maxwell_run(dma_state.method, 0, index), non_puller_methods)) {
+                    auto* const maxwell3d =
+                        static_cast<Engines::Maxwell3D*>(subchannels[dma_state.subchannel]);
+                    maxwell3d->FrontCallMethod(system, split, dma_state.method,
+                                               command_header.arg_count, dma_state.is_last_call);
+                    dma_state.non_incrementing = true;
+                    dma_increment_once = false;
+                    index++;
+                    continue;
+                }
                 if (VideoCommon::MmeCapture::active) {
                     const u32 argument = command_header.arg_count;
                     CaptureMmeWords({&argument, 1}, word_offset + index, source, snapshot,
@@ -1051,11 +1117,29 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 dma_state.non_incrementing = true;
                 dma_increment_once = false;
                 break;
-            case SubmissionMode::IncreaseOnce:
+            case SubmissionMode::IncreaseOnce: {
                 SetState(command_header);
                 dma_state.non_incrementing = false;
                 dma_increment_once = true;
+                const u32 count = dma_state.method_count;
+                if (front_macro_dispatch && !puller.HasPendingAcquire() &&
+                    VideoCommon::Nx2FrontMacroDispatchOnce(
+                        maxwell_run(dma_state.method, count, index), MacroRegistersStart)) {
+                    auto* const maxwell3d =
+                        static_cast<Engines::Maxwell3D*>(subchannels[dma_state.subchannel]);
+                    maxwell3d->FrontCallMacroDirect(
+                        system, split, dma_state.method,
+                        reinterpret_cast<const u32*>(&commands[index + 1]), count);
+                    dma_state.dma_word_offset = u64((word_offset + index + count) * sizeof(u32));
+                    dma_state.method += 1;
+                    dma_state.non_incrementing = true;
+                    dma_state.method_count = 0;
+                    dma_state.is_last_call = true;
+                    index += count + 1;
+                    continue;
+                }
                 break;
+            }
             default:
                 break;
             }

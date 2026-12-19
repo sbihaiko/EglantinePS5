@@ -3273,6 +3273,10 @@ public:
                          u32 argument, bool is_last_call);
     void FrontCallIncreasing(Core::System& system, VideoCommon::GpuSplit& split, u32 start_method,
                              const u32* arguments, u32 count, u32 method_count);
+    /// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH=1 (Lichii cc549b0d15): an increase-once macro batch
+    /// already in the macro registers, run without a per-word DmaPusher call.
+    void FrontCallMacroDirect(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
+                              const u32* arguments, u32 count);
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending);
 
@@ -3590,9 +3594,10 @@ private:
     void FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
                     bool is_last_call, bool from_macro);
     void FrontCaptureMmeWrite(const FrontState& state, u32 method, u32 value, bool from_macro);
-    void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state,
+                       std::span<const u32> parameters);
     bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state,
-                        const MacroEngine& engine, u32 start);
+                        const MacroEngine& engine, u32 start, std::span<const u32> parameters);
     void FrontCbBind(VideoCommon::GpuSplit& split, FrontState& state, u32 address, u32 value);
     u32 FrontRegister(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
     bool FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& state, u32 method);

@@ -332,6 +332,12 @@ inline std::atomic<bool> g_cur_del{false};
 /// EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE=1: suppress outer Break(Reason::Method) for known HLE
 /// macro start offsets that don't change fast-draw-relevant state.
 inline std::atomic<bool> g_fast_draw_macro_hle{false};
+/// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH=1: the DMA pusher hands an increasing, non-increasing,
+/// inline or increase-once macro command batch to the 3D front macro engine directly, the front
+/// macro run reads the argument span without copying it, an increasing batch takes the fast state
+/// loop, and the JIT macro run calls ExecuteRaw with the fast emit. Off, every batch goes through
+/// the per-word DmaPusher call and the FrontRunMacro signature, as before.
+inline std::atomic<bool> g_front_macro_dispatch{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -401,6 +407,8 @@ inline void ReadSwitch() {
     g_inline_upload_skip.store(Parse("EDEN_NX2_PORT_INLINE_UPLOAD_SKIP"),
                                std::memory_order_relaxed);
     g_whole_usage.store(Parse("EDEN_NX2_PORT_WHOLE_USAGE"), std::memory_order_relaxed);
+    g_front_macro_dispatch.store(Parse("EDEN_NX2_PORT_FRONT_MACRO_DISPATCH"),
+                                 std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
     g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
@@ -729,6 +737,14 @@ inline void ReadSwitch() {
 /// again. Off, every use tracks its range in the fine tracker, as before.
 [[nodiscard]] inline bool WholeUsage() noexcept {
     return g_whole_usage.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH=1: the DMA pusher dispatches macro command batches to the
+/// 3D front macro engine directly, the front macro run reads its argument span without a copy,
+/// and the JIT macro run uses ExecuteRaw with the fast emit. Off, the per-word dispatch and the
+/// old front macro run stay, as before.
+[[nodiscard]] inline bool FrontMacroDispatch() noexcept {
+    return g_front_macro_dispatch.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the
