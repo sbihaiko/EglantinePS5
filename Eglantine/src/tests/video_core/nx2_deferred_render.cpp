@@ -130,8 +130,12 @@ TEST_CASE("Handle program walkers report cbuf spans and storage bindings",
         cbufs.emplace_back(index, begin, end);
     });
     REQUIRE(cbufs.size() == 2);
-    CHECK(cbufs[0] == std::tuple{2u, 16u, 20u});
-    CHECK(cbufs[1] == std::tuple{1u, 0u, ~u32{0}});
+    CHECK(std::get<0>(cbufs[0]) == 2);
+    CHECK(std::get<1>(cbufs[0]) == 16);
+    CHECK(std::get<2>(cbufs[0]) == 20);
+    CHECK(std::get<0>(cbufs[1]) == 1);
+    CHECK(std::get<1>(cbufs[1]) == 0);
+    CHECK(std::get<2>(cbufs[1]) == ~u32{0});
 
     std::vector<u32> storages;
     Shader::ForEachHandleProgramStorage(code, [&](u32 binding) { storages.push_back(binding); });

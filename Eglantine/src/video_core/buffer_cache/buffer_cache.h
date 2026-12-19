@@ -3502,7 +3502,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
             if (mask == 0) {
                 return;
             }
-            const bool has_owed = Nx2HasOwed();
             const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
             constexpr u32 MaxStream =
                 VideoCommon::UniformStreamReuse<typename Runtime::StreamUniformRef>::MaxBytes;
@@ -3528,7 +3527,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
                         size > 0 && size <= MaxDeferredLarge &&
                         (size <= skip_limit || (shader_size == 0x10000 && native_tiling) ||
                          memory_tracker.IsRegionCpuModified(device_addr, size)) &&
-                        (!has_owed || !Nx2Owes(device_addr, size))) [[likely]] {
+                        !Nx2Owes(device_addr, size)) [[likely]] {
                         const bool may_be_gpu_mod =
                             !ampere || Tegra::Nx2MayBeGpuWritten(device_addr, size);
                         if (!may_be_gpu_mod ||
