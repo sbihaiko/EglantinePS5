@@ -62,7 +62,8 @@
 //   watched cache lock, which GPURender's FenceManager::SignalOrdering takes. Off, the guard
 //   joins whatever lock the back holds.
 // - EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1: an unlent clear leaves the viewport swizzle flag on
-//   the back's engine for the next draw. Off, the clear takes it, as before.
+//   the back's engine for the next draw. The follower path now keeps it in every case (#199);
+//   this switch stays parsed for config compatibility.
 // SPEC 29, #36: the render thread default and its dedicated core (zortos293/Lichii nx2
 // b04bdf269e):
 // - EDEN_NX2_PORT_RENDER_THREAD=0: a kill switch. The render thread is off, whatever render_thread
@@ -128,8 +129,9 @@
 // SPEC 29, #39: the vertex dirty flags across an unlent clear (zortos293/Lichii nx2 1fcb83b331,
 // PR 3266):
 // - EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear leaves VertexBuffers and VertexInput on the
-//   back's engine for the next draw's pipeline lookup and BufferCache::UpdateVertexBuffers. Off,
-//   the clear takes both flags, as before.
+//   back's engine for the next draw's pipeline lookup and BufferCache::UpdateVertexBuffers. The
+//   follower path now keeps both in every case (#199); this switch stays parsed for config
+//   compatibility.
 // SPEC 29, #136: the cold-cache freeze parts of conongnang/Lichii 0a108b0b5a:
 // - EDEN_NX2_PORT_DEPTH_ONLY_HISTORY=1: a native draw that writes no color (a shadow map) skips
 //   with the pending pipeline when its depth target was first written in an earlier frame. Off, it
@@ -748,7 +750,8 @@ inline void ReadSwitch() {
 }
 
 /// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the
-/// back's engine. Off, the clear takes both flags, as before.
+/// back's engine. The follower path now keeps both in every case (#199); kept for config
+/// compatibility.
 [[nodiscard]] inline bool VertexDirtyKeep() noexcept {
     return g_vertex_dirty_keep.load(std::memory_order_relaxed);
 }

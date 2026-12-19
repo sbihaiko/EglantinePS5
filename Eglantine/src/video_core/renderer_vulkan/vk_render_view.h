@@ -13,46 +13,28 @@ namespace Vulkan {
 struct DynamicFeatures;
 
 /// The forwarded flags an unlent clear takes from the back's engine before it posts the clear:
-/// GPURender raised them on the view, and the packet consumes them. The next draw's pipeline
-/// lookup (ShaderCache::RefreshStages) consumes Shaders on the back, and a clear runs none, so a
-/// clear keeps it. EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1 also keeps ViewportSwizzles, which
-/// FixedPipelineState::Refresh consumes at the next draw; with the switch off the clear takes it,
-/// as it did before the switch existed. EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1 also keeps
-/// VertexBuffers and VertexInput, which the next draw's BufferCache::UpdateVertexBuffers and
-/// pipeline lookup consume on the back; with the switch off the clear takes both, as before.
+/// GPURender raised them on the view, and the packet consumes them. Four flags stay on the back
+/// because a clear runs none of the work that consumes them:
+/// - Shaders: the next draw's pipeline lookup (ShaderCache::RefreshStages).
+/// - ViewportSwizzles: FixedPipelineState::Refresh at the next draw.
+/// - VertexBuffers: BufferCache::UpdateVertexBuffers at the next draw.
+/// - VertexInput: the same pipeline lookup at the next draw.
+/// Dropping them left stale vertex buffers, attribute layout and swizzles on the back's next draw,
+/// which drew a previous frame's geometry (Ocarina of Time title menu, #199).
+/// This change needs no new EDEN_* switch: UnlentClearTaken() is called only from TryUnlendClear,
+/// which runs only through GpuSplit::LendsToRender() on the EDEN_NX2_RENDER_FOLLOWER=1 unlent
+/// path. It corrects that path and leaves every other renderer path unchanged. The earlier
+/// EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES and EDEN_NX2_PORT_VERTEX_DIRTY_KEEP switches stay parsed
+/// for config compatibility; the follower path now keeps all four flags with either setting.
 [[nodiscard]] inline Tegra::Engines::Maxwell3D::DirtyState::Flags UnlentClearTaken() {
     static const auto taken = [] {
         auto flags = VideoCommon::Nx2RenderView::Forwarded();
         flags.reset(VideoCommon::Dirty::Shaders);
-        return flags;
-    }();
-    static const auto taken_without_swizzles = [] {
-        auto flags = taken;
         flags.reset(Dirty::ViewportSwizzles);
-        return flags;
-    }();
-    static const auto taken_without_vertex_dirty = [] {
-        auto flags = taken;
         flags.reset(VideoCommon::Dirty::VertexBuffers);
         flags.reset(Dirty::VertexInput);
         return flags;
     }();
-    static const auto taken_without_swizzles_and_vertex_dirty = [] {
-        auto flags = taken_without_vertex_dirty;
-        flags.reset(Dirty::ViewportSwizzles);
-        return flags;
-    }();
-    const bool keep_swizzles = VideoCore::PortSwitches::UnlentClearKeepSwizzles();
-    const bool keep_vertex_dirty = VideoCore::PortSwitches::VertexDirtyKeep();
-    if (keep_swizzles && keep_vertex_dirty) {
-        return taken_without_swizzles_and_vertex_dirty;
-    }
-    if (keep_swizzles) {
-        return taken_without_swizzles;
-    }
-    if (keep_vertex_dirty) {
-        return taken_without_vertex_dirty;
-    }
     return taken;
 }
 

@@ -3543,13 +3543,11 @@ bool RasterizerVulkan::TryUnlendClear(u32 layer_count) {
             .layer_count = layer_count,
         };
         // The packet raised the forwarded flags: GPURender consumes them on the view, and the
-        // back clears here what the clear took. Shaders stays: the next draw's pipeline lookup
-        // consumes it on the back, and a clear runs none, so dropping it kept the previous draw's
-        // shaders. ViewportSwizzles stays too with
-        // EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES=1, for FixedPipelineState::Refresh. VertexBuffers
-        // and VertexInput stay with EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: the next draw's
-        // BufferCache::UpdateVertexBuffers and pipeline lookup consume them on the back, and a
-        // clear runs neither, so dropping them kept stale vertex buffers.
+        // back clears here what the clear took. Shaders, ViewportSwizzles, VertexBuffers and
+        // VertexInput stay for the back's next draw: its pipeline lookup, BufferCache's
+        // UpdateVertexBuffers and FixedPipelineState::Refresh consume them there, and a clear
+        // runs none, so dropping them kept stale shaders, vertex buffers, attribute layout and
+        // swizzles (#199). This path runs only with EDEN_NX2_RENDER_FOLLOWER=1.
         maxwell3d->dirty.flags &= ~UnlentClearTaken();
         split.PostUnlent(std::move(clear), VideoCommon::GpuSplit::UnlentKind::Clear);
     }
