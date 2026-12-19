@@ -52,8 +52,8 @@ TEST_CASE("An unlent clear leaves the viewport swizzles and the shaders on the b
     // The view's "no flag" slot is not a forwarded flag the clear takes.
     CHECK(engine.test(VideoCommon::Dirty::NullEntry));
 
-    // With the switch off the clear takes ViewportSwizzles too, as it did before the switch
-    // existed: the switch-off path keeps the base behaviour.
+    // The switch is accepted for config compatibility; with it off the follower path still
+    // leaves ViewportSwizzles on the back (#199).
     setenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES", "0", 1);
     VideoCore::PortSwitches::ReadSwitch();
     REQUIRE_FALSE(VideoCore::PortSwitches::UnlentClearKeepSwizzles());
@@ -61,15 +61,15 @@ TEST_CASE("An unlent clear leaves the viewport swizzles and the shaders on the b
     base_engine.set(Vulkan::Dirty::ViewportSwizzles);
     base_engine.set(VideoCommon::Dirty::Shaders);
     base_engine &= ~Vulkan::UnlentClearTaken();
-    CHECK_FALSE(base_engine.test(Vulkan::Dirty::ViewportSwizzles));
+    CHECK(base_engine.test(Vulkan::Dirty::ViewportSwizzles));
     CHECK(base_engine.test(VideoCommon::Dirty::Shaders));
 }
 
 // The packet raised VertexBuffers and VertexInput on the view, and GPURender consumes them
 // there. The back's next draw consumes both: BufferCache::UpdateVertexBuffers reads
 // VertexBuffers, and the pipeline lookup reads VertexInput. A clear runs none of them, so the
-// clear must leave the two flags on the back's engine behind EDEN_NX2_PORT_VERTEX_DIRTY_KEEP.
-TEST_CASE("An unlent clear leaves the vertex dirty flags on the back behind the switch",
+// clear must leave the two flags on the back's engine for the follower path (#199).
+TEST_CASE("An unlent clear leaves the vertex dirty flags on the back with the switch off or on",
           "[video_core][nx2_render_view]") {
     using Flags = Tegra::Engines::Maxwell3D::DirtyState::Flags;
     // Both switches are off by default: arm them the way a user does, through the environment
@@ -94,7 +94,8 @@ TEST_CASE("An unlent clear leaves the vertex dirty flags on the back behind the 
         VideoCore::PortSwitches::ReadSwitch();
     };
 
-    // With the switch off the clear takes both vertex flags, as it did before the switch.
+    // The switch is accepted for config compatibility; with it off the follower path still
+    // leaves both vertex flags on the back (#199).
     unsetenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
     setenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES", "0", 1);
     VideoCore::PortSwitches::ReadSwitch();
@@ -104,8 +105,8 @@ TEST_CASE("An unlent clear leaves the vertex dirty flags on the back behind the 
     base_engine.set(Vulkan::Dirty::VertexInput);
     base_engine.set(VideoCommon::Dirty::Shaders);
     base_engine &= ~Vulkan::UnlentClearTaken();
-    CHECK_FALSE(base_engine.test(VideoCommon::Dirty::VertexBuffers));
-    CHECK_FALSE(base_engine.test(Vulkan::Dirty::VertexInput));
+    CHECK(base_engine.test(VideoCommon::Dirty::VertexBuffers));
+    CHECK(base_engine.test(Vulkan::Dirty::VertexInput));
     CHECK(base_engine.test(VideoCommon::Dirty::Shaders));
 
     // With the switch on the clear leaves both flags for the back's next draw.
