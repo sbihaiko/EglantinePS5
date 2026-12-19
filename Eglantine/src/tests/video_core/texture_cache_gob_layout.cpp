@@ -2097,7 +2097,7 @@ TEST_CASE("An older GPU depth image overlapped by a newer one is not kept",
     f.runtime.allow_cpu_uploads = true;
     constexpr GPUVAddr older_gpu_addr = 0x100000;
     constexpr DAddr older_cpu_addr = 0x10000;
-    constexpr GPUVAddr newer_gpu_addr = 0x140000;
+    constexpr GPUVAddr newer_gpu_addr = 0x104000;
     constexpr DAddr newer_cpu_addr = 0x14000;
     auto depth_info = MakeInfo();
     depth_info.format = PixelFormat::D32_FLOAT;
