@@ -66,6 +66,7 @@ add_executable(video_core_tests
     nx2_render_follower.cpp
     nx2_split_wait.cpp
     nx2_stages_clean.cpp
+    nx2_storage_single_range.cpp
     nx2_switch_read.cpp
     pipeline_eviction_policy.cpp
     ps5_drain_state.cpp
