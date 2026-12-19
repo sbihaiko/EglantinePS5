@@ -206,11 +206,16 @@ inline std::atomic<bool> g_flush_guard{false};
 // - EDEN_NX2_PORT_NOTE_POOLS_FAST=1: GpuSplit::NotePools remembers the last TIC and TSC pool
 //   ranges and their slots, and a draw that notes the same ranges bumps those slots' packet
 //   without walking the pool ranges. Off, every note walks the pool ranges, as before.
+// - EDEN_NX2_PORT_SSBO_SINGLE_RANGE=1: a storage binding clamped by a native or table pointer
+//   whose aligned start stays in the pointer's 4 KiB page is known single-range, and
+//   ResolveMultiRangeStorage returns without querying the virtual ranges. Off, every binding
+//   queries the virtual ranges, as before.
 inline std::atomic<bool> g_mem_tlb_large{false};
 inline std::atomic<bool> g_arena_tick64{false};
 inline std::atomic<bool> g_stages_clean{false};
 inline std::atomic<bool> g_staging_unshared{false};
 inline std::atomic<bool> g_note_pools_fast{false};
+inline std::atomic<bool> g_ssbo_single_range{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
@@ -383,6 +388,8 @@ inline void ReadSwitch() {
     g_stages_clean.store(Parse("EDEN_NX2_PORT_STAGES_CLEAN"), std::memory_order_relaxed);
     g_staging_unshared.store(Parse("EDEN_NX2_PORT_STAGING_UNSHARED"), std::memory_order_relaxed);
     g_note_pools_fast.store(Parse("EDEN_NX2_PORT_NOTE_POOLS_FAST"), std::memory_order_relaxed);
+    g_ssbo_single_range.store(Parse("EDEN_NX2_PORT_SSBO_SINGLE_RANGE"),
+                              std::memory_order_relaxed);
     g_vertex_dirty_keep.store(Parse("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP"), std::memory_order_relaxed);
     g_render_image_fix.store(Parse("EDEN_NX2_PORT_RENDER_IMAGE_FIX"), std::memory_order_relaxed);
     g_post_render_callback.store(Parse("EDEN_NX2_PORT_POST_RENDER_CALLBACK"),
@@ -688,6 +695,14 @@ inline void ReadSwitch() {
 /// when the same pool ranges are noted again. Off, every note walks the pool ranges, as before.
 [[nodiscard]] inline bool NotePoolsFast() noexcept {
     return g_note_pools_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_SSBO_SINGLE_RANGE=1: a storage binding clamped by a native or table pointer
+/// whose aligned start stays in the pointer's 4 KiB page is known single-range, and
+/// ResolveMultiRangeStorage returns without querying the virtual ranges. Read once when the
+/// buffer cache is built. Off, every binding queries the virtual ranges, as before.
+[[nodiscard]] inline bool SsboSingleRange() noexcept {
+    return g_ssbo_single_range.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_VERTEX_DIRTY_KEEP=1: an unlent clear keeps VertexBuffers and VertexInput on the

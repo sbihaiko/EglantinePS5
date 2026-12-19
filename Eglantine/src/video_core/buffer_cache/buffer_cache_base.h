@@ -168,6 +168,9 @@ struct Binding {
     BufferId buffer_id;
     u32 segment_first{};
     u32 segment_count{};
+    // EDEN_NX2_PORT_SSBO_SINGLE_RANGE (#38): the binding is one contiguous device range, so
+    // ResolveMultiRangeStorage need not query the virtual ranges.
+    bool known_single_range{};
 };
 
 struct MultiRangeSegment {
@@ -1333,6 +1336,8 @@ private:
     const bool gpu_tlb;
     const bool ssbo_page;
     const bool clean_upload;
+    // SPEC 29, #38: the single-range storage binding switch, read once when the cache is built.
+    const bool ssbo_single_range;
     // SPEC 29, #158: the vertex bind fast check switch, read once when the cache is built.
     const bool vertex_bind_fast_check_on;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;

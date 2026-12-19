@@ -37,6 +37,7 @@
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_storage_single_range.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/textures/workers.h"
 
@@ -54,6 +55,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
       gpu_tlb{VideoCore::PortSwitches::GpuTlb()},
       ssbo_page{VideoCore::PortSwitches::SsboPage()},
       clean_upload{VideoCore::PortSwitches::CleanUpload()},
+      ssbo_single_range{VideoCore::PortSwitches::SsboSingleRange()},
       vertex_bind_fast_check_on{VideoCore::PortSwitches::VertexBindFastCheck()} {
     // A new runtime has a new scheduler (its ticks restart) and a new stream buffer: whatever the
     // stream uniform reuse remembers refers to the old ones. Before the early return below.
@@ -3756,6 +3758,13 @@ void BufferCache<P>::ResolveMultiRangeStorage(Binding& binding, bool is_written,
     binding.segment_first = 0;
     binding.segment_count = 0;
     if constexpr (requires { runtime.BindMultiRangeStorageBuffer(u64{}, bool{}); }) {
+        // EDEN_NX2_PORT_SSBO_SINGLE_RANGE (#38): a binding clamped by a native or table pointer
+        // in one 4 KiB page is one contiguous range; verification still runs the query. Off,
+        // every binding queries the virtual ranges, as before.
+        if (ssbo_single_range && Nx2StorageBindingSkipsMultiRange(binding.known_single_range,
+                                                                  Nx2Perf::Verify())) [[likely]] {
+            return;
+        }
         if (binding.gpu_addr == 0 || binding.size == 0) {
             return;
         }
@@ -6269,11 +6278,19 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         if (is_written) {
             binding_size = aligned_size;
         }
+        // EDEN_NX2_PORT_SSBO_SINGLE_RANGE (#38): a native or table pointer already clamped
+        // `size` through MaxContinuousRange; when the alignment keeps the start in the same
+        // 4 KiB page, the page-rounded binding stays inside that one device range.
+        const bool known_single =
+            ssbo_single_range &&
+            Nx2StorageBindingKnownSingle(native_pointer, table_pointer, gpu_addr,
+                                         aligned_gpu_addr);
         return Binding{
             .device_addr = *aligned_device_addr,
             .gpu_addr = aligned_gpu_addr,
             .size = binding_size,
             .buffer_id = BufferId{},
+            .known_single_range = known_single,
         };
     }();
     std::rotate(set.begin(), set.end() - 1, set.end());
