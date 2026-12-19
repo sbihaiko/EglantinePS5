@@ -138,3 +138,59 @@ TEST_CASE("An unlent clear leaves the vertex dirty flags on the back behind the 
     CHECK(both_engine.test(VideoCommon::Dirty::VertexBuffers));
     CHECK(both_engine.test(Vulkan::Dirty::VertexInput));
 }
+
+// #199: with EDEN_NX2_RENDER_FOLLOWER=1 and no keep switch set, an unlent clear dropped
+// VertexBuffers, VertexInput and ViewportSwizzles from the back's engine, so the next draw after
+// the clear reused the previous draw's vertex buffers, attribute layout and swizzles, and the
+// Ocarina of Time title menu drew a stale stretched entry beside the current ones. The follower
+// path must keep these flags on the back by default.
+TEST_CASE("An unlent clear keeps the vertex and swizzle dirty flags on the back by default",
+          "[video_core][nx2_render_view]") {
+    using Flags = Tegra::Engines::Maxwell3D::DirtyState::Flags;
+    const char* const prev_vertex_env = std::getenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
+    const std::optional<std::string> prev_vertex_value =
+        prev_vertex_env != nullptr ? std::optional<std::string>{prev_vertex_env} : std::nullopt;
+    const char* const prev_swizzles_env = std::getenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES");
+    const std::optional<std::string> prev_swizzles_value =
+        prev_swizzles_env != nullptr ? std::optional<std::string>{prev_swizzles_env} : std::nullopt;
+    SCOPE_EXIT {
+        if (prev_vertex_value) {
+            setenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP", prev_vertex_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
+        }
+        if (prev_swizzles_value) {
+            setenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES", prev_swizzles_value->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+
+    // Default follower configuration: neither keep switch is set.
+    unsetenv("EDEN_NX2_PORT_VERTEX_DIRTY_KEEP");
+    unsetenv("EDEN_NX2_UNLENT_CLEAR_KEEP_SWIZZLES");
+    VideoCore::PortSwitches::ReadSwitch();
+    REQUIRE_FALSE(VideoCore::PortSwitches::VertexDirtyKeep());
+    REQUIRE_FALSE(VideoCore::PortSwitches::UnlentClearKeepSwizzles());
+
+    Flags engine;
+    engine.set(Vulkan::Dirty::Blending);
+    engine.set(Vulkan::Dirty::ViewportSwizzles);
+    engine.set(VideoCommon::Dirty::VertexBuffers);
+    engine.set(Vulkan::Dirty::VertexInput);
+    engine.set(VideoCommon::Dirty::Shaders);
+    engine.set(VideoCommon::Dirty::NullEntry);
+
+    engine &= ~Vulkan::UnlentClearTaken();
+
+    // The packet consumes a flag a draw rebuilds from the clear's own state.
+    CHECK_FALSE(engine.test(Vulkan::Dirty::Blending));
+    // The back's next draw consumes these, so the clear must not drop them.
+    CHECK(engine.test(Vulkan::Dirty::ViewportSwizzles));
+    CHECK(engine.test(VideoCommon::Dirty::VertexBuffers));
+    CHECK(engine.test(Vulkan::Dirty::VertexInput));
+    CHECK(engine.test(VideoCommon::Dirty::Shaders));
+    // The view's "no flag" slot is not a forwarded flag the clear takes.
+    CHECK(engine.test(VideoCommon::Dirty::NullEntry));
+}
