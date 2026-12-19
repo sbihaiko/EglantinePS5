@@ -338,18 +338,41 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
                : high_priority_mode ? "gc-high-priority"
                                     : "gc";
     };
-    // #120/#132: a GPU-written depth image with no guest copy is kept in every pass while its
-    // switch is on, and it does not spend the candidate limit. Dropping it would mark its pages
-    // stale, and the next image over the range would take the stale-page skip with zeros (#117).
-    const auto KeepsGpuDepth = [this](ImageId image_id) {
+    // #120/#132/#197: a GPU-written depth image with no guest copy is kept in every pass while
+    // its switch is on, and it does not spend the candidate limit. Dropping it would mark its
+    // pages stale, and the next image over the range would take the stale-page skip with zeros
+    // (#117). Only the newest such image at an overlapping range is kept: Ocarina of Time resizes
+    // a depth map at one GPU address across frames, and keeping every older size grew the driver
+    // memory by about 2 GiB in four minutes (#197).
+    const auto IsGpuWrittenDepth = [this](const Image& image) {
+        const SurfaceType type = GetFormatType(image.info.format);
+        return True(image.flags & ImageFlagBits::GpuModified) &&
+               False(image.flags & ImageFlagBits::CpuModified) &&
+               (type == SurfaceType::Depth || type == SurfaceType::DepthStencil);
+    };
+    const auto KeepsGpuDepth = [this, &IsGpuWrittenDepth](ImageId image_id) {
         if (!WritebackSwitches::KeepGpuDepth()) {
             return false;
         }
         const Image& image = slot_images[image_id];
-        const SurfaceType type = GetFormatType(image.info.format);
-        if (!(True(image.flags & ImageFlagBits::GpuModified) &&
-              False(image.flags & ImageFlagBits::CpuModified) &&
-              (type == SurfaceType::Depth || type == SurfaceType::DepthStencil))) {
+        const bool gpu_depth = IsGpuWrittenDepth(image);
+        bool superseded = false;
+        if (gpu_depth) {
+            for (const ImageId other_id : image.overlapping_images) {
+                const Image& other = slot_images[other_id];
+                if (!IsGpuWrittenDepth(other)) {
+                    continue;
+                }
+                if (other.creation_frame > image.creation_frame ||
+                    (other.creation_frame == image.creation_frame && other_id.index > image_id.index)) {
+                    superseded = true;
+                    break;
+                }
+            }
+        }
+        if (!WritebackSwitches::KeepGpuDepthImage(
+                true, True(image.flags & ImageFlagBits::GpuModified),
+                True(image.flags & ImageFlagBits::CpuModified), gpu_depth, superseded)) {
             return false;
         }
         if (TextureCacheTrace()) {
