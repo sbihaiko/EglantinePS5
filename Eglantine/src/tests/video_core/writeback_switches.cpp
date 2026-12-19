@@ -106,6 +106,19 @@ TEST_CASE("The keep-GPU-depth switch is off by default and read at start",
     REQUIRE(KeepGpuDepth());
 }
 
+TEST_CASE("A GPU depth image that a newer depth image overlaps is not kept",
+          "[video_core][texture_cache][writeback]") {
+    // #197: Ocarina of Time resizes one depth map at a GPU address across frames; keeping every
+    // old size grew the driver memory until VK_ERROR_OUT_OF_DEVICE_MEMORY.
+    using namespace VideoCommon::WritebackSwitches;
+    REQUIRE(KeepGpuDepthImage(true, true, false, true, false));
+    REQUIRE_FALSE(KeepGpuDepthImage(true, true, false, true, true));
+    REQUIRE_FALSE(KeepGpuDepthImage(false, true, false, true, false));
+    REQUIRE_FALSE(KeepGpuDepthImage(true, false, false, true, false));
+    REQUIRE_FALSE(KeepGpuDepthImage(true, true, true, true, false));
+    REQUIRE_FALSE(KeepGpuDepthImage(true, true, false, false, false));
+}
+
 TEST_CASE("The download cover switch is off by default and read at start",
           "[video_core][texture_cache][writeback]") {
     using namespace VideoCommon::WritebackSwitches;

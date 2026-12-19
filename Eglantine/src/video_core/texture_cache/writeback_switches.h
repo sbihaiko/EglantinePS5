@@ -100,6 +100,17 @@ inline void ReadSwitch() {
     return g_keep_gpu_depth.load(std::memory_order_relaxed);
 }
 
+/// #197: whether the collector keeps a GPU-written depth image with no guest copy. Ocarina of
+/// Time resizes a depth map at one GPU address across frames; older sizes stay as overlapping
+/// images with no guest copy and were never collected while every one was kept, so the Vulkan
+/// driver memory grew by about 2 GiB in four minutes and ended in VK_ERROR_OUT_OF_DEVICE_MEMORY.
+/// Only an image that no newer GPU-written depth image overlaps stays (`superseded` comes from
+/// the image's overlapping images, newest creation frame first, then image id).
+[[nodiscard]] constexpr bool KeepGpuDepthImage(bool switch_on, bool gpu_modified, bool cpu_modified,
+                                               bool gpu_depth, bool superseded) noexcept {
+    return switch_on && gpu_modified && !cpu_modified && gpu_depth && !superseded;
+}
+
 [[nodiscard]] inline bool SkipCoveredDownloads() noexcept {
     return g_download_covers.load(std::memory_order_relaxed);
 }

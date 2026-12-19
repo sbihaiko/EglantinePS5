@@ -915,7 +915,7 @@ dropping it. The accepted cost is about 350 MiB more device memory in the castle
 | Value | Effect |
 |---|---|
 | unset or `0` | Off: the aggressive pass drops the image and marks its pages stale, as before |
-| `1` | On: the aggressive pass skips a GPU-written depth image with no guest copy |
+| `1` | On: every pass skips a GPU-written depth image with no guest copy, but only the newest such image at an overlapping range (#197) |
 
 The switch is off by default until a console test shows no slowdown. The other collector passes
 (normal, high priority and bad overlap) keep their behaviour. The trace keeps its `delete` lines,
@@ -930,6 +930,11 @@ Console check: set `EDEN_NX2_TC_KEEP_GPU_DEPTH=1` and `EDEN_NX2_TC_TRACE=1`. Ope
 in Castle Town Market five times. The shadows must stay correct, and the trace must show no
 `gc-aggressive` delete for gpu `0x8172fd0000` or `0x8180fa0000`. Compare with
 `EDEN_NX2_TC_KEEP_GPU_DEPTH=0` for the frame rate.
+
+On 2026-12-19 a trace showed that keeping every such image also kept the old sizes of a depth map
+that Ocarina of Time resizes at one GPU address across frames (#197). The fix keeps only the
+newest GPU-written depth image at an overlapping range; an older image is collected as before.
+The section for #197 below has the evidence.
 
 ## GPU drain and per-draw state statistics and skips (#179)
 
@@ -1029,3 +1034,30 @@ signal handler returned false and the process died. The `GPUBack` thread is not 
 the refusal looks like a host crash in the renderer. `EDEN_SWAP_FAULT_LAST_RESORT_OWN_S=30` and
 `EDEN_CRASH_GUEST_REFUSAL=1` apply to this path without a code change: the switch gates
 `RecoverMemory` for every thread that reaches `HandleGuestWriteFault`.
+
+## Kept GPU depth images grew the driver memory (issue #197, 2026-12-19)
+
+The landed fix `1de5d424a3` (the fault handler's own-slot last resort) did not stop the issue #197
+crash on the console. The build from artifact `build_638` ended with SIGSEGV code 2 at
+`0x8193000000` (slot `0xC98`), on `CPUCore_5`, 217 s after app start. The largest free block was
+1 MiB of 12224 MiB, the heap held 2080 MiB, the swap store held 3379 MiB written 209 MiB, and the
+log had 31 `EDEN_CRAM_PACK last_resort_own` lines and no `guest write refused` line. A second run
+with `EDEN_SWAP_FAULT_LAST_RESORT_OWN_S=30` and `EDEN_CRASH_GUEST_REFUSAL=1` did not crash, but it
+stalled: driver 5949 MiB, guest held 1386 MiB, frame rate 0.076 FPS worst 21327 ms, heap holds
+2342 MiB, pool largest free block 14 MiB. With `EDEN_NX2_TC_KEEP_GPU_DEPTH=0` on the same long
+map-cycle replay, driver memory stayed at 2.7-3.2 GiB, guest held 2.8-4.0 GiB, the frame rate stayed
+at 24-38 FPS, and the log had no last-resort line through frame 10590.
+
+A trace with `EDEN_NX2_TC_TRACE=1` and `EDEN_LOG_FILTER=*:Error HW.GPU:Warning` found the growth.
+In 3 map cycles the log had 566406 `keep-gpu-depth` lines and 356 unique GPU/fmt/size tuples.
+Ocarina of Time resized one depth map at GPU address `0x814f60d000` across frames 5442-5922
+(1130x1130 to 1179x1179, about 5 MiB each). Each new size is a separate overlapping image with no
+guest copy, and the switch kept every old size forever. The four large kept maps were also there:
+`0x8180fa0000` 12288x12288 D16 (288 MiB), `0x8172fd0000` 4096x4096 D32 (64 MiB),
+`0x8192fa0000` 4096x4096 D16 (32 MiB), and `0x81272e2000` 4096x4096 D16 (32 MiB).
+
+The fix adds the pure `VideoCommon::WritebackSwitches::KeepGpuDepthImage` and makes `KeepsGpuDepth`
+drop an image when `overlapping_images` holds a newer GPU-written depth image with no guest copy
+(newer `creation_frame`, then image id). The newest image at the range stays, so the two shadow
+maps of #120 stay. Tests: `A GPU depth image that a newer depth image overlaps is not kept` and
+`An older GPU depth image overlapped by a newer one is not kept`.

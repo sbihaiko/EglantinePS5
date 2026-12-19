@@ -2084,6 +2084,53 @@ TEST_CASE("The aggressive collector keeps a GPU-written depth image behind its s
     }
 }
 
+TEST_CASE("An older GPU depth image overlapped by a newer one is not kept",
+          "[video_core][texture_cache][collector_writeback]") {
+    // #197: Ocarina of Time resizes a depth map at one address across frames. Keeping every size
+    // grew the driver memory until VK_ERROR_OUT_OF_DEVICE_MEMORY; only the newest size stays.
+    using VideoCommon::ImageFlagBits;
+    using VideoCore::Surface::PixelFormat;
+    const SavedWritebackSwitches scope;
+    Fixture f;
+    Cache& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.allow_cpu_uploads = true;
+    constexpr GPUVAddr older_gpu_addr = 0x100000;
+    constexpr DAddr older_cpu_addr = 0x10000;
+    constexpr GPUVAddr newer_gpu_addr = 0x140000;
+    constexpr DAddr newer_cpu_addr = 0x14000;
+    auto depth_info = MakeInfo();
+    depth_info.format = PixelFormat::D32_FLOAT;
+    depth_info.native_tiling = true;
+    Tegra::Nx2ClearGpuWrittenPages();
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::OcarinaOfTimeProgramId);
+    Tegra::g_nx2_ampere.store(true);
+    setenv("EDEN_NX2_TC_GPU_DROP_WRITEBACK", "0", 1);
+    setenv("EDEN_NX2_TC_KEEP_GPU_DEPTH", "1", 1);
+    VideoCommon::WritebackSwitches::ReadSwitch();
+
+    const auto older = Access::Insert(cache, depth_info, older_gpu_addr, older_cpu_addr);
+    auto& older_image = Access::Image(cache, older);
+    Access::WriteGpu(cache, older,
+                     std::vector<u8>(older_image.unswizzled_size_bytes, 0xA5));
+    older_image.flags |= ImageFlagBits::TrimmedLevels;
+    older_image.creation_frame = 10;
+    Access::AdvanceFrame(cache, 1);
+    const auto newer = Access::Insert(cache, depth_info, newer_gpu_addr, newer_cpu_addr);
+    auto& newer_image = Access::Image(cache, newer);
+    const size_t newer_guest_size = newer_image.guest_size_bytes;
+    Access::WriteGpu(cache, newer,
+                     std::vector<u8>(newer_image.unswizzled_size_bytes, 0x5A));
+    newer_image.flags |= ImageFlagBits::TrimmedLevels;
+    newer_image.creation_frame = 20;
+    Access::LinkOverlap(cache, older, newer);
+
+    Access::CollectAggressive(cache);
+    CHECK(Access::ImagesIn(cache, older_cpu_addr, older_image.guest_size_bytes) == 0);
+    CHECK(Access::ImagesIn(cache, newer_cpu_addr, newer_guest_size) == 1);
+    CHECK(Access::Find(cache, depth_info, newer_gpu_addr) == newer);
+}
+
 TEST_CASE("The aggressive collector keeps a re-created image behind its switch",
           "[video_core][texture_cache][collector_recreated]") {
     // #138: Castle Town's texture cache made and dropped 4 to 7 images a frame, and the
