@@ -206,7 +206,7 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
 
 StagingBufferPool::~StagingBufferPool() = default;
 
-std::unique_lock<std::mutex> StagingBufferPool::LockSharedPool() {
+std::unique_lock<std::mutex> StagingBufferPool::LockSharedPool() const {
     std::unique_lock lock{pool_mutex, std::defer_lock};
     if (shared_pool) {
         lock.lock();
@@ -449,6 +449,7 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
         // Avoid waiting for the previous usages to be free
         return GetStagingBuffer(size, MemoryUsage::Upload);
     }
+    const auto [epoch0, epoch1] = stream_ring.RegionEpochs(*offset, size);
     return StagingBufferRef{
         .buffer = *stream_buffer,
         .device_address = stream_buffer_address,
@@ -457,6 +458,8 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
         .usage{},
         .log2_level{},
         .index{},
+        .stream_epoch0 = epoch0,
+        .stream_epoch1 = epoch1,
     };
 }
 

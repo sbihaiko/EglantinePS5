@@ -1652,14 +1652,17 @@ private:
     void FlushCbDataSlow();
 
     /// Room for an entry of `words` at the write position (never across the ring's end).
-    u64* Reserve(size_t words) {
-        FlushState();
+    u64* ReserveUnflushed(size_t words) {
         const size_t index = write_position & RingMask;
         if (index + words <= RingWords && write_position + words - consumed_cache <= RingWords)
             [[likely]] {
             return &ring[index];
         }
         return ReserveSlow(words);
+    }
+    u64* Reserve(size_t words) {
+        FlushState();
+        return ReserveUnflushed(words);
     }
     u64* ReserveSlow(size_t words);
     void Commit(size_t words) {

@@ -331,6 +331,18 @@ public:
         u64 stamp{};
         /// EDEN_NX2_PORT_VERTEX_SHADOW: enabled vertex slots to rebind in a new epoch.
         u32 ensure_vertex_mask{};
+        /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): handle and uniform snapshots for GPURender.
+        struct InlineCbufSlice {
+            GPUVAddr gpu_begin;
+            u32 size;
+            u32 ring_offset;
+        };
+        u64 inline_ring_end{};
+        u64 channel_id{};
+        std::array<InlineCbufSlice, 6> inline_cbuf_slices{};
+        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> stream_uniforms;
+        u8 inline_cbuf_count{};
+        bool handles_deferred{};
     };
     /// Per stage, the constant buffers the back reads handles and storage buffer descriptors
     /// from (all of them where a handle is computed at draw time).
@@ -345,7 +357,7 @@ public:
     /// The back: the buffer bindings and the handle values, from the engine set by SetEngine.
     void ConfigureBack(bool is_indexed, BackHalf& half, GuestDescriptorQueue& capture);
     /// GPURender: the images, the descriptors and the binding, from `view`.
-    bool ConfigureRender(const BackHalf& half, const Tegra::Engines::Maxwell3D& view);
+    bool ConfigureRender(BackHalf& half, const Tegra::Engines::Maxwell3D& view);
 
     bool Configure(bool is_indexed, std::optional<PreparedBinding>* deferred = nullptr) {
         return configure_func(this, is_indexed, deferred);
@@ -642,6 +654,15 @@ private:
     std::array<std::array<std::pair<u16, u16>, Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
                NUM_STAGES>
         handle_word_index{};
+    /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): cbuf spans read to resolve texture and image handles.
+    std::array<u32, NUM_STAGES> handle_only_cbufs{};
+    std::array<std::array<std::pair<u32, u32>, Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
+               NUM_STAGES>
+        handle_only_cbuf_ranges{};
+    u8 stages_present_mask{};
+    u8 handle_cbuf_stages_mask{};
+    u8 handle_ssbo_stages_mask{};
+    bool handle_has_indirect_ssbo_ptr{};
     /// EDEN_NX2_PORT_GPU_CHANGED (#158): a handle read that goes through an indirect storage
     /// pointer or a handle program, so a GPU or tracked write can change it.
     bool back_has_indirect_reads{};

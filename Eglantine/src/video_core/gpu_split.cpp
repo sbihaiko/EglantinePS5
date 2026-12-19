@@ -1144,6 +1144,23 @@ template <typename Func>
 void ForEachDeviceRange(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
                         Func&& func) {
     constexpr GPUVAddr page_size = 0x1000;
+    if (VideoCore::PortSwitches::GpuSplitFast()) {
+        if ((address & (page_size - 1)) + size <= page_size) [[likely]] {
+            if (const auto device = memory.GpuToCpuAddress(address)) {
+                func(*device, size);
+            }
+            return;
+        }
+        const GPUVAddr end = address + size;
+        for (GPUVAddr begin = address; begin < end;) {
+            const auto [device, step] = memory.GpuToCpuSpan(begin, end - begin);
+            if (device) {
+                func(*device, step);
+            }
+            begin += step;
+        }
+        return;
+    }
     const GPUVAddr end = address + size;
     for (GPUVAddr begin = address; begin < end;) {
         const GPUVAddr page_end = std::min((begin & ~(page_size - 1)) + page_size, end);
@@ -1517,9 +1534,18 @@ void GpuSplit::TraceFrontWait(u64 target, bool wait_for_idle, bool on_engine, Dr
 void GpuSplit::FlushStateSlow() {
     // Cleared first: the entry's own SelectEngine, Reserve and Commit flush again.
     const u32 count = std::exchange(state_count, 0);
-    SelectEngine(state_engine);
+    if (VideoCore::PortSwitches::GpuSplitFast()) {
+        if (cb_count != 0) [[unlikely]] {
+            FlushCbDataSlow();
+        }
+        if (state_engine != front_engine) [[unlikely]] {
+            SwitchEngine(state_engine);
+        }
+    } else {
+        SelectEngine(state_engine);
+    }
     const size_t size = 1 + StateFlagWords + count;
-    u64* const entry = Reserve(size);
+    u64* const entry = ReserveUnflushed(size);
     entry[0] = static_cast<u64>(Kind::State) | (state_breaks ? HasBreak : 0) |
                (u64{state_break & 0xffff} << 8) | (u64{count} << 32);
     // EDEN_NX2_PORT_MEM_FAST (#60): a short block copies word by word and clears the source as
@@ -1561,9 +1587,18 @@ void GpuSplit::FlushCbDataSlow() {
     auto* const memory = cb_memory;
     const GPUVAddr start_addr = cb_start_addr;
     const bool anywhere = std::exchange(cb_anywhere, false);
-    SelectEngine(engine);
+    if (VideoCore::PortSwitches::GpuSplitFast()) {
+        if (state_count != 0) [[unlikely]] {
+            FlushStateSlow();
+        }
+        if (engine != front_engine) [[unlikely]] {
+            SwitchEngine(engine);
+        }
+    } else {
+        SelectEngine(engine);
+    }
     const size_t size = 3 + (count + 1) / 2;
-    u64* const entry = Reserve(size);
+    u64* const entry = ReserveUnflushed(size);
     entry[0] = static_cast<u64>(Kind::CbData) | (u64{slot_mask} << 16) | (u64{count} << 32);
     std::memcpy(entry + 1, cb_slot_last.data(), sizeof(cb_slot_last));
     entry[size - 1] = 0;
@@ -2598,7 +2633,9 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             const auto spin_start = g_acquire_counting ? std::chrono::steady_clock::now()
                                                        : std::chrono::steady_clock::time_point{};
             // The front usually sends more within microseconds: spin briefly before sleeping.
-            for (u32 spins = 0; spins < 8192 && available == read_position; ++spins) {
+            const u32 max_spins =
+                VideoCore::PortSwitches::GpuSplitFast() ? 16384u : 8192u;
+            for (u32 spins = 0; spins < max_spins && available == read_position; ++spins) {
                 if (Nx2BackIdleHookCheckWhileSpinning(idle_batch, spins) &&
                     hook_requested.load(std::memory_order_relaxed)) {
                     break;
@@ -2615,6 +2652,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             }
             if (available == read_position) {
                 hook_requested.store(false, std::memory_order_seq_cst);
+                bool notified_front = false;
                 // The front may already see everything consumed: Drain() waits for back_quiet
                 // too, so the deferred submit can't overlap whatever the front does next.
                 if (!is_quiet) {
@@ -2628,8 +2666,19 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                     back_quiet.store(true, std::memory_order_seq_cst);
                     is_quiet = true;
                     NotifyFront();
+                    notified_front = true;
                 }
                 available = published.load(std::memory_order_acquire);
+                if (notified_front && available == read_position &&
+                    VideoCore::PortSwitches::GpuSplitFast()) {
+                    // Front was just woken from a Drain; spin briefly so it can publish the next
+                    // batch without GPUBack paying a kernel sleep/wake round-trip.
+                    for (u32 post_spins = 0; post_spins < 32768 && available == read_position;
+                         ++post_spins) {
+                        Pause();
+                        available = published.load(std::memory_order_acquire);
+                    }
+                }
             }
             if (available == read_position) {
                 // Publish bumps `wake` when it sees back_waiting: read it before the last look

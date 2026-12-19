@@ -224,6 +224,32 @@ inline std::atomic<bool> g_note_pools_fast{false};
 inline std::atomic<bool> g_ssbo_single_range{false};
 inline std::atomic<bool> g_inline_upload_skip{false};
 inline std::atomic<bool> g_whole_usage{false};
+// SPEC 29, #38: the render deferral and push fast paths of Lichii cc549b0d15 (zortos293/Lichii
+// nx2, PR 3246) with the fog and read-race repair of bfa3287233 (PR 3259). Each part keeps its
+// own switch, off by default, so a regression names it and turns it off:
+// - EDEN_NX2_PORT_DEFERRED_RENDER=1: GPUBack defers clean small uniform buffers (up to 16 KiB)
+//   and graphics handle constant-buffer slices to GPURender through a lock-free render uniform
+//   pool and a 16 MiB inline snapshot ring, and GPURender resolves them directly into descriptor
+//   entries. Every deferred uniform and handle slice is snapshotted into the ring on GPUBack, so
+//   GPURender never races with guest CPU writes. Off, GPUBack binds uniforms and resolves handles
+//   synchronously, as before.
+// - EDEN_NX2_PORT_DEFERRED_RENDER=1 also replaces the native-bank frame memo with a content hash
+//   checked on every bind (the PR 3259 fog repair). Off, the native bank upload path keeps its
+//   frame memo, as before.
+// - EDEN_NX2_PORT_GPUSPLIT_FAST=1: GpuSplit raises the semaphore wait lists to 4096, reserves the
+//   unflushed range, fast-paths ForEachDeviceRange through GpuToCpuSpan, moves the engine and CB
+//   flushes to slow paths, drops the seq_cst fences of RaisePlayedAfterConsumed, and shortens the
+//   back loop spin and end-of-batch reload. Off, the base limits and loops hold.
+// - EDEN_NX2_PORT_FRONT_FAST=1: the front constant-buffer writes take the single-pass state write
+//   and the single-page inline copy, compute macro calls buffer their parameters, DmaPusher tests
+//   GpuToCpuSpan for GPU-written command memory, and the puller acquire check reads the span.
+//   Off, the per-word and per-page paths hold.
+// - EDEN_NX2_PORT_QUERY_SPAN=1: the rasterizer passes query sync targets as a span and collects
+//   them in a small vector. Off, it builds a vector and passes a pointer, as before.
+inline std::atomic<bool> g_deferred_render{false};
+inline std::atomic<bool> g_gpusplit_fast{false};
+inline std::atomic<bool> g_front_fast{false};
+inline std::atomic<bool> g_query_span{false};
 inline std::atomic<bool> g_vertex_dirty_keep{false};
 inline std::atomic<bool> g_render_image_fix{false};
 inline std::atomic<bool> g_post_render_callback{false};
@@ -430,6 +456,10 @@ inline void ReadSwitch() {
                                 std::memory_order_relaxed);
     g_ssbo_writes_sized.store(Parse("EDEN_NX2_SSBO_WRITES_SIZED"), std::memory_order_relaxed);
     g_front_skip_same.store(Parse("EDEN_NX2_FRONT_SKIP_SAME"), std::memory_order_relaxed);
+    g_deferred_render.store(Parse("EDEN_NX2_PORT_DEFERRED_RENDER"), std::memory_order_relaxed);
+    g_gpusplit_fast.store(Parse("EDEN_NX2_PORT_GPUSPLIT_FAST"), std::memory_order_relaxed);
+    g_front_fast.store(Parse("EDEN_NX2_PORT_FRONT_FAST"), std::memory_order_relaxed);
+    g_query_span.store(Parse("EDEN_NX2_PORT_QUERY_SPAN"), std::memory_order_relaxed);
     g_plays_read_downloads.store(!IsZero("EDEN_NX2_PORT_PLAYS_READ_DOWNLOADS"),
                                  std::memory_order_relaxed);
     g_unlent_list_copies.store(Parse("EDEN_NX2_PORT_UNLENT_LIST_COPIES"),
@@ -1087,6 +1117,28 @@ inline void ReadSwitch() {
 /// so every register write reaches the back as before.
 [[nodiscard]] inline bool FrontSkipSame() noexcept {
     return g_front_skip_same.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DEFERRED_RENDER=1: GPUBack defers small uniform buffers and graphics handle
+/// slices to GPURender through the render uniform pool and the inline snapshot ring, with every
+/// snapshot copied on GPUBack. Off, GPUBack binds and resolves synchronously, as before.
+[[nodiscard]] inline bool DeferredRender() noexcept {
+    return g_deferred_render.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_GPUSPLIT_FAST=1: GpuSplit limits, fast range walk and back loop changes.
+[[nodiscard]] inline bool GpuSplitFast() noexcept {
+    return g_gpusplit_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_FRONT_FAST=1: front constant-buffer, compute macro, DmaPusher and puller paths.
+[[nodiscard]] inline bool FrontFast() noexcept {
+    return g_front_fast.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_QUERY_SPAN=1: the rasterizer query sync targets travel as a span.
+[[nodiscard]] inline bool QuerySpan() noexcept {
+    return g_query_span.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCore::PortSwitches
