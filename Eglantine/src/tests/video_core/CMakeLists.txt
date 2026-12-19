@@ -55,6 +55,7 @@ add_executable(video_core_tests
     native_layout_override.cpp
     nx2_arena_tick.cpp
     nx2_draw_state_stats.cpp
+    nx2_inline_upload.cpp
     nx2_map_consume.cpp
     nx2_note_pools.cpp
     nx2_pack_dirty_word.cpp
