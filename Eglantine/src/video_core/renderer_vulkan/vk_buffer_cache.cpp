@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_perf.h"
@@ -578,7 +579,10 @@ class QuadIndexBuffer {
 public:
     QuadIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
                     Scheduler& scheduler_, StagingBufferPool& staging_pool_, BufferArena& arena_)
-        : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
+        : device{device_},
+      uniform_buffer_alignment{static_cast<u32>(device_.GetUniformBufferAlignment())},
+      storage_buffer_alignment{static_cast<u32>(device_.GetStorageBufferAlignment())},
+      memory_allocator{memory_allocator_}, scheduler{scheduler_},
           staging_pool{staging_pool_}, arena{arena_} {}
 
     virtual ~QuadIndexBuffer() = default;
@@ -794,6 +798,13 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
     if (scheduler.BufferArenaEnabled()) {
         upload_pool = std::make_unique<StagingBufferPool>(device, memory_allocator, scheduler,
                                                           arena.Clock(), 2);
+        // EDEN_NX2_PORT_DEFERRED_RENDER (#38): the lock-free GPURender uniform pool and the
+        // inline snapshot ring. Off, GPURender takes no deferred uniform or handle work.
+        if (VideoCore::PortSwitches::DeferredRender()) {
+            render_uniform_pool = std::make_unique<StagingBufferPool>(device, memory_allocator,
+                                                                      scheduler, nullptr, 4, true);
+            render_inline_ring = std::make_unique<u8[]>(RenderInlineRingBytes);
+        }
     }
     quad_array_index_buffer = std::make_shared<QuadArrayIndexBuffer>(
         device_, memory_allocator_, scheduler_, staging_pool_, arena);
@@ -946,16 +957,192 @@ u64 BufferCacheRuntime::GetBufferAllocationTail() const {
     return device.IsMoltenVK() ? MOLTENVK_BUFFER_TAIL : 0;
 }
 
-u32 BufferCacheRuntime::GetUniformBufferAlignment() const {
-    return static_cast<u32>(device.GetUniformBufferAlignment());
-}
-
-u32 BufferCacheRuntime::GetStorageBufferAlignment() const {
-    return static_cast<u32>(device.GetStorageBufferAlignment());
-}
-
 u64 BufferCacheRuntime::GetMaxStorageBufferRange() const {
     return device.GetMaxStorageBufferRange();
+}
+
+void BufferCacheRuntime::TickFrameRender() {
+    if (render_uniform_pool) {
+        render_uniform_pool->TickFrame();
+    }
+}
+
+void BufferCacheRuntime::ResolveDeferredUniforms(
+    size_t channel_id, std::span<const VideoCommon::DeferredStreamUniform> uniforms,
+    std::span<DescriptorUpdateEntry> entries, bool use_descriptor_buffer,
+    Tegra::MaxwellDeviceMemoryManager& device_memory, std::span<const u8> inline_data) {
+    if (!render_uniform_pool) {
+        return;
+    }
+    struct RenderUniformRuntime {
+        using StreamUniformRef = BufferCacheRuntime::StreamUniformRef;
+        StagingBufferPool& pool;
+        const MasterSemaphore& master_semaphore;
+        bool use_descriptor_buffer;
+        DescriptorUpdateEntry* target_entry{};
+        StreamUniformRef last_ref{};
+
+        [[nodiscard]] u64 CurrentTick() const noexcept {
+            return master_semaphore.CurrentTick();
+        }
+        [[nodiscard]] bool IsStreamUniformAlive(const StreamUniformRef& ref) const noexcept {
+            if (ref.stream_epoch0 != 0) [[likely]] {
+                return pool.IsStreamRangeReusable(ref.offset, ref.alloc_size, ref.stream_epoch0,
+                                                  ref.stream_epoch1);
+            }
+            return false;
+        }
+        [[nodiscard]] StreamUniformRef LastStreamUniformRef() const noexcept {
+            return last_ref;
+        }
+        void WriteEntry(const StreamUniformRef& ref, u32 size) noexcept {
+            if (!use_descriptor_buffer) {
+                *target_entry = VkDescriptorBufferInfo{
+                    .buffer = ref.buffer,
+                    .offset = ref.offset,
+                    .range = size,
+                };
+            } else {
+                *target_entry = DescriptorAddress{
+                    .address = ref.device_address == 0 ? 0 : ref.device_address + ref.offset,
+                    .range = ref.device_address == 0 ? VK_WHOLE_SIZE : size,
+                    .format = VK_FORMAT_UNDEFINED,
+                };
+            }
+        }
+        std::span<u8> BindMappedUniformBuffer(size_t, u32, u32 size) {
+            const StagingBufferRef ref = pool.Request(size, MemoryUsage::Upload);
+            last_ref = StreamUniformRef{
+                .buffer = ref.buffer,
+                .device_address = ref.device_address,
+                .offset = static_cast<u32>(ref.offset),
+                .alloc_size = size,
+                .stream_epoch0 = ref.stream_epoch0,
+                .stream_epoch1 = ref.stream_epoch1,
+            };
+            WriteEntry(last_ref, size);
+            return ref.mapped_span;
+        }
+        void RebindStreamUniform(const StreamUniformRef& ref, u32 size) {
+            if (ref.stream_epoch0 != 0) [[likely]] {
+                pool.TouchStreamRange(ref.offset, ref.alloc_size);
+            }
+            WriteEntry(ref, size);
+        }
+    };
+
+    StagingBufferPool& pool = *render_uniform_pool;
+    RenderUniformRuntime render_runtime{pool, master_semaphore, use_descriptor_buffer};
+    if (VideoCommon::UniformStreamReuseEnabled()) [[likely]] {
+        RenderUniformReuse* reuse = last_render_reuse;
+        if (channel_id != last_render_reuse_channel || reuse == nullptr) [[unlikely]] {
+            auto& ptr = render_uniform_reuse[channel_id];
+            if (!ptr) {
+                ptr = std::make_unique<RenderUniformReuse>();
+            }
+            reuse = ptr.get();
+            last_render_reuse_channel = channel_id;
+            last_render_reuse = reuse;
+        }
+        for (const auto& u : uniforms) {
+            render_runtime.target_entry = &entries[u.entry_index];
+            if ((u.device_addr >> 63) != 0) {
+                const u8* const src =
+                    inline_data.data() + static_cast<size_t>(u.device_addr & 0x7FFFFFFFULL);
+                if (u.size > RenderUniformReuse::MaxBytes || u.stage >= RenderUniformReuse::NumStages) {
+                    const std::span<u8> span = render_runtime.BindMappedUniformBuffer(0, 0, u.size);
+                    std::memcpy(span.data(), src, u.size);
+                    continue;
+                }
+                auto& slot = reuse->slots[u.stage][u.slot];
+                if (slot.direct > 0) {
+                    --slot.direct;
+                    const std::span<u8> span =
+                        render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+                    std::memcpy(span.data(), src, u.size);
+                    if (slot.direct == 0) {
+                        std::memcpy(slot.bytes.data(), src, u.size);
+                        slot.ref = render_runtime.LastStreamUniformRef();
+                        slot.tick = render_runtime.CurrentTick();
+                        slot.device_addr = u.device_addr;
+                        slot.size = u.size;
+                    }
+                    continue;
+                }
+                if (slot.size == u.size &&
+                    VideoCommon::uniform_reuse_detail::StreamUniformSlotAlive(
+                        render_runtime, slot.ref, slot.tick) &&
+                    std::memcmp(slot.bytes.data(), src, u.size) == 0) {
+                    slot.misses = 0;
+                    slot.direct_cap = RenderUniformReuse::DirectBinds;
+                    render_runtime.RebindStreamUniform(slot.ref, u.size);
+                    continue;
+                }
+                const std::span<u8> span =
+                    render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+                std::memcpy(span.data(), src, u.size);
+                if (++slot.misses >= RenderUniformReuse::MissStreak) {
+                    slot.direct = slot.direct_cap;
+                    slot.direct_cap = (std::min<u16>)(
+                        static_cast<u16>(slot.direct_cap * 2), RenderUniformReuse::DirectBindsMax);
+                    slot.misses = 0;
+                    slot.size = 0;
+                } else {
+                    std::memcpy(slot.bytes.data(), src, u.size);
+                    slot.ref = render_runtime.LastStreamUniformRef();
+                    slot.tick = render_runtime.CurrentTick();
+                    slot.device_addr = u.device_addr;
+                    slot.size = u.size;
+                }
+                continue;
+            }
+            if (u.size <= RenderUniformReuse::MaxBytes) [[likely]] {
+                (void)VideoCommon::BindSmallUniformReusing(*reuse, render_runtime, device_memory,
+                                                           u.stage, u.slot, 0, u.device_addr,
+                                                           u.size, false, nullptr, 0);
+                continue;
+            }
+            const u8* src = VideoCommon::uniform_reuse_detail::DirectUniformPointer(
+                device_memory, u.device_addr, u.size);
+            if (src == nullptr) {
+                if (render_large_scratch.size() < u.size) {
+                    render_large_scratch.resize(u.size);
+                }
+                device_memory.ReadBlockUnsafe(u.device_addr, render_large_scratch.data(), u.size);
+                src = render_large_scratch.data();
+            }
+            const size_t lidx = static_cast<size_t>(((u.device_addr >> 10) ^ (u.device_addr >> 16)) &
+                                                    (RenderLargeUniformSlots - 1));
+            auto& lslot = render_large_uniforms[lidx];
+            if (lslot.device_addr == u.device_addr && lslot.size == u.size &&
+                VideoCommon::uniform_reuse_detail::StreamUniformSlotAlive(
+                    render_runtime, lslot.ref, lslot.tick) &&
+                std::memcmp(lslot.bytes.data(), src, u.size) == 0) {
+                render_runtime.RebindStreamUniform(lslot.ref, u.size);
+                continue;
+            }
+            const std::span<u8> span = render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+            std::memcpy(span.data(), src, u.size);
+            lslot.bytes.resize(u.size);
+            std::memcpy(lslot.bytes.data(), src, u.size);
+            lslot.ref = render_runtime.LastStreamUniformRef();
+            lslot.tick = render_runtime.CurrentTick();
+            lslot.device_addr = u.device_addr;
+            lslot.size = u.size;
+        }
+    } else {
+        for (const auto& u : uniforms) {
+            render_runtime.target_entry = &entries[u.entry_index];
+            const std::span<u8> span = render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+            if ((u.device_addr >> 63) != 0) {
+                const u8* const src =
+                    inline_data.data() + static_cast<size_t>(u.device_addr & 0x7FFFFFFFULL);
+                std::memcpy(span.data(), src, u.size);
+            } else {
+                device_memory.ReadBlockUnsafe(u.device_addr, span.data(), u.size);
+            }
+        }
+    }
 }
 
 void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {

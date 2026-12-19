@@ -849,7 +849,7 @@ private:
     std::unique_ptr<u64[]> positions;
 
     // E's side.
-    alignas(64) u64 write{};
+    alignas(128) u64 write{};
     /// EDEN_NX2_PORT_FOLLOWER_FREED (#156): the freed count last loaded by Reserve.
     u64 freed_cache{};
     u64 pushed{};
@@ -860,18 +860,18 @@ private:
     std::atomic<u64> sent_packets{};
 
     // R's side.
-    alignas(64) u64 read_at{};
+    alignas(128) u64 read_at{};
     u64 lent{};
     u64 out_of_order{};
     std::exception_ptr lent_error;
     std::atomic<u64> freed{};
     std::atomic<u64> played{};
 
-    alignas(64) std::atomic<u32> r_wake{};
+    alignas(128) std::atomic<u32> r_wake{};
     std::atomic<bool> r_sleeping{};
     std::atomic<u32>* r_wake_ptr{&r_wake};
     std::atomic<bool>* r_sleeping_ptr{&r_sleeping};
-    alignas(64) std::atomic<u32> e_wake{};
+    alignas(128) std::atomic<u32> e_wake{};
     std::atomic<bool> e_waiting{};
 
     /// The trace's view of R: the packet it plays now, 0 while none.

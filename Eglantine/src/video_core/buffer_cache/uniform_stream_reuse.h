@@ -19,6 +19,17 @@
 
 namespace VideoCommon {
 
+/// EDEN_NX2_PORT_DEFERRED_RENDER (#38): a clean small uniform buffer bind deferred from GPUBack
+/// to GPURender. The device address has bit 63 set for a snapshot in the render inline ring
+/// (low 31 bits: ring offset); otherwise it is a guest device address.
+struct DeferredStreamUniform {
+    u64 device_addr;
+    u32 size;
+    u16 entry_index;
+    u8 stage;
+    u8 slot;
+};
+
 /// What a buffer cache runtime offers for stream uniform reuse.
 ///  - StreamUniformRef: a small trivially copyable description of one stream allocation (the
 ///    host buffer, its offset and whatever else the runtime needs to add it to a descriptor
@@ -129,6 +140,19 @@ template <class DeviceMemory>
         return device_memory.GetSpan(device_addr, size);
     }
     return nullptr;
+}
+
+/// True if a stream slot's allocation can still be bound: its stream ring regions were not
+/// recycled, or it belongs to the command buffer now current.
+template <class Runtime>
+[[nodiscard]] inline bool StreamUniformSlotAlive(const Runtime& runtime,
+                                                 const typename Runtime::StreamUniformRef& ref,
+                                                 u64 slot_tick) noexcept {
+    if constexpr (requires { runtime.IsStreamUniformAlive(ref); }) {
+        return runtime.IsStreamUniformAlive(ref) || slot_tick == runtime.CurrentTick();
+    } else {
+        return slot_tick == runtime.CurrentTick();
+    }
 }
 
 /// EDEN_NX2_PORT_MEM_FAST (#60): a small compare reads 16 bytes at a time. Read once, off by
@@ -479,7 +503,9 @@ template <class Runtime, class DeviceMemory, class Reuse>
 [[nodiscard]] bool BindUniformSlotReusing(Reuse& reuse, typename Reuse::Slot& slot,
                                           Runtime& runtime, DeviceMemory& device_memory,
                                           size_t bind_stage, u32 binding_index, u64 device_addr,
-                                          u32 size, bool verify_keeps, u32* kept_size) {
+                                          u32 size, bool verify_keeps, u32* kept_size,
+                                          u64 host_serial = 0) {
+    (void)host_serial;
     // EDEN_NX2_PORT_PERF_CACHES (#46): read once, off by default. Off, the base path reads every
     // bind through ReadBlockUnsafe and requires an exact size match; the base
     // EDEN_NX2_PORT_PHASE13 direct window stays available inside it.
@@ -501,7 +527,7 @@ template <class Runtime, class DeviceMemory>
 [[nodiscard]] bool BindSmallUniformReusing(
     UniformStreamReuse<typename Runtime::StreamUniformRef>& reuse, Runtime& runtime,
     DeviceMemory& device_memory, size_t stage, u32 index, u32 binding_index, u64 device_addr,
-    u32 size, bool verify_keeps, u32* kept_size = nullptr) {
+    u32 size, bool verify_keeps, u32* kept_size = nullptr, u64 host_serial = 0) {
     using Reuse = UniformStreamReuse<typename Runtime::StreamUniformRef>;
     if (size == 0 || size > Reuse::MaxBytes || stage >= Reuse::NumStages ||
         index >= Reuse::NumSlots) {
@@ -509,7 +535,7 @@ template <class Runtime, class DeviceMemory>
     }
     return uniform_reuse_detail::BindUniformSlotReusing(
         reuse, reuse.slots[stage][index], runtime, device_memory, stage, binding_index, device_addr,
-        size, verify_keeps, kept_size);
+        size, verify_keeps, kept_size, host_serial);
 }
 
 template <class Runtime, class DeviceMemory>

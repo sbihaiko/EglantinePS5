@@ -53,6 +53,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_owed_words.h"
 #include "video_core/nx2_port_switches.h"
+#include "video_core/page_filter.h"
 #include "video_core/rasterizer_download_area.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/types.h"
@@ -249,6 +250,8 @@ public:
     std::array<u32, NUM_STAGES> enabled_texture_buffers{};
     std::array<u32, NUM_STAGES> written_texture_buffers{};
     std::array<u32, NUM_STAGES> image_texture_buffers{};
+    /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): bit per stage with enabled_texture_buffers != 0.
+    u8 enabled_texture_buffers_stage_mask = 0;
     u32 enabled_compute_texture_buffers = 0;
     u32 written_compute_texture_buffers = 0;
     u32 image_compute_texture_buffers = 0;
@@ -705,6 +708,37 @@ public:
     /// Return true when a region is registered on the cache
     [[nodiscard]] bool IsRegionRegistered(DAddr addr, size_t size);
 
+    /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): true when a deferred draw read or copied this range
+    /// from guest memory into the render inline ring.
+    [[nodiscard]] bool IsRegionShaderRead(DAddr addr, size_t size) const noexcept {
+        return shader_read_pages.Any(addr, size);
+    }
+
+    [[nodiscard]] const u8* GetDevicePointer(DAddr device_addr) const noexcept {
+        return device_memory.template GetPointer<u8>(device_addr);
+    }
+
+    [[nodiscard]] auto& DeviceMemory() noexcept {
+        return device_memory;
+    }
+
+    void SetDeferredUniformsOut(boost::container::small_vector<DeferredStreamUniform, 16>* out,
+                                bool allow_inline = false) noexcept {
+        deferred_uniforms_out = out;
+        deferred_uniforms_allow_inline = allow_inline;
+    }
+
+    /// GPURender resolved the inline snapshots up to `end`: the SPSC ring may reuse them.
+    void ReleaseRenderInline(u64 end) noexcept {
+        if constexpr (requires { runtime.ReleaseRenderInline(end); }) {
+            runtime.ReleaseRenderInline(end);
+        }
+    }
+
+    [[nodiscard]] bool HasAnyGraphicsTextureBuffers() const noexcept {
+        return channel_state != nullptr && channel_state->enabled_texture_buffers_stage_mask != 0;
+    }
+
     /// Return true when a CPU region is modified from the CPU
     [[nodiscard]] bool IsRegionCpuModified(DAddr addr, size_t size);
 
@@ -766,13 +800,26 @@ public:
     Runtime& runtime;
     bool any_buffer_uploaded = false;
     /// Indirectly read banks of native programs already uploaded this frame.
-    std::unordered_set<DAddr> native_indirect_uniforms_this_frame;
+    Common::RangeSet<DAddr> native_indirect_uniforms_this_frame;
     DAddr last_native_indirect_addr{~DAddr{0}};
+    DAddr last_native_indirect_begin{0};
+    DAddr last_native_indirect_end{0};
+    /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): content hash of each native bank chunk, checked on
+    /// every bind so an unnoticed guest write is uploaded (Lichii PR 3259 fog repair).
+    struct NativeBankHash {
+        u64 size{};
+        u64 hash{};
+        u64 creation_id{};
+    };
+    Common::unordered_map<DAddr, NativeBankHash> native_indirect_hashes;
+    u64 next_buffer_creation_id{1};
 
 private:
     void ResetNativeUniformUploadHistory() {
-        native_indirect_uniforms_this_frame.clear();
+        native_indirect_uniforms_this_frame.Clear();
         last_native_indirect_addr = ~DAddr{0};
+        last_native_indirect_begin = 0;
+        last_native_indirect_end = 0;
     }
 
     template <typename Mask, typename Func>
@@ -1141,6 +1188,8 @@ private:
         u64 frame_tick{};
         bool valid{};
     } vertex_bind_fast_check{};
+    boost::container::small_vector<DeferredStreamUniform, 16>* deferred_uniforms_out{};
+    bool deferred_uniforms_allow_inline{};
     std::array<std::array<TouchMemo, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_touches{};
     void TouchBufferOnce(TouchMemo& memo, Buffer& buffer, BufferId buffer_id) noexcept;
     void TouchBufferOnce(TouchMemo& memo, BufferId buffer_id) noexcept;
@@ -1664,6 +1713,8 @@ private:
 
     // Covers the device address space (MaxwellDeviceTraits::device_virtual_bits).
     std::array<BufferId, ((1ULL << 36) >> CACHING_PAGEBITS)> page_table;
+    /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): device pages GPUBack read for a deferred draw.
+    FastPageBitmap shader_read_pages;
     Common::ScratchBuffer<u8> tmp_buffer;
 
     /// A command list page (Nx2CopyListPages): the GPU writes noted to it and the last copy.

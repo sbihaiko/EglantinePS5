@@ -29,6 +29,8 @@ struct StagingBufferRef {
     MemoryUsage usage;
     u32 log2_level;
     u64 index;
+    u64 stream_epoch0{};
+    u64 stream_epoch1{};
 };
 
 class StagingBufferPool {
@@ -50,6 +52,19 @@ public:
     /// Extends stream and staging allocations made at or after `from_tick` to now when a
     /// scheduler flush happened while recording.
     void ExtendTick(u64 from_tick) noexcept;
+    /// EDEN_NX2_PORT_DEFERRED_RENDER (#38): true while a stream range still lives in unrecycled
+    /// regions of the stream ring; TouchStreamRange extends their lifetime to now.
+    [[nodiscard]] bool IsStreamRangeReusable(VkDeviceSize offset, size_t size, u64 epoch0,
+                                             u64 epoch1) const noexcept {
+        const auto lock = LockSharedPool();
+        return stream_ring.IsRangeReusable(static_cast<size_t>(offset), size, epoch0, epoch1);
+    }
+
+    void TouchStreamRange(VkDeviceSize offset, size_t size) noexcept {
+        const auto lock = LockSharedPool();
+        stream_ring.TouchRange(static_cast<size_t>(offset), size, Now());
+    }
+
     /// The tick the next allocation is tagged with.
     [[nodiscard]] u64 CurrentTick() const noexcept {
         return Now();
@@ -132,7 +147,7 @@ private:
 
     void ReleaseCache(MemoryUsage usage);
 
-    [[nodiscard]] std::unique_lock<std::mutex> LockSharedPool();
+    [[nodiscard]] std::unique_lock<std::mutex> LockSharedPool() const;
     void ReleaseMemoryLocked();
 
     /// Frees every staging buffer the GPU is done with, of every kind (out of memory).
@@ -147,7 +162,7 @@ private:
     Scheduler& scheduler;
     const VideoCommon::ArenaClock* clock;
     const bool shared_pool;
-    std::mutex pool_mutex;
+    mutable std::mutex pool_mutex;
 
     vk::Buffer stream_buffer;
     VkDeviceAddress stream_buffer_address{};

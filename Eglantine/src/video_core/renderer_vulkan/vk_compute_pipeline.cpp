@@ -859,12 +859,29 @@ void ComputePipeline::ConfigureBack(Tegra::Engines::KeplerCompute& kepler_comput
     buffer_cache.UnbindComputeTextureBuffers();
 
     part.emplace(Zone::ComputeBuffers);
+    half.channel_id =
+        static_cast<size_t>(reinterpret_cast<uintptr_t>(buffer_cache.CurrentChannel())) |
+        (size_t{1} << 62);
+    half.stream_uniforms.clear();
+    half.inline_ring_end = 0;
+    const u64 inline_ring_start = buffer_cache.runtime.InlineRingWritePos();
     capture.BeginCapture(uses_descriptor_buffer);
     GuestDescriptorQueue* const queue = buffer_cache.runtime.SwapDescriptorQueue(&capture);
+    const bool defer_uniforms = buffer_cache.runtime.HasRenderUniformPool();
     {
         const BufferArena::SideScope side;
         buffer_cache.UpdateComputeBuffers();
+        if (defer_uniforms) {
+            buffer_cache.SetDeferredUniformsOut(&half.stream_uniforms, true);
+        }
         buffer_cache.BindHostComputeBuffers();
+        if (defer_uniforms) {
+            buffer_cache.SetDeferredUniformsOut(nullptr, false);
+        }
+    }
+    const u64 inline_ring_now = buffer_cache.runtime.InlineRingWritePos();
+    if (inline_ring_now != inline_ring_start) {
+        half.inline_ring_end = inline_ring_now;
     }
     buffer_cache.runtime.SwapDescriptorQueue(queue);
     half.entries.assign(capture.UpdateData(), capture.UpdateData() + capture.UpdateCount());
@@ -874,12 +891,18 @@ void ComputePipeline::ConfigureBack(Tegra::Engines::KeplerCompute& kepler_comput
     }
 }
 
-bool ComputePipeline::ConfigureRender(const BackHalf& half, const VideoCommon::ComputePools& pools,
+bool ComputePipeline::ConfigureRender(BackHalf& half, const VideoCommon::ComputePools& pools,
                                       Scheduler& scheduler, TextureCache& texture_cache,
                                       BufferCacheRuntime& buffer_runtime,
+                                      Tegra::MaxwellDeviceMemoryManager& device_memory,
                                       BindCommand* deferred_bind) {
     const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::ComputeImages};
     texture_cache.SynchronizeComputeDescriptors(pools);
+    if (!half.stream_uniforms.empty()) {
+        buffer_runtime.ResolveDeferredUniforms(
+            half.channel_id, half.stream_uniforms, half.entries, uses_descriptor_buffer,
+            device_memory, buffer_runtime.RenderInlineSpan());
+    }
     boost::container::small_vector<VideoCommon::ImageViewInOut, 64> views;
     boost::container::small_vector<VideoCommon::SamplerId, 64> samplers;
     const u32* handle{half.handles.data()};

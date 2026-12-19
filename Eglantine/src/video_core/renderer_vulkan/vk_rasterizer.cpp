@@ -2312,11 +2312,11 @@ void RasterizerVulkan::PostCheckedFence(VideoCommon::GpuSplit::PostedOp kind, Op
         if (!sync.commands.Empty()) {
             buffer_cache_runtime.Arena().PlayCollected(sync.commands, sync.stamp);
         }
-        t_query_sync_targets = &sync.targets;
+        t_query_sync_targets = {sync.targets.data(), sync.targets.size()};
         posted_fence_playing = true;
         fence_manager.skip_buffer_half = true;
         SCOPE_EXIT {
-            t_query_sync_targets = nullptr;
+            t_query_sync_targets = {};
             posted_fence_playing = false;
             fence_manager.skip_buffer_half = false;
         };
@@ -2649,6 +2649,9 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     Tegra::Engines::Maxwell3D* const query_engine = query_cache.SwapMaxwell3D(&view);
     auto* const flags = state_tracker.SwapFlags(&view.dirty.flags);
     SCOPE_EXIT {
+        if (draw.half.inline_ring_end != 0) {
+            buffer_cache_runtime.ReleaseRenderInline(draw.half.inline_ring_end);
+        }
         state_tracker.SwapFlags(flags);
         query_cache.SwapMaxwell3D(query_engine);
         texture_cache.SwapMaxwell3D(texture_engine);
@@ -4151,6 +4154,9 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
     auto* const flags =
         state_tracker.SwapFlags(&dispatch.engine->render_view_writes->View().dirty.flags);
     SCOPE_EXIT {
+        if (dispatch.half.inline_ring_end != 0) {
+            buffer_cache_runtime.ReleaseRenderInline(dispatch.half.inline_ring_end);
+        }
         state_tracker.SwapFlags(flags);
         VideoCommon::EdenProfile::LeaveSite();
         VideoCommon::GpuSplit::SetPlayingPosition(~u64{0});
@@ -4182,6 +4188,7 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
         VideoCommon::GpuSplit::NoteRenderSite(Site::PipelineConfigure);
         configured = pipeline->ConfigureRender(dispatch.half, dispatch.pools, scheduler,
                                                texture_cache, buffer_cache_runtime,
+                                               buffer_cache.DeviceMemory(),
                                                marking_effects ? &deferred_bind : nullptr);
         VideoCommon::GpuSplit::NoteRenderSite(Site::DispatchPlay);
     }
@@ -4728,7 +4735,8 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                              query_cache.WriteImmediate(gpu_addr, addr, payload, wide, mirrored);
                          });
         } else if (where == GpuSplit::PayloadWrite::LentBehind && !read_dl &&
-                   split.Posts(GpuSplit::PostedOp::PayloadWrite) && maxwell3d != nullptr) {
+                   split.Posts(GpuSplit::PostedOp::PayloadWrite) && maxwell3d != nullptr &&
+                   !buffer_cache.IsRegionShaderRead(*cpu_addr, size)) {
             // EDEN_NX2_RENDER_PAYLOAD_GUARD: a packet GPURender has not played writes the value,
             // and a back-thread read of the page waits for it (Lichii 6fd277e6b3). The game sees
             // the value when GPURender plays the packet, as with the lend it replaces; the front
@@ -6196,9 +6204,9 @@ void RasterizerVulkan::WaitForIdle() {
             if (!GpuSplit::QuerySyncEnabled() && query_cache.HasPendingSync()) [[unlikely]] {
                 GpuSplit::Get().NotePostedWaitSynced();
             }
-            t_query_sync_targets = &sync.targets;
+            t_query_sync_targets = {sync.targets.data(), sync.targets.size()};
             SCOPE_EXIT {
-                t_query_sync_targets = nullptr;
+                t_query_sync_targets = {};
             };
             WaitForIdle();
         });
@@ -6984,6 +6992,7 @@ void RasterizerVulkan::FrameDumpPass(const Framebuffer* framebuffer) {
 }
 
 void RasterizerVulkan::TickFrameRenderBody() {
+    buffer_cache_runtime.TickFrameRender();
     frame_dump.TickFrame();
     if (!VideoCore::PortSwitches::BackFrameBoundary()) {
         oot_back_camera_area = 0;
