@@ -19,6 +19,7 @@
 #include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_whole_usage.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vertex_repack.h"
 
@@ -195,9 +196,13 @@ Buffer::Buffer(Buffer&& other) noexcept
       arena{other.arena}, buffer{std::move(other.buffer)}, views{std::move(other.views)},
       tracker{std::move(other.tracker)}, prev_tracker{std::move(other.prev_tracker)},
       device_address{other.device_address}, last_usage_tick{other.last_usage_tick},
-      prev_usage_tick{other.prev_usage_tick}, usage_prev{other.usage_prev},
-      usage_next{other.usage_next}, is_null{other.is_null},
-      sparse_compatible{other.sparse_compatible}, has_usage_tracking{other.has_usage_tracking} {
+      prev_usage_tick{other.prev_usage_tick}, prev_not_free_gpu_tick{other.prev_not_free_gpu_tick},
+      last_tracked_offset{other.last_tracked_offset}, last_tracked_size{other.last_tracked_size},
+      usage_prev{other.usage_prev}, usage_next{other.usage_next},
+      last_upload_tick{other.last_upload_tick}, is_null{other.is_null},
+      sparse_compatible{other.sparse_compatible}, has_usage_tracking{other.has_usage_tracking},
+      curr_whole_used{other.curr_whole_used}, prev_whole_used{other.prev_whole_used},
+      tracker_dirty{other.tracker_dirty}, prev_tracker_dirty{other.prev_tracker_dirty} {
     if (has_usage_tracking && runtime != nullptr) {
         runtime->RelinkUsageTracked(other, *this);
     }
@@ -225,11 +230,19 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
     device_address = other.device_address;
     last_usage_tick = other.last_usage_tick;
     prev_usage_tick = other.prev_usage_tick;
+    prev_not_free_gpu_tick = other.prev_not_free_gpu_tick;
+    last_tracked_offset = other.last_tracked_offset;
+    last_tracked_size = other.last_tracked_size;
     usage_prev = other.usage_prev;
     usage_next = other.usage_next;
+    last_upload_tick = other.last_upload_tick;
     is_null = other.is_null;
     sparse_compatible = other.sparse_compatible;
     has_usage_tracking = other.has_usage_tracking;
+    curr_whole_used = other.curr_whole_used;
+    prev_whole_used = other.prev_whole_used;
+    tracker_dirty = other.tracker_dirty;
+    prev_tracker_dirty = other.prev_tracker_dirty;
     if (has_usage_tracking && runtime != nullptr) {
         runtime->RelinkUsageTracked(other, *this);
     }
@@ -240,7 +253,186 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
     return *this;
 }
 
+void Buffer::TrackWholeRange(u64 offset, u64 size) noexcept {
+    tracker.Track(offset, size);
+    tracker_dirty = true;
+    last_tracked_offset[1] = last_tracked_offset[0];
+    last_tracked_size[1] = last_tracked_size[0];
+    last_tracked_offset[0] = offset;
+    last_tracked_size[0] = size;
+}
+
+void Buffer::MarkUsageWhole(u64 now) noexcept {
+    if (last_usage_tick != 0 && last_usage_tick != now) {
+        const u64 mapped = arena->MappedFast(now);
+        if (last_usage_tick <= mapped || (prev_usage_tick != 0 && prev_usage_tick <= mapped)) {
+            if (arena->IsFreeFast(last_usage_tick, now)) {
+                if (tracker_dirty) {
+                    tracker.Reset();
+                    tracker_dirty = false;
+                }
+                curr_whole_used = false;
+                if (prev_usage_tick != 0) {
+                    if (prev_tracker_dirty) {
+                        prev_tracker.Reset();
+                        prev_tracker_dirty = false;
+                    }
+                    prev_whole_used = false;
+                    prev_usage_tick = 0;
+                    prev_not_free_gpu_tick = ~u64{0};
+                }
+            } else {
+                if (prev_usage_tick != 0) {
+                    if (arena->IsFreeFast(prev_usage_tick, now)) {
+                        if (prev_tracker_dirty) {
+                            prev_tracker.Reset();
+                            prev_tracker_dirty = false;
+                        }
+                        prev_whole_used = false;
+                        prev_usage_tick = 0;
+                        prev_not_free_gpu_tick = ~u64{0};
+                    } else {
+                        prev_not_free_gpu_tick = arena->GpuTickFast();
+                    }
+                }
+                if (prev_usage_tick == 0) {
+                    if (tracker_dirty) {
+                        prev_tracker.EnsureSize((std::max<size_t>)(SizeBytes(), 4096));
+                        std::swap(tracker, prev_tracker);
+                        prev_tracker_dirty = true;
+                        tracker_dirty = false;
+                    }
+                    prev_whole_used = curr_whole_used;
+                    curr_whole_used = false;
+                    prev_usage_tick = last_usage_tick;
+                    prev_not_free_gpu_tick = arena->GpuTickFast();
+                }
+            }
+        }
+    }
+    curr_whole_used = true;
+    last_usage_tick = now;
+    if (!has_usage_tracking) [[unlikely]] {
+        has_usage_tracking = true;
+        if (runtime != nullptr) {
+            runtime->LinkUsageTracked(*this);
+        }
+    }
+}
+
+void Buffer::MarkUsageSlow(u64 offset, u64 size, u64 now) noexcept {
+    if (last_usage_tick != 0 && last_usage_tick != now) {
+        const u64 mapped = arena->MappedFast(now);
+        if (last_usage_tick <= mapped || (prev_usage_tick != 0 && prev_usage_tick <= mapped)) {
+            if (arena->IsFreeFast(last_usage_tick, now)) {
+                if (tracker_dirty) {
+                    tracker.Reset();
+                    tracker_dirty = false;
+                }
+                curr_whole_used = false;
+                last_tracked_offset[0] = ~u64{0};
+                last_tracked_offset[1] = ~u64{0};
+                last_tracked_size[0] = 0;
+                last_tracked_size[1] = 0;
+                if (prev_usage_tick != 0) {
+                    if (prev_tracker_dirty) {
+                        prev_tracker.Reset();
+                        prev_tracker_dirty = false;
+                    }
+                    prev_whole_used = false;
+                    prev_usage_tick = 0;
+                    prev_not_free_gpu_tick = ~u64{0};
+                }
+            } else {
+                if (prev_usage_tick != 0) {
+                    if (arena->IsFreeFast(prev_usage_tick, now)) {
+                        if (prev_tracker_dirty) {
+                            prev_tracker.Reset();
+                            prev_tracker_dirty = false;
+                        }
+                        prev_whole_used = false;
+                        prev_usage_tick = 0;
+                        prev_not_free_gpu_tick = ~u64{0};
+                    } else {
+                        prev_not_free_gpu_tick = arena->GpuTickFast();
+                    }
+                }
+                if (prev_usage_tick == 0) {
+                    if (tracker_dirty) {
+                        prev_tracker.EnsureSize((std::max<size_t>)(SizeBytes(), 4096));
+                        std::swap(tracker, prev_tracker);
+                        prev_tracker_dirty = true;
+                        tracker_dirty = false;
+                    }
+                    prev_whole_used = curr_whole_used;
+                    curr_whole_used = false;
+                    last_tracked_offset[0] = ~u64{0};
+                    last_tracked_offset[1] = ~u64{0};
+                    last_tracked_size[0] = 0;
+                    last_tracked_size[1] = 0;
+                    prev_usage_tick = last_usage_tick;
+                    prev_not_free_gpu_tick = arena->GpuTickFast();
+                }
+            }
+        }
+    }
+    TrackWholeRange(offset, size);
+    last_usage_tick = now;
+    if (!has_usage_tracking) [[unlikely]] {
+        has_usage_tracking = true;
+        if (runtime != nullptr) {
+            runtime->LinkUsageTracked(*this);
+        }
+    }
+}
+
 void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
+    // EDEN_NX2_PORT_WHOLE_USAGE (#38): the whole-buffer usage tracking of Lichii cc549b0d15.
+    // Off, the base single tracker or the EDEN_NX2_PORT_PERF_CACHES double tracker holds.
+    if (VideoCore::PortSwitches::WholeUsage()) {
+        const u64 now = arena->Now();
+        if (VideoCommon::Nx2WholeUsageUsesWhole(last_upload_tick, now)) [[likely]] {
+            if (has_usage_tracking && curr_whole_used) [[likely]] {
+                if (last_usage_tick == now) [[likely]] {
+                    return;
+                }
+                const u64 mapped = arena->MappedFast(now);
+                if (VideoCommon::Nx2WholeUsageFastHit(last_usage_tick, mapped, prev_usage_tick,
+                                                      prev_not_free_gpu_tick,
+                                                      arena->GpuTickFast())) [[likely]] {
+                    last_usage_tick = now;
+                    return;
+                }
+            }
+            MarkUsageWhole(now);
+            return;
+        }
+        if (has_usage_tracking) [[likely]] {
+            if (last_usage_tick == now) [[likely]] {
+                if (VideoCommon::Nx2WholeUsageSeenRange(
+                        offset, size, last_tracked_offset[0], last_tracked_size[0],
+                        last_tracked_offset[1], last_tracked_size[1])) [[likely]] {
+                    return;
+                }
+                TrackWholeRange(offset, size);
+                return;
+            }
+            const u64 mapped = arena->MappedFast(now);
+            if (VideoCommon::Nx2WholeUsageFastHit(last_usage_tick, mapped, prev_usage_tick,
+                                                  prev_not_free_gpu_tick,
+                                                  arena->GpuTickFast())) [[likely]] {
+                if (!VideoCommon::Nx2WholeUsageSeenRange(
+                        offset, size, last_tracked_offset[0], last_tracked_size[0],
+                        last_tracked_offset[1], last_tracked_size[1])) {
+                    TrackWholeRange(offset, size);
+                }
+                last_usage_tick = now;
+                return;
+            }
+        }
+        MarkUsageSlow(offset, size, now);
+        return;
+    }
     // EDEN_NX2_PORT_PERF_CACHES (#46): the double-buffered usage tracker and its linked list are
     // new. Off, the base single tracker and tick stamp hold.
     if (!VideoCore::PortSwitches::PerfCaches()) {
@@ -302,10 +494,30 @@ void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
 }
 
 void Buffer::ResetUsageTracking() noexcept {
-    tracker.Reset();
-    prev_tracker.Reset();
-    last_usage_tick = 0;
-    prev_usage_tick = 0;
+    if (VideoCore::PortSwitches::WholeUsage()) {
+        if (tracker_dirty) {
+            tracker.Reset();
+            tracker_dirty = false;
+        }
+        if (prev_tracker_dirty) {
+            prev_tracker.Reset();
+            prev_tracker_dirty = false;
+        }
+        curr_whole_used = false;
+        prev_whole_used = false;
+        last_usage_tick = 0;
+        prev_usage_tick = 0;
+        prev_not_free_gpu_tick = ~u64{0};
+        last_tracked_offset[0] = ~u64{0};
+        last_tracked_offset[1] = ~u64{0};
+        last_tracked_size[0] = 0;
+        last_tracked_size[1] = 0;
+    } else {
+        tracker.Reset();
+        prev_tracker.Reset();
+        last_usage_tick = 0;
+        prev_usage_tick = 0;
+    }
     if (has_usage_tracking) {
         if (runtime != nullptr) {
             runtime->UnlinkUsageTracked(*this);
@@ -763,9 +975,10 @@ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noe
     if (upload_pool) {
         upload_pool->TickFrame();
     }
-    // EDEN_NX2_PORT_PERF_CACHES (#46): the usage-linked-list walk is new. Off, the base slot
-    // walk resets the buffers whose last usage is finished.
-    if (!VideoCore::PortSwitches::PerfCaches()) {
+    // EDEN_NX2_PORT_PERF_CACHES (#46): the usage-linked-list walk is new. EDEN_NX2_PORT_WHOLE_USAGE
+    // (#38) links its whole-usage buffers in the same list. Off, the base slot walk resets the
+    // buffers whose last usage is finished.
+    if (!VideoCore::PortSwitches::PerfCaches() && !VideoCore::PortSwitches::WholeUsage()) {
         for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
             if (arena.IsFree(it->LastUsageTick())) {
                 it->ResetUsageTracking();
@@ -917,9 +1130,13 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
     if (Settings::values.disable_buffer_reorder) {
         return false;
     }
+    // EDEN_NX2_PORT_WHOLE_USAGE (#38): an upload restarts the 64-stamp fine window of the buffer.
+    if (VideoCore::PortSwitches::WholeUsage()) {
+        buffer.NoteUpload();
+    }
     // EDEN_NX2_PORT_PERF_CACHES (#46): the current/previous usage split is new. Off, the base
-    // single-tracker decision holds.
-    if (!VideoCore::PortSwitches::PerfCaches()) {
+    // single-tracker decision holds (EDEN_NX2_PORT_WHOLE_USAGE uses the split as well).
+    if (!VideoCore::PortSwitches::PerfCaches() && !VideoCore::PortSwitches::WholeUsage()) {
         bool reorder = std::ranges::all_of(copies, [&](const VideoCommon::BufferCopy& copy) {
             return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
         });

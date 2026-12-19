@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <array>
 #include <deque>
 #include <limits>
 #include <source_location>
@@ -17,6 +18,7 @@
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/renderer_vulkan/nx2_list_slots.h"
 #include "video_core/renderer_vulkan/vk_buffer_arena.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
@@ -75,23 +77,56 @@ public:
         return buffer.Location();
     }
 
+    // EDEN_NX2_PORT_WHOLE_USAGE (#38): a buffer used as a whole sets curr_whole_used or
+    // prev_whole_used and needs no per-range query. Off, the trackers answer alone, as before.
     [[nodiscard]] bool IsRegionUsed(u64 offset, u64 size) const noexcept {
+        if (VideoCore::PortSwitches::WholeUsage()) {
+            return curr_whole_used || (tracker_dirty && tracker.IsUsed(offset, size)) ||
+                   (prev_usage_tick != 0 &&
+                    (prev_whole_used || (prev_tracker_dirty && prev_tracker.IsUsed(offset, size))));
+        }
         return tracker.IsUsed(offset, size);
     }
 
     [[nodiscard]] bool IsCurrRegionUsed(u64 offset, u64 size) const noexcept {
+        if (VideoCore::PortSwitches::WholeUsage()) {
+            return curr_whole_used || (tracker_dirty && tracker.IsUsed(offset, size));
+        }
         return tracker.IsUsed(offset, size);
     }
 
     [[nodiscard]] bool IsPrevRegionUsed(u64 offset, u64 size) const noexcept {
+        if (VideoCore::PortSwitches::WholeUsage()) {
+            return prev_usage_tick != 0 &&
+                   (prev_whole_used || (prev_tracker_dirty && prev_tracker.IsUsed(offset, size)));
+        }
         return prev_usage_tick != 0 && prev_tracker.IsUsed(offset, size);
     }
 
+    /// EDEN_NX2_PORT_WHOLE_USAGE (#38): stamps the last upload tick of the buffer, so the next
+    /// 64 stamps keep the fine range path and a later use switches to whole-buffer tracking.
+    void NoteUpload() noexcept {
+        last_upload_tick = arena->Now();
+    }
+
     void MarkUsage(u64 offset, u64 size) noexcept;
+    void MarkUsageWhole(u64 now) noexcept;
+    void MarkUsageSlow(u64 offset, u64 size, u64 now) noexcept;
+    void TrackWholeRange(u64 offset, u64 size) noexcept;
 
     void ResetUsageTracking() noexcept;
 
     void ResetPrevUsageTracking() noexcept {
+        if (VideoCore::PortSwitches::WholeUsage()) {
+            if (prev_tracker_dirty) {
+                prev_tracker.Reset();
+                prev_tracker_dirty = false;
+            }
+            prev_whole_used = false;
+            prev_usage_tick = 0;
+            prev_not_free_gpu_tick = ~u64{0};
+            return;
+        }
         prev_tracker.Reset();
         prev_usage_tick = 0;
     }
@@ -129,11 +164,20 @@ private:
     VkDeviceAddress device_address{};
     u64 last_usage_tick{};
     u64 prev_usage_tick{};
+    // EDEN_NX2_PORT_WHOLE_USAGE (#38): whole-buffer tracking state from Lichii cc549b0d15.
+    u64 prev_not_free_gpu_tick{~u64{0}};
+    std::array<u64, 2> last_tracked_offset{~u64{0}, ~u64{0}};
+    std::array<u64, 2> last_tracked_size{};
     Buffer* usage_prev{};
     Buffer* usage_next{};
+    u64 last_upload_tick{};
     bool is_null{};
     bool sparse_compatible{};
     bool has_usage_tracking{};
+    bool curr_whole_used{};
+    bool prev_whole_used{};
+    bool tracker_dirty{};
+    bool prev_tracker_dirty{};
 };
 
 class QuadArrayIndexBuffer;
