@@ -591,8 +591,15 @@ bool LoadingTick(VideoCore::RendererBase& renderer, bool idle) {
             // Send the present through the ring so it runs in order with the guest's work.
             if (auto& split = VideoCommon::GpuSplit::Get();
                 split.Active() && !VideoCommon::GpuSplit::OnBackThread()) {
+                // With the render follower (EDEN_NX2_RENDER_FOLLOWER=1) the renderer belongs to
+                // GPURender, not the back: a present on the back raced GPURender's packets and
+                // crashed in WindowAdaptPass::Draw (Mario Kart World, #38). LendRender runs the
+                // present on GPURender with the back parked, and runs it in place without the
+                // follower.
                 split.DeferFunction([&renderer] {
-                    if (vulkan_loading.load(std::memory_order_relaxed)) PresentVulkanLoading(renderer);
+                    if (!vulkan_loading.load(std::memory_order_relaxed)) return;
+                    VideoCommon::GpuSplit::Get().LendRender(
+                        [&renderer] { PresentVulkanLoading(renderer); });
                 });
                 split.Publish();
             } else {
