@@ -1338,6 +1338,8 @@ private:
     const bool clean_upload;
     // SPEC 29, #38: the single-range storage binding switch, read once when the cache is built.
     const bool ssbo_single_range;
+    // SPEC 29, #38: the inline upload skip switch, read once when the cache is built.
+    const bool inline_upload_skip;
     // SPEC 29, #158: the vertex bind fast check switch, read once when the cache is built.
     const bool vertex_bind_fast_check_on;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;

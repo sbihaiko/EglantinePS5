@@ -34,6 +34,7 @@
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_cmdpage_diag.h"
+#include "video_core/nx2_inline_upload.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/nx2_profile.h"
@@ -56,6 +57,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
       ssbo_page{VideoCore::PortSwitches::SsboPage()},
       clean_upload{VideoCore::PortSwitches::CleanUpload()},
       ssbo_single_range{VideoCore::PortSwitches::SsboSingleRange()},
+      inline_upload_skip{VideoCore::PortSwitches::InlineUploadSkip()},
       vertex_bind_fast_check_on{VideoCore::PortSwitches::VertexBindFastCheck()} {
     // A new runtime has a new scheduler (its ticks restart) and a new stream buffer: whatever the
     // stream uniform reuse remembers refers to the old ones. Before the early return below.
@@ -5686,7 +5688,18 @@ void BufferCache<P>::InlineMemoryFromGuest(DAddr dest_address, size_t copy_size,
 
     BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size), false);
     auto& buffer = slot_buffers[buffer_id];
-    SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
+    const bool uploaded_nothing =
+        SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
+    // EDEN_NX2_PORT_INLINE_UPLOAD_SKIP (#38): after SynchronizeBuffer uploaded the bytes, the
+    // second upload is redundant when the range stays in one page and no GPU-modified range
+    // covers it. Off, every inline upload uploads the bytes, as before.
+    if (inline_upload_skip &&
+        Nx2InlineUploadAlreadySynced(
+            uploaded_nothing,
+            (dest_address & (DEVICE_PAGESIZE - 1)) + copy_size <= DEVICE_PAGESIZE,
+            gpu_modified_ranges.Intersects(dest_address, copy_size))) {
+        return;
+    }
 
     if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
         auto upload_staging = runtime.UploadStagingBuffer(copy_size);
