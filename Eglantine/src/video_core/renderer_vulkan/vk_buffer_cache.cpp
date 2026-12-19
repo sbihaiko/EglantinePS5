@@ -579,10 +579,7 @@ class QuadIndexBuffer {
 public:
     QuadIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
                     Scheduler& scheduler_, StagingBufferPool& staging_pool_, BufferArena& arena_)
-        : device{device_},
-      uniform_buffer_alignment{static_cast<u32>(device_.GetUniformBufferAlignment())},
-      storage_buffer_alignment{static_cast<u32>(device_.GetStorageBufferAlignment())},
-      memory_allocator{memory_allocator_}, scheduler{scheduler_},
+        : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
           staging_pool{staging_pool_}, arena{arena_} {}
 
     virtual ~QuadIndexBuffer() = default;
@@ -764,7 +761,10 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
                                        GuestDescriptorQueue& guest_descriptor_queue_,
                                        ComputePassDescriptorQueue& compute_pass_descriptor_queue,
                                        DescriptorPool& descriptor_pool)
-    : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
+    : device{device_},
+      uniform_buffer_alignment{static_cast<u32>(device_.GetUniformBufferAlignment())},
+      storage_buffer_alignment{static_cast<u32>(device_.GetStorageBufferAlignment())},
+      memory_allocator{memory_allocator_}, scheduler{scheduler_},
       master_semaphore{scheduler_.GetMasterSemaphore()}, staging_pool{staging_pool_},
       guest_descriptor_queue{&guest_descriptor_queue_}, arena{device_, scheduler_},
       quad_index_pass(device, scheduler, descriptor_pool, staging_pool,
