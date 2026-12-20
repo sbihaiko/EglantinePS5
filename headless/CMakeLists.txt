@@ -389,6 +389,9 @@ else()
     # EDEN_AUTOSTART_GAME's parse and boot decision (autostart.h), written with assert().
     add_executable(eden-autostart-check "${EDEN_PORT_DIR}/autostart_check.cpp")
     target_compile_options(eden-autostart-check PRIVATE -UNDEBUG)
+    # The primary Home/UI user probe's log format, parsers and debounce (primary_user_probe.h).
+    add_executable(eden-primary-user-probe-check "${EDEN_PORT_DIR}/primary_user_probe_check.cpp")
+    target_compile_options(eden-primary-user-probe-check PRIVATE -UNDEBUG)
     # Frame generation refused while Lossless.dll is missing (frame_gen_gate.h), with assert().
     add_executable(eden-frame-gen-gate-check "${EDEN_PORT_DIR}/frame_gen_gate_check.cpp")
     target_compile_options(eden-frame-gen-gate-check PRIVATE -UNDEBUG)
