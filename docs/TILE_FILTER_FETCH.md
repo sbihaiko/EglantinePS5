@@ -1,0 +1,160 @@
+# Tile filter HTTPS CSV fetch (#204)
+
+Spike 1 gives the resident tile filter ELF one HTTPS client that fetches the owner's
+public Google Sheet CSV export URL and parses a validated matrix. Nothing consumes the
+matrix and nothing writes live visibility data until this spike passes on the console.
+
+## Client and CA choice
+
+- **HTTP/TLS client:** PacBrew v0.40.2 **libcurl 8.18.0** with **OpenSSL 3.5.2** and
+  libpsl, linked with `PACBREW_PACKAGES += libcurl` and `APP_WRAP_SYMBOLS += fcntl`.
+  The client uses `headless/update_check/console_curl.c` for the console resolver,
+  `fcntl` wrapper, non-blocking sockets, `gmtime_r` and the CA path. The app update
+  check already uses this stack on the console.
+- **Rejected alternative:** `sceHttp`/`sceSsl` (the `UPDATE_CHECK_USE_SCEHTTP` path).
+  `headless/update_check/console_curl.h` and `headless/update_check/update_check.h`
+  record that `sceSsl` rejects public certificates once an app is elevated, and the
+  fetch fails with `0x8095f00c` on public sites there.
+- **CA source:** the console certificate list through
+  `console_curl_ca_file()`: `/system/common/cert/CA_LIST.cer` when it is readable, else
+  `/<sandbox word>/common/cert/CA_LIST.cer`. No bundled CA fallback exists. The path is
+  recorded as `ca_source` in every log line.
+- **TLS verification:** `CURLOPT_SSL_VERIFYPEER = 1L` and
+  `CURLOPT_SSL_VERIFYHOST = 2L` are fixed. No field, switch, flag or fallback turns
+  either check off. `CURLOPT_PROTOCOLS_STR` and `CURLOPT_REDIR_PROTOCOLS_STR` are both
+  `"https"`, and `CURLOPT_FOLLOWLOCATION` is `0L`.
+
+The network stack is unverified on firmware 11.20 until the owner runs the console
+cases below. This file records the choice because this tree has no `docs/adr/` directory.
+
+## Switch
+
+Every new behavior is off by default behind `EDEN_TILE_FILTER_FETCH`. The resident ELF
+reads it once at start in `SheetPs5Config`; the copied `SheetConfig` holds the value.
+Values `nullptr`, empty and `0` are off; any other value (`1`, `true`, `yes`, `on`) is on.
+The switch is turned on only for the console spike.
+
+## URL and redirect policy
+
+- The initial URL must be the pinned export shape:
+  `https://docs.google.com/spreadsheets/d/<sheet-id>/export?format=csv&gid=<gid>`.
+  `<sheet-id>` is `[A-Za-z0-9_-]{1,128}`; `<gid>` is digits, at most 15 characters. The
+  code never falls back to the first tab.
+- Redirects are checked by hand in `SheetClient`. Each `Location` must be an absolute
+  HTTPS URL or an absolute path. The host must be `google.com`, `googleusercontent.com`
+  or a subdomain of one of them. Userinfo, other ports, other schemes, scheme-relative
+  URLs (`//host`), relative paths and non-Google hosts are rejected.
+- The fixed redirect limit is `kMaxRedirects = 3` (at most 4 requests total).
+
+## Deadlines, sizes and parsing limits
+
+- Connect deadline: `kConnectTimeoutMs = 5000` ms (`CURLOPT_CONNECTTIMEOUT_MS`), capped
+  by the time left for the whole fetch.
+- Total deadline: `kTotalTimeoutMs = 15000` ms across redirect hops. Each request gets the
+  remaining milliseconds as `CURLOPT_TIMEOUT_MS`, and the monotonic check rejects a fetch
+  whose redirect chain runs past the deadline.
+- Response size: `kMaxResponseBytes = 262144` bytes (256 KiB), enforced in the write
+  callback and rechecked before parsing. `CURLOPT_MAXFILESIZE_LARGE` is also set.
+- CSV limits: at most 4096 data rows, 64 columns, 1024 bytes per field, 64 bytes per
+  user ID and game key, 64 bytes per system, 512 bytes per ROM locator.
+
+## CSV contract
+
+The first row is `version,game_key,system_or_core,rom_locator`, followed by one or
+more `user:<local-user-id>` columns. The only supported version value is `1`. Each data
+row has the same field count. Every cell is exactly `1` or `0`. The parser accepts UTF-8
+with an optional BOM, quoted commas, escaped quotes, embedded newlines, LF and CRLF. It
+supports column reordering and sorts user IDs into the matrix, so reordered columns
+yield an equal matrix. It rejects as a whole:
+
+- empty input, an HTML/XML page, invalid UTF-8, NUL, an unterminated quote, wrong field
+  counts, blank rows or blank cells, duplicate rows keys or user columns;
+- a bad header, missing user columns, an unsupported version, no data rows, invalid
+  user IDs, game keys, system names or ROM locators;
+- a cell other than `1` or `0`, formula errors (`=...`, `#REF!`, `#N/A`, `#DIV/0!`,
+  `#VALUE!`, `#NAME?`, `#NUM!`, `#NULL!`, `#ERROR!`, `#SPILL!`, `#CALC!`);
+- oversize input, fields, rows and columns.
+
+The parser returns a `Csv::Matrix` in memory. No code writes `app.db`, `tbl_iconinfo`
+or any live visibility data.
+
+## Failures, logging and recovery
+
+`TILE_FILTER_FETCH` is the log prefix. Every line records `ts`, `elf_sha256`,
+`ca_source`, `event`, `error`, `status`, `attempt`, `retry_after_ms` and `detail` in
+that fixed order. The schema is append-only: never rename, remove or reorder an existing
+field; add new fields after `detail`. Values are printable ASCII without spaces,
+control characters or line breaks.
+
+Distinct logged failures (`error=`):
+
+- `ca_missing`: CA file missing/unreadable or OpenSSL cannot load it (`SslCacertBadfile`).
+- `ca_outdated`: issuer/self-signed/untrusted CA verify codes (2, 13, 14, 18, 19, 20,
+  21, 24, 27).
+- `clock_invalid`: wall clock outside `[2025-01-01T00:00:00Z, 2100-01-01T00:00:00Z)`, or
+  a certificate verify code for not-yet-valid/expired (9, 10).
+- `tls_failure`: other TLS/SSL errors, including hostname mismatch (verify code 62).
+- `sharing_revoked`: HTTP 403 or 404.
+- `throttled`: HTTP 429 or 503. `Retry-After` delta-seconds is parsed and capped; other
+  failures apply exponential backoff from 1000 ms up to 300000 ms.
+- `network_lost`: resolver, connect, send, receive or timeout transport failures.
+- Also: `deadline_exceeded`, `response_too_large`, `redirect_rejected`, `redirect_limit`,
+  `http_status`, `csv_invalid` (with the CSV error name in `detail`), `busy`,
+  `invalid_url`, `disabled`.
+
+`SheetPoller` waits 60000 ms ±10% jitter between polls, allows one request at a time and
+refuses a re-entrant poll with `busy`. After a successful poll that follows a failure it
+logs `event=recovered`; failed polls keep the last validated matrix and never clear it.
+After `kMaxThrottleRetries = 4` consecutive throttled polls the delay returns to the
+normal poll interval. Each poll sends one request, so there is no unbounded retry loop.
+The client holds one `SheetConfig`, one `Csv::Matrix` and fixed-size counters; repeated
+polls allocate no growing history.
+
+## Resident ELF integration
+
+The resident ELF calls once at start:
+
+1. `Eden::TileFilter::ElfHashFile(path, hash)` for the ELF SHA-256.
+2. `Eden::TileFilter::SheetPs5Config(spreadsheet_id, gid, hash)` to read
+   `EDEN_TILE_FILTER_FETCH` and `console_curl_ca_file()`.
+3. `Eden::TileFilter::SheetPs5Runtime(config, log_sink)` and a `SheetPoller`.
+4. `poller.Poll(jitter)` on the poll schedule, sleeping for `next_delay_ms` outside the
+   call. The matrix stays inside `poller.LastMatrix()` and is not consumed yet.
+
+Link `headless/update_check/console_curl.c` and `headless/update_check/self_update_sha256.c`
+and add `PACBREW_PACKAGES += libcurl` and `APP_WRAP_SYMBOLS += fcntl` to the Makefile.
+
+The host test is `python3 -B tools/check-sheet-fetch.py`. The release workflow runs it
+in both the build job and the host-tests job, and `tools/build-headless-host.sh` runs it
+for `make test`.
+
+## Console evidence still open (Partial #204)
+
+These firmware 11.20 cases need the owner's console run. For every case record the ELF
+SHA-256 (also on every log line as `elf_sha256`), `ca_source`, and the `ts` Unix-second
+timestamps; record the gate result and the log lines. No console run has happened yet.
+
+1. Enabled poll of the valid export URL returns 200 and parses a valid matrix; log
+   `event=fetched`, `error=none`.
+2. Missing/unreadable CA file (move the CA file or make its path unreadable, then
+   restore it): log `error=ca_missing` and no request.
+3. Outdated CA bundle (put an old certificate list at the CA path temporarily, then
+   restore it): log `error=ca_outdated`.
+4. Invalid clock (set the console clock before 2025-01-01 or after 2100, then restore
+   it): log `error=clock_invalid`.
+5. TLS failure (for example a captive portal or an interception certificate that fails
+   verification): log `error=tls_failure`.
+6. Revoked sharing (remove public sharing or use a wrong GID): HTTP 403 or 404, log
+   `error=sharing_revoked` with `status=403` or `status=404`.
+7. Throttling (observe or induce HTTP 429 or 503 on the export URL): log
+   `error=throttled` with `status=429` or `status=503`, `retry_after_ms`, and the
+   backoff delay in subsequent polls.
+8. Network loss (turn the console network off): log `error=network_lost`.
+9. Recovery after the network returns: log `event=recovered` after the failure, then a
+   later `event=fetched`; the last matrix is retained through the outage.
+10. Repeated polling for several intervals: one request at a time, 60 s ±10% jitter,
+    no crash and no unbounded retry.
+11. Redirect handling: HTTPS Google host only, at most 3 redirects; a non-Google or HTTP
+    redirect logs `error=redirect_rejected`; a fourth redirect logs `error=redirect_limit`.
+12. Bounds: response over 256 KiB logs `error=response_too_large`; connect over 5 s or
+    total over 15 s logs the timeout (`error=network_lost` or `error=deadline_exceeded`).

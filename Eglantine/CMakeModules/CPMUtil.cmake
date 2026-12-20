@@ -175,7 +175,7 @@ function(get_cache_path package key out)
 endfunction()
 
 # Download a URL to file, with a sha512 hash
-# And retry 5 times
+# Retry with growing backoff: artifact hosts can briefly reject transient bursts.
 function(cpm_download url file)
     echo("Downloading ${url} to ${file}")
     list(LENGTH ARGN argn_len)
@@ -186,7 +186,8 @@ function(cpm_download url file)
         unset(args)
     endif()
 
-    foreach(i RANGE 5)
+    set(retries 10)
+    foreach(i RANGE 1 ${retries})
         file(DOWNLOAD ${url} ${file}
             ${args}
             STATUS ret)
@@ -196,13 +197,16 @@ function(cpm_download url file)
             break()
         endif()
 
-        echo_error("Download failed. Trying again in 5 seconds")
-        sleep(5)
+        if (i LESS retries)
+            math(EXPR delay "${i} * 5")
+            echo_error("Download failed. Trying again in ${delay} seconds")
+            sleep(${delay})
+        endif()
     endforeach()
 
     # TODO: use return code or something
     if (NOT code EQUAL 0)
-        fatal("Download for ${pkg_url} failed after 5 tries")
+        fatal("Download for ${pkg_url} failed after ${retries} tries")
     endif()
 endfunction()
 
