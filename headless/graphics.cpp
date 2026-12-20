@@ -20,6 +20,7 @@
 #include "hud.h"
 #include "network/network.h"
 #include "loading_scene_glsl.h"
+#include "loading_texture.h"
 #include "preferences.h"
 #include "diagnostics.h"
 #include "display_refresh.h"
@@ -280,6 +281,7 @@ public:
             glDeleteVertexArrays(1, &hud_vao);
             glDeleteProgram(loading_program);
             glDeleteVertexArrays(1, &loading_vao);
+            if (loading_texture) glDeleteTextures(1, &loading_texture);
             DoneCurrent();
             Cleanup(eglDestroyContext(display, hud_context), "HUD context");
         }
@@ -412,8 +414,9 @@ private:
         SCOPE_EXIT { Cleanup(eglMakeCurrent(display, surface, surface, context), "loading restore"); };
         if (!loading_program) {
             const std::string fragment = std::string("#version 330 core\n") + kLoadingSceneGlsl +
-                "uniform vec2 size; uniform float seconds; uniform uint state[24]; out vec4 color;\n"
-                "void main(){ color = vec4(loading_scene(gl_FragCoord.xy, size, seconds, state), 1.0); }\n";
+                "uniform vec2 size; uniform float seconds; uniform uint state[24];\n"
+                "uniform sampler2D backdrop; uniform int has_backdrop; out vec4 color;\n"
+                "void main(){ color = vec4(loading_scene(gl_FragCoord.xy, size, seconds, state, backdrop, has_backdrop != 0), 1.0); }\n";
             const char* sources[]{
                 "#version 330 core\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
                 "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}",
@@ -462,6 +465,28 @@ private:
         // What the start is doing (hud.h).
         const auto state = Loading::State();
         glUniform1uiv(glGetUniformLocation(loading_program, "state[0]"), state.size(), state.data());
+        // The per-game backdrop (loading_texture.h) goes behind the progress drawing.
+        bool has_backdrop = false;
+        const auto card = Eden::LoadingTexture::Enabled() ? Eden::LoadingTexture::Current() : nullptr;
+        if (card && card->rgba.size() == Eden::LoadingTexture::kPixelBytes) {
+            if (!loading_texture) glGenTextures(1, &loading_texture);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, loading_texture);
+            if (loading_texture_serial != card->serial) {
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Eden::LoadingTexture::kWidth, Eden::LoadingTexture::kHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, card->rgba.data());
+                loading_texture_serial = card->serial;
+            }
+            has_backdrop = true;
+        } else {
+            loading_texture_serial = 0;
+        }
+        glUniform1i(glGetUniformLocation(loading_program, "backdrop"), 0);
+        glUniform1i(glGetUniformLocation(loading_program, "has_backdrop"), has_backdrop ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glFlush();
         return true;
@@ -541,7 +566,8 @@ private:
     bool loading{true}, loading_failed{};
     double loading_start{-1};
     LoadingPace loading_pace;
-    GLuint loading_program{}, loading_vao{};
+    GLuint loading_program{}, loading_vao{}, loading_texture{};
+    uint64_t loading_texture_serial{};
     unsigned startup_guest_frames{};
     StartupGate startup_gate;
     HudClock clock;

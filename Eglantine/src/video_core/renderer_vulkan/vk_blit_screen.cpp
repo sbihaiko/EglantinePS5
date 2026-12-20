@@ -178,9 +178,9 @@ void BlitScreen::DrawToFrame(const Device& device, RasterizerVulkan& rasterizer,
     if (hdr10_encode) {
         DrawHdr10(device, rasterizer, frame, framebuffers, layout, output);
     } else {
-        window_adapt->Draw(device, rasterizer, scheduler, image_index, layers, framebuffers, layout,
-                           *frame->framebuffer, VkExtent2D{frame->width, frame->height}, output,
-                           draw_hud);
+        window_adapt->Draw(device, rasterizer, scheduler, memory_allocator, image_index, layers,
+                           framebuffers, layout, *frame->framebuffer,
+                           VkExtent2D{frame->width, frame->height}, output, draw_hud);
     }
 
     if (++image_index >= image_count) {
@@ -238,8 +238,8 @@ void BlitScreen::DrawHdr10(const Device& device, RasterizerVulkan& rasterizer, F
 
     HdrPresent linear{output};
     linear.color_space = VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
-    window_adapt->Draw(device, rasterizer, scheduler, image_index, layers, framebuffers, layout,
-                       *composite.framebuffer, extent, linear);
+    window_adapt->Draw(device, rasterizer, scheduler, memory_allocator, image_index, layers,
+                       framebuffers, layout, *composite.framebuffer, extent, linear);
     hdr10_encode->Record(device, scheduler, image_index,
                          {
                              .input = HdrEncoding::Scrgb,

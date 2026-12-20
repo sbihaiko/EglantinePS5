@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <list>
 
 #include "common/math_util.h"
@@ -23,6 +24,7 @@ namespace Vulkan {
 
 class Device;
 class Layer;
+class MemoryAllocator;
 class Scheduler;
 class RasterizerVulkan;
 
@@ -33,7 +35,8 @@ public:
     ~WindowAdaptPass();
 
     /// Draws the layers into framebuffer, each converted to the encoding output.
-    void Draw(const Device& device, RasterizerVulkan& rasterizer, Scheduler& scheduler, size_t image_index,
+    void Draw(const Device& device, RasterizerVulkan& rasterizer, Scheduler& scheduler,
+              MemoryAllocator& memory_allocator, size_t image_index,
               std::list<Layer>& layers, std::span<const Tegra::FramebufferConfig> configs,
               const Layout::FramebufferLayout& layout, VkFramebuffer framebuffer,
               VkExtent2D extent, const HdrPresent& output, bool draw_hud = false);
@@ -47,6 +50,7 @@ private:
     void CreateVertexShader(const Device& device);
     void CreateRenderPass(const Device& device, VkFormat frame_format);
     void CreatePipelines(const Device& device);
+    void UpdateHudDescriptorSet(const Device& device, VkImageView view);
 
     vk::DescriptorSetLayout descriptor_set_layout;
     vk::PipelineLayout pipeline_layout;
@@ -59,6 +63,16 @@ private:
     vk::Pipeline coverage_pipeline;
     vk::PipelineLayout hud_layout;
     vk::Pipeline hud_pipeline;
+    vk::DescriptorSetLayout hud_descriptor_set_layout;
+    vk::DescriptorPool hud_descriptor_pool;
+    vk::DescriptorSets hud_descriptor_set;
+    vk::Sampler loading_sampler;
+    vk::Image hud_dummy_image;
+    vk::ImageView hud_dummy_image_view;
+    vk::Image loading_image;
+    vk::ImageView loading_image_view;
+    uint64_t loading_serial{};
+    bool hud_texture_bound{};
 };
 
 } // namespace Vulkan

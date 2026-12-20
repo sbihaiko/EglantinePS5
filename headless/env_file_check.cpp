@@ -145,6 +145,7 @@ int main() {
     // A switch the app reads once per process cannot change for one game.
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_MEM_TRACE"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_ENV_NOTICE"));
+    assert(Eden::GameEnv::ReadOnceAtStart("EDEN_LOADING_TEXTURE"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_PS5_MIC"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_PS5_SYSMIX_READY"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_STARTUP_FRAME_TRACE"));

@@ -3,6 +3,8 @@
 #extension GL_GOOGLE_include_directive : enable
 layout(push_constant) uniform Text { uint glyphs[28]; uint width; uint x; uint y; uint loading; } text;
 layout(location = 0) out vec4 color;
+// The loading scene's per-game card, when glyphs[24] says one is bound (window_adapt_pass.cpp).
+layout(set = 0, binding = 0) uniform sampler2D backdrop;
 #include "loading_text.glsl"
 #include "loading_scene.glsl"
 void main() {
@@ -18,13 +20,14 @@ void main() {
         text.glyphs[24], text.glyphs[25], text.glyphs[26], text.glyphs[27]);
     if (text.loading != 0u) {
         // The loading screen: x and y carry the picture's size, loading the milliseconds since
-        // it began (plus one), the glyphs' words what the start is doing (hud.h). Vulkan counts
-        // rows from the top.
+        // it began (plus one), the glyphs' words what the start is doing (hud.h) and glyphs[24]
+        // whether the backdrop card is bound. Vulkan counts rows from the top.
         vec2 size = vec2(float(text.x), float(text.y));
         uint state[24];
         for (int i = 0; i < 24; ++i) state[i] = glyphs[i];
         color = vec4(loading_scene(vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), size,
-                                   float(text.loading - 1u) * 0.001, state), 1.0);
+                                   float(text.loading - 1u) * 0.001, state, backdrop,
+                                   glyphs[24] != 0u), 1.0);
         return;
     }
     // The overlay: x and y are where its text starts, width the rows its cells are laid out

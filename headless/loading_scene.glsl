@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The screen shown while a game loads: a progress bar and the steps of the start, drawn entirely
-// in this shader (no textures). Shared by both graphics backends, which add their own #version
-// line, loading_text.glsl before this file, and a main().
+// The screen shown while a game loads: a progress bar and the steps of the start, drawn in this
+// shader, over the per-game card texture when the backend binds one (has_backdrop). Shared by
+// both graphics backends, which add their own #version line, loading_text.glsl before this file,
+// and a main().
 //
-//   vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24])
+//   vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
+//                      sampler2D backdrop, bool has_backdrop)
 //
 // pixel has its origin at the bottom left; seconds counts from the start of loading. With 1000
 // added to it nothing on the screen moves (Settings > Accessibility, reduced motion).
 // state comes from hud.h (Loading::State): the step the start is at (1 to 4, 0 before the first),
 // the progress in thousandths, the shaders built and their total, and the seconds the step has
 // lasted. state[5] is 1 for the one-line status (EDEN_LOADING_STATUS): the active step on a line
-// with "ETAPA n DE 4", and the bar with its glow and its figures below it.
+// with "ETAPA n DE 4", and the bar with its glow and its figures below it. With has_backdrop the
+// scene samples backdrop behind the progress drawing; without it the shader draws its own backdrop.
 
 const vec3 kLime = vec3(0.89, 0.23, 0.38);  // the rose's petal-tip pink
 const vec3 kGreen = vec3(0.48, 0.12, 0.24); // deep rose
@@ -132,7 +135,10 @@ float pill(vec2 pixel, vec2 from, vec2 to, float radius)
     return clamp(radius - length(pixel - vec2(along, a.y)) + 0.5, 0.0, 1.0);
 }
 
-vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24])
+// backdrop holds the per-game card when has_backdrop is true (its row 0 is the top of the
+// picture); otherwise the shader draws its own backdrop.
+vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
+                   sampler2D backdrop, bool has_backdrop)
 {
     bool calm = seconds >= 1000.0;
     if (calm)
@@ -146,11 +152,18 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24])
     Pick pick = Pick(-1, 0, vec2(0.0), 1.0);
     bool one_line = state[5] != 0u;
 
-    // ---- the backdrop: near black, a little lighter towards the top, lit faintly from the bar ----
-    vec3 color = mix(vec3(0.012, 0.015, 0.020), vec3(0.030, 0.038, 0.050), smoothstep(0.0, 1.0, uv.y));
-    vec2 glow_from = (pixel - vec2(mix(left, right, progress), 168.0 * unit)) / (size.y * vec2(1.6, 0.9));
-    color += kLime * 0.030 * exp(-dot(glow_from, glow_from) * 6.0);
-    color *= 1.0 - 0.35 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.0, 1.15)));
+    // ---- the backdrop: the card when one is bound, else near black, a little lighter towards
+    // the top, lit faintly from the bar ----
+    vec3 color;
+    if (has_backdrop)
+        color = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;
+    else
+    {
+        color = mix(vec3(0.012, 0.015, 0.020), vec3(0.030, 0.038, 0.050), smoothstep(0.0, 1.0, uv.y));
+        vec2 glow_from = (pixel - vec2(mix(left, right, progress), 168.0 * unit)) / (size.y * vec2(1.6, 0.9));
+        color += kLime * 0.030 * exp(-dot(glow_from, glow_from) * 6.0);
+        color *= 1.0 - 0.35 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.0, 1.15)));
+    }
 
     // ---- the name, top left ----
     pick_line(pick, kLineBrand, kInkBrand, pixel, vec2(left, size.y - 132.0 * unit), 15.0 * unit, 0.34);
