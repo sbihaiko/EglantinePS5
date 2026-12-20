@@ -54,6 +54,8 @@ extern "C" void eden_swap_session(int allowed) __attribute__((weak));
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "autostart.h"
+#include "primary_user_probe.h"
+#include "primary_user_probe_runtime.h"
 #include "devices.h"
 #include "diagnostics.h"
 #include "hud.h"
@@ -787,6 +789,12 @@ int main(int argc, char** argv) {
         // EDEN_AUTOSTART_GAME is read once here, after the env.txt files above applied, and its one
         // line goes to the log for every session, also one that never opens the home screen.
         const Eden::Autostart::Decision autostart = Eden::Autostart::Start(Eden::Report);
+        // EDEN_PRIMARY_USER_PROBE (issue #205) is read once here, after env.txt applies, and is
+        // off by default. It samples the primary Home/UI user candidates through the launcher and
+        // the game, which share this process, and stops when the process ends.
+        [[maybe_unused]] std::unique_ptr<Eden::PrimaryUserProbe::Probe> primary_user_probe;
+        if (Eden::PrimaryUserProbe::Read())
+            primary_user_probe = Eden::PrimaryUserProbe::Start();
 #ifdef PS5_NATIVE
         // EDEN_POORDS4_AUTO_RESTART is read once here, after env.txt applies and after elevation
         // gave storage access. When on and PoorDS4's record names an app-close stop, the app sends

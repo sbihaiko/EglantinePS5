@@ -389,6 +389,9 @@ else()
     # EDEN_AUTOSTART_GAME's parse and boot decision (autostart.h), written with assert().
     add_executable(eden-autostart-check "${EDEN_PORT_DIR}/autostart_check.cpp")
     target_compile_options(eden-autostart-check PRIVATE -UNDEBUG)
+    # The primary Home/UI user probe's log format, parsers and debounce (primary_user_probe.h).
+    add_executable(eden-primary-user-probe-check "${EDEN_PORT_DIR}/primary_user_probe_check.cpp")
+    target_compile_options(eden-primary-user-probe-check PRIVATE -UNDEBUG)
     # Frame generation refused while Lossless.dll is missing (frame_gen_gate.h), with assert().
     add_executable(eden-frame-gen-gate-check "${EDEN_PORT_DIR}/frame_gen_gate_check.cpp")
     target_compile_options(eden-frame-gen-gate-check PRIVATE -UNDEBUG)
@@ -448,6 +451,7 @@ target_include_directories(eden-headless PRIVATE "${PORT_BUILD_DIR}/version")
 target_link_libraries(eden-headless PRIVATE core eden-pad)
 # A game's text entry on the PS5's own on-screen keyboard (system_keyboard.h, keyboard_applet.h).
 target_sources(eden-headless PRIVATE "${EDEN_PORT_DIR}/system_keyboard.cpp")
+target_sources(eden-headless PRIVATE "${EDEN_PORT_DIR}/primary_user_probe_runtime.cpp")
 target_sources(eden-headless PRIVATE "${EDEN_PORT_DIR}/multiplayer.cpp")
 target_include_directories(eden-headless BEFORE PRIVATE "${MULTIPLAYER_SOCKET_HEADERS}" "${MULTIPLAYER_OUTPUT}")
 if(PS5_NATIVE)
