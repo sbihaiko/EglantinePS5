@@ -23,6 +23,7 @@
 #include "preferences.h"
 #include "diagnostics.h"
 #include "display_refresh.h"
+#include "startup_frame_trace.h"
 #include "graphics.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
@@ -377,6 +378,8 @@ public:
                                         hud_fields.load(std::memory_order_relaxed));
         if (hud_enabled.load(std::memory_order_relaxed)) DrawHud(text.data(), false);
         Check(eglSwapBuffers(display, surface), "eglSwapBuffers");
+        Eden::StartupFrameTrace::FramePresented("OpenGL", "game");
+        Eden::StartupFrameTrace::FirstGameFrameShown("OpenGL");
     }
     void PresentLoading() {
         const double now = Now();
@@ -390,6 +393,7 @@ public:
         }
         Check(eglSwapBuffers(display, surface), "loading swap");
         if (loading_frames++ < 4) std::printf("EDEN_LOADING frame=%u scene=%d\n", loading_frames, !loading_failed);
+        Eden::StartupFrameTrace::FramePresented("OpenGL", "loading");
     }
     // idle: the GPU thread has no game commands waiting (hud.h, LoadingPace).
     bool LoadingTick(bool idle) {
