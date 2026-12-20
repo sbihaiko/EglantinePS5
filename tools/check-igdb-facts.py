@@ -118,6 +118,27 @@ if "python3 -B tools/check-igdb-facts.py" not in WORKFLOW.read_text():
 if "tools/check-igdb-facts.py" not in HOST.read_text():
     sys.exit("tools/build-headless-host.sh does not run check-igdb-facts.py")
 
+# The loading screen reads only the cache, through the launcher's services interface.
+SERVICES_HPP = ROOT / "headless" / "eglantineps5" / "pe" / "ui" / "services.hpp"
+LAUNCHER_CPP = ROOT / "headless" / "eglantineps5" / "pe" / "ui" / "launcher.cpp"
+LAUNCHER_HPP = ROOT / "headless" / "eglantineps5" / "pe" / "ui" / "launcher.hpp"
+if "virtual bool game_facts(" not in squash(SERVICES_HPP.read_text()):
+    sys.exit("headless/eglantineps5/pe/ui/services.hpp does not declare game_facts")
+if "bool EdenServices::game_facts(" not in squash(services_code):
+    sys.exit("headless/eglantineps5/eden_services.cpp does not implement game_facts")
+game_facts_body = services_code.split("bool EdenServices::game_facts(", 1)[-1].split("}", 1)[0]
+if "Eden::Igdb::Enabled()" not in game_facts_body or "Eden::Igdb::ReadFacts(" not in game_facts_body:
+    sys.exit("EdenServices::game_facts does not read the IGDB cache behind EDEN_IGDB_FACTS")
+if "Prefetch(" in game_facts_body or "Eden::Igdb::Stop" in game_facts_body:
+    sys.exit("EdenServices::game_facts starts or stops the network fetch")
+if "launch_facts_" not in LAUNCHER_HPP.read_text():
+    sys.exit("headless/eglantineps5/pe/ui/launcher.hpp does not hold the launch facts")
+launcher_code = squash(LAUNCHER_CPP.read_text())
+if "services_.game_facts(cover, &launch_facts_)" not in launcher_code:
+    sys.exit("headless/eglantineps5/pe/ui/launcher.cpp does not read the facts when a game starts")
+if "launch_facts_" not in launcher_code.split("void Launcher::draw_launch(", 1)[-1].split("void Launcher::draw(", 1)[0]:
+    sys.exit("headless/eglantineps5/pe/ui/launcher.cpp does not draw the facts on the loading screen")
+
 print("IGDB facts cache PASS: year, developer, publisher, platforms and portrait cover are cached "
       "next to the cover, missing fields stay absent, the credential stays out of logs and cache, "
       "a game start never waits on the network, and EDEN_IGDB_FACTS is read once and off by default")

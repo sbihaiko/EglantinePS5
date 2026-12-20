@@ -213,6 +213,8 @@ void Launcher::launch_game(const std::string &file, const std::string &title, co
     selected_game_ = services_.game_path(file);
     launch_title_ = title;
     launch_cover_ = cover;
+    launch_facts_ = {};
+    services_.game_facts(cover, &launch_facts_);
     launch_.start(th().launch_seconds);
     press_ = 1.0f;
     cue(Cue::launch);
@@ -492,6 +494,18 @@ void Launcher::draw_update_notice(Canvas &c)
     list.pop_opacity();
 }
 
+static std::string FactsLine(const GameFacts &facts)
+{
+    std::string line;
+    for (const std::string *part : {&facts.year, &facts.developer, &facts.publisher, &facts.platforms})
+    {
+        if (part->empty()) continue;
+        if (!line.empty()) line += "  |  ";
+        line += *part;
+    }
+    return line;
+}
+
 void Launcher::draw_launch(Canvas &c)
 {
     const float t = launch_.progress();
@@ -511,6 +525,9 @@ void Launcher::draw_launch(Canvas &c)
     text(c, tr("STARTING"), 960.0f, 668.0f, th().size_small, th().accent, Align::center, 4.0f);
     text_fit(c, launch_title_, 960.0f, 716.0f, th().size_heading, th().title, 1300.0f,
              Align::center);
+    const std::string facts_line = FactsLine(launch_facts_);
+    if (!facts_line.empty())
+        text_fit(c, facts_line, 960.0f, 764.0f, th().size_small, th().copy, 1300.0f, Align::center);
     c.list.pop_transform();
     c.list.pop_opacity();
 }

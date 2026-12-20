@@ -591,6 +591,18 @@ std::optional<std::int64_t> EdenServices::ask_seed(std::int64_t current, const s
     return Eden::RngSeedFromText(Common::UTF16ToUTF8(answer.text));
 }
 
+bool EdenServices::game_facts(const std::string& cover, pe::ui::GameFacts* facts) {
+    if (!Eden::Igdb::Enabled() || cover.empty()) return false;
+    Eden::Igdb::Facts parsed;
+    if (!Eden::Igdb::ReadFacts(cover, &parsed)) return false;
+    facts->year = parsed.year > 0 ? std::to_string(parsed.year) : std::string();
+    facts->developer = parsed.developer;
+    facts->publisher = parsed.publisher;
+    for (const std::string& platform : parsed.platforms)
+        facts->platforms += (facts->platforms.empty() ? "" : ", ") + platform;
+    return true;
+}
+
 bool EdenServices::game_needs_prepare(const std::string& file) {
     // Only a game on an NFS share is read first: a USB or NTFS disk answers at once.
     return IsFolderGame(file) && RomPath(file).rfind("/nfs/", 0) == 0;
