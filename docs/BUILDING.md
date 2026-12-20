@@ -228,6 +228,12 @@ the build step's limit (315 minutes), ccache is still saved, and running the wor
 continues from there. A pull request starts from `main`'s caches and, when it builds, saves no
 ccache of its own.
 
+The time zone archive itself is kept in the repository at
+`Eglantine/externals/nx_tzdb/archive/`, and `tools/fetch-tzdb.sh` checks it against the SHA-512 that
+`Eglantine/cpmfile.json` pins. git.eden-emu.dev refuses some GitHub-hosted runners with HTTP 403
+(#230), so a build needs no download from that host. When the pin moves to a new version, replace
+the archive in that folder with the new one.
+
 GitHub drops a cache that nobody used for a week, and `main` is only built by hand, so ccache has
 a second source: `ccache-u24.tar`, a file of the `build-cache` release. A run that finds no ccache
 downloads it. To replace it, start the workflow on `main` by hand with "snapshot" ticked;
