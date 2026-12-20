@@ -66,6 +66,7 @@ add_executable(video_core_tests
     nx2_port_3217.cpp
     nx2_port_3231.cpp
     nx2_port_write_serial.cpp
+    nx2_render_flags.cpp
     nx2_render_flush.cpp
     nx2_render_follower.cpp
     nx2_split_wait.cpp
