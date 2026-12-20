@@ -48,9 +48,11 @@ The switch is turned on only for the console spike.
 
 ## Deadlines, sizes and parsing limits
 
-- Connect deadline: `kConnectTimeoutMs = 5000` ms (`CURLOPT_CONNECTTIMEOUT_MS`).
-- Total deadline: `kTotalTimeoutMs = 15000` ms (`CURLOPT_TIMEOUT_MS` plus the monotonic
-  check across redirect hops).
+- Connect deadline: `kConnectTimeoutMs = 5000` ms (`CURLOPT_CONNECTTIMEOUT_MS`), capped
+  by the time left for the whole fetch.
+- Total deadline: `kTotalTimeoutMs = 15000` ms across redirect hops. Each request gets the
+  remaining milliseconds as `CURLOPT_TIMEOUT_MS`, and the monotonic check rejects a fetch
+  whose redirect chain runs past the deadline.
 - Response size: `kMaxResponseBytes = 262144` bytes (256 KiB), enforced in the write
   callback and rechecked before parsing. `CURLOPT_MAXFILESIZE_LARGE` is also set.
 - CSV limits: at most 4096 data rows, 64 columns, 1024 bytes per field, 64 bytes per

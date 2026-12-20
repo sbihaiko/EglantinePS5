@@ -5,6 +5,7 @@
 #include "sheet_log.h"
 #include "sheet_policy.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -177,10 +178,13 @@ class SheetClient {
             if (before >= deadline) {
                 return fail(Failure::DeadlineExceeded, 0, 0, "deadline_before_request");
             }
+            const std::int64_t remaining_ms = deadline - before;
             TransportRequest request;
             request.url = current_url;
-            request.connect_timeout_ms = kConnectTimeoutMs;
-            request.total_timeout_ms = kTotalTimeoutMs;
+            request.connect_timeout_ms =
+                static_cast<int>(std::min<std::int64_t>(kConnectTimeoutMs, remaining_ms));
+            request.total_timeout_ms =
+                static_cast<int>(std::min<std::int64_t>(kTotalTimeoutMs, remaining_ms));
             request.max_response_bytes = kMaxResponseBytes;
             request.user_agent = kUserAgent;
             request.ca_source = config_.ca_source;
