@@ -5,6 +5,10 @@
 #ifdef EDEN_MKW_DIAGNOSTICS
 #define MKW_DIAGNOSTIC_INPUT 1
 #endif
+// TEST BUILD ONLY (#38 OoT session): scripted input and one-shot frame captures in a release build.
+#ifndef MKW_DIAGNOSTIC_INPUT
+#define MKW_DIAGNOSTIC_INPUT 1
+#endif
 #if defined(EDEN_DEV_ROM_ID) || defined(MKW_DIAGNOSTIC_INPUT)
 #include "development_input.h"
 #endif
@@ -2412,6 +2416,11 @@ int main(int argc, char** argv) {
                         }
                         if (const auto sample = development_input.Sample(command_now))
                             pad->Consume({&*sample, 1});
+                        if (command_poll == 0) {  // TEST BUILD ONLY: capture-once.txt asks for one frame capture.
+                            std::error_code capture_error;
+                            if (std::filesystem::remove(Eden::AppFile("capture-once.txt"), capture_error))
+                                window.CaptureNextFrame(system.GPU().Renderer(), [] {});
+                        }
                         // The guest's Minus going down and up, with how long the state before it
                         // lasted: the touchpad's tap and long press (headless/pad.cpp) on real timing.
                         {
