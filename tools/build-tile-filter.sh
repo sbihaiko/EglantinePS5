@@ -7,6 +7,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 sdk=${PS5_PAYLOAD_SDK:-"$root/../ps5-native-app-boilerplate/.deps/native/ps5-payload-sdk"}
 sqlite="$root/.deps/sqlite-amalgamation-3550000"
 output=${TILE_FILTER_ELF:-"$root/build/tile-filter/tile-filter.elf"}
+restore_output=${TILE_FILTER_RESTORE_ELF:-"$root/build/tile-filter/tile-filter-restore.elf"}
 test -x "$sdk/bin/prospero-clang" || {
     echo "Missing the pinned PS5 Payload SDK v0.42 at $sdk; run make deps" >&2
     exit 1
@@ -32,6 +33,9 @@ make -s -C "$root/headless/tile_filter" \
     PS5_PAYLOAD_SDK="$sdk" \
     SQLITE_DIR="$sqlite" \
     PACBREW_DIR="$pacbrew" \
-    OUTPUT="$output"
+    OUTPUT="$output" \
+    RESTORE_OUTPUT="$restore_output"
 python3 -B "$root/tools/validate-loader-elf.py" "$output"
+python3 -B "$root/tools/validate-loader-elf.py" "$restore_output"
 echo "Built tile-filter ELF: $output"
+echo "Built tile-filter restore ELF: $restore_output"

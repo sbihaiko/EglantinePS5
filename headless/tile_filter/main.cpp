@@ -2,9 +2,11 @@
 // Resident tile filter payload entry point (spec #195, issue #203).
 #include "../env_file.h"
 #include "../visibility_scan.h"
+#include "../visibility_write.h"
 #include "inspect.h"
 #include "sheet_elf.h"
 #include "sheet_ps5.h"
+#include "single_write.h"
 #include "switch.h"
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +28,29 @@ void ApplyEnvFiles()
         for (const Eden::EnvFile::Entry& entry : entries)
             setenv(entry.name.c_str(), entry.value.c_str(), 1);
     }
+}
+
+int RunWriteMode()
+{
+    if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityWrite::kSwitch))) {
+        std::fprintf(stderr, "tile-filter: visibility write is off (set %s=1 to write)\n",
+                     Eden::VisibilityWrite::kSwitch);
+        return 0;
+    }
+    const char* const database = std::getenv(Eden::TileFilter::kDatabaseSwitch);
+    const char* const output = std::getenv(Eden::TileFilter::kOutputSwitch);
+    const char* const suffix = std::getenv(Eden::VisibilityWrite::kUserSwitch);
+    const char* const title = std::getenv(Eden::VisibilityWrite::kTitleSwitch);
+    Eden::TileFilter::SingleWriteOptions options;
+    options.database_path = (database != nullptr && database[0] != '\0')
+                                ? database
+                                : Eden::TileFilter::kDefaultDatabase;
+    options.output_dir = (output != nullptr && output[0] != '\0')
+                             ? output
+                             : Eden::TileFilter::kDefaultOutputDir;
+    options.suffix = suffix != nullptr ? suffix : "";
+    options.title_id = title != nullptr ? title : "";
+    return Eden::TileFilter::RunSingleTileWrite(options);
 }
 
 int RunFetchMode(const char* elf_path)
@@ -60,6 +85,9 @@ int main(int argc, char** argv)
     }
     if (std::strcmp(mode, Eden::TileFilter::kFetchMode) == 0) {
         return RunFetchMode(argc > 0 ? argv[0] : "");
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kWriteMode) == 0) {
+        return RunWriteMode();
     }
     if (std::strcmp(mode, Eden::TileFilter::kInspectMode) != 0) {
         std::fprintf(stderr, "tile-filter: unsupported EDEN_TILE_FILTER mode: %s\n", mode);

@@ -5,6 +5,7 @@
 
 #include "visibility_plan.h"
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,20 +69,191 @@ public:
     virtual void Rollback() = 0;
 };
 
-inline TargetError ValidateTarget(std::string_view, std::string_view, Target&) {
-    return TargetError::bad_suffix;
+namespace detail {
+
+inline bool IsIdentifierChar(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
-inline std::string SelectSql(const Target&) { return {}; }
+inline bool IsDigit(char c) { return c >= '0' && c <= '9'; }
 
-inline std::string UpdateSql(const Target&) { return {}; }
+inline bool IsBinary(int value) { return value == kHidden || value == kVisible; }
 
-inline std::string SerializeJournal(const Journal&) { return {}; }
+} // namespace detail
 
-inline bool ParseJournal(std::string_view, Journal&) { return false; }
+inline TargetError ValidateTarget(std::string_view suffix, std::string_view title_id, Target& target) {
+    if (suffix.empty() || suffix.size() > 64) return TargetError::bad_suffix;
+    for (char c : suffix)
+        if (!detail::IsIdentifierChar(c)) return TargetError::bad_suffix;
+    if (title_id.size() != 9) return TargetError::bad_title;
+    const std::string_view prefix = title_id.substr(0, 4);
+    if (prefix != "PPSA" && prefix != "CUSA") return TargetError::bad_title;
+    for (std::size_t i = 4; i < title_id.size(); ++i)
+        if (!detail::IsDigit(title_id[i])) return TargetError::bad_title;
+    if (VisibilityPlan::IsProtected(title_id)) return TargetError::protected_title;
+    target.suffix = std::string(suffix);
+    target.table = "tbl_iconinfo_" + target.suffix;
+    target.title_id = std::string(title_id);
+    return TargetError::none;
+}
 
-inline Report SingleTileWrite(Store&, const std::string&, const Target&) { return {}; }
+inline std::string SelectSql(const Target& target) {
+    return "SELECT visible FROM " + target.table + " WHERE " + kKeyColumn + " = ?1";
+}
 
-inline Report RestoreFromJournal(Store&, const Journal&) { return {}; }
+inline std::string UpdateSql(const Target& target) {
+    return "UPDATE " + target.table + " SET visible = ?1 WHERE " + kKeyColumn + " = ?2 AND visible = ?3";
+}
+
+inline std::string SerializeJournal(const Journal& journal) {
+    std::string text = std::string(kJournalHeader) + "\n";
+    text += "database=" + journal.database + "\n";
+    text += "snapshot=" + journal.snapshot + "\n";
+    text += "suffix=" + journal.target.suffix + "\n";
+    text += "title_id=" + journal.target.title_id + "\n";
+    text += "old_visible=" + std::to_string(journal.old_visible) + "\n";
+    text += "new_visible=" + std::to_string(journal.new_visible) + "\n";
+    text += "end\n";
+    return text;
+}
+
+inline bool ParseJournal(std::string_view text, Journal& journal) {
+    std::vector<std::string_view> lines;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) return false;
+        lines.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    constexpr std::string_view kKeys[] = {"database", "snapshot", "suffix",
+                                          "title_id", "old_visible", "new_visible"};
+    constexpr std::size_t kFieldLines = sizeof(kKeys) / sizeof(kKeys[0]);
+    if (lines.size() != kFieldLines + 2 || lines.front() != kJournalHeader || lines.back() != "end")
+        return false;
+    std::string_view values[kFieldLines];
+    for (std::size_t i = 0; i < kFieldLines; ++i) {
+        const std::string prefix = std::string(kKeys[i]) + "=";
+        const std::string_view line = lines[i + 1];
+        if (line.substr(0, prefix.size()) != prefix) return false;
+        values[i] = line.substr(prefix.size());
+    }
+    if (values[0].empty() || values[1].empty()) return false;
+    const auto binary = [](std::string_view value, int& out) {
+        if (value == "0") out = kHidden;
+        else if (value == "1") out = kVisible;
+        else return false;
+        return true;
+    };
+    if (!binary(values[4], journal.old_visible) || !binary(values[5], journal.new_visible))
+        return false;
+    if (ValidateTarget(values[2], values[3], journal.target) != TargetError::none) return false;
+    journal.database = std::string(values[0]);
+    journal.snapshot = std::string(values[1]);
+    return true;
+}
+
+inline Report SingleTileWrite(Store& store, const std::string& database, const Target& target) {
+    Report report;
+    std::vector<int> before;
+    if (!store.ReadRows(target, before) || before.size() != 1 || !detail::IsBinary(before[0]))
+        return report;
+    report.old_visible = before[0];
+    if (report.old_visible == kHidden) {
+        report.result = Result::ok;
+        report.noop = true;
+        return report;
+    }
+    if (!store.Snapshot(report.snapshot)) {
+        report.result = Result::snapshot_failed;
+        return report;
+    }
+    Journal journal;
+    journal.database = database;
+    journal.snapshot = report.snapshot;
+    journal.target = target;
+    journal.old_visible = report.old_visible;
+    journal.new_visible = kHidden;
+    if (!store.WriteJournal(journal)) {
+        report.result = Result::journal_failed;
+        return report;
+    }
+    if (!store.Begin()) {
+        report.result = Result::transaction_failed;
+        return report;
+    }
+    int changed = 0;
+    if (!store.UpdateVisible(target, kHidden, report.old_visible, changed)) {
+        store.Rollback();
+        report.result = Result::transaction_failed;
+        return report;
+    }
+    if (changed != 1) {
+        store.Rollback();
+        report.result = Result::rows_changed_mismatch;
+        return report;
+    }
+    if (!store.Commit()) {
+        store.Rollback();
+        report.result = Result::commit_failed;
+        return report;
+    }
+    std::vector<int> after;
+    if (!store.ReadRows(target, after) || after.size() != 1) {
+        report.result = Result::verify_failed;
+        return report;
+    }
+    report.read_back = after[0];
+    report.result = after[0] == kHidden ? Result::ok : Result::verify_failed;
+    return report;
+}
+
+inline Report RestoreFromJournal(Store& store, const Journal& journal) {
+    Report report;
+    std::vector<int> current;
+    if (!store.ReadRows(journal.target, current) || current.size() != 1 ||
+        !detail::IsBinary(current[0]))
+        return report;
+    report.old_visible = current[0];
+    if (current[0] == journal.old_visible) {
+        report.result = Result::ok;
+        report.noop = true;
+        report.read_back = current[0];
+        return report;
+    }
+    if (current[0] != journal.new_visible) return report;
+    if (!store.Snapshot(report.snapshot)) {
+        report.result = Result::snapshot_failed;
+        return report;
+    }
+    if (!store.Begin()) {
+        report.result = Result::transaction_failed;
+        return report;
+    }
+    int changed = 0;
+    if (!store.UpdateVisible(journal.target, journal.old_visible, journal.new_visible, changed)) {
+        store.Rollback();
+        report.result = Result::transaction_failed;
+        return report;
+    }
+    if (changed != 1) {
+        store.Rollback();
+        report.result = Result::rows_changed_mismatch;
+        return report;
+    }
+    if (!store.Commit()) {
+        store.Rollback();
+        report.result = Result::commit_failed;
+        return report;
+    }
+    std::vector<int> after;
+    if (!store.ReadRows(journal.target, after) || after.size() != 1) {
+        report.result = Result::verify_failed;
+        return report;
+    }
+    report.read_back = after[0];
+    report.result = after[0] == journal.old_visible ? Result::ok : Result::verify_failed;
+    return report;
+}
 
 } // namespace Eden::VisibilityWrite

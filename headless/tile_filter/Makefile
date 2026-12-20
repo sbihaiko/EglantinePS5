@@ -13,6 +13,7 @@ ROOT := ../..
 SQLITE_DIR ?= $(ROOT)/.deps/sqlite-amalgamation-3550000
 PACBREW_DIR ?= $(ROOT)/.deps/pacbrew-0.40.2/opt/ps5-payload-sdk/target/user/homebrew
 OUTPUT ?= $(ROOT)/build/tile-filter/tile-filter.elf
+RESTORE_OUTPUT ?= $(ROOT)/build/tile-filter/tile-filter-restore.elf
 WORK := $(dir $(OUTPUT))
 LLD ?= ld.lld-18
 OBJCOPY ?= llvm-objcopy-18
@@ -58,13 +59,22 @@ CONSOLE_CURL_RENAMES := --redefine-sym fcntl=__wrap_fcntl --redefine-sym __real_
 	$(foreach name,$(CONSOLE_CURL_OWN),--redefine-sym $(name)=console_curl_$(name))
 
 OBJECTS := $(WORK)main.o $(WORK)inspect.o $(WORK)sqlite3.o $(WORK)sheet_ps5.o \
-	$(WORK)curl_console.o $(WORK)self_update_sha256.o
+	$(WORK)curl_console.o $(WORK)self_update_sha256.o $(WORK)single_write.o
+RESTORE_OBJECTS := $(WORK)restore_main.o $(WORK)single_write.o $(WORK)sqlite3.o
 
 .PHONY: all clean
 
-all: $(OUTPUT)
+all: $(OUTPUT) $(RESTORE_OUTPUT)
 
-$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h
+$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h
+	@mkdir -p -- $(@D)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(WORK)single_write.o: single_write.cpp single_write.h switch.h ../visibility_write.h ../visibility_plan.h
+	@mkdir -p -- $(@D)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(WORK)restore_main.o: restore_main.cpp single_write.h switch.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
@@ -94,6 +104,9 @@ $(WORK)sqlite3.o: $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h
 
 $(OUTPUT): $(OBJECTS)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(RESTORE_OUTPUT): $(RESTORE_OBJECTS)
+	$(CXX) $(LDFLAGS) -o $@ $^
 
 clean:
 	rm -rf -- $(WORK)

@@ -29,5 +29,10 @@ inline constexpr const char* kNativeSwitch = "EDEN_VISIBILITY_NATIVE";
 inline constexpr const char* kForwarderRoot = "/data/homebrew";
 inline constexpr const char* kSnapshotFile = "app-snapshot.db";
 inline constexpr const char* kLogFile = "inspect.log";
+// The single-tile write (issue #208) runs in write mode only, and only when EDEN_VISIBILITY_WRITE is on.
+inline constexpr const char* kWriteMode = "write";
+inline constexpr const char* kWriteSnapshotPrefix = "visibility-write-snapshot-";
+inline constexpr const char* kWriteJournalFile = "visibility-write.journal";
+inline constexpr const char* kWriteLogFile = "visibility-write.log";
 
 } // namespace Eden::TileFilter

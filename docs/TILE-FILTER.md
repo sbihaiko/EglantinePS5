@@ -40,13 +40,16 @@ The output is `build/tile-filter/tile-filter.elf`.
 
 | Switch | Read once at start | Default | Values |
 |---|---|---|---|
-| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; any other value: exit 2 |
+| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; any other value: exit 2 |
 | `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
 | `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
 | `EDEN_VISIBILITY_CATALOG` | yes | unset | local catalog file of the plan (roots, console users, games) |
 | `EDEN_VISIBILITY_CSV` | yes | unset | cached matrix export (CSV) that the plan reads |
 | `EDEN_VISIBILITY_NATIVE` | yes | unset (off) | unset, empty or `0`: native games are not planned; any other value: the `native` catalog lines map game keys to native title IDs |
+| `EDEN_VISIBILITY_WRITE` | yes | unset (off) | unset, empty or `0`: the write mode does nothing; any other value: `write` sets `visible = 0` on one row |
+| `EDEN_VISIBILITY_WRITE_USER` | yes | unset | the table suffix `<suffix>` of `tbl_iconinfo_<suffix>` for the one test user |
+| `EDEN_VISIBILITY_WRITE_TITLE` | yes | unset | the forwarder title ID of the one tile, for example `PPSA99200` |
 
 The payload applies the same `env.txt` files as the app, in the same order, before it reads the
 switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -172,3 +175,30 @@ owner must supply them before the list can cover them.
 A forwarder folder without a `system_or_core` value in `forwarder.json` stays unknown. The
 current forwarder writer does not write that value, so no tile maps until the writer adds it.
 Host tests: `headless/visibility_plan_check.cpp`.
+
+## Single-tile write and restore (issue #208)
+
+**Current status.** The write, the journal and the restore ELF exist, and the host check
+`headless/visibility_write_check.cpp` passes. No console session has run the write or the restore.
+
+`EDEN_TILE_FILTER=write` with `EDEN_VISIBILITY_WRITE=1` sets `visible = 0` on one row. The row is
+the tile `EDEN_VISIBILITY_WRITE_TITLE` in the table `tbl_iconinfo_<EDEN_VISIBILITY_WRITE_USER>`.
+The key column is `titleId`, as in the documented 13.60 layout. Firmware 11.20 has not confirmed
+this layout on a console. The write opens the database read-write and never creates a table.
+
+The write runs in this order:
+
+1. It reads the row. It stops unless exactly one row has the key and holds `0` or `1`. A row that
+   already holds `0` causes no snapshot, no journal and no write.
+2. It takes a `sqlite3_backup` snapshot, `visibility-write-snapshot-<epoch>.db`. It runs
+   `integrity_check`, flushes the file and renames it into place.
+3. It writes `visibility-write.journal` with the database path, the snapshot path, the table
+   suffix, the title ID and the old value. It flushes the file before the write.
+4. It runs `BEGIN IMMEDIATE`, then `UPDATE ... SET visible = 0 WHERE titleId = ? AND visible = <old>`.
+   It commits only when exactly one row changed. The statement changes no other column.
+5. It reads the row back and appends the result to `visibility-write.log`.
+
+The restore ELF `tile-filter-restore.elf` reads `visibility-write.journal` and sets the old value
+back. It takes a snapshot first. It leaves the row alone when the row already holds the old value.
+It refuses when the row holds neither value. It reads the database path from the journal, so it
+needs no `env.txt` switch. Each write replaces the journal, so one restore undoes the last write only.
