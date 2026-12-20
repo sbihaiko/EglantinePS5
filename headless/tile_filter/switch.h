@@ -10,6 +10,11 @@ inline constexpr const char* kModeSwitch = "EDEN_TILE_FILTER";
 inline constexpr const char* kDatabaseSwitch = "EDEN_TILE_FILTER_DB";
 inline constexpr const char* kOutputSwitch = "EDEN_TILE_FILTER_OUT";
 inline constexpr const char* kInspectMode = "inspect";
+// EDEN_TILE_FILTER=fetch runs one HTTPS fetch of the pinned sheet export and logs it. The sheet
+// is named by the two switches below; EDEN_TILE_FILTER_FETCH must also be set, as for the poller.
+inline constexpr const char* kFetchMode = "fetch";
+inline constexpr const char* kSheetIdSwitch = "EDEN_TILE_FILTER_SHEET_ID";
+inline constexpr const char* kGidSwitch = "EDEN_TILE_FILTER_GID";
 // The documented path of the console's tile database. EDEN_TILE_FILTER_DB overrides it if the
 // firmware 11.20 layout differs.
 inline constexpr const char* kDefaultDatabase = "/system_data/priv/mms/app.db";

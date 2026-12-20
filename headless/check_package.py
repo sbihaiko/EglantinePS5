@@ -64,6 +64,8 @@ def check():
     assert lapy['elf_sha256'] == digest(APP / 'lapy.elf')
     assert (APP / 'lapy.elf').read_bytes()[:6] == b'\x7fELF\x02\x01'
     assert (APP / 'tile-filter.elf').read_bytes()[:6] == b'\x7fELF\x02\x01'
+    tile_filter = (APP / 'tile-filter.elf').read_bytes()
+    assert b'TILE_FILTER_FETCH' in tile_filter and b'CA_LIST.cer' in tile_filter, 'tile filter ELF lacks the sheet fetch'
     assert (APP / 'primary-user-probe.elf').read_bytes()[:6] == b'\x7fELF\x02\x01'
     sound = (APP / 'sce_sys/snd0.at9').read_bytes()
     assert len(sound) <= 2 * 1024 * 1024 and sound[:4] == b'RIFF' and sound[8:12] == b'WAVE'

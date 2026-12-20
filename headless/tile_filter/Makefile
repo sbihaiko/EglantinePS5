@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Resident tile filter payload (spec #195, issue #203).
-# Built with the pinned PS5 Payload SDK v0.42 (tools/deps.json) and the pinned SQLite 3.55.0
-# amalgamation. The compiler options below are pinned build options.
+# Resident tile filter payload (spec #195, issues #203 and #229).
+# Built with the pinned PS5 Payload SDK v0.42 (tools/deps.json), the pinned SQLite 3.55.0
+# amalgamation and the pinned PacBrew v0.40.2 libcurl, OpenSSL, zlib, zstd and libpsl. The
+# compiler options below are pinned build options.
 ifdef PS5_PAYLOAD_SDK
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 else
@@ -10,14 +11,28 @@ endif
 
 ROOT := ../..
 SQLITE_DIR ?= $(ROOT)/.deps/sqlite-amalgamation-3550000
+PACBREW_DIR ?= $(ROOT)/.deps/pacbrew-0.40.2/opt/ps5-payload-sdk/target/user/homebrew
 OUTPUT ?= $(ROOT)/build/tile-filter/tile-filter.elf
 WORK := $(dir $(OUTPUT))
+LLD ?= ld.lld-18
+OBJCOPY ?= llvm-objcopy-18
 
 ifeq ($(wildcard $(SQLITE_DIR)/sqlite3.c),)
 $(error Missing pinned SQLite 3.55.0 amalgamation at $(SQLITE_DIR); run make deps)
 endif
+ifeq ($(wildcard $(PACBREW_DIR)/lib/libcurl.a),)
+$(error Missing pinned PacBrew libcurl at $(PACBREW_DIR); run make deps)
+endif
+ifeq ($(wildcard $(PACBREW_DIR)/lib/libpsl.a),)
+$(error Missing pinned PacBrew libpsl at $(PACBREW_DIR); run make deps)
+endif
 
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I$(SQLITE_DIR)
+CURL_LIB := $(PACBREW_DIR)/lib/libcurl.a
+PSL_LIB := $(PACBREW_DIR)/lib/libpsl.a
+
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I$(SQLITE_DIR) \
+	-isystem $(PACBREW_DIR)/include
+CURL_CFLAGS := -std=c11 -O2 -w -DCURL_STATICLIB=1 -isystem $(PACBREW_DIR)/include
 SQLITE_CFLAGS := -std=c11 -O2 -w \
 	-DSQLITE_THREADSAFE=0 \
 	-DSQLITE_OMIT_LOAD_EXTENSION=1 \
@@ -29,13 +44,27 @@ SQLITE_CFLAGS := -std=c11 -O2 -w \
 	-DSQLITE_TEMP_STORE=3 \
 	-DSQLITE_USE_URI=1
 LDFLAGS := -Wl,--build-id=none
-OBJECTS := $(WORK)main.o $(WORK)inspect.o $(WORK)sqlite3.o
+LDLIBS := $(PACBREW_DIR)/lib/libssl.a $(PACBREW_DIR)/lib/libcrypto.a \
+	$(PACBREW_DIR)/lib/libzstd.a $(PACBREW_DIR)/lib/libz.a
+
+# The libc names console_curl.c stands in for. Each gets a console_curl_ name in the fetch
+# object, so the SDK's own definitions (dladdr, for one) do not clash. fcntl goes through the
+# wrapper for that object only; the inspect path keeps libc's fcntl. ZSTD_trace_* keep their
+# names, so the zstd archive resolves them to console_curl.c.
+CONSOLE_CURL_OWN := getaddrinfo freeaddrinfo gai_strerror gethostbyname getnameinfo fnmatch \
+	getpwuid_r _setjmp _longjmp openlog closelog dladdr if_nametoindex pipe2 recvmmsg sendmmsg \
+	popen pclose isatty mkstemp gmtime_r
+CONSOLE_CURL_RENAMES := --redefine-sym fcntl=__wrap_fcntl --redefine-sym __real_fcntl=fcntl \
+	$(foreach name,$(CONSOLE_CURL_OWN),--redefine-sym $(name)=console_curl_$(name))
+
+OBJECTS := $(WORK)main.o $(WORK)inspect.o $(WORK)sqlite3.o $(WORK)sheet_ps5.o \
+	$(WORK)curl_console.o $(WORK)self_update_sha256.o
 
 .PHONY: all clean
 
 all: $(OUTPUT)
 
-$(WORK)main.o: main.cpp inspect.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h
+$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
@@ -43,12 +72,28 @@ $(WORK)inspect.o: inspect.cpp inspect.h switch.h ../visibility_scan.h ../visibil
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
+$(WORK)sheet_ps5.o: sheet_ps5.cpp sheet_ps5.h sheet_fetch.h sheet_csv.h sheet_log.h sheet_policy.h ../update_check/console_curl.h
+	@mkdir -p -- $(@D)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(WORK)console_curl.o: ../update_check/console_curl.c ../update_check/console_curl.h
+	@mkdir -p -- $(@D)
+	$(CC) $(CURL_CFLAGS) -c -o $@ $<
+
+$(WORK)curl_console.o: $(WORK)console_curl.o $(CURL_LIB) $(PSL_LIB)
+	$(LLD) -r -o $(WORK)curl_console.raw.o $(WORK)console_curl.o $(CURL_LIB) $(PSL_LIB)
+	$(OBJCOPY) $(CONSOLE_CURL_RENAMES) $(WORK)curl_console.raw.o $@
+
+$(WORK)self_update_sha256.o: ../update_check/self_update_sha256.c ../update_check/self_update_sha256.h
+	@mkdir -p -- $(@D)
+	$(CC) $(CURL_CFLAGS) -c -o $@ $<
+
 $(WORK)sqlite3.o: $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h
 	@mkdir -p -- $(@D)
 	$(CC) $(SQLITE_CFLAGS) -c -o $@ $<
 
 $(OUTPUT): $(OBJECTS)
-	$(CXX) $(LDFLAGS) -o $@ $^
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 clean:
 	rm -rf -- $(WORK)
