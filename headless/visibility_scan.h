@@ -25,6 +25,7 @@ struct Catalog {
     std::vector<VisibilityPlan::StorageRoot> roots;
     std::vector<std::string> users;
     std::vector<VisibilityPlan::CatalogGame> games;
+    std::vector<VisibilityPlan::NativeGame> natives;
 };
 
 namespace detail {
@@ -87,8 +88,9 @@ inline const char* StatusName(VisibilityPlan::Status status) {
 
 } // namespace detail
 
-// One directive per line: "root <alias> <path>", "user <id>" or "game <key> <system> <ROM path>".
-// Blank lines and lines starting with # are ignored. Any other line rejects the catalog.
+// One directive per line: "root <alias> <path>", "user <id>", "game <key> <system> <ROM path>" or
+// "native <key> <title ID>". Blank lines and lines starting with # are ignored. Any other line
+// rejects the catalog.
 inline bool ParseCatalog(std::string_view text, Catalog& out) {
     out = Catalog{};
     while (!text.empty()) {
@@ -124,6 +126,13 @@ inline bool ParseCatalog(std::string_view text, Catalog& out) {
             const std::string_view system = detail::Trim(after_key.substr(0, third));
             if (key.empty() || system.empty() || rom.empty()) return false;
             out.games.push_back({std::string{key}, std::string{system}, std::string{rom}});
+        } else if (verb == "native") {
+            const std::size_t second = rest.find(' ');
+            if (second == std::string_view::npos) return false;
+            const std::string_view key = detail::Trim(rest.substr(0, second));
+            const std::string_view title = detail::Trim(rest.substr(second + 1));
+            if (key.empty() || !VisibilityPlan::detail::ValidNativeTitleId(title)) return false;
+            out.natives.push_back({std::string{key}, std::string{title}});
         } else {
             return false;
         }
@@ -171,6 +180,15 @@ inline std::vector<std::string> Report(const VisibilityPlan::Mapping& mapping,
             if (row.action == VisibilityPlan::Action::hidden) ++hidden;
             else if (row.action == VisibilityPlan::Action::visible) ++visible;
             else ++untouched;
+        }
+        // The plan rows follow the tile order, so row i belongs to tile i.
+        for (std::size_t i = 0; i < mapping.tiles.size() && i < plan.rows.size(); ++i) {
+            const VisibilityPlan::TileRow& tile = mapping.tiles[i];
+            if (!tile.native) continue;
+            lines.push_back("TILE_FILTER plan user=" + plan.user_id + " native game=" + tile.game_key +
+                            " title=" + tile.title_id +
+                            " action=" + detail::ActionName(plan.rows[i].action) +
+                            " reason=" + plan.rows[i].reason);
         }
         lines.push_back("TILE_FILTER plan user=" + plan.user_id + " changes hidden=" +
                         std::to_string(hidden) + " visible=" + std::to_string(visible) +

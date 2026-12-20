@@ -9,6 +9,7 @@ struct InspectOptions {
     std::string database_path;
     std::string output_dir;
     bool visibility_plan = false;
+    bool visibility_native = false;
     std::string visibility_catalog;
     std::string visibility_cache;
 };
