@@ -243,7 +243,11 @@ def console_games(ftp_factory, host, port):
     client = connect(ftp_factory, host, port)
     try:
         games = []
-        for name in sorted(n.rsplit("/", 1)[-1] for n in client.nlst(REMOTE)):
+        # The console FTP server has no NLST (502), so read LIST and take the last field of each
+        # line: "-rw-rw-rw- 1 1 0 12 Nov 08 20:09 a007a8cd.name". A cover name has no space.
+        lines = []
+        client.retrlines(f"LIST {REMOTE}", lines.append)
+        for name in sorted(line.split()[-1] for line in lines if line.strip()):
             if not name.endswith(".name") or not HASH.match(name[:-5]):
                 continue
             buffer = io.BytesIO()
