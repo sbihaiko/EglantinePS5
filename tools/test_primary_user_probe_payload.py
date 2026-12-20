@@ -3,7 +3,8 @@
 """Host test of the resident primary-user probe payload log fields (spec #195, issue #228).
 
 Compiles headless/primary_user_payload_check.cpp with the host C++ compiler and runs it. The check
-holds the expected log lines of the payload, the debounce rule and the switch reads. The test
+holds the expected log lines of the payload, the debounce rule, the shell switch read and the
+kernel record bounds. The test
 needs no console and no PS5 SDK.
 """
 import os

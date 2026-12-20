@@ -8,14 +8,17 @@
 #include <sys/sysctl.h>
 #include <sys/user.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -51,6 +54,11 @@ constexpr unsigned kEventsPerDrain = 16;
 constexpr std::size_t kOctetOwnerBytes = 256;
 // SCE_PAD_PORT_TYPE_STANDARD.
 constexpr std::int32_t kPadPortTypeStandard = 0;
+constexpr std::size_t kMinProcRecordBytes =
+    std::max({offsetof(kinfo_proc, ki_structsize) + sizeof(kinfo_proc::ki_structsize),
+              offsetof(kinfo_proc, ki_comm) + sizeof(kinfo_proc::ki_comm),
+              offsetof(kinfo_proc, ki_pid) + sizeof(kinfo_proc::ki_pid),
+              offsetof(kinfo_proc, ki_uid) + sizeof(kinfo_proc::ki_uid)});
 
 volatile std::sig_atomic_t g_stop = 0;
 
@@ -125,19 +133,20 @@ ShellSample ReadShellProcess(std::int64_t t_ms) {
         shell.rc = static_cast<std::uint32_t>(errno);
         return shell;
     }
-    const char* const end = buffer.data() + bytes;
-    for (const char* cursor = buffer.data(); cursor + sizeof(kinfo_proc) <= end;) {
-        const auto* process = reinterpret_cast<const kinfo_proc*>(cursor);
-        if (process->ki_structsize <= 0 ||
-            static_cast<std::size_t>(process->ki_structsize) < sizeof(kinfo_proc))
+    std::size_t offset = 0;
+    while (offset + kMinProcRecordBytes <= bytes) {
+        const auto* process = reinterpret_cast<const kinfo_proc*>(buffer.data() + offset);
+        if (!IsWalkableRecord(process->ki_structsize, offset, bytes, kMinProcRecordBytes))
             break;
-        cursor += process->ki_structsize;
-        if (IsShellProcess(process->ki_comm)) {
-            shell.process = process->ki_comm;
+        const std::string_view name{process->ki_comm,
+                                    strnlen(process->ki_comm, sizeof(process->ki_comm))};
+        if (IsShellProcess(name)) {
+            shell.process = std::string{name};
             shell.pid = process->ki_pid;
             shell.user = static_cast<std::int32_t>(process->ki_uid);
             break;
         }
+        offset += static_cast<std::size_t>(process->ki_structsize);
     }
     return shell;
 }
@@ -243,8 +252,6 @@ void DrainEvents(State& state) {
 }  // namespace
 
 int main() {
-    if (!ReadSwitch(kPayloadSwitch))
-        return 0;
     std::signal(SIGTERM, OnTerm);
     State state;
     state.shell_on = ReadSwitch(kShellSwitch);

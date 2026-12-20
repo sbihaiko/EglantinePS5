@@ -8,12 +8,11 @@ candidate signals from another process.
 
 1. Start `/data/homebrew/PPSA98515/primary-user-probe.elf` through Ariel `exec`. The payload is an
    ordinary ELF; do not use the payload loader (`hbldr`).
-2. The payload reads `EDEN_PRIMARY_USER_PAYLOAD` once at start. Unset, empty or `0` is off: the
-   payload exits with code `0` and writes nothing. Set it to `1` to run.
+2. The payload samples from start. It needs no switch.
 3. The payload runs until it receives a `TERM` signal, for example `kill <pid> TERM`.
 4. The payload exits with code `0` after `TERM`. It writes an `EDEN_PRIMARY_USER_STOP` line first.
-5. `EDEN_PRIMARY_USER_SHELL=1` adds the shell process user line. It is read once at start too, and
-   it is off when unset.
+5. `EDEN_PRIMARY_USER_SHELL=1` adds the shell process user line. The payload reads it once at
+   start. It is off when unset, empty or `0`.
 
 ## Log
 

@@ -14,12 +14,20 @@
 namespace Eden::PrimaryUserProbe {
 
 inline constexpr const char* kPayloadLogPath = "/data/eglantineps5/primary-user-probe.log";
-// The payload runs only when its switch is on. The shell read adds its own line on top of that.
-inline constexpr const char* kPayloadSwitch = "EDEN_PRIMARY_USER_PAYLOAD";
 inline constexpr const char* kShellSwitch = "EDEN_PRIMARY_USER_SHELL";
 
 inline bool ReadSwitch(const char* name, Lookup lookup = Getenv) {
     return Enabled(lookup(name));
+}
+
+// A kernel process record is walkable when its declared size covers the fields the walk reads
+// and ends inside the sysctl buffer. A declared size of zero or less would stop the walk.
+inline bool IsWalkableRecord(std::int64_t declared, std::size_t offset, std::size_t total,
+                             std::size_t min_size) {
+    if (declared < 0 || offset > total)
+        return false;
+    const auto size = static_cast<std::size_t>(declared);
+    return size >= min_size && size <= total - offset;
 }
 
 // The raw login user ids from sceUserServiceGetLoginUserIdList, read with no pad filter.
