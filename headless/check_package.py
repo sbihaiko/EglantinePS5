@@ -18,7 +18,7 @@ OUT = ROOT / 'build/headless-native'
 BASE_REQUIRED = {'eboot.bin', 'core-homebrew.nro', 'sce_module/libc.prx',
             'sce_sys/param.json', 'sce_sys/icon0.png', 'sce_sys/pic0.dds', 'sce_sys/pic1.dds',
             'sce_sys/snd0.at9', 'lapy.elf', 'lapy-manifest.json', 'licenses/Lapy-MIT.txt',
-            'self-updater.elf', 'forwarder/template/eboot.bin', 'forwarder/template/sce_module/libc.prx',
+            'self-updater.elf', 'tile-filter.elf', 'forwarder/template/eboot.bin', 'forwarder/template/sce_module/libc.prx',
             'licenses/ps5-forwarder-format-GPL-3.0.txt'}
 REQUIRED = set(BASE_REQUIRED)
 REQUIRED.update(p.relative_to(APP).as_posix() for p in (APP / 'ui').rglob('*') if p.is_file())
@@ -63,6 +63,7 @@ def check():
     assert lapy['protocol_sha256'] == LAPY_PROTOCOL_SHA256
     assert lapy['elf_sha256'] == digest(APP / 'lapy.elf')
     assert (APP / 'lapy.elf').read_bytes()[:6] == b'\x7fELF\x02\x01'
+    assert (APP / 'tile-filter.elf').read_bytes()[:6] == b'\x7fELF\x02\x01'
     sound = (APP / 'sce_sys/snd0.at9').read_bytes()
     assert len(sound) <= 2 * 1024 * 1024 and sound[:4] == b'RIFF' and sound[8:12] == b'WAVE'
     fixture((APP / 'core-homebrew.nro').read_bytes())

@@ -98,6 +98,9 @@ builds on the following projects, each under its own license.
 
 ## Platform and interface
 
+- **[SQLite](https://www.sqlite.org)** 3.55.0, public domain, fetched by `make deps`
+  (`tools/deps.json`) into `.deps/sqlite-amalgamation-3550000`. It is the pinned engine of the
+  resident tile filter inspect payload (`headless/tile_filter`, built into `tile-filter.elf`).
 - **[PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk)** by John
   Törnblom (ps5-payload-dev).
 - **[PS5 Native App Boilerplate](https://github.com/blackbearreloaded/ps5-native-app-boilerplate)**,

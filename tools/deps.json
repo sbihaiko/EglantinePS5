@@ -98,6 +98,16 @@
       "creates": ".deps/libsmb2-5.0.0/lib/init.c"
     },
     {
+      "name": "sqlite-amalgamation",
+      "about": "SQLite 3.55.0 amalgamation (public domain): the pinned engine of the resident tile filter inspect mode (headless/tile_filter)",
+      "kind": "archive",
+      "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+      "sha256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
+      "extract": ".deps/sqlite-amalgamation-3550000",
+      "strip": 1,
+      "creates": ".deps/sqlite-amalgamation-3550000/sqlite3.c"
+    },
+    {
       "name": "boilerplate",
       "about": "PS5 Native App Boilerplate: Payload SDK v0.42, runtime libc.prx and the native packaging tool",
       "kind": "git",

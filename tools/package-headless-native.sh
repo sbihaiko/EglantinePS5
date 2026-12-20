@@ -61,6 +61,12 @@ make -s -C "$root/headless/self_update_helper" PS5_PAYLOAD_SDK="$template/.deps/
     OUTPUT="$root/build/self-update/self-updater.elf"
 python3 "$root/tools/validate-loader-elf.py" "$root/build/self-update/self-updater.elf"
 cp "$root/build/self-update/self-updater.elf" "$app/self-updater.elf"
+# The resident tile filter (headless/tile_filter, spec #195 issue #203): an ordinary payload the
+# owner starts by hand through Ariel exec. It builds with the pinned PS5 Payload SDK v0.42 and
+# the pinned SQLite 3.55.0 amalgamation, and stays off until EDEN_TILE_FILTER=inspect is set.
+PS5_PAYLOAD_SDK="$template/.deps/native/ps5-payload-sdk" \
+    bash "$root/tools/build-tile-filter.sh"
+cp "$root/build/tile-filter/tile-filter.elf" "$app/tile-filter.elf"
 cp "$root/sce_sys/"{param.json,icon0.png,pic0.dds,pic1.dds,snd0.at9} "$app/sce_sys/"
 rm -rf "$app/ui"
 cp -a "$root/headless/eglantineps5/ui" "$app/ui"

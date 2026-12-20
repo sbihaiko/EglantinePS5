@@ -411,6 +411,7 @@ jobs:
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-smb-share.py
           python3 -B tools/test_start_samba_share.py
+          python3 -B tools/test_tile_filter_inspect.py
 
       # The same source tree `make test` builds (tools/build-headless-host.sh): the emulator
       # source copied to a scratch tree, so the port's own files sit beside it.
@@ -461,7 +462,7 @@ jobs:
           "$RUNNER_TEMP/build-host/bin/video_core_tests"
 
       - name: Run the tools Python tests
-        run: python3 -m unittest tools/test_deps_seed.py
+        run: python3 -m unittest tools/test_deps_seed.py tools/test_tile_filter_inspect.py
 
       # The posted map half of issue #61 exists only with the two switches GpuSplit::MaybeStart
       # reads once at start (nx2_map_consume.cpp); the case skips without them. Run its tag again

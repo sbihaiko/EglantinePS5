@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Switches and paths of the resident tile filter payload (spec #195, issue #203).
+// EDEN_TILE_FILTER is read once at start, before any work: unset, empty or 0 is off, and
+// "inspect" takes a read-only sqlite3_backup snapshot of the live app.db.
+#pragma once
+
+namespace Eden::TileFilter {
+
+inline constexpr const char* kModeSwitch = "EDEN_TILE_FILTER";
+inline constexpr const char* kDatabaseSwitch = "EDEN_TILE_FILTER_DB";
+inline constexpr const char* kOutputSwitch = "EDEN_TILE_FILTER_OUT";
+inline constexpr const char* kInspectMode = "inspect";
+// The documented path of the console's tile database. EDEN_TILE_FILTER_DB overrides it if the
+// firmware 11.20 layout differs.
+inline constexpr const char* kDefaultDatabase = "/system_data/priv/mms/app.db";
+inline constexpr const char* kDefaultOutputDir = "/data/eglantineps5/tile-filter";
+inline constexpr const char* kSnapshotFile = "app-snapshot.db";
+inline constexpr const char* kLogFile = "inspect.log";
+
+} // namespace Eden::TileFilter

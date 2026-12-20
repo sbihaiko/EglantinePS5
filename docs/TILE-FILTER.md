@@ -1,0 +1,138 @@
+# Tile filter inspect payload (spike 2 of spec #195, issue #203)
+
+The tile filter is a resident payload that will change the `visible` value of a title in the
+per-user icon tables of the console's `app.db`. This spike adds its `inspect` mode. The mode reads
+the firmware 11.20 `app.db`, takes one consistent `sqlite3_backup` snapshot and changes nothing.
+The host then reports the schema of every per-user icon table, so the spike can prove or disprove
+the documented 13.60 layout on 11.20 before any write ticket starts.
+
+**Current status.** The payload source and the host check exist, and the host tests pass. No
+console session has run `inspect` yet. Acceptance criteria 2 to 8 on the device need the owner to
+run `inspect` on the console, pull the snapshot and run the host check.
+
+## Pinned inputs and options
+
+| Input | Pin |
+|---|---|
+| PS5 Payload SDK | v0.42, from the boilerplate commit `dd44bbdc75437332ed22e3ba95126733419ef25a` (`tools/deps.json`) |
+| SQLite amalgamation | 3.55.0, `https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip` |
+| SQLite archive SHA-256 | `c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782` |
+| `sqlite3.c` SHA-256 | `d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a` |
+| `sqlite3.h` SHA-256 | `40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6` |
+| Compiler options (claimed by the source) | `-std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti`, `-Wl,--build-id=none` |
+| SQLite options | `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_OMIT_SHARED_CACHE=1 -DSQLITE_OMIT_DEPRECATED=1 -DSQLITE_OMIT_TRACE=1 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_USE_URI=1` |
+
+`tools/build-tile-filter.sh` checks both source hashes and the `3.55.0` version header before it
+builds, and it validates the ELF with `tools/validate-loader-elf.py`. The script uses `make` only
+on the Linux build host or in CI, never on the Mac. `make deps` fetches the SQLite item from
+`tools/deps.json`.
+
+The package step (`tools/package-headless-native.sh`) builds the payload and puts it at
+`/data/homebrew/PPSA98515/tile-filter.elf` on the console. To build it by hand on the build host:
+
+```sh
+bash tools/build-tile-filter.sh
+```
+
+The output is `build/tile-filter/tile-filter.elf`.
+
+## Switches
+
+| Switch | Read once at start | Default | Values |
+|---|---|---|---|
+| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; any other value: exit 2 |
+| `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
+| `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
+
+The payload applies the same `env.txt` files as the app, in the same order, before it reads the
+switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
+`/data/eglantineps5/env.txt`. A later file wins.
+
+The default database path is the documented path from the 13.60 notes. If firmware 11.20 keeps
+`app.db` elsewhere, set `EDEN_TILE_FILTER_DB` in `/data/eglantineps5/env.txt` before the run.
+Do not assume the path is right until the console run confirms it.
+
+## How `inspect` keeps the live database unchanged
+
+1. `inspect` opens `app.db` with `SQLITE_OPEN_READONLY` and stops if
+   `sqlite3_db_readonly(source, "main")` is not `1`.
+2. It copies the database with `sqlite3_backup_init`, `sqlite3_backup_step` and
+   `sqlite3_backup_finish` into a temporary file in the output directory. The step size is 256
+   pages. `SQLITE_BUSY` and `SQLITE_LOCKED` retry for up to 15 seconds.
+3. It requires `SQLITE_DONE`, a `SQLITE_OK` finish and zero remaining pages.
+4. It sets `journal_mode=DELETE` on the snapshot, runs `PRAGMA integrity_check` on the snapshot
+   and requires `ok`. Both statements run on the snapshot file only.
+5. It closes the snapshot, flushes it and renames it to `app-snapshot.db`.
+6. It writes `inspect.log` beside the snapshot. The log holds the database path, the page count,
+   the retry count, the read-only check, the integrity result and the result code. It holds no
+   rows or user data.
+
+The temporary file has a `.tmp.<pid>` suffix. A failed run removes it and writes the error to
+the log when the output directory exists.
+
+## Owner steps on the console
+
+1. Set `EDEN_TILE_FILTER=inspect` in `/data/eglantineps5/env.txt`. Add `EDEN_TILE_FILTER_DB` or
+   `EDEN_TILE_FILTER_OUT` only if the default path or directory is wrong.
+2. Start `/data/homebrew/PPSA98515/tile-filter.elf` by hand through Ariel `exec`. The payload is
+   an ordinary ELF; do not use the payload loader (`hbldr`).
+3. Wait for the payload to exit with code `0`. It prints `TILE_FILTER result=ok` and writes the
+   same lines to `inspect.log`.
+4. Pull `/data/eglantineps5/tile-filter/app-snapshot.db` and `inspect.log` to the host with FTP.
+   Keep the snapshot private. Do not commit it or attach it to an issue: it contains console
+   user data.
+5. Set `EDEN_TILE_FILTER=0` or remove the line from `env.txt` after the run, so the payload stays
+   off by default.
+
+## Host check
+
+Run the host check on the pulled snapshot:
+
+```sh
+python3 -B tools/tile_filter_inspect.py app-snapshot.db --out report.json
+```
+
+The check opens the snapshot read-only through a `file:...?mode=ro` URI with `PRAGMA query_only=ON`.
+It records the snapshot SHA-256 before and after the read and stops if the snapshot is not
+`integrity_check` `ok`. It writes the JSON report to `--out` or to standard output. The report
+schema name is `tile-filter-inspect/1`.
+
+What the report holds:
+
+- `sqlite_master`: every table, index, view and trigger, with its SQL.
+- `tables`: for every table, `PRAGMA table_info` columns with order, type, NOT NULL, default and
+  primary key, plus constraints from `PRAGMA index_list`, `PRAGMA index_info`,
+  `PRAGMA foreign_key_list`, CHECK expressions and table constraints, plus triggers and row count.
+- `icon_tables.suffixes` and `icon_tables.users`: every `tbl_iconinfo_<suffix>` table, the matched
+  directory row and user ID, key columns, row keys, row count, `visible` values per row, counts
+  per `visible` value, preserved columns (`dispLocation` and the concept and group columns) and
+  missing documented columns.
+- `icon_tables.differences_from_13_60`: each difference between the snapshot and the documented
+  13.60 layout.
+- `surfaces`: `home`, `library`, `search` and `recent`, each with `reads_tables`, `evidence` and
+  `status`.
+
+The report must not include user names, display names, mail addresses or any other personal
+data. Do not commit a report built from a real snapshot.
+
+## Surfaces (criterion 7)
+
+A database schema alone cannot show which UI surfaces read the icon tables. Pass the owner's
+console evidence in a JSON file with `--surfaces`:
+
+```sh
+python3 -B tools/tile_filter_inspect.py app-snapshot.db \
+    --surfaces surfaces.json --out report.json
+```
+
+`surfaces.json` must name exactly `home`, `library`, `search` and `recent`. Each value needs a
+boolean `reads_tables` and a non-empty `evidence` string. Without `--surfaces`, every surface is
+recorded as `status: "not recorded"` with `reads_tables: null`.
+
+## When the layout differs (criterion 8)
+
+Read `icon_tables.differences_from_13_60` in the report. Also compare every key, constraint,
+trigger and `visible` rule against the documented 13.60 layout. If the 11.20 layout differs, post
+a comment on spec #195 that records each difference before any write ticket starts. A missing
+`tbl_iconinfo_<user>` table for a directory user and empty `differences_from_13_60` both count as
+findings to review.
