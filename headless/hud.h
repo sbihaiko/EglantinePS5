@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
 #include "hud_gpu_time.h"
@@ -181,9 +182,17 @@ inline double Target(int64_t now) {
     }
     return kFrom[at] + (kTo[at] - kFrom[at]) * part;
 }
+// EDEN_LOADING_STATUS=1 draws the one-line status (loading_scene.glsl). Read once, off by default.
+inline uint32_t OneLineStatus() {
+    static const uint32_t on = [] {
+        const char* value = std::getenv("EDEN_LOADING_STATUS");
+        return value && value[0] == '1' ? 1u : 0u;
+    }();
+    return on;
+}
 // What the shader is given (the overlay's 24 words): the step, the progress in thousandths,
-// the shaders built and their total, the seconds the step has lasted. The bar moves towards
-// its target a little with every picture and never back within one start.
+// the shaders built and their total, the seconds the step has lasted, and the one-line switch.
+// The bar moves towards its target a little with every picture and never back within one start.
 inline std::array<uint32_t, 24> State() {
     static double shown = 0;
     static int64_t last = 0;
@@ -201,6 +210,7 @@ inline std::array<uint32_t, 24> State() {
     state[2] = built.load(std::memory_order_relaxed);
     state[3] = total.load(std::memory_order_relaxed);
     state[4] = static_cast<uint32_t>(std::clamp<int64_t>((now - since.load(std::memory_order_relaxed)) / 1000, 0, 99999));
+    state[5] = OneLineStatus();
     return state;
 }
 } // namespace Loading
