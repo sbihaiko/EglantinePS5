@@ -13,6 +13,7 @@ WORK := $(dir $(OUTPUT))
 
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti
 LDFLAGS := -Wl,--build-id=none
+LDLIBS := -lSceUserService -lScePad
 OBJECTS := $(WORK)main.o
 
 .PHONY: all clean
@@ -24,7 +25,7 @@ $(WORK)main.o: main.cpp ../primary_user_probe.h ../primary_user_probe_payload.h
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(OUTPUT): $(OBJECTS)
-	$(CXX) $(LDFLAGS) -o $@ $^
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 clean:
 	rm -rf -- $(WORK)
