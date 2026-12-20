@@ -5,8 +5,9 @@ forwarded game's arguments. This spike finds out on the console whether the shor
 frame of its own before it starts the main app, and how long passes from the shortcut press to the
 main app's first frame. The answer decides ticket 9 of spec #201.
 
-**Current status.** The startup frame trace and its host check exist, and the host check passes.
-The spike procedure and the result template are below. No console session has run this procedure
+**Current status.** The startup frame trace and its host check exist. The RED run is in commit
+`eeb33a850c`, where the header was missing. The host check was not run on the build host for
+this status, so its result is not recorded here. The spike procedure and the result template are below. No console session has run this procedure
 yet, so every result field is `not yet measured`. The console run belongs to the owner: the owner
 hands this procedure to the console proxy Astra. The evidence must name the console firmware and
 the build, and a comment on spec #201 must record the result and the decision for ticket 9.
@@ -48,8 +49,9 @@ app writes no `EDEN_STARTUP_FRAME` line and behaves as before.
 
 ## Log lines to read
 
-`EDEN_STARTUP_FRAME` goes to standard output, which is `/data/eglantineps5/logs/heap.log` on the
-console. It is flushed at once. The steady clock and `mono_ns` are the same time base as
+`EDEN_STARTUP_FRAME` goes to standard output. The repository does not name the file that receives
+standard output. On the console, confirm that the line lands in `/data/eglantineps5/logs/heap.log`.
+It is flushed at once. The steady clock and `mono_ns` are the same time base as
 `EDEN_STAGE`. `elapsed_ms` is whole milliseconds since `main` entry, captured before env.txt is
 read.
 
