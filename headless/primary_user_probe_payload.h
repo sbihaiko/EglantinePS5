@@ -14,6 +14,13 @@
 namespace Eden::PrimaryUserProbe {
 
 inline constexpr const char* kPayloadLogPath = "/data/eglantineps5/primary-user-probe.log";
+// The payload runs only when its switch is on. The shell read adds its own line on top of that.
+inline constexpr const char* kPayloadSwitch = "EDEN_PRIMARY_USER_PAYLOAD";
+inline constexpr const char* kShellSwitch = "EDEN_PRIMARY_USER_SHELL";
+
+inline bool ReadSwitch(const char* name, Lookup lookup = Getenv) {
+    return Enabled(lookup(name));
+}
 
 // The raw login user ids from sceUserServiceGetLoginUserIdList, read with no pad filter.
 struct PayloadSample {
@@ -44,6 +51,41 @@ inline bool ParsePayloadSample(std::string_view line, PayloadSample& sample) {
 
 inline std::string FormatStop(std::int64_t t_ms) {
     return "EDEN_PRIMARY_USER_STOP t_ms=" + std::to_string(t_ms);
+}
+
+// The shell process user: the uid of the first process named SceShellUI or SceShellCore.
+struct ShellSample {
+    std::int64_t t_ms = 0;
+    std::string process = "-";
+    std::int32_t pid = -1;
+    std::int32_t user = -1;
+    std::uint32_t rc = 0;
+};
+
+inline bool IsShellProcess(std::string_view name) {
+    return name == "SceShellUI" || name == "SceShellCore";
+}
+
+inline std::string FormatShellSample(const ShellSample& sample) {
+    return "EDEN_PRIMARY_USER_SHELL t_ms=" + std::to_string(sample.t_ms) +
+           " process=" + sample.process + " pid=" + std::to_string(sample.pid) +
+           " user=" + std::to_string(sample.user) + " rc=" + detail::Hex(sample.rc);
+}
+
+inline bool ParseShellSample(std::string_view line, ShellSample& sample) {
+    std::vector<std::string_view> values;
+    if (!detail::ParseFields(line, "EDEN_PRIMARY_USER_SHELL",
+                             {"t_ms", "process", "pid", "user", "rc"}, values))
+        return false;
+    if (values[1] != "-" && !IsShellProcess(values[1]))
+        return false;
+    ShellSample parsed;
+    if (!detail::ParseInt(values[0], parsed.t_ms) || !detail::ParseInt(values[2], parsed.pid) ||
+        !detail::ParseInt(values[3], parsed.user) || !detail::ParseHex32(values[4], parsed.rc))
+        return false;
+    parsed.process = std::string{values[1]};
+    sample = std::move(parsed);
+    return true;
 }
 
 }  // namespace Eden::PrimaryUserProbe

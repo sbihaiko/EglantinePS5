@@ -5,7 +5,11 @@
 #include "../primary_user_probe.h"
 #include "../primary_user_probe_payload.h"
 
+#include <sys/sysctl.h>
+#include <sys/user.h>
+
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstddef>
@@ -59,6 +63,7 @@ struct State {
     std::ofstream log;
     std::array<Debouncer, kSignalCount> debouncers{};
     std::uint32_t last_event_rc = kSdkNotInitialized;
+    bool shell_on = false;
 };
 
 std::int64_t ElapsedMs(const State& state) {
@@ -104,6 +109,37 @@ std::vector<std::int32_t> ReadLoginUsers(std::uint32_t& rc) {
         if (user >= 0)
             users.push_back(user);
     return users;
+}
+
+ShellSample ReadShellProcess(std::int64_t t_ms) {
+    ShellSample shell;
+    shell.t_ms = t_ms;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    std::size_t bytes = 0;
+    if (sysctl(mib, 4, nullptr, &bytes, nullptr, 0) != 0) {
+        shell.rc = static_cast<std::uint32_t>(errno);
+        return shell;
+    }
+    std::vector<char> buffer(bytes);
+    if (sysctl(mib, 4, buffer.data(), &bytes, nullptr, 0) != 0) {
+        shell.rc = static_cast<std::uint32_t>(errno);
+        return shell;
+    }
+    const char* const end = buffer.data() + bytes;
+    for (const char* cursor = buffer.data(); cursor + sizeof(kinfo_proc) <= end;) {
+        const auto* process = reinterpret_cast<const kinfo_proc*>(cursor);
+        if (process->ki_structsize <= 0 ||
+            static_cast<std::size_t>(process->ki_structsize) < sizeof(kinfo_proc))
+            break;
+        cursor += process->ki_structsize;
+        if (IsShellProcess(process->ki_comm)) {
+            shell.process = process->ki_comm;
+            shell.pid = process->ki_pid;
+            shell.user = static_cast<std::int32_t>(process->ki_uid);
+            break;
+        }
+    }
+    return shell;
 }
 
 void FillHomeSample(Sample& sample) {
@@ -169,6 +205,8 @@ void TakeSample(State& state, bool event_trigger) {
     FillSample(sample, login_users);
     Write(state, FormatSample(sample));
     Write(state, FormatPayloadSample(payload));
+    if (state.shell_on)
+        Write(state, FormatShellSample(ReadShellProcess(sample.t_ms)));
 
     const Readings readings = Read(sample);
     for (std::size_t i = 0; i < kSignalCount; ++i) {
@@ -205,8 +243,11 @@ void DrainEvents(State& state) {
 }  // namespace
 
 int main() {
+    if (!ReadSwitch(kPayloadSwitch))
+        return 0;
     std::signal(SIGTERM, OnTerm);
     State state;
+    state.shell_on = ReadSwitch(kShellSwitch);
     state.log.open(kPayloadLogPath, std::ios::app);
     if (!state.log)
         return 1;
