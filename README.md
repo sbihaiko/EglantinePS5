@@ -32,6 +32,7 @@ These work only on this fork, and each switch is off unless `env.txt` sets it:
 - **Per-game switch files.** Set `EDEN_ENV_GAME_FILE=1` and give a game its own switch values in `/data/eglantineps5/config/games/<TITLE_ID>.env`. The app applies the file over `env.txt` when that game starts, and restores the `env.txt` values when the game ends. The file has one `NAME=VALUE` line per switch, as `env.txt` does. A switch that the app reads once at start cannot change. See [docs/GAME-ENV-FILE.md](docs/GAME-ENV-FILE.md).
 - **Home screen shortcut.** The **Home screen shortcut** row in a game's settings adds a tile to the PS5 home screen. The tile starts EglantinePS5 straight into that game; set the row to Off to remove the tile. See [docs/FORWARDER.md](docs/FORWARDER.md).
 - **PS5 microphone input.** Games receive audio from the console's microphone input instead of silence. It is on by default; `EDEN_PS5_MIC=0` gives games silence.
+- **Loading screen status line.** With `EDEN_LOADING_STATUS_LINE=1`, the loading screen shows one status line with the step and `etapa n de 4`, and one 12 px progress bar with the count and the percentage, instead of the four-step list.
 - **Sources in the Downloads screen.** With `EDEN_SOURCE_EDITING=1`, **Settings > Downloads** adds, edits, removes, tests and orders sources, and writes `sources.json` for you.
 - **Download queue controls.** Each of these is a separate switch in `env.txt`:
   - `EDEN_QUEUE_PICKED_FILES=1` queues only the picked files of a game, not all of them.
