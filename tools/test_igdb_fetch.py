@@ -12,6 +12,7 @@ the token never reach the output or the files.
 """
 import contextlib
 import importlib.util
+import ftplib
 import io
 import json
 import os
@@ -118,8 +119,17 @@ class FakeFtp:
         self.cwd_path = path
 
     def nlst(self, path=None):
+        # The console FTP server (port 2121) has no NLST.
+        raise ftplib.error_perm("502 Command not recognized")
+
+    def retrlines(self, command, callback):
+        # LIST in the console's format: "-rw-rw-rw- 1 1 0 12 Nov 08 20:09 a007a8cd.name".
+        verb, _, path = command.partition(" ")
+        assert verb == "LIST", command
         folder = path or self.cwd_path
-        return [name.rsplit("/", 1)[1] for name in self.files if name.rsplit("/", 1)[0] == folder]
+        for name, data in self.files.items():
+            if name.rsplit("/", 1)[0] == folder:
+                callback(f"-rw-rw-rw- 1 1 0 {len(data)} Nov 08 20:09 {name.rsplit('/', 1)[1]}")
 
     def retrbinary(self, command, callback):
         name = command.split(" ", 1)[1]
