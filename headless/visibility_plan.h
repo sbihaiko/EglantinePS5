@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The game-to-tile resolver and the protection policy of the visibility plan (spec #195, issue #207).
+// The resolver maps each matrix game to one home screen tile through forwarder metadata, the
+// system or core and the ROM identity. The policy keeps protected apps visible. Both are pure
+// functions; the inspect mode reads the files and prints the plan. No function here writes.
+#pragma once
+#include "visibility_matrix.h"
+
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Eden::VisibilityPlan {
+
+// Runtime switch: unset, empty or "0" is off. The inspect mode reads it once at start.
+inline constexpr const char* kSwitch = "EDEN_VISIBILITY_PLAN";
+// The forwarder target: the EglantinePS5 app that a forwarder tile launches.
+inline constexpr const char* kEmulatorTarget = "PPSA98515";
+// The storage root alias of the game files folder roms/, used for a relative --rom path.
+inline constexpr const char* kGameFilesAlias = "game-files";
+
+// A storage root: a stable alias bound to the path it has now. Aliases do not change when a USB
+// drive gets another number after a reboot; the catalog binds the alias to the new path.
+struct StorageRoot {
+    std::string alias;
+    std::string path;
+};
+
+// "<alias>:<relative path>" for a ROM under a declared root, or empty when the ROM is unresolved.
+// An absolute path must sit under a root on a path segment; a relative path belongs to game-files.
+// Basename alone never gives an identity, so two games with one basename stay two games.
+inline std::string RomIdentity(std::string_view rom, const std::vector<StorageRoot>& roots);
+
+// The forwarder metadata of one home screen tile: the title ID, the target and the --rom argument.
+struct TileRecord {
+    std::string title_id;
+    std::string target;
+    std::string rom;
+    std::string system_or_core;
+};
+
+// One game of the matrix with its ROM and system from the local catalog.
+struct CatalogGame {
+    std::string game_key;
+    std::string system_or_core;
+    std::string rom;
+};
+
+enum class Status { mapped, unknown, ambiguous, reused };
+
+struct GameRow {
+    std::string game_key;
+    Status status = Status::unknown;
+    std::string title_id; // set only when mapped
+};
+
+struct TileRow {
+    std::string title_id;
+    Status status = Status::unknown;
+    std::string game_key; // set only when mapped
+    bool protected_app = false;
+};
+
+struct Mapping {
+    std::vector<GameRow> games;
+    std::vector<TileRow> tiles;
+};
+
+// Maps each game to one tile. A game and a tile map only when each has exactly one candidate on the
+// other side. A title ID on two tiles reuses it, and both tiles are rejected.
+inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<CatalogGame>& games,
+                       const std::vector<StorageRoot>& roots);
+
+struct ProtectedApp {
+    std::string_view title_id;
+    std::string_view category;
+};
+
+// Immutable local policy. Apps listed here stay visible for every user.
+inline constexpr ProtectedApp kProtectedApps[] = {
+    {"PPSA98515", "emulator"},
+};
+
+inline bool IsProtected(std::string_view title_id);
+
+enum class Action { visible, hidden, untouched };
+
+struct PlanRow {
+    std::string title_id;
+    Action action = Action::untouched;
+    std::string reason;
+};
+
+struct UserPlan {
+    std::string user_id;
+    bool baseline = false; // a console user missing from the matrix: the unfiltered baseline
+    std::vector<PlanRow> rows;
+};
+
+// One plan per managed user (every matrix user) and per unknown console user. An unknown user gets
+// the unfiltered baseline, which hides nothing.
+inline std::vector<UserPlan> Plan(const Mapping& mapping, const VisibilityMatrix::Matrix& matrix,
+                                  const std::vector<std::string>& console_users);
+
+namespace detail {
+
+// Normalises a path into "a/b/c". Returns false on a ".." segment or an empty path.
+inline bool NormalizeSegments(std::string_view path, std::string& out) {
+    out.clear();
+    std::size_t i = 0;
+    while (i < path.size()) {
+        while (i < path.size() && path[i] == '/') ++i;
+        const std::size_t start = i;
+        while (i < path.size() && path[i] != '/') ++i;
+        const std::string_view segment = path.substr(start, i - start);
+        if (segment.empty() || segment == ".") continue;
+        if (segment == "..") return false;
+        if (!out.empty()) out += '/';
+        out += segment;
+    }
+    return !out.empty();
+}
+
+inline bool ValidTitleId(std::string_view id) {
+    if (id.size() != 9 || id.substr(0, 4) != "PPSA") return false;
+    for (char c : id.substr(4))
+        if (c < '0' || c > '9') return false;
+    return true;
+}
+
+inline bool ProtectedTitle(std::string_view title_id) {
+    for (const ProtectedApp& app : kProtectedApps)
+        if (app.title_id == title_id) return true;
+    return false;
+}
+
+inline PlanRow ManagedRow(const TileRow& tile, const VisibilityMatrix::Matrix& matrix,
+                          std::string_view user_id) {
+    if (tile.protected_app) return {tile.title_id, Action::visible, "protected app"};
+    switch (tile.status) {
+    case Status::unknown: return {tile.title_id, Action::untouched, "unknown tile"};
+    case Status::ambiguous: return {tile.title_id, Action::untouched, "ambiguous tile"};
+    case Status::reused: return {tile.title_id, Action::untouched, "reused title ID"};
+    case Status::mapped: break;
+    }
+    const std::optional<bool> cell = VisibilityMatrix::Visible(matrix, tile.game_key, user_id);
+    if (!cell) return {tile.title_id, Action::untouched, "game not in matrix"};
+    return *cell ? PlanRow{tile.title_id, Action::visible, "user sees game"}
+                 : PlanRow{tile.title_id, Action::hidden, "user does not see game"};
+}
+
+} // namespace detail
+
+inline std::string RomIdentity(std::string_view rom, const std::vector<StorageRoot>& roots) {
+    if (rom.empty()) return {};
+    std::string relative;
+    if (rom.front() != '/') {
+        for (const StorageRoot& root : roots) {
+            if (root.alias != kGameFilesAlias) continue;
+            if (!detail::NormalizeSegments(rom, relative)) return {};
+            return std::string{kGameFilesAlias} + ":" + relative;
+        }
+        return {};
+    }
+    const StorageRoot* best = nullptr;
+    for (const StorageRoot& root : roots) {
+        const std::string_view base = root.path;
+        if (base.empty() || !rom.starts_with(base)) continue;
+        if (rom.size() == base.size() || rom[base.size()] != '/') continue;
+        if (best == nullptr || base.size() > best->path.size()) best = &root;
+    }
+    if (best == nullptr) return {};
+    if (!detail::NormalizeSegments(rom.substr(best->path.size()), relative)) return {};
+    return best->alias + ":" + relative;
+}
+
+inline bool IsProtected(std::string_view title_id) {
+    return detail::ProtectedTitle(title_id);
+}
+
+inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<CatalogGame>& games,
+                       const std::vector<StorageRoot>& roots) {
+    std::map<std::string, int> title_uses;
+    for (const TileRecord& tile : tiles) ++title_uses[tile.title_id];
+
+    std::vector<std::string> tile_identity(tiles.size());
+    std::vector<bool> tile_valid(tiles.size(), false);
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        const TileRecord& tile = tiles[i];
+        tile_identity[i] = RomIdentity(tile.rom, roots);
+        tile_valid[i] = title_uses[tile.title_id] == 1 && detail::ValidTitleId(tile.title_id) &&
+                        tile.target == kEmulatorTarget && !tile.system_or_core.empty() &&
+                        !tile_identity[i].empty();
+    }
+
+    std::vector<std::string> game_identity(games.size());
+    std::vector<bool> game_valid(games.size(), false);
+    for (std::size_t j = 0; j < games.size(); ++j) {
+        game_identity[j] = RomIdentity(games[j].rom, roots);
+        game_valid[j] = !games[j].game_key.empty() && !games[j].system_or_core.empty() &&
+                        !game_identity[j].empty();
+    }
+
+    std::vector<std::vector<std::size_t>> tile_games(tiles.size());
+    std::vector<std::vector<std::size_t>> game_tiles(games.size());
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        if (!tile_valid[i]) continue;
+        for (std::size_t j = 0; j < games.size(); ++j) {
+            if (!game_valid[j]) continue;
+            if (tile_identity[i] != game_identity[j] ||
+                tiles[i].system_or_core != games[j].system_or_core)
+                continue;
+            tile_games[i].push_back(j);
+            game_tiles[j].push_back(i);
+        }
+    }
+
+    Mapping mapping;
+    for (std::size_t j = 0; j < games.size(); ++j) {
+        GameRow row{games[j].game_key, Status::unknown, {}};
+        if (game_valid[j] && !game_tiles[j].empty()) {
+            const std::size_t i = game_tiles[j].front();
+            row.status = game_tiles[j].size() == 1 && tile_games[i].size() == 1 ? Status::mapped
+                                                                                : Status::ambiguous;
+            if (row.status == Status::mapped) row.title_id = tiles[i].title_id;
+        }
+        mapping.games.push_back(std::move(row));
+    }
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        TileRow row{tiles[i].title_id, Status::unknown, {}, false};
+        if (title_uses[tiles[i].title_id] > 1) {
+            row.status = Status::reused;
+        } else if (tile_valid[i] && !tile_games[i].empty()) {
+            const std::size_t j = tile_games[i].front();
+            row.status = tile_games[i].size() == 1 && game_tiles[j].size() == 1 ? Status::mapped
+                                                                                : Status::ambiguous;
+            if (row.status == Status::mapped) row.game_key = games[j].game_key;
+        }
+        mapping.tiles.push_back(std::move(row));
+    }
+
+    for (const ProtectedApp& app : kProtectedApps) {
+        bool listed = false;
+        for (TileRow& row : mapping.tiles) {
+            if (row.title_id != app.title_id) continue;
+            row.protected_app = true;
+            listed = true;
+        }
+        if (!listed) mapping.tiles.push_back({std::string{app.title_id}, Status::unknown, {}, true});
+    }
+    return mapping;
+}
+
+inline std::vector<UserPlan> Plan(const Mapping& mapping, const VisibilityMatrix::Matrix& matrix,
+                                  const std::vector<std::string>& console_users) {
+    std::vector<UserPlan> plans;
+    for (const VisibilityMatrix::User& user : matrix.users) {
+        UserPlan plan{user.id, false, {}};
+        for (const TileRow& tile : mapping.tiles)
+            plan.rows.push_back(detail::ManagedRow(tile, matrix, user.id));
+        plans.push_back(std::move(plan));
+    }
+    for (const std::string& user_id : console_users) {
+        bool managed = false;
+        for (const VisibilityMatrix::User& user : matrix.users)
+            if (user.id == user_id) managed = true;
+        bool planned = false;
+        for (const UserPlan& plan : plans)
+            if (plan.user_id == user_id) planned = true;
+        if (managed || planned) continue;
+        UserPlan plan{user_id, true, {}};
+        for (const TileRow& tile : mapping.tiles)
+            plan.rows.push_back({tile.title_id, Action::visible, "baseline"});
+        plans.push_back(std::move(plan));
+    }
+    return plans;
+}
+
+} // namespace Eden::VisibilityPlan
