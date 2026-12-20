@@ -6,6 +6,7 @@
 #include "primary_user_probe_payload.h"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,67 @@ void CheckStopLine() {
     ExpectText(FormatStop(5000), "EDEN_PRIMARY_USER_STOP t_ms=5000", "stop line on TERM");
 }
 
+const char* NoSwitches(const char*) {
+    return nullptr;
+}
+
+const char* OnlyPayloadSwitchOn(const char* name) {
+    return std::strcmp(name, kPayloadSwitch) == 0 ? "1" : nullptr;
+}
+
+void CheckSwitches() {
+    Expect(ReadSwitch(kPayloadSwitch, OnlyPayloadSwitchOn), "the payload switch reads 1 as on");
+    Expect(!ReadSwitch(kShellSwitch, OnlyPayloadSwitchOn),
+           "the shell switch stays off when only the payload switch is set");
+    Expect(!ReadSwitch(kPayloadSwitch, NoSwitches), "the payload switch is off when unset");
+}
+
+void CheckShellProcessNames() {
+    Expect(IsShellProcess("SceShellUI"), "SceShellUI is the shell process");
+    Expect(IsShellProcess("SceShellCore"), "SceShellCore is the shell process");
+    Expect(!IsShellProcess("SceAppDbUi"), "another system process is not the shell process");
+    Expect(!IsShellProcess("SceShellUIX"), "a longer name is not the shell process");
+}
+
+void CheckShellSampleFormat() {
+    ShellSample found;
+    found.t_ms = 1250;
+    found.process = "SceShellUI";
+    found.pid = 812;
+    found.user = 10000001;
+    found.rc = 0;
+    ExpectText(FormatShellSample(found),
+               "EDEN_PRIMARY_USER_SHELL t_ms=1250 process=SceShellUI pid=812 user=10000001 rc=0x0",
+               "shell line with the shell process found");
+
+    ShellSample missing;
+    missing.t_ms = 1500;
+    missing.rc = 0x16;
+    ExpectText(FormatShellSample(missing),
+               "EDEN_PRIMARY_USER_SHELL t_ms=1500 process=- pid=-1 user=-1 rc=0x16",
+               "shell line without a shell process");
+}
+
+void CheckShellSampleParse() {
+    ShellSample parsed;
+    Expect(ParseShellSample(
+               "EDEN_PRIMARY_USER_SHELL t_ms=1250 process=SceShellCore pid=812 user=10000001 rc=0x0",
+               parsed),
+           "shell line parses");
+    Expect(parsed.t_ms == 1250 && parsed.process == "SceShellCore" && parsed.pid == 812 &&
+               parsed.user == 10000001 && parsed.rc == 0,
+           "shell line fields parse to 1250, SceShellCore, 812, 10000001 and 0");
+
+    ShellSample other;
+    Expect(!ParseShellSample(
+               "EDEN_PRIMARY_USER_SHELL t_ms=1250 process=SceAppDbUi pid=812 user=10000001 rc=0x0",
+               other),
+           "shell line rejects a process that is not the shell");
+    Expect(!ParseShellSample(
+               "EDEN_PRIMARY_USER_SHELL t_ms=1250 process=- pid=-1 user=-1 rc=0x0 extra=1", other),
+           "shell line with an unknown key is rejected");
+}
+
 void CheckDebounceOnMixedLog() {
     std::string log;
     log += FormatSample(ValidSample(250)) + "\n";
@@ -125,6 +187,10 @@ int main() {
     CheckParsersDoNotCross();
     CheckProbeSampleFromPayloadParses();
     CheckStopLine();
+    CheckSwitches();
+    CheckShellProcessNames();
+    CheckShellSampleFormat();
+    CheckShellSampleParse();
     CheckDebounceOnMixedLog();
     if (failures != 0) {
         std::fprintf(stderr, "eden-primary-user-payload-check: %d failure(s)\n", failures);
