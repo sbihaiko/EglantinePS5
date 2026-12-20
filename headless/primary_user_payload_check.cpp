@@ -104,15 +104,25 @@ const char* NoSwitches(const char*) {
     return nullptr;
 }
 
-const char* OnlyPayloadSwitchOn(const char* name) {
-    return std::strcmp(name, kPayloadSwitch) == 0 ? "1" : nullptr;
+const char* OnlyShellSwitchOn(const char* name) {
+    return std::strcmp(name, kShellSwitch) == 0 ? "1" : nullptr;
 }
 
 void CheckSwitches() {
-    Expect(ReadSwitch(kPayloadSwitch, OnlyPayloadSwitchOn), "the payload switch reads 1 as on");
-    Expect(!ReadSwitch(kShellSwitch, OnlyPayloadSwitchOn),
-           "the shell switch stays off when only the payload switch is set");
-    Expect(!ReadSwitch(kPayloadSwitch, NoSwitches), "the payload switch is off when unset");
+    Expect(ReadSwitch(kShellSwitch, OnlyShellSwitchOn), "the shell switch reads 1 as on");
+    Expect(!ReadSwitch(kShellSwitch, NoSwitches), "the shell switch is off when unset");
+}
+
+void CheckWalkableRecord() {
+    constexpr std::size_t kMin = 100;
+    Expect(IsWalkableRecord(100, 0, 1000, kMin), "a record of the minimum size is walkable");
+    Expect(IsWalkableRecord(900, 100, 1000, kMin), "a record that ends at the buffer end is walkable");
+    Expect(!IsWalkableRecord(99, 0, 1000, kMin), "a record smaller than the fields read is rejected");
+    Expect(!IsWalkableRecord(0, 0, 1000, kMin), "a zero-size record is rejected");
+    Expect(!IsWalkableRecord(-1, 0, 1000, kMin), "a negative size is rejected");
+    Expect(!IsWalkableRecord(901, 100, 1000, kMin),
+           "a record that runs past the buffer end is rejected");
+    Expect(!IsWalkableRecord(100, 1001, 1000, kMin), "an offset past the buffer is rejected");
 }
 
 void CheckShellProcessNames() {
@@ -188,6 +198,7 @@ int main() {
     CheckProbeSampleFromPayloadParses();
     CheckStopLine();
     CheckSwitches();
+    CheckWalkableRecord();
     CheckShellProcessNames();
     CheckShellSampleFormat();
     CheckShellSampleParse();
