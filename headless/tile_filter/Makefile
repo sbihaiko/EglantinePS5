@@ -35,11 +35,11 @@ OBJECTS := $(WORK)main.o $(WORK)inspect.o $(WORK)sqlite3.o
 
 all: $(OUTPUT)
 
-$(WORK)main.o: main.cpp inspect.h switch.h ../env_file.h
+$(WORK)main.o: main.cpp inspect.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(WORK)inspect.o: inspect.cpp inspect.h switch.h
+$(WORK)inspect.o: inspect.cpp inspect.h switch.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 

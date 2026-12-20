@@ -2,11 +2,14 @@
 // Read-only app.db snapshot for the tile filter inspect mode (spec #195, issue #203).
 #include "inspect.h"
 #include "switch.h"
+#include "../visibility_scan.h"
 #include <sqlite3.h>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
@@ -141,6 +144,85 @@ std::string Elapsed(const std::chrono::steady_clock::time_point& start,
                     const std::chrono::steady_clock::time_point& now)
 {
     return std::to_string(ElapsedMs(start, now)) + "ms";
+}
+
+bool ReadText(const std::string& path, std::string& text)
+{
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
+        return false;
+    char buffer[4096];
+    std::size_t count = 0;
+    while ((count = std::fread(buffer, 1, sizeof buffer, file)) > 0)
+        text.append(buffer, count);
+    std::fclose(file);
+    return true;
+}
+
+// Reads each forwarder folder's forwarder.json and param.json. The folder name only locates the
+// files; the tile identity comes from the metadata.
+std::vector<VisibilityPlan::TileRecord> ScanForwarders(const std::string& root)
+{
+    std::vector<VisibilityPlan::TileRecord> tiles;
+    DIR* dir = opendir(root.c_str());
+    if (dir == nullptr)
+        return tiles;
+    while (const dirent* entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        if (name.empty() || name[0] == '.')
+            continue;
+        std::string forwarder;
+        std::string param;
+        if (!ReadText(root + "/" + name + "/forwarder.json", forwarder))
+            continue;
+        ReadText(root + "/" + name + "/sce_sys/param.json", param);
+        tiles.push_back(VisibilityScan::ParseForwarder(forwarder, param));
+    }
+    closedir(dir);
+    std::sort(tiles.begin(), tiles.end(), [](const VisibilityPlan::TileRecord& a,
+                                             const VisibilityPlan::TileRecord& b) {
+        return a.title_id != b.title_id ? a.title_id < b.title_id : a.rom < b.rom;
+    });
+    return tiles;
+}
+
+// Reads the catalog and the cached matrix export, then appends the plan lines. It reads files only.
+void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string>& lines)
+{
+    std::string catalog_text;
+    VisibilityScan::Catalog catalog;
+    if (!ReadText(options.visibility_catalog, catalog_text) ||
+        !VisibilityScan::ParseCatalog(catalog_text, catalog)) {
+        lines.push_back("TILE_FILTER plan catalog=unreadable result=error");
+        return;
+    }
+    std::string cache_text;
+    if (!ReadText(options.visibility_cache, cache_text)) {
+        lines.push_back("TILE_FILTER plan cache=missing result=error");
+        return;
+    }
+    const VisibilityMatrix::Result parsed = VisibilityMatrix::Parse(cache_text);
+    if (!parsed.ok) {
+        lines.push_back(std::string("TILE_FILTER plan cache=rejected result=error error=") +
+                        VisibilityMatrix::ErrorName(parsed.error));
+        return;
+    }
+    lines.push_back("TILE_FILTER plan cache=ok revision=" + std::to_string(parsed.matrix.revision) +
+                    " users=" + std::to_string(parsed.matrix.users.size()) +
+                    " games=" + std::to_string(parsed.matrix.games.size()));
+
+    std::vector<VisibilityPlan::CatalogGame> games;
+    for (const VisibilityMatrix::Game& row : parsed.matrix.games) {
+        VisibilityPlan::CatalogGame game{row.game_key, row.system_or_core, {}};
+        for (const VisibilityPlan::CatalogGame& known : catalog.games)
+            if (known.game_key == row.game_key && known.system_or_core == row.system_or_core)
+                game.rom = known.rom;
+        games.push_back(std::move(game));
+    }
+    const VisibilityPlan::Mapping mapping =
+        VisibilityPlan::Resolve(ScanForwarders(kForwarderRoot), games, catalog.roots);
+    for (const std::string& line : VisibilityScan::Report(mapping, parsed.matrix, catalog.users))
+        lines.push_back(line);
 }
 
 } // namespace
@@ -283,6 +365,8 @@ InspectResult Inspect(const InspectOptions& options)
     }
     result.integrity_ok = true;
     lines.push_back("TILE_FILTER integrity_check=ok");
+    if (options.visibility_plan)
+        AppendVisibilityPlan(options, lines);
     if (sqlite3_close(destination.handle) != SQLITE_OK) {
         destination.handle = nullptr;
         result.error = "cannot close snapshot database cleanly";

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Resident tile filter payload entry point (spec #195, issue #203).
 #include "../env_file.h"
+#include "../visibility_scan.h"
 #include "inspect.h"
 #include "switch.h"
 #include <cstdio>
@@ -50,6 +51,12 @@ int main()
     options.output_dir = (output != nullptr && output[0] != '\0')
                              ? output
                              : Eden::TileFilter::kDefaultOutputDir;
+    const char* const catalog = std::getenv(Eden::TileFilter::kCatalogSwitch);
+    const char* const cache = std::getenv(Eden::TileFilter::kCacheSwitch);
+    options.visibility_plan =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kSwitch));
+    options.visibility_catalog = catalog != nullptr ? catalog : "";
+    options.visibility_cache = cache != nullptr ? cache : "";
     const Eden::TileFilter::InspectResult result = Eden::TileFilter::Inspect(options);
     if (!result.ok) {
         std::fprintf(stderr, "tile-filter: inspect failed: %s\n", result.error.c_str());
