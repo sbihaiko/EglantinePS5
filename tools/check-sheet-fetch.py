@@ -513,6 +513,29 @@ void TestRedirects() {
         CHECK(o.redirects == kMaxRedirects);
         CHECK(f.requests.size() == 1 + kMaxRedirects);
     }
+    {
+        // A redirect hop gets only the time left for the whole fetch.
+        Fixture f;
+        int calls = 0;
+        f.on_request = [&f, &calls]() {
+            if (calls++ == 0) {
+                f.monotonic += 12000;
+            }
+        };
+        TransportResponse r;
+        r.code = TransportCode::Ok;
+        r.status = 302;
+        r.location = next_path;
+        f.replies.push_back(r);
+        f.replies.push_back(f.ValidReply());
+        const FetchOutcome o = RunOnce(f);
+        CHECK(o.ok);
+        CHECK(f.requests.size() == 2);
+        CHECK(f.requests[0].connect_timeout_ms == 5000);
+        CHECK(f.requests[0].total_timeout_ms == 15000);
+        CHECK(f.requests[1].connect_timeout_ms == 3000);
+        CHECK(f.requests[1].total_timeout_ms == 3000);
+    }
 }
 
 void TestFailures() {
