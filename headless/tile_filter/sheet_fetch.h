@@ -160,6 +160,8 @@ class SheetClient {
         const std::int64_t deadline = start + kTotalTimeoutMs;
         std::string current_url = config_.export_url;
         int redirects = 0;
+        std::size_t received_bytes = 0;
+        const char* validation = "not_run";
 
         auto fail = [&](Failure failure, int status, int retry_after_ms,
                         std::string detail) -> FetchOutcome {
@@ -169,7 +171,8 @@ class SheetClient {
             outcome.retry_after_ms = retry_after_ms;
             outcome.redirects = redirects;
             outcome.detail = detail;
-            Emit("failed", failure, status, attempt, retry_after_ms, detail);
+            Emit("failed", failure, status, attempt, retry_after_ms, detail, received_bytes,
+                 validation);
             return outcome;
         };
 
@@ -195,6 +198,7 @@ class SheetClient {
                 response.code = TransportCode::Other;
                 response.detail = "no_transport";
             }
+            received_bytes = response.body.size();
             const std::int64_t after = runtime_.monotonic_ms ? runtime_.monotonic_ms() : 0;
             if (after >= deadline) {
                 return fail(Failure::DeadlineExceeded, response.status, 0, "deadline_total");
@@ -285,7 +289,8 @@ class SheetClient {
 
             Csv::ParseResult parsed = Csv::ParseMatrix(response.body);
             if (!parsed.ok) {
-                return fail(Failure::CsvInvalid, status, 0, Csv::ErrorName(parsed.error));
+                validation = Csv::ErrorName(parsed.error);
+                return fail(Failure::CsvInvalid, status, 0, validation);
             }
             outcome.ok = true;
             outcome.failure = Failure::None;
@@ -296,7 +301,7 @@ class SheetClient {
             outcome.detail = had_prior_failure ? "after_failure" : "ok";
             outcome.matrix = std::move(parsed.matrix);
             Emit(had_prior_failure ? "recovered" : "fetched", Failure::None, status, attempt, 0,
-                 outcome.detail);
+                 outcome.detail, received_bytes, "ok");
             return outcome;
         }
     }
@@ -307,7 +312,8 @@ class SheetClient {
 
   private:
     void Emit(const char* event, Failure failure, int status, int attempt, int retry_after_ms,
-              const std::string& detail) const {
+              const std::string& detail, std::size_t bytes = 0,
+              const char* validation = "not_run") const {
         if (!runtime_.log) {
             return;
         }
@@ -321,6 +327,8 @@ class SheetClient {
         record.attempt = attempt;
         record.retry_after_ms = retry_after_ms;
         record.detail = detail;
+        record.bytes = bytes;
+        record.validation = validation;
         runtime_.log(FormatLogLine(record));
     }
 

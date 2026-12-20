@@ -19,6 +19,8 @@ struct LogRecord {
     int attempt = 0;
     int retry_after_ms = 0;
     std::string detail;
+    std::size_t bytes = 0;
+    std::string validation = "not_run";
 };
 
 // One line field, printable ASCII only, bounded. Never splits a log line.
@@ -43,7 +45,7 @@ inline std::string SanitizeLogValue(std::string_view value, std::size_t max_leng
 
 // Log schema is append-only: never rename, remove or reorder a field.
 // Fixed order: ts, elf_sha256, ca_source, event, error, status, attempt, retry_after_ms,
-// detail. Add any new field after detail.
+// detail, bytes, validation. Add any new field after validation.
 inline std::string FormatLogLine(const LogRecord& record) {
     std::string line = kLogPrefix;
     line += " ts=";
@@ -64,6 +66,10 @@ inline std::string FormatLogLine(const LogRecord& record) {
     line += std::to_string(record.retry_after_ms);
     line += " detail=";
     line += SanitizeLogValue(record.detail);
+    line += " bytes=";
+    line += std::to_string(record.bytes);
+    line += " validation=";
+    line += SanitizeLogValue(record.validation);
     return line;
 }
 
