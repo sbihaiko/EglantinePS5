@@ -1,0 +1,7 @@
+schema_version,revision,game_key,system_or_core,rom_locator,user:atari-1 (Atari 1),user:sega-genesis (Sega Genesis),user:nitendinho (Nitendinho)
+1,1,atari-centipede,atari2600,alias:atari-centipede,1,0,0
+1,1,atari-pitfall,atari2600,alias:atari-pitfall,1,0,0
+1,1,genesis-sonic-1,genesis,alias:genesis-sonic-1,0,1,0
+1,1,genesis-streets-of-rage,genesis,alias:genesis-streets-of-rage,0,1,0
+1,1,nes-super-mario-bros-3,nes,alias:nes-super-mario-bros-3,0,0,1
+1,1,nes-zelda,nes,alias:nes-zelda,0,0,1
