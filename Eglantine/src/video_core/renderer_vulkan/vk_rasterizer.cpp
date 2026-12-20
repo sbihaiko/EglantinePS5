@@ -805,6 +805,14 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             &scheduler);
     }
     VideoCommon::GpuSplit::Get().SetLendHooks(&LendEnter, &LendLeave, this);
+    // GPURender holds a command-buffer invalidation off the engine flags while the back runs on
+    // them; a lent call runs with the back parked, so the held bits land before it reads them
+    // (#217).
+    VideoCommon::GpuSplit::Get().SetRenderParkedHook(
+        [](void* argument) {
+            static_cast<RasterizerVulkan*>(argument)->state_tracker.ApplyHeldInvalidation();
+        },
+        this);
     VideoCommon::GpuSplit::Get().ConfigureRenderFollower(
         scheduler.RenderRecordersEnabled(), scheduler.BufferArenaEnabled(),
         device.GetDriverID() != VK_DRIVER_ID_AMD_PROPRIETARY && !device.IsMoltenVK() &&
@@ -986,6 +994,7 @@ RasterizerVulkan::~RasterizerVulkan() {
     VideoCommon::GpuSplit::Get().WatchRenderLocks({});
     VideoCommon::GpuSplit::Get().SetIdleHook(nullptr, nullptr);
     VideoCommon::GpuSplit::Get().SetRenderFlushHook(nullptr, nullptr);
+    VideoCommon::GpuSplit::Get().SetRenderParkedHook(nullptr, nullptr);
     // The channels are gone by now, and submitting invalidates the state tracker's flags.
     state_tracker.ClearChannel();
     scheduler.WaitWorker();
@@ -2646,6 +2655,9 @@ void RasterizerVulkan::PlayUnlentDraw(UnlentDraw& draw) {
     using Site = VideoCommon::Nx2RenderFollower::Site;
     Tegra::Engines::Maxwell3D& view = draw.engine->render_view_writes->View();
     VideoCommon::Nx2RenderView::Apply(view, draw.view);
+    // A flush GPURender served since the back packed this draw invalidated the new command
+    // buffer's dynamic state: the view takes the forwarded bits here (#217).
+    state_tracker.ApplyViewInvalidation(view.dirty.flags);
     VideoCommon::GpuSplit::SetPlayingPosition(draw.position);
     // #85: the packet body is a phase of its own, from its start to the first wait.
     VideoCommon::EdenProfile::EnterSite(Site::PacketPlay);
@@ -2921,6 +2933,9 @@ bool RasterizerVulkan::RunDrawDebugHooks(bool is_indexed) {
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
+        // GPURender held a flush invalidation off the flags the back is running on: the back
+        // merges it before it fills this draw's packet or lends the draw (#217).
+        state_tracker.ApplyHeldInvalidation();
         const auto lend = [&] { VideoCommon::GpuSplit::Get().LendRender([&] { Draw(is_indexed, instance_count); }); };
         if (VideoCommon::GpuSplit::Unlends()) {
             Vulkan::OomSkip::DrawUnlendOrLend(oom_skip, [&] { return TryUnlendDraw(is_indexed, instance_count); }, lend);
@@ -3568,6 +3583,9 @@ bool RasterizerVulkan::TryUnlendClear(u32 layer_count) {
 void RasterizerVulkan::PlayUnlentClear(UnlentClear& clear) {
     Tegra::Engines::Maxwell3D& view = clear.engine->render_view_writes->View();
     VideoCommon::Nx2RenderView::Apply(view, clear.view);
+    // A flush GPURender served since the back packed this clear invalidated the new command
+    // buffer's dynamic state: the view takes the forwarded bits here (#217).
+    state_tracker.ApplyViewInvalidation(view.dirty.flags);
     VideoCommon::GpuSplit::SetPlayingPosition(clear.position);
     // #85: the clear's packet body is one packet-play call, with no noted wait inside it.
     VideoCommon::EdenProfile::EnterSite(VideoCommon::Nx2RenderFollower::Site::PacketPlay);
@@ -3591,6 +3609,9 @@ void RasterizerVulkan::PlayUnlentClear(UnlentClear& clear) {
 void RasterizerVulkan::Clear(u32 layer_count) {
     SCOPE_EXIT { SyncProbe(scheduler, "clear", nullptr); };
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
+        // GPURender held a flush invalidation off the flags the back is running on: the back
+        // merges it before it fills this clear's packet or lends the clear (#217).
+        state_tracker.ApplyHeldInvalidation();
         if (VideoCommon::GpuSplit::UnlendsClear() && TryUnlendClear(layer_count)) {
             return;
         }

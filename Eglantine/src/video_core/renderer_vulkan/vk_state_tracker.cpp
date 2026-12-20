@@ -12,6 +12,8 @@
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/gpu_split.h"
+#include "video_core/nx2_render_view.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 
 #define OFF(field_name) MAXWELL3D_REG_INDEX(field_name)
@@ -258,6 +260,32 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
 
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {
     flags = &channel_state.payload->maxwell_3d.dirty.flags;
+    channel_flags = flags;
+}
+
+void StateTracker::InvalidateCommandBufferState() {
+    using VideoCommon::Nx2RenderFlags::SharedOnRender;
+    // EDEN_NX2_RENDER_FOLLOWER=1 with EDEN_NX2_RENDER_OWNS=1: GPURender serves a deferred
+    // scheduler flush outside a lent call while the back writes the engine flags. Writing the
+    // invalidation directly there lost it to the back's read-modify-write state-block store, and
+    // the next draw kept stale depth state (issue #217).
+    const bool shared = SharedOnRender(
+        flags == channel_flags, VideoCommon::GpuSplit::OnRenderThread(),
+        VideoCommon::GpuSplit::RenderOwnsState(), VideoCommon::GpuSplit::RenderLent());
+    if (invalidation_hold.Invalidate(*flags, invalidation_flags, shared)) {
+        invalidation_hold.HoldView(invalidation_flags);
+    }
+    current_topology = INVALID_TOPOLOGY;
+    stencil_reset = true;
+}
+
+void StateTracker::ApplyHeldInvalidation() {
+    Flags* const target = channel_flags != nullptr ? channel_flags : flags;
+    invalidation_hold.Merge(*target);
+}
+
+void StateTracker::ApplyViewInvalidation(Flags& view_flags) {
+    invalidation_hold.ApplyView(view_flags, VideoCommon::Nx2RenderView::Forwarded());
 }
 
 void StateTracker::InvalidateState() {

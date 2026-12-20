@@ -325,6 +325,14 @@ public:
     [[nodiscard]] static bool PlayingUnlent() {
         return on_render_thread && !render_lent;
     }
+    /// EDEN_NX2_RENDER_OWNS=1: GPURender owns the scheduler and the back lends its calls.
+    [[nodiscard]] static bool RenderOwnsState() {
+        return instance.render_owns;
+    }
+    /// On GPURender inside a lent call: the back is parked waiting for it.
+    [[nodiscard]] static bool RenderLent() {
+        return render_lent;
+    }
     /// Why a draw was lent with unlend on (EDEN_NX2_RENDER_UNLEND), for the shutdown line.
     enum class UnlendReason : u8 {
         Verify,
@@ -1030,6 +1038,11 @@ public:
             site,
             [](void* argument) {
                 render_lent = true;
+                // The back is parked waiting for this call: state GPURender held off the flags
+                // while the back ran on them lands here before the call reads them (#217).
+                if (instance.render_parked_hook != nullptr) {
+                    instance.render_parked_hook(instance.render_parked_argument);
+                }
                 const bool hooks = instance.render_unlend && instance.lend_enter != nullptr;
                 void* const token = hooks ? instance.lend_enter(instance.lend_argument) : nullptr;
                 SCOPE_EXIT {
@@ -1049,6 +1062,12 @@ public:
         lend_enter = enter;
         lend_leave = leave;
         lend_argument = argument;
+    }
+    /// Called on GPURender inside every lent call, with the back parked, before the call runs:
+    /// the renderer merges the state it held off the engine flags (#217).
+    void SetRenderParkedHook(void (*hook)(void*), void* argument) {
+        render_parked_hook = hook;
+        render_parked_argument = argument;
     }
     /// The back never waits for GPURender holding one of these (the caches' locks), but at the
     /// scheduler's joins: GPURender's packets take none.
@@ -2100,6 +2119,8 @@ private:
     void* (*lend_enter)(void*){};
     void (*lend_leave)(void*, void*){};
     void* lend_argument{};
+    void (*render_parked_hook)(void*){};
+    void* render_parked_argument{};
     alignas(64) std::atomic<bool> hook_requested{};
     std::atomic<bool> back_running{};
     alignas(64) std::atomic<bool> back_quiet{true};

@@ -11,6 +11,7 @@
 #include "common/common_types.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/nx2_render_flags.h"
 
 namespace Tegra {
 namespace Control {
@@ -80,13 +81,23 @@ class StateTracker {
     using Maxwell = Tegra::Engines::Maxwell3D::Regs;
 
 public:
+    using Flags = Tegra::Engines::Maxwell3D::DirtyState::Flags;
+
     explicit StateTracker();
 
-    void InvalidateCommandBufferState() {
-        (*flags) |= invalidation_flags;
-        current_topology = INVALID_TOPOLOGY;
-        stencil_reset = true;
-    }
+    /// A new command buffer: its dynamic state and the back's vertex caches must be recorded
+    /// again. With the follower owning the scheduler, GPURender serves a deferred flush outside a
+    /// lent call while the back writes the channel's engine flags: the bits are held there until
+    /// the back is parked or at its next safe point (#217).
+    void InvalidateCommandBufferState();
+
+    /// Merges the held invalidation bits into the channel's engine flags. Runs on the back at the
+    /// start of a draw or clear, or on GPURender inside a lent call with the back parked.
+    void ApplyHeldInvalidation();
+
+    /// GPURender: puts the forwarded held invalidation bits into the view's flags for its next
+    /// unlent draw or clear.
+    void ApplyViewInvalidation(Flags& view_flags);
 
     void InvalidateInputState() {
         (*flags)[Dirty::VertexInput] = true;
@@ -306,6 +317,7 @@ public:
     /// Stops using the bound channel's flags, for when it goes away.
     void ClearChannel() {
         flags = &default_flags;
+        channel_flags = nullptr;
     }
 
     /// EDEN_NX2_RENDER_UNLEND: GPURender uses its register view's flags while it plays an unlent
@@ -333,6 +345,9 @@ private:
     };
 
     Tegra::Engines::Maxwell3D::DirtyState::Flags* flags;
+    /// The bound channel's engine flags, while the back may be running on them (#217).
+    Tegra::Engines::Maxwell3D::DirtyState::Flags* channel_flags = nullptr;
+    VideoCommon::Nx2RenderFlags::Hold invalidation_hold;
     Tegra::Engines::Maxwell3D::DirtyState::Flags default_flags;
     Tegra::Engines::Maxwell3D::DirtyState::Flags invalidation_flags;
     Maxwell::PrimitiveTopology current_topology = INVALID_TOPOLOGY;
