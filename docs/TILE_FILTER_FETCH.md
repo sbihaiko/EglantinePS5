@@ -81,9 +81,11 @@ or any live visibility data.
 ## Failures, logging and recovery
 
 `TILE_FILTER_FETCH` is the log prefix. Every line records `ts`, `elf_sha256`,
-`ca_source`, `event`, `error`, `status`, `attempt`, `retry_after_ms` and `detail` in
-that fixed order. The schema is append-only: never rename, remove or reorder an existing
-field; add new fields after `detail`. Values are printable ASCII without spaces,
+`ca_source`, `event`, `error`, `status`, `attempt`, `retry_after_ms`, `detail`, `bytes`
+and `validation` in that fixed order. The schema is append-only: never rename, remove or
+reorder an existing field; add new fields after `validation`. `bytes` is the response body
+size. `validation` is `ok` for a parsed matrix, the CSV error name for `csv_invalid`, and
+`not_run` when the body was not checked. Values are printable ASCII without spaces,
 control characters or line breaks.
 
 Distinct logged failures (`error=`):
@@ -121,8 +123,20 @@ The resident ELF calls once at start:
 4. `poller.Poll(jitter)` on the poll schedule, sleeping for `next_delay_ms` outside the
    call. The matrix stays inside `poller.LastMatrix()` and is not consumed yet.
 
-Link `headless/update_check/console_curl.c` and `headless/update_check/self_update_sha256.c`
-and add `PACBREW_PACKAGES += libcurl` and `APP_WRAP_SYMBOLS += fcntl` to the Makefile.
+### Fetch mode (#229)
+
+`EDEN_TILE_FILTER=fetch` runs one fetch of the pinned export URL, logs the result and
+exits. It needs `EDEN_TILE_FILTER_FETCH=1`, `EDEN_TILE_FILTER_SHEET_ID` and
+`EDEN_TILE_FILTER_GID`. Without `EDEN_TILE_FILTER_FETCH`, it logs `event=skipped` and
+exits 1. It never opens
+`app.db`. The ELF path comes from `argv[0]`. Exit 0 means a validated matrix.
+
+The Makefile links `sheet_ps5.cpp`, `self_update_sha256.c` and `console_curl.c` with the
+PacBrew `libcurl.a` and `libpsl.a`, then with `libssl.a`, `libcrypto.a`, `libzstd.a` and
+`libz.a`. The libc names of `console_curl.c` get a `console_curl_` prefix, and `fcntl` goes
+through `__wrap_fcntl` in that object only. `ZSTD_trace_*` keep their names. The release
+workflow builds the ELF through `tools/build-tile-filter.sh`, and `check_package.py` asserts
+the `TILE_FILTER_FETCH` and `CA_LIST.cer` strings in the packaged ELF.
 
 The host test is `python3 -B tools/check-sheet-fetch.py`. The release workflow runs it
 in both the build job and the host-tests job, and `tools/build-headless-host.sh` runs it

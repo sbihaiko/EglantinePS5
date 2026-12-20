@@ -2,6 +2,8 @@
 // Resident tile filter payload entry point (spec #195, issue #203).
 #include "../env_file.h"
 #include "inspect.h"
+#include "sheet_elf.h"
+#include "sheet_ps5.h"
 #include "switch.h"
 #include <cstdio>
 #include <cstdlib>
@@ -25,9 +27,27 @@ void ApplyEnvFiles()
     }
 }
 
+int RunFetchMode(const char* elf_path)
+{
+    std::string elf_sha256;
+    if (!Eden::TileFilter::ElfHashFile(elf_path, elf_sha256)) {
+        std::fprintf(stderr, "tile-filter: cannot hash the running ELF at %s\n", elf_path);
+        return 1;
+    }
+    const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);
+    const char* const gid = std::getenv(Eden::TileFilter::kGidSwitch);
+    const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
+        sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
+    Eden::TileFilter::SheetClient client(config, Eden::TileFilter::SheetPs5Runtime(config));
+    const Eden::TileFilter::FetchOutcome outcome = client.Fetch();
+    std::printf("TILE_FILTER fetch result=%s failure=%s\n", outcome.ok ? "ok" : "failed",
+                Eden::TileFilter::FailureName(outcome.failure));
+    return outcome.ok ? 0 : 1;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     ApplyEnvFiles();
     // Read once at start. Unset, empty or 0 is off, which is the default.
@@ -36,6 +56,9 @@ int main()
         std::fprintf(stderr,
                      "tile-filter: off (EDEN_TILE_FILTER is unset or 0; set EDEN_TILE_FILTER=inspect)\n");
         return 0;
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kFetchMode) == 0) {
+        return RunFetchMode(argc > 0 ? argv[0] : "");
     }
     if (std::strcmp(mode, Eden::TileFilter::kInspectMode) != 0) {
         std::fprintf(stderr, "tile-filter: unsupported EDEN_TILE_FILTER mode: %s\n", mode);

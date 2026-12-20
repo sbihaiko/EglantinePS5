@@ -169,9 +169,9 @@ void CheckLogShape(const std::string& line, const std::string& elf, const std::s
     CHECK(line.rfind("TILE_FILTER_FETCH ", 0) == 0);
     CHECK(line.find('\n') == std::string::npos);
     CHECK(line.find('\r') == std::string::npos);
-    const char* fields[] = {" ts=",      " elf_sha256=",     " ca_source=", " event=",
-                            " error=",   " status=",         " attempt=",   " retry_after_ms=",
-                            " detail="};
+    const char* fields[] = {" ts=",     " elf_sha256=", " ca_source=", " event=",
+                            " error=",  " status=",     " attempt=",   " retry_after_ms=",
+                            " detail=", " bytes=",      " validation="};
     std::size_t pos = 0;
     for (const char* field : fields) {
         const std::size_t at = line.find(field, pos);
@@ -363,6 +363,8 @@ void TestFetchSuccessAndLimits() {
         CHECK(f.logs[0].find(" attempt=1 ") != std::string::npos);
         CHECK(f.logs[0].find(" retry_after_ms=0 ") != std::string::npos);
         CHECK(f.logs[0].find(" ts=" + std::to_string(f.now_unix) + " ") != std::string::npos);
+        CHECK(f.logs[0].find(" bytes=" + std::to_string(std::strlen(kValidCsv)) +
+                             " validation=ok") != std::string::npos);
     }
     {
         // Disabled is the default and sends nothing.
@@ -699,13 +701,16 @@ void TestFailures() {
     }
     {
         Fixture f;
-        f.replies.push_back(f.ValidReply("<!DOCTYPE html><html>login</html>"));
+        const std::string html = "<!DOCTYPE html><html>login</html>";
+        f.replies.push_back(f.ValidReply(html));
         const FetchOutcome o = RunOnce(f);
         CHECK(o.failure == Failure::CsvInvalid);
         CHECK(!o.matrix.rows.size());
         CHECK(f.logs.size() == 1);
         CHECK(f.logs[0].find(" error=csv_invalid ") != std::string::npos);
         CHECK(f.logs[0].find(" detail=html_page") != std::string::npos);
+        CHECK(f.logs[0].find(" bytes=" + std::to_string(html.size()) + " validation=html_page") !=
+              std::string::npos);
     }
     {
         Fixture f;
@@ -743,6 +748,13 @@ void TestLogging() {
     CHECK(line.find(" attempt=7 ") != std::string::npos);
     CHECK(line.find(" ts=123 ") != std::string::npos);
     CheckLogShape(line, rec.elf_sha256, "/path_with_space_new");
+    rec.bytes = 1234;
+    rec.validation = "ok";
+    const std::string sized = FormatLogLine(rec);
+    CHECK(sized.find(" detail=bad_line bytes=1234 validation=ok") != std::string::npos);
+    CheckLogShape(sized, rec.elf_sha256, "/path_with_space_new");
+    const LogRecord empty;
+    CHECK(FormatLogLine(empty).find(" detail=- bytes=0 validation=not_run") != std::string::npos);
 }
 
 void TestRetryAndJitter() {
@@ -1116,6 +1128,25 @@ def main() -> int:
         "Partial",
     ):
         assert needle in doc, f"docs/TILE_FILTER_FETCH.md must mention {needle!r}"
+
+    main_cpp = (ROOT / "headless/tile_filter/main.cpp").read_text()
+    assert "kFetchMode" in main_cpp and "RunFetchMode(" in main_cpp
+    fetch_mode = main_cpp[main_cpp.index("int RunFetchMode") : main_cpp.index("int main(")]
+    for banned in ("Inspect", "kDefaultDatabase", "kDatabaseSwitch", "sqlite", "app.db"):
+        assert banned not in fetch_mode, f"the fetch mode must not touch app.db ({banned})"
+
+    makefile = (ROOT / "headless/tile_filter/Makefile").read_text()
+    for needle in (
+        "../update_check/console_curl.c",
+        "../update_check/self_update_sha256.c",
+        "sheet_ps5.cpp",
+        "libcurl.a",
+        "libzstd.a",
+        "=console_curl_$(name)",
+        "fcntl=__wrap_fcntl",
+    ):
+        assert needle in makefile, f"headless/tile_filter/Makefile must link {needle!r}"
+    assert "libcurl.a" in (ROOT / "tools/build-tile-filter.sh").read_text()
 
     print("tile filter sheet fetch source checks PASS")
     return 0

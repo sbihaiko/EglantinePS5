@@ -15,6 +15,11 @@ test -f "$sqlite/sqlite3.c" && test -f "$sqlite/sqlite3.h" || {
     echo "Missing the pinned SQLite 3.55.0 amalgamation at $sqlite; run make deps" >&2
     exit 1
 }
+pacbrew="$root/.deps/pacbrew-0.40.2/opt/ps5-payload-sdk/target/user/homebrew"
+test -f "$pacbrew/lib/libcurl.a" && test -f "$pacbrew/lib/libpsl.a" || {
+    echo "Missing the pinned PacBrew v0.40.2 libcurl at $pacbrew; run make deps" >&2
+    exit 1
+}
 printf '%s  %s\n' \
     "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a" "$sqlite/sqlite3.c" \
     "40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6" "$sqlite/sqlite3.h" \
@@ -26,6 +31,7 @@ grep -Eq '^#define[[:space:]]+SQLITE_VERSION[[:space:]]+"3\.55\.0"' "$sqlite/sql
 make -s -C "$root/headless/tile_filter" \
     PS5_PAYLOAD_SDK="$sdk" \
     SQLITE_DIR="$sqlite" \
+    PACBREW_DIR="$pacbrew" \
     OUTPUT="$output"
 python3 -B "$root/tools/validate-loader-elf.py" "$output"
 echo "Built tile-filter ELF: $output"
