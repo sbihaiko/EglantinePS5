@@ -15,7 +15,8 @@ execute_process(COMMAND python3 "${PORT_ROOT}/tools/build-hud-shaders.py" "${POR
     COMMAND_ERROR_IS_FATAL ANY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PORT_ROOT}/tools/build-hud-shaders.py"
-    "${EDEN_PORT_DIR}/vulkan_hud.vert" "${EDEN_PORT_DIR}/vulkan_hud.frag")
+    "${EDEN_PORT_DIR}/vulkan_hud.vert" "${EDEN_PORT_DIR}/vulkan_hud.frag"
+    "${EDEN_PORT_DIR}/loading_text.glsl" "${EDEN_PORT_DIR}/loading_scene.glsl")
 target_include_directories(video_core PRIVATE "${PORT_BUILD_DIR}" "${EDEN_PORT_DIR}")
 # The console's display plane instead of the desktop window systems (headless/vulkan_surface.cpp
 # replaces vulkan_common/vulkan_surface.cpp), and the driver's host allocation callbacks.

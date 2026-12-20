@@ -37,7 +37,8 @@ function(add_linux_port_support)
         COMMAND_ERROR_IS_FATAL ANY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${PORT_ROOT}/tools/build-hud-shaders.py"
-        "${EDEN_PORT_DIR}/vulkan_hud.vert" "${EDEN_PORT_DIR}/vulkan_hud.frag")
+        "${EDEN_PORT_DIR}/vulkan_hud.vert" "${EDEN_PORT_DIR}/vulkan_hud.frag"
+        "${EDEN_PORT_DIR}/loading_text.glsl" "${EDEN_PORT_DIR}/loading_scene.glsl")
     target_include_directories(video_core PRIVATE "${PORT_BUILD_DIR}")
 
     target_sources(video_core PRIVATE

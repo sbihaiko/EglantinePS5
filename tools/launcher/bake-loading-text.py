@@ -2,9 +2,10 @@
 # EglantinePS5 - Bake the loading screen's lettering into GLSL distance fields.
 # Copyright (C) 2026 BlackBearReloaded
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Writes headless/loading_text.glsl: capitals, digits and a few signs of Montserrat Medium as
-small signed distance fields packed into constant arrays (one per glyph), and the loading screen's lines of text
-as indexes into them, so the loading shader needs no texture and no font at run time.
+"""Writes headless/loading_text.glsl: capitals, lowercase letters, digits and a few signs of
+Montserrat Medium as small signed distance fields packed into constant arrays (one per glyph), and
+the loading screen's lines of text as indexes into them, so the loading shader needs no texture and
+no font at run time.
 
 A glyph's field is WIDTH x HEIGHT texels of four bits each (eight per uint, lowest bits first, top
 row first): 7.5 on the outline, 15 SPREAD texels inside, 0 SPREAD texels outside. The fields are
@@ -23,10 +24,14 @@ FONT = ROOT / "third_party/fonts/Montserrat-Medium.ttf"
 OUTPUT = ROOT / "headless/loading_text.glsl"
 
 # The lines the screen shows, in the order the shader names them (loading_scene.glsl).
+# Lines 0 to 6 belong to the old screen; the status screen's lines follow (#219).
 LINES = ["EGLANTINEPS5", "READING THE GAME", "STARTING GRAPHICS", "BUILDING SHADERS", "STARTING THE GAME",
-         "LOADING", "S"]
+         "LOADING", "S",
+         "Preparando o jogo", "Carregando o jogo", "Preparando gráficos", "Iniciando",
+         "etapa 1 de 4", "etapa 2 de 4", "etapa 3 de 4", "etapa 4 de 4",
+         "de", "B", "KB", "MB", "GB", "TB"]
 # Only the glyphs the lines use, then the digits and signs of the figures.
-GLYPHS = "".join(sorted(set("".join(LINES)) - {" "})) + "0123456789%/"
+GLYPHS = "".join(sorted(set("".join(LINES) + "0123456789%/.,") - {" "}))
 WIDTH, HEIGHT = 24, 20    # texels of one glyph's field
 CAP, BASE, LEFT = 12, 4, 3
 SPREAD = 2.0              # texels of distance stored each side of the outline
@@ -87,6 +92,8 @@ def main():
         f"const int kDigit = {GLYPHS.index('0')};",
         f"const int kPercent = {GLYPHS.index('%')};",
         f"const int kSlash = {GLYPHS.index('/')};",
+        f"const int kComma = {GLYPHS.index(',')};",
+        f"const int kPeriod = {GLYPHS.index('.')};",
         "// How far each glyph moves the pen, in texels.",
         f"const float kAdvance[{len(advances)}] = float[{len(advances)}](",
         "    " + ", ".join(f"{value:.2f}" for value in advances) + ");",
@@ -95,6 +102,11 @@ def main():
         "    " + ", ".join(str(code) for code in codes) + ");",
         f"const ivec2 kLine[{len(starts)}] = ivec2[{len(starts)}](",
         "    " + ", ".join(f"ivec2({start}, {count})" for start, count in starts) + ");",
+        "// Indexes of the status screen's lines (#219): four steps, four stages, 'de', and B to TB.",
+        f"const int kLineStep = {LINES.index('Preparando o jogo')};",
+        f"const int kLineStage = {LINES.index('etapa 1 de 4')};",
+        f"const int kLineDe = {LINES.index('de')};",
+        f"const int kLineUnit = {LINES.index('B')};",
     ]
     for index, words in enumerate(tables):
         lines.append(f"const uint kGlyph{index}[{words.size}] = uint[{words.size}](")

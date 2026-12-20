@@ -124,4 +124,5 @@ fi
 
 python3 -B tools/check-hud.py
 python3 -B tools/check-hud-mask.py
+python3 -B tools/check-loading-status.py
 python3 -B tools/check-game-frame-summary.py
