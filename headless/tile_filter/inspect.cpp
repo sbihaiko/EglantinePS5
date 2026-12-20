@@ -219,8 +219,10 @@ void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string
                 game.rom = known.rom;
         games.push_back(std::move(game));
     }
+    const std::vector<VisibilityPlan::NativeGame> natives =
+        options.visibility_native ? catalog.natives : std::vector<VisibilityPlan::NativeGame>{};
     const VisibilityPlan::Mapping mapping =
-        VisibilityPlan::Resolve(ScanForwarders(kForwarderRoot), games, catalog.roots);
+        VisibilityPlan::Resolve(ScanForwarders(kForwarderRoot), games, catalog.roots, natives);
     for (const std::string& line : VisibilityScan::Report(mapping, parsed.matrix, catalog.users))
         lines.push_back(line);
 }
