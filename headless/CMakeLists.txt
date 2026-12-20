@@ -438,6 +438,9 @@ else()
     # The startup frame trace (startup_frame_trace.h; issue #225), written with assert().
     add_executable(eden-startup-frame-trace-check "${EDEN_PORT_DIR}/startup_frame_trace_check.cpp")
     target_compile_options(eden-startup-frame-trace-check PRIVATE -UNDEBUG)
+    # The game-to-tile resolver and protection policy of the visibility plan (#207).
+    add_executable(eden-visibility-plan-check "${EDEN_PORT_DIR}/visibility_plan_check.cpp")
+    target_compile_options(eden-visibility-plan-check PRIVATE -UNDEBUG)
 endif()
 target_include_directories(eden-headless PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # The app version has one home, sce_sys/param.json (contentVersion), which the package carries as
