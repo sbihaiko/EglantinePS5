@@ -97,6 +97,7 @@ jobs:
             echo "JOBS=$(nproc)"
             echo "RADV_BUILD_JOBS=$(nproc)"
             echo "SPIRV_TRANSLATOR=$cache_root/spirv-llvm-translator"
+            echo "TZDB_DIR=$cache_root/tzdb"
           } >> "$GITHUB_ENV"
 
       # Built from source by the next step when this finds nothing (a few minutes).
@@ -212,6 +213,19 @@ jobs:
           else
             echo "::notice title=ccache::No snapshot to start from; this run compiles everything."
           fi
+
+      - name: Restore the time zone data
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.TZDB_DIR }}
+          key: tzdb-${{ hashFiles('Eglantine/cpmfile.json') }}
+
+      # The archive that Eglantine/cpmfile.json pins, checked against its SHA-512. Its folder
+      # is LICHII_TZDB_PATH: a configure without it downloads the archive from git.eden-emu.dev.
+      - name: Fetch the time zone data
+        run: |
+          dir=$(bash tools/fetch-tzdb.sh "$TZDB_DIR")
+          echo "LICHII_TZDB_PATH=$dir" >> "$GITHUB_ENV"
 
       - name: Build and package
         id: build
@@ -364,6 +378,7 @@ jobs:
             echo "XDG_CACHE_HOME=$cache_root/xdg"
             echo "JOBS=$(nproc)"
             echo "SPIRV_TRANSLATOR=$cache_root/spirv-llvm-translator"
+            echo "TZDB_DIR=$cache_root/tzdb"
           } >> "$GITHUB_ENV"
 
       # The host build needs the same packages as the release build; the translator is built by
@@ -421,6 +436,17 @@ jobs:
       - name: Sync the source tree
         run: bash tools/sync-eden-source.sh "$RUNNER_TEMP/eden-host"
 
+      - name: Restore the time zone data
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.TZDB_DIR }}
+          key: tzdb-${{ hashFiles('Eglantine/cpmfile.json') }}
+
+      - name: Fetch the time zone data
+        run: |
+          dir=$(bash tools/fetch-tzdb.sh "$TZDB_DIR")
+          echo "LICHII_TZDB_PATH=$dir" >> "$GITHUB_ENV"
+
       - name: Configure the host build
         run: |
           # As in tools/build-headless-host.sh: FFmpeg links configure probes through the
@@ -452,6 +478,7 @@ jobs:
             -DLICHII_VIDEO_CORE_TESTS=ON -DLICHII_TESTS=OFF -DBUILD_TESTING=OFF \
             -DENABLE_OPENGL=OFF -DENABLE_CUBEB=OFF \
             -DENABLE_WEB_SERVICE=OFF -DENABLE_LIBUSB=OFF -DLICHII_CRASH_DUMPS=OFF \
+            -DLICHII_TZDB_PATH="$LICHII_TZDB_PATH" \
             -DLICHII_USE_EXTERNAL_FFMPEG=ON -DENABLE_WERROR=OFF -Dzstd_FORCE_BUNDLED=ON \
             -DDYNARMIC_ENABLE_NO_EXECUTE_SUPPORT=ON -DDYNARMIC_IGNORE_ASSERTS=OFF \
             -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF \
@@ -465,7 +492,7 @@ jobs:
           "$RUNNER_TEMP/build-host/bin/video_core_tests"
 
       - name: Run the tools Python tests
-        run: python3 -m unittest tools/test_deps_seed.py tools/test_tile_filter_inspect.py
+        run: python3 -m unittest tools/test_deps_seed.py tools/test_tile_filter_inspect.py tools/test_fetch_tzdb.py
 
       # The posted map half of issue #61 exists only with the two switches GpuSplit::MaybeStart
       # reads once at start (nx2_map_consume.cpp); the case skips without them. Run its tag again
@@ -549,6 +576,7 @@ jobs:
             echo "XDG_CACHE_HOME=$cache_root/xdg"
             echo "JOBS=$(nproc)"
             echo "SPIRV_TRANSLATOR=$cache_root/spirv-llvm-translator"
+            echo "TZDB_DIR=$cache_root/tzdb"
             echo "VULKAN_TESTS_START=$(date +%s)"
           } >> "$GITHUB_ENV"
 
@@ -589,6 +617,17 @@ jobs:
       - name: Sync the source tree
         run: bash tools/sync-eden-source.sh "$RUNNER_TEMP/eden-host"
 
+      - name: Restore the time zone data
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.TZDB_DIR }}
+          key: tzdb-${{ hashFiles('Eglantine/cpmfile.json') }}
+
+      - name: Fetch the time zone data
+        run: |
+          dir=$(bash tools/fetch-tzdb.sh "$TZDB_DIR")
+          echo "LICHII_TZDB_PATH=$dir" >> "$GITHUB_ENV"
+
       # As in host-tests: FFmpeg links configure probes through the compiler driver, a non-cross
       # configure takes the source tree's own build, and the build uses the runner's core count.
       # The two changes from host-tests are the Vulkan renderer (EDEN_HOST_VULKAN) and the full
@@ -617,6 +656,7 @@ jobs:
             -DLICHII_TESTS=ON -DBUILD_TESTING=OFF -DEDEN_HOST_VULKAN=ON \
             -DENABLE_OPENGL=OFF -DENABLE_CUBEB=OFF \
             -DENABLE_WEB_SERVICE=OFF -DENABLE_LIBUSB=OFF -DLICHII_CRASH_DUMPS=OFF \
+            -DLICHII_TZDB_PATH="$LICHII_TZDB_PATH" \
             -DLICHII_USE_EXTERNAL_FFMPEG=ON -DENABLE_WERROR=OFF -Dzstd_FORCE_BUNDLED=ON \
             -DDYNARMIC_ENABLE_NO_EXECUTE_SUPPORT=ON -DDYNARMIC_IGNORE_ASSERTS=OFF \
             -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF \

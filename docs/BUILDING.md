@@ -220,7 +220,8 @@ The gate's time budget grows by the time this job takes: the owner decided on 20
 the job runs inside the gate, with no separate cap.
 
 Between runs it caches the downloads (`EGLANTINEPS5_DEPS_CACHE`, keyed on `tools/deps.json`),
-ccache, and the built RADV driver with the SDK it is linked with (keyed on its pins and build
+the time zone archive (`tools/fetch-tzdb.sh`, keyed on `Eglantine/cpmfile.json`), ccache, and the
+built RADV driver with the SDK it is linked with (keyed on its pins and build
 scripts), so a later run compiles mostly what changed and takes about ten minutes. A run without
 these caches builds everything on four cores and takes about an hour. Should a build ever reach
 the build step's limit (315 minutes), ccache is still saved, and running the workflow again
