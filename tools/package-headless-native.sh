@@ -67,6 +67,12 @@ cp "$root/build/self-update/self-updater.elf" "$app/self-updater.elf"
 PS5_PAYLOAD_SDK="$template/.deps/native/ps5-payload-sdk" \
     bash "$root/tools/build-tile-filter.sh"
 cp "$root/build/tile-filter/tile-filter.elf" "$app/tile-filter.elf"
+# The resident primary-user probe (headless/primary_user_probe, spec #195 issue #228): an ordinary
+# payload that the owner starts by hand through Ariel exec. It logs to /data/eglantineps5 only.
+make -s -C "$root/headless/primary_user_probe" PS5_PAYLOAD_SDK="$template/.deps/native/ps5-payload-sdk" \
+    OUTPUT="$root/build/primary-user-probe/primary-user-probe.elf"
+python3 "$root/tools/validate-loader-elf.py" "$root/build/primary-user-probe/primary-user-probe.elf"
+cp "$root/build/primary-user-probe/primary-user-probe.elf" "$app/primary-user-probe.elf"
 cp "$root/sce_sys/"{param.json,icon0.png,pic0.dds,pic1.dds,snd0.at9} "$app/sce_sys/"
 rm -rf "$app/ui"
 cp -a "$root/headless/eglantineps5/ui" "$app/ui"
