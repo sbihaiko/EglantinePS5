@@ -80,9 +80,9 @@ void CheckRomIdentity() {
     Expect(RomIdentity("../Zelda.nsp", kRoots).empty(), "a relative ROM with .. is unresolved");
     Expect(RomIdentity("Zelda.nsp", {}).empty(),
            "a basename without a declared root is unresolved");
-    Expect(RomIdentity("/mnt/usb0/eden/roms/Zelda.nsp", kRoots) !=
-               RomIdentity("/mnt/usb1/eden/roms/Zelda.nsp", {{"usb-games", "/mnt/usb1/eden/roms"}}),
-           "the same basename under a different root is a different game");
+    Expect(RomIdentity("/mnt/usb0/eden/roms/Zelda.nsp", {{"usb-a", "/mnt/usb0/eden/roms"}}) !=
+               RomIdentity("/mnt/usb1/eden/roms/Zelda.nsp", {{"usb-b", "/mnt/usb1/eden/roms"}}),
+           "the same basename under two storage roots is two games");
     Expect(RomIdentity("/mnt/usb0/eden/roms/Zelda.nsp", {{"usb-games", "/mnt/usb1/eden/roms"}}).empty(),
            "a storage root alias is bound to the path declared for it");
 }
@@ -166,7 +166,8 @@ void CheckProtectedApp() {
     Expect(tile != nullptr && tile->protected_app, "the emulator app is listed as protected");
     Expect(IsProtected("PPSA98515") && !IsProtected("PPSA99201"),
            "only the listed title IDs are protected");
-    const TileRow* absent = FindTile(Resolve({}, {}, kRoots), "PPSA98515");
+    const Mapping empty = Resolve({}, {}, kRoots);
+    const TileRow* absent = FindTile(empty, "PPSA98515");
     Expect(absent != nullptr && absent->protected_app && absent->status == Status::unknown,
            "a protected app with no tile record is still listed in the plan");
 }
