@@ -24,7 +24,8 @@ OUTPUT = ROOT / "headless/loading_text.glsl"
 
 # The lines the screen shows, in the order the shader names them (loading_scene.glsl).
 LINES = ["EGLANTINEPS5", "READING THE GAME", "STARTING GRAPHICS", "BUILDING SHADERS", "STARTING THE GAME",
-         "LOADING", "S"]
+         "LOADING", "S", "Preparando o jogo", "Carregando o jogo", "Preparando gráficos", "Iniciando", "etapa",
+         "de"]
 # Only the glyphs the lines use, then the digits and signs of the figures.
 GLYPHS = "".join(sorted(set("".join(LINES)) - {" "})) + "0123456789%/"
 WIDTH, HEIGHT = 24, 20    # texels of one glyph's field
