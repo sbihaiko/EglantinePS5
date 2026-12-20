@@ -801,6 +801,9 @@ int main(int argc, char** argv) {
         // EDEN_ENV_GAME_FILE applies each game's own switch file at its launch (game_env_file.h).
         // Read here, after env.txt, so env.txt can turn it on; off, every game keeps the env.txt values.
         const bool game_env_file = Eden::EnvFile::Truthy(std::getenv("EDEN_ENV_GAME_FILE"));
+        // EDEN_LOADING_STATUS turns on the status line and progress bar loading screen (#219).
+        // Read once here, after env.txt; off by default, so the old screen stays the default.
+        Eden::Loading::SetStatusScreen(Eden::EnvFile::Truthy(std::getenv(Eden::LoadingStatus::kSwitch)));
         // The console's defaults for the core's switches (env.txt above wins). Without a fastmem
         // arena every guest read of a GPU-tracked page is a call; a Switch 2 title's reads of
         // pages with nothing to flush answer on the guest core instead of waiting for the GPU
@@ -1002,6 +1005,11 @@ int main(int argc, char** argv) {
         Eden::Report("launch", Eden::BackendName(backend));
         const bool game = std::filesystem::is_regular_file(selected_game);
         if (!game) throw std::runtime_error("Selected ROM is no longer available");
+        {
+            std::error_code size_error;
+            const uintmax_t bytes = std::filesystem::file_size(selected_game, size_error);
+            Eden::Loading::SetGameSize(size_error ? 0 : bytes);
+        }
         const char* guest = selected_game.c_str();
         // The audio and the renderer read this game's own settings (Library > Game settings).
 #ifdef PS5_NATIVE

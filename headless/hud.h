@@ -206,6 +206,11 @@ inline std::array<uint32_t, 24> State() {
     state[2] = built.load(std::memory_order_relaxed);
     state[3] = total.load(std::memory_order_relaxed);
     state[4] = static_cast<uint32_t>(std::clamp<int64_t>((now - since.load(std::memory_order_relaxed)) / 1000, 0, 99999));
+    const auto detail = LoadingStatus::MakeDetail(at, state[2], state[3], game_bytes.load(std::memory_order_relaxed));
+    state[LoadingStatus::kStateOn] = status_screen.load(std::memory_order_relaxed) ? 1u : 0u;
+    state[LoadingStatus::kStateDetail] = static_cast<uint32_t>(detail.kind);
+    state[LoadingStatus::kStateSizeTenths] = static_cast<uint32_t>(detail.size.tenths);
+    state[LoadingStatus::kStateSizeUnit] = static_cast<uint32_t>(detail.size.unit);
     return state;
 }
 } // namespace Loading
