@@ -3,6 +3,7 @@
 // issue #207). No console is needed: every case runs on the fixtures here.
 #include "visibility_plan.h"
 #include "visibility_matrix.h"
+#include "visibility_scan.h"
 
 #include <cstdio>
 #include <string>
@@ -12,6 +13,7 @@
 
 using namespace Eden::VisibilityPlan;
 namespace VM = Eden::VisibilityMatrix;
+namespace VS = Eden::VisibilityScan;
 
 namespace {
 
@@ -224,6 +226,87 @@ void CheckPlan() {
            "the baseline shows a mapped tile");
 }
 
+bool HasLine(const std::vector<std::string>& lines, std::string_view wanted) {
+    for (const std::string& line : lines)
+        if (line == wanted) return true;
+    return false;
+}
+
+void CheckSwitch() {
+    Expect(!VS::SwitchEnabled(nullptr), "the plan switch is off when unset");
+    Expect(!VS::SwitchEnabled(""), "the plan switch is off when empty");
+    Expect(!VS::SwitchEnabled("0"), "the plan switch is off when 0");
+    Expect(VS::SwitchEnabled("1"), "the plan switch is on for 1");
+}
+
+void CheckCatalog() {
+    const std::string text =
+        "# owner catalog, local to the console\n"
+        "root usb-games /mnt/usb0/eden/roms/\n"
+        "root game-files /data/eglantineps5/roms\n"
+        "user alice\n"
+        "user bob\n"
+        "game zelda-botw switch /mnt/usb0/eden/roms/Zelda.nsp\n";
+    VS::Catalog catalog;
+    Expect(VS::ParseCatalog(text, catalog), "a well-formed catalog parses");
+    Expect(catalog.roots.size() == 2 && catalog.roots[0].path == "/mnt/usb0/eden/roms",
+           "a trailing slash on a storage root is dropped");
+    Expect(catalog.users.size() == 2 && catalog.users[1] == "bob",
+           "console users are read in order");
+    Expect(catalog.games.size() == 1 && catalog.games[0].system_or_core == "switch" &&
+               catalog.games[0].rom == "/mnt/usb0/eden/roms/Zelda.nsp",
+           "a game line keeps its system and ROM path");
+    VS::Catalog bad;
+    Expect(!VS::ParseCatalog("root usb-games\n", bad), "a root line without a path is rejected");
+    Expect(!VS::ParseCatalog("game zelda-botw switch\n", bad),
+           "a game line without a ROM is rejected");
+}
+
+void CheckForwarderParse() {
+    const std::string forwarder =
+        "{\"format\":\"ps5-forwarder/1\",\"target\":\"PPSA98515\","
+        "\"args\":[\"--rom\",\"/mnt/usb0/eden/roms/Zelda.nsp\"],"
+        "\"creator\":\"EglantinePS5\",\"system_or_core\":\"switch\"}";
+    const std::string param =
+        "{\n  \"conceptId\": \"99201\",\n"
+        "  \"contentId\": \"UP9000-PPSA99201_00-PS5FORWARDER0000\",\n  \"contentVersion\": \"01.000.000\"\n}";
+    const TileRecord tile = VS::ParseForwarder(forwarder, param);
+    Expect(tile.title_id == "PPSA99201", "the title ID comes from the param contentId");
+    Expect(tile.target == "PPSA98515", "the target comes from the forwarder metadata");
+    Expect(tile.rom == "/mnt/usb0/eden/roms/Zelda.nsp", "the ROM comes from the --rom argument");
+    Expect(tile.system_or_core == "switch", "the system or core comes from the forwarder metadata");
+    const TileRecord bare =
+        VS::ParseForwarder("{\"target\":\"PPSA98515\",\"args\":[\"--rom\",\"Zelda.nsp\"]}", "{}");
+    Expect(bare.title_id.empty() && bare.system_or_core.empty(),
+           "a forwarder without a contentId or a system keeps those fields empty");
+    Expect(bare.rom == "Zelda.nsp", "a relative --rom is read as written");
+}
+
+void CheckReport() {
+    const std::vector<CatalogGame> games = {
+        Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp")};
+    const std::vector<TileRecord> tiles = {Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp")};
+    const Mapping mapping = Resolve(tiles, games, kRoots);
+    const std::vector<std::string> lines = VS::Report(mapping, Fixture(), {"carol"});
+
+    Expect(HasLine(lines, "TILE_FILTER plan game=zelda-botw status=mapped title=PPSA99201"),
+           "the report prints the game to tile mapping");
+    Expect(HasLine(lines, "TILE_FILTER plan tile=PPSA99201 status=mapped game=zelda-botw protected=no"),
+           "the report prints the tile to game mapping");
+    Expect(HasLine(lines, "TILE_FILTER plan user=bob tile=PPSA99201 action=hidden reason=user does not see game"),
+           "the report prints a hidden change for a managed user");
+    Expect(HasLine(lines, "TILE_FILTER plan user=bob changes hidden=1 visible=1 untouched=0"),
+           "the report counts the planned changes per managed user");
+    Expect(HasLine(lines, "TILE_FILTER plan user=carol baseline=yes"),
+           "the report marks an unknown user as the baseline");
+    Expect(HasLine(lines, "TILE_FILTER plan user=carol tile=PPSA99201 action=visible reason=baseline"),
+           "the baseline plan shows the tile visible");
+    bool leaks_path = false;
+    for (const std::string& line : lines)
+        if (line.find("/mnt/") != std::string::npos) leaks_path = true;
+    Expect(!leaks_path, "the report prints no ROM path");
+}
+
 void CheckMatrixMissingGame() {
     const Mapping mapping = Resolve({Tile("PPSA99209", "/mnt/usb0/eden/roms/Absent.nsp")},
                                     {Game("absent-game", "/mnt/usb0/eden/roms/Absent.nsp")}, kRoots);
@@ -245,6 +328,10 @@ int main() {
     CheckProtectedApp();
     CheckPlan();
     CheckMatrixMissingGame();
+    CheckSwitch();
+    CheckCatalog();
+    CheckForwarderParse();
+    CheckReport();
     std::printf("visibility plan check: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }
