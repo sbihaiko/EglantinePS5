@@ -72,7 +72,7 @@ $(WORK)inspect.o: inspect.cpp inspect.h switch.h ../visibility_scan.h ../visibil
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(WORK)sheet_ps5.o: sheet_ps5.cpp sheet_ps5.h sheet_fetch.h sheet_csv.h sheet_log.h sheet_policy.h ../update_check/console_curl.h
+$(WORK)sheet_ps5.o: sheet_ps5.cpp sheet_ps5.h sheet_fetch.h ../visibility_matrix.h sheet_log.h sheet_policy.h ../update_check/console_curl.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
