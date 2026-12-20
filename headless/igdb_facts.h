@@ -108,8 +108,10 @@ struct Json {
     bool boolean = false;
     long long integer = 0;
     std::string string;
-    std::vector<Json> array;
-    std::vector<std::pair<std::string, Json>> object;
+    // Array items, or object values with their keys in keys (same order). A vector of Json
+    // alone is valid while Json is still incomplete; a pair<string, Json> is not for libstdc++.
+    std::vector<std::string> keys;
+    std::vector<Json> children;
 
     bool IsObject() const noexcept { return type == Type::object; }
     bool IsArray() const noexcept { return type == Type::array; }
@@ -118,8 +120,8 @@ struct Json {
     bool IsInteger() const noexcept { return type == Type::integer; }
     const Json* Find(std::string_view key) const noexcept {
         if (type != Type::object) return nullptr;
-        for (const auto& entry : object)
-            if (entry.first == key) return &entry.second;
+        for (std::size_t i = 0; i < keys.size() && i < children.size(); ++i)
+            if (keys[i] == key) return &children[i];
         return nullptr;
     }
 };
@@ -265,7 +267,8 @@ class JsonParser {
     bool ParseArray(Json& out, int depth) {
         ++pos_;
         out.type = Json::Type::array;
-        out.array.clear();
+        out.keys.clear();
+        out.children.clear();
         SkipSpace();
         if (pos_ < text_.size() && text_[pos_] == ']') {
             ++pos_;
@@ -274,7 +277,7 @@ class JsonParser {
         for (;;) {
             Json value;
             if (!ParseValue(value, depth + 1)) return false;
-            out.array.push_back(std::move(value));
+            out.children.push_back(std::move(value));
             SkipSpace();
             if (pos_ >= text_.size()) return false;
             if (text_[pos_] == ',') {
@@ -292,7 +295,8 @@ class JsonParser {
     bool ParseObject(Json& out, int depth) {
         ++pos_;
         out.type = Json::Type::object;
-        out.object.clear();
+        out.keys.clear();
+        out.children.clear();
         SkipSpace();
         if (pos_ < text_.size() && text_[pos_] == '}') {
             ++pos_;
@@ -307,7 +311,8 @@ class JsonParser {
             ++pos_;
             Json value;
             if (!ParseValue(value, depth + 1)) return false;
-            out.object.emplace_back(std::move(key), std::move(value));
+            out.keys.push_back(std::move(key));
+            out.children.push_back(std::move(value));
             SkipSpace();
             if (pos_ >= text_.size()) return false;
             if (text_[pos_] == ',') {
@@ -555,7 +560,7 @@ inline bool ParseFacts(const std::string& text, Facts* facts) {
         item != nullptr && item->IsString() && !item->string.empty())
         parsed.publisher = item->string;
     if (const detail::Json* list = root.Find("platforms"); list != nullptr && list->IsArray()) {
-        for (const detail::Json& entry : list->array) {
+        for (const detail::Json& entry : list->children) {
             if (!entry.IsString() || entry.string.empty()) continue;
             if (std::find(parsed.platforms.begin(), parsed.platforms.end(), entry.string) ==
                 parsed.platforms.end())
@@ -712,17 +717,17 @@ inline bool FetchFacts(const Job& job, const Credential& credential, const Trans
     detail::Json root;
     if (!detail::ParseJson(response.body, root) || !root.IsArray())
         return fail("the IGDB answer is not a JSON array");
-    if (root.array.empty() || !root.array.front().IsObject())
+    if (root.children.empty() || !root.children.front().IsObject())
         return fail("IGDB found no game for " + (job.title.empty() ? job.igdb_id : job.title));
 
-    const detail::Json& game = root.array.front();
+    const detail::Json& game = root.children.front();
     Facts result;
     if (const detail::Json* release = game.Find("first_release_date");
         release != nullptr && release->IsInteger())
         result.year = detail::YearFromTimestamp(release->integer);
     if (const detail::Json* companies = game.Find("involved_companies");
         companies != nullptr && companies->IsArray()) {
-        for (const detail::Json& entry : companies->array) {
+        for (const detail::Json& entry : companies->children) {
             if (!entry.IsObject()) continue;
             const detail::Json* company = entry.Find("company");
             const detail::Json* name = company != nullptr ? company->Find("name") : nullptr;
@@ -739,7 +744,7 @@ inline bool FetchFacts(const Job& job, const Credential& credential, const Trans
     }
     if (const detail::Json* platforms = game.Find("platforms");
         platforms != nullptr && platforms->IsArray()) {
-        for (const detail::Json& entry : platforms->array) {
+        for (const detail::Json& entry : platforms->children) {
             if (!entry.IsObject()) continue;
             const detail::Json* name = entry.Find("name");
             if (name == nullptr || !name->IsString() || name->string.empty()) continue;
