@@ -43,6 +43,7 @@ add_executable(video_core_tests
     h264_bit_writer.cpp
     guest_memory_blocks.cpp
     heap_cap.cpp
+    astc_bc_layer_upload.cpp
     astc_layer_upload.cpp
     lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
@@ -79,6 +80,7 @@ add_executable(video_core_tests
     stream_tick_extension.cpp
     submit_sites.cpp
     submit_ticks.cpp
+    sw_blit_memory.cpp
     texture_cache_cube_gob_order.cpp
     texture_cache_download_band.cpp
     texture_cache_download_select.cpp

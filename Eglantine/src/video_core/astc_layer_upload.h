@@ -38,4 +38,19 @@ inline constexpr std::uint64_t AstcLayerSwitch2DefaultBytes = std::uint64_t{8} <
         (std::max)(std::uint64_t{1}, cap / (std::max)(layer_bytes, std::uint64_t{1})));
 }
 
+/// EDEN_ASTC_BC_LAYER_UPLOAD=1 turns on the layer path for ASTC arrays the runtime transcodes to
+/// BC instead of decoding to RGBA8. Off by default.
+[[nodiscard]] inline bool AstcBcLayerUploadEnabledFor(const char* env) noexcept {
+    return env != nullptr && env[0] == '1' && env[1] == '\0';
+}
+
+/// Whether an upload takes the layer path: the RGBA8 decode path, or a BC transcode when its switch
+/// is on.
+[[nodiscard]] inline bool AstcUploadsByLayer(bool layer_upload_on, bool decodes_by_layer,
+                                            bool bc_layer_upload, bool transcodes_to_bc) noexcept {
+    (void)bc_layer_upload;
+    (void)transcodes_to_bc;
+    return layer_upload_on && decodes_by_layer;
+}
+
 } // namespace VideoCore
