@@ -115,8 +115,9 @@ jobs:
       # host-only eden-*-check binaries. These checks are header-only and guard the env.txt
       # switch parsing, the frame-generation gate, EDEN_AUTOSTART_GAME's boot decision, the PoorDS4
       # restart decision, the game language order, audio input, the guest clock's rate decision, PS5
-      # sysmix readiness and the Switch 2 mesh fallback, so compile and run them here.
-      - name: Run the env.txt, frame generation gate, autostart, PoorDS4 restart, game language, audio input, guest clock, library format and override, PS5 sysmix and mesh fallback checks
+      # sysmix readiness, the Switch 2 mesh fallback and the tile filter HTTPS CSV fetch (#204), so
+      # compile and run them here.
+      - name: Run the env.txt, frame generation gate, autostart, PoorDS4 restart, game language, audio input, guest clock, library format and override, PS5 sysmix, mesh fallback and tile filter fetch checks
         run: |
           clang++-18 -std=c++20 -I headless headless/env_file_check.cpp -o /tmp/eden-env-file-check
           /tmp/eden-env-file-check
@@ -400,10 +401,10 @@ jobs:
 
       # The scanner-off switch, the refusal fit with its spare blocks (#145), the fault handler's
       # last-resort reclaim (#197), the PS5 sysmix readiness switch (#172), the Switch 2 mesh
-      # fallback default (#178) and the SMB share catalog (#180): standalone host checks of the
-      # pure headers, the service switches, the Mac share script and the example catalog, so they
-      # run before the build.
-      - name: Check the scanner-off switch, the refusal fit, the fault reclaim, PS5 sysmix readiness, the mesh fallback and the SMB share
+      # fallback default (#178), the SMB share catalog (#180) and the tile filter HTTPS CSV fetch
+      # (#204): standalone host checks of the pure headers, the service switches, the Mac share
+      # script and the example catalog, so they run before the build.
+      - name: Check the scanner-off switch, the refusal fit, the fault reclaim, PS5 sysmix readiness, the mesh fallback, the tile filter fetch and the SMB share
         run: |
           python3 -B tools/check-scanner-off.py
           python3 -B tools/check-refusal-fit.py

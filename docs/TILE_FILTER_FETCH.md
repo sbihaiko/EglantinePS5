@@ -122,6 +122,10 @@ The resident ELF calls once at start:
 Link `headless/update_check/console_curl.c` and `headless/update_check/self_update_sha256.c`
 and add `PACBREW_PACKAGES += libcurl` and `APP_WRAP_SYMBOLS += fcntl` to the Makefile.
 
+The host test is `python3 -B tools/check-sheet-fetch.py`. The release workflow runs it
+in both the build job and the host-tests job, and `tools/build-headless-host.sh` runs it
+for `make test`.
+
 ## Console evidence still open (Partial #204)
 
 These firmware 11.20 cases need the owner's console run. For every case record the ELF
