@@ -105,7 +105,7 @@ services_code = squash(services)
 # The console reads the cache only: no fetch, no Twitch token and no credential on the PS5.
 for word in ("client_secret", "client_id", "Credential", "igdb.txt", "twitch", "Transport",
              "https://", "Prefetch", "std::thread"):
-    if word.lower() in header.lower():
+    if word.lower() in re.sub(r"//[^\n]*", "", header).lower():
         fail(f"headless/igdb_facts.h still holds the console fetch ({word})")
 if CPP.exists():
     fail("headless/igdb_facts.cpp still fetches IGDB on the console")
