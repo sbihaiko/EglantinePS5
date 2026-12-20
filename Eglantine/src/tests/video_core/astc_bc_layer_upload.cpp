@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -23,12 +24,13 @@ constexpr std::uint64_t MiB = std::uint64_t{1} << 20;
 
 } // namespace
 
-TEST_CASE("AstcBcLayerUpload: the switch is off by default and reads 1 as on",
+TEST_CASE("AstcBcLayerUpload: a Switch 2 title defaults it on and the value 0 turns it off",
           "[video_core][host check]") {
-    REQUIRE_FALSE(AstcBcLayerUploadEnabledFor(nullptr));
-    REQUIRE_FALSE(AstcBcLayerUploadEnabledFor("0"));
-    REQUIRE_FALSE(AstcBcLayerUploadEnabledFor(""));
-    REQUIRE(AstcBcLayerUploadEnabledFor("1"));
+    REQUIRE(AstcBcLayerUploadEnabledFor(nullptr, true));
+    REQUIRE_FALSE(AstcBcLayerUploadEnabledFor(nullptr, false));
+    REQUIRE_FALSE(AstcBcLayerUploadEnabledFor("0", true));
+    REQUIRE_FALSE(AstcBcLayerUploadEnabledFor("", true));
+    REQUIRE(AstcBcLayerUploadEnabledFor("1", false));
 }
 
 TEST_CASE("AstcBcLayerUpload: a BC-transcoded ASTC array takes the layer path only with the switch",

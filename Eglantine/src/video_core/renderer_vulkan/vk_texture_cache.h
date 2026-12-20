@@ -265,6 +265,15 @@ public:
     /// AccelerateImageUpload does (the ASTC decoder pass into RGBA8 views; not the BC transcode).
     [[nodiscard]] bool AstcDecodesByLayer(const Image& image) const;
 
+    /// EDEN_ASTC_BC_LAYER_UPLOAD: whether this image is an ASTC array the runtime transcodes to BC
+    /// (TranscodeAstcToBcn).
+    [[nodiscard]] bool AstcTranscodesByLayer(const Image& image) const;
+
+    /// The bytes TranscodeAstcToBcn writes for one layer of this image (all its levels), or 0 when
+    /// the runtime does not transcode it to BC. It can be larger than the guest layer (ASTC 8x8
+    /// compresses four times more than the BC3 output).
+    [[nodiscard]] u64 AstcBcLayerOutputBytes(const Image& image) const;
+
     void InsertUploadMemoryBarrier() {}
 
     void TransitionImageLayout(Image& image);
@@ -391,7 +400,8 @@ public:
 
     /// ASTC decoded and re-compressed to BC1/BC3 on the GPU.
     void TranscodeAstcToBcn(Image& image, const StagingBufferRef& map,
-                            std::span<const VideoCommon::SwizzleParameters> swizzles);
+                            std::span<const VideoCommon::SwizzleParameters> swizzles,
+                            std::span<const u32> layer_subset = {});
     void NoteAstcTranscode(bool fused, u64 output_bytes, u64 rgba8_bytes, bool chunked);
 
     /// Temporary decode images, reusable once the GPU is past `tick`. `layers` is the decode

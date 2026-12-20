@@ -5192,8 +5192,9 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     upload_trace = {};
     // EDEN_ASTC_LAYER_UPLOAD_MIB: a GPU-decoded ASTC array takes the layer path for all of its
     // layers (the decode of UploadWrittenLayers, one dispatch per layer and level), so no staging
-    // request is as large as the image. Not where the runtime transcodes the image to BC: the
-    // layer path does not run that pass.
+    // request is as large as the image. EDEN_ASTC_BC_LAYER_UPLOAD extends that to the arrays the
+    // runtime transcodes to BC (TranscodeAstcToBcn), which otherwise ask for the whole image at
+    // once (88 MiB on Mario Kart World, base PS5).
     bool by_layer = false;
     if constexpr (requires { runtime.AstcDecodesByLayer(image); }) {
         constexpr ImageFlagBits not_by_layer =
@@ -5201,11 +5202,19 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             ImageFlagBits::TrimmedLevels | ImageFlagBits::CompactLayers |
             ImageFlagBits::SparseLayers | ImageFlagBits::SparseTiles |
             ImageFlagBits::UnwrittenSparse | ImageFlagBits::AsynchronousDecode;
-        if (!stored && AstcLayerUploadBytes() != 0 && image.info.type == ImageType::e2D &&
+        const u64 layer_upload_bytes = AstcLayerUploadBytes();
+        bool transcodes_by_layer = false;
+        if constexpr (requires { runtime.AstcTranscodesByLayer(image); }) {
+            transcodes_by_layer = runtime.AstcTranscodesByLayer(image);
+        }
+        if (!stored && layer_upload_bytes != 0 && image.info.type == ImageType::e2D &&
             image.info.resources.layers > 1 && image.info.size.depth == 1 &&
             True(image.flags & ImageFlagBits::AcceleratedUpload) &&
-            False(image.flags & not_by_layer) && MapSizeBytes(image) > AstcLayerUploadBytes() &&
-            runtime.AstcDecodesByLayer(image)) {
+            False(image.flags & not_by_layer) && MapSizeBytes(image) > layer_upload_bytes &&
+            VideoCore::AstcUploadsByLayer(
+                layer_upload_bytes != 0, runtime.AstcDecodesByLayer(image),
+                VideoCore::AstcBcLayerUploadEnabled(Settings::CurrentProgramIsSwitch2()),
+                transcodes_by_layer)) {
             std::vector<u32> all_layers(static_cast<size_t>(image.info.resources.layers));
             std::iota(all_layers.begin(), all_layers.end(), 0U);
             try {
@@ -5585,13 +5594,34 @@ void TextureCache<P>::UploadLayers(Image& image, std::span<const u32> layers) {
             Eden::Performance::graphics_memory_largest_block.load(std::memory_order_relaxed);
         const u64 largest_free =
             layer_upload && largest_block_hook != nullptr ? largest_block_hook() : u64{0};
+        // Note: the cap includes the BC output bytes for a transcoded array (below), so every
+        // staging request of a group, input and output, fits the largest free block.
         const bool compact = True(image.flags & ImageFlagBits::CompactLayers);
         const u32 first_level = compact ? image.host_level_offset : 0;
         const size_t mip_offset =
             compact ? FullUploadSwizzles(image.info)[first_level].buffer_offset : 0;
         const size_t upload_stride = image.info.layer_stride - mip_offset;
+        // The bytes one layer asks of the pool: its mip chain, and for the BC transcode its BC
+        // output too, which can be larger than the ASTC input (an ASTC 8x8 layer makes four
+        // times more BC3 bytes). Only the layer upload path takes this narrower size; other
+        // UploadLayers callers keep the old group size.
+        size_t request_layer_bytes = upload_stride;
+        if (layer_upload) {
+            const size_t tail = image.info.layer_stride -
+                                FullUploadSwizzles(image.info)[image.host_level_offset]
+                                    .buffer_offset;
+            request_layer_bytes = tail;
+            if constexpr (requires { runtime.AstcBcLayerOutputBytes(image); }) {
+                const u64 bc_layer_bytes =
+                    VideoCore::AstcBcLayerUploadEnabled(Settings::CurrentProgramIsSwitch2())
+                        ? runtime.AstcBcLayerOutputBytes(image)
+                        : u64{0};
+                request_layer_bytes =
+                    (std::max)(request_layer_bytes, static_cast<size_t>(bc_layer_bytes));
+            }
+        }
         const size_t chunk_layers =
-            VideoCore::AstcLayerGroupLayers(ChunkBytes, upload_stride, largest_free);
+            VideoCore::AstcLayerGroupLayers(ChunkBytes, request_layer_bytes, largest_free);
         if (layers.size() > chunk_layers) {
             for (size_t first = 0; first < layers.size(); first += chunk_layers) {
                 UploadLayers(image, layers.subspan(first, (std::min)(chunk_layers,

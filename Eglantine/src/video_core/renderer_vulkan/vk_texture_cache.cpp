@@ -53,6 +53,7 @@
 #include "shader_recompiler/typeless_read_format.h"
 
 #include <atomic>
+#include "video_core/astc_layer_upload.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_port_switches.h"
@@ -6739,9 +6740,39 @@ bool TextureCacheRuntime::AstcDecodesByLayer(const Image& image) const {
            !(bc_encoder_pass && WillUseGpuBcnTranscode(device, image.info));
 }
 
+bool TextureCacheRuntime::AstcTranscodesByLayer(const Image& image) const {
+    return bc_encoder_pass.has_value() && WillUseGpuBcnTranscode(device, image.info);
+}
+
+u64 TextureCacheRuntime::AstcBcLayerOutputBytes(const Image& image) const {
+    if (!bc_encoder_pass || !WillUseGpuBcnTranscode(device, image.info)) {
+        return 0;
+    }
+    const ImageInfo& info = image.info;
+    const bool bc3 = !IsOpaqueBc1Astc(device, info) &&
+                     Settings::GetAstcRecompression() != Settings::AstcRecompression::Bc1;
+    const u64 block_bytes = bc3 ? 16 : 8;
+    const u32 width = info.size.width;
+    const u32 height = info.size.height;
+    const u32 levels = static_cast<u32>(HostMipCount(info));
+    u64 bytes = 0;
+    for (u32 level = 0; level < levels; ++level) {
+        const u32 level_width = (std::max)(width >> level, 1U);
+        const u32 level_height = (std::max)(height >> level, 1U);
+        const u32 blocks_x = Common::DivCeil(level_width, 4U);
+        const u32 blocks_y = Common::DivCeil(level_height, 4U);
+        bytes += u64{blocks_x} * blocks_y * block_bytes;
+    }
+    return bytes;
+}
+
 void TextureCacheRuntime::AccelerateImageUploadLayers(
     Image& image, const StagingBufferRef& map,
     std::span<const VideoCommon::SwizzleParameters> swizzles, std::span<const u32> layers) {
+    if (VideoCore::AstcBcLayerUploadEnabled(Settings::CurrentProgramIsSwitch2()) &&
+        bc_encoder_pass && WillUseGpuBcnTranscode(device, image.info)) {
+        return TranscodeAstcToBcn(image, map, swizzles, layers);
+    }
     astc_decoder_pass->AssembleLayers(image, map, swizzles, layers);
 }
 
@@ -6804,23 +6835,32 @@ void TextureCacheRuntime::NoteAstcTranscode(bool fused, u64 output_bytes, u64 rg
 
 void TextureCacheRuntime::TranscodeAstcToBcn(
     Image& image, const StagingBufferRef& map,
-    std::span<const VideoCommon::SwizzleParameters> swizzles) {
+    std::span<const VideoCommon::SwizzleParameters> swizzles,
+    std::span<const u32> layer_subset) {
     const ImageInfo& info = image.info;
     const u32 width = info.size.width;
     const u32 height = info.size.height;
     const u32 levels = static_cast<u32>(HostMipCount(info));
-    const u32 layers = static_cast<u32>(info.resources.layers);
+    const bool subset = !layer_subset.empty();
+    const u32 layers = subset ? static_cast<u32>(layer_subset.size())
+                              : static_cast<u32>(info.resources.layers);
+    const auto target_layer = [&](u32 index) -> u32 {
+        return subset ? layer_subset[index] : index;
+    };
     const bool bc3 = !IsOpaqueBc1Astc(device, info) &&
                      Settings::GetAstcRecompression() != Settings::AstcRecompression::Bc1;
     const u64 block_bytes = bc3 ? 16 : 8;
     boost::container::small_vector<VideoCommon::BufferImageCopy, 16> copies;
+    boost::container::small_vector<u64, 16> layer_output_bytes;
     u64 total = 0;
     for (u32 level = 0; level < levels; ++level) {
         const u32 level_width = (std::max)(width >> level, 1U);
         const u32 level_height = (std::max)(height >> level, 1U);
         const u32 blocks_x = Common::DivCeil(level_width, 4U);
         const u32 blocks_y = Common::DivCeil(level_height, 4U);
-        const u64 size = u64{blocks_x} * blocks_y * block_bytes * layers;
+        const u64 layer_size = u64{blocks_x} * blocks_y * block_bytes;
+        const u64 size = layer_size * layers;
+        layer_output_bytes.push_back(layer_size);
         copies.push_back({
             .buffer_offset = total,
             .buffer_size = size,
@@ -6836,6 +6876,43 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         });
         total += size;
     }
+    // A group of layers (UploadLayers) holds only those layers in the map, with its mip chain from
+    // the first level the host keeps on; the whole image holds every layer with the guest stride.
+    const u32 input_layer_stride =
+        subset ? static_cast<u32>(
+                     info.layer_stride -
+                     (image.host_level_offset != 0
+                          ? FullUploadSwizzles(info)[image.host_level_offset].buffer_offset
+                          : 0))
+               : info.layer_stride;
+    ImageInfo batch_info = info;
+    batch_info.resources.layers = static_cast<s32>(layers);
+    batch_info.layer_stride = input_layer_stride;
+    const size_t input_size =
+        subset ? size_t{input_layer_stride} * layers : image.guest_size_bytes;
+    // The output of one level is layer-major. Each contiguous run of target layers becomes one
+    // copy, so a group of image layers in order stays one copy per level.
+    const auto append_layer_copies = [&](auto& out, u32 level, u64 level_offset,
+                                         u32 first_group_index, u32 count) {
+        u64 offset = level_offset;
+        u32 j = 0;
+        while (j < count) {
+            const u32 target = target_layer(first_group_index + j);
+            u32 run = 1;
+            while (j + run < count &&
+                   target_layer(first_group_index + j + run) == target + run) {
+                ++run;
+            }
+            VideoCommon::BufferImageCopy copy = copies[level];
+            copy.buffer_offset = offset;
+            copy.buffer_size = layer_output_bytes[level] * run;
+            copy.image_subresource.base_layer = static_cast<s32>(target);
+            copy.image_subresource.num_layers = static_cast<s32>(run);
+            out.push_back(copy);
+            offset += layer_output_bytes[level] * run;
+            j += run;
+        }
+    };
     const auto copy_output = [&](StagingBufferRef& output,
                                  std::span<const VideoCommon::BufferImageCopy> copied) {
         scheduler.Record([](vk::CommandBuffer cmdbuf) {
@@ -6853,13 +6930,17 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
 
     constexpr u32 max_reciprocal_extent = 32768;
     const auto max_storage = device.GetMaxStorageBufferRange();
-    if (astc_bc_pass && image.guest_size_bytes <= max_storage && total <= max_storage &&
+    if (astc_bc_pass && input_size <= max_storage && total <= max_storage &&
         width <= max_reciprocal_extent && height <= max_reciprocal_extent &&
         layers <= device.GetMaxComputeWorkGroupCount()[2]) {
+        boost::container::small_vector<VideoCommon::BufferImageCopy, 16> output_copies;
+        for (u32 level = 0; level < levels; ++level) {
+            append_layer_copies(output_copies, level, copies[level].buffer_offset, 0, layers);
+        }
         auto output = staging_buffer_pool.Request(total, MemoryUsage::DeviceLocal, true);
-        astc_bc_pass->Transcode(info, image.guest_size_bytes, map, output, total, swizzles, copies,
+        astc_bc_pass->Transcode(batch_info, input_size, map, output, total, swizzles, copies,
                                bc3);
-        copy_output(output, copies);
+        copy_output(output, output_copies);
         staging_buffer_pool.FreeDeferred(output);
         NoteAstcTranscode(true, total, 0, false);
         return;
@@ -7113,21 +7194,16 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
         boost::container::small_vector<u64, 16> level_offsets;
         u64 batch_total = 0;
         for (u32 level = 0; level < levels; ++level) {
-            VideoCommon::BufferImageCopy copy = copies[level];
-            copy.buffer_offset = batch_total;
-            copy.buffer_size = level_bytes[level] * count;
-            copy.image_subresource.base_layer = static_cast<s32>(base);
-            copy.image_subresource.num_layers = static_cast<s32>(count);
-            batch_copies.push_back(copy);
             level_offsets.push_back(batch_total);
+            append_layer_copies(batch_copies, level, batch_total, base, count);
             batch_total += level_bytes[level] * count;
         }
         // A reused image may have more levels than this texture (and still be read by an encode
         // in flight): only this texture's levels are decoded and encoded.
-        TranscodeAstcBatch(*astc_decoder_pass, *bc_encoder_pass, info, image.guest_size_bytes,
-                           map, swizzles, *pending.image, std::span(pending.views).first(levels),
-                           base, count, base + count >= layers, bc3, scratch.buffer,
-                           scratch.offset, scratch_total, level_offsets, reused && base == 0);
+        TranscodeAstcBatch(*astc_decoder_pass, *bc_encoder_pass, batch_info, input_size, map,
+                           swizzles, *pending.image, std::span(pending.views).first(levels), base,
+                           count, base + count >= layers, bc3, scratch.buffer, scratch.offset,
+                           scratch_total, level_offsets, reused && base == 0);
         copy_output(scratch, batch_copies);
     }
     staging_buffer_pool.FreeDeferred(scratch);

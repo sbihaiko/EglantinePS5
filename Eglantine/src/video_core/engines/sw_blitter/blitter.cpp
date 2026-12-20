@@ -4,11 +4,14 @@
 #include <set>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <new>
 #include <vector>
 
 #include "common/alignment.h"
 #include "common/literals.h"
 #include "common/scratch_buffer.h"
+#include "video_core/engines/sw_blitter/blit_memory.h"
 #include "video_core/engines/sw_blitter/blitter.h"
 #include "video_core/engines/sw_blitter/converter.h"
 #include "video_core/guest_memory.h"
@@ -245,10 +248,35 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
     }
     const auto src_bytes_per_pixel = BytesPerBlock(*src_pixel_format);
     const auto dst_bytes_per_pixel = BytesPerBlock(*dst_pixel_format);
+    // EDEN_SW_BLIT_LIMIT_MIB, read once: when set, a blit whose largest scratch buffer is over
+    // the limit returns false instead of asking the heap for one large contiguous buffer, and a
+    // failed allocation inside the copy fails softly too. Off by default.
+    static const u64 software_blit_limit = [] {
+        return SoftwareBlitLimitBytesFor(std::getenv("EDEN_SW_BLIT_LIMIT_MIB"));
+    }();
+    const bool no_passthrough =
+        src.format != dst.format || src_extent_x != dst_extent_x || src_extent_y != dst_extent_y;
+    const bool uses_intermediate =
+        no_passthrough && (src.format != dst.format || config.filter == Fermi2D::Filter::Bilinear);
+    const auto software_buffers = SoftwareBlitBufferBytes(
+        src_extent_x, src_extent_y, dst_extent_x, dst_extent_y, src_bytes_per_pixel,
+        dst_bytes_per_pixel, uses_intermediate);
+    if (!SoftwareBlitFitsLimit(software_buffers, software_blit_limit)) {
+        static u32 logged{};
+        if (logged++ < 8) {
+            LOG_WARNING(HW_GPU,
+                        "SoftwareBlit: largest scratch buffer {} MiB is over "
+                        "EDEN_SW_BLIT_LIMIT_MIB={} MiB, skipping the copy",
+                        static_cast<u64>(software_buffers.Largest()) >> 20,
+                        software_blit_limit >> 20);
+        }
+        return false;
+    }
     const size_t src_size = get_surface_size(src, src_bytes_per_pixel);
     const SubSurface src_part = CoveredRows(src, src_bytes_per_pixel, config.src_x0, config.src_y0,
                                             src_extent_x, src_extent_y, src_size);
 
+    const auto run_blit = [&]() -> bool {
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_buffer(
         memory_manager, src.Address() + src_part.offset, src_part.size, &impl->tmp_buffer);
 
@@ -256,9 +284,6 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
     const size_t dst_copy_size = dst_extent_x * dst_extent_y * dst_bytes_per_pixel;
 
     impl->src_buffer.resize_destructive(src_copy_size);
-
-    const bool no_passthrough =
-        src.format != dst.format || src_extent_x != dst_extent_x || src_extent_y != dst_extent_y;
 
     const auto conversion_phase_same_format = [&]() {
         NearestNeighbor(impl->src_buffer, impl->dst_buffer, src_extent_x, src_extent_y,
@@ -330,6 +355,23 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
     } // tmp_buffer2 writes the destination back here
     impl->ReleaseLargeBuffers();
     return true;
+    };
+    if (software_blit_limit != 0) {
+        try {
+            return run_blit();
+        } catch (const std::bad_alloc&) {
+            impl->ReleaseLargeBuffers();
+            static u32 allocation_logged{};
+            if (allocation_logged++ < 8) {
+                LOG_WARNING(HW_GPU,
+                            "SoftwareBlit: scratch allocation of up to {} MiB failed, skipping "
+                            "the copy",
+                            static_cast<u64>(software_buffers.Largest()) >> 20);
+            }
+            return false;
+        }
+    }
+    return run_blit();
 }
 
 } // namespace Tegra::Engines::Blitter

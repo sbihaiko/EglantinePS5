@@ -1061,3 +1061,30 @@ drop an image when `overlapping_images` holds a newer GPU-written depth image wi
 (newer `creation_frame`, then image id). The newest image at the range stays, so the two shadow
 maps of #120 stay. Tests: `A GPU depth image that a newer depth image overlaps is not kept` and
 `An older GPU depth image overlapped by a newer one is not kept`.
+
+## Large ASTC staging and software blit buffers (issue #173, 2026-12-19)
+
+The reopened #173 crash (`crash-20261219-222609`) ended with `std::bad_alloc` on `GPUBack` inside
+`SoftwareBlitEngine::Blit` for a 16 MiB buffer while the largest free block was 2 MiB, after
+several 88 MiB staging allocations failed. Two causes are behind it.
+
+The 88 MiB requests are ASTC arrays that the runtime transcodes to BC (`WillUseGpuBcnTranscode`).
+On a base PS5 `UseBc3ForSwitch2OnSmallCards` turns on BC3 recompression, so
+`AstcDecodesByLayer` is false and the `EDEN_ASTC_LAYER_UPLOAD_MIB` layer path does not run; the
+whole image goes through `UploadStagingBuffer(MapSizeBytes)`. Two switches, both read once:
+
+- `EDEN_ASTC_BC_LAYER_UPLOAD` (unset: on for a Switch 2 title, as the layer upload default of
+  #173 item 1, and off for other titles; `0` off, `1` on): a BC-transcoded ASTC array takes the
+  layer path too (`AccelerateImageUploadLayers` calls `TranscodeAstcToBcn` for the group of
+  layers in the staging buffer). The group layer count uses the larger of the ASTC layer bytes
+  and the BC output layer bytes (`AstcBcLayerOutputBytes`), so the input group and the BC output
+  or decode scratch request both fit the pool's largest free block when it is known. It still
+  needs `EDEN_ASTC_LAYER_UPLOAD_MIB` (or the Switch 2 default of 8 MiB) to be on. Cost:
+  `TranscodeAstcToBcn` runs per group of layers; each group records its own decode and copy work,
+  and the decode image reuse is shared across groups.
+- `EDEN_SW_BLIT_LIMIT_MIB=<MiB>` (default 0, off; 1 to 32): `SoftwareBlitEngine::Blit` computes its source,
+  destination and intermediate scratch buffer sizes (`SoftwareBlitBufferBytes`). When the largest
+  is over the limit, Blit logs once and returns false without allocating; inside the limit, a
+  failed allocation is caught and returns false instead of ending the session. When the switch is
+  off the old allocations and behavior are unchanged. A skipped blit leaves the destination
+  unchanged, so expect missing or stale copies on the console when the limit is low.

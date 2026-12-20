@@ -61,7 +61,7 @@ struct SoftwareBlitBuffers {
     if (end == env || mib == 0) {
         return 0;
     }
-    return (std::min)(mib << 20, SoftwareBlitLimitMaxBytes);
+    return (std::min)(mib, SoftwareBlitLimitMaxBytes >> 20) << 20;
 }
 
 /// Whether a blit with these buffers may allocate and run. With the switch off (limit 0) it always
@@ -69,9 +69,7 @@ struct SoftwareBlitBuffers {
 /// false without asking the heap for the buffer.
 [[nodiscard]] inline bool SoftwareBlitFitsLimit(const SoftwareBlitBuffers& buffers,
                                                 std::uint64_t limit_bytes) noexcept {
-    (void)buffers;
-    (void)limit_bytes;
-    return true;
+    return limit_bytes == 0 || buffers.Largest() <= limit_bytes;
 }
 
 } // namespace Tegra::Engines::Blitter
