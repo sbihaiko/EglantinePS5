@@ -78,6 +78,8 @@ int main(int argc, char** argv)
     const char* const cache = std::getenv(Eden::TileFilter::kCacheSwitch);
     options.visibility_plan =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kSwitch));
+    options.visibility_native =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
     options.visibility_catalog = catalog != nullptr ? catalog : "";
     options.visibility_cache = cache != nullptr ? cache : "";
     const Eden::TileFilter::InspectResult result = Eden::TileFilter::Inspect(options);

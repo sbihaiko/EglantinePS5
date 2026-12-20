@@ -356,9 +356,15 @@ void CheckNativeMissingMapping() {
     const GameRow* game = FindGame(mapping, "no-catalog");
     Expect(game != nullptr && game->status == Status::unknown && game->title_id.empty(),
            "a game key with no catalog entry is unknown");
-    Expect(mapping.tiles.empty(), "a game key with no catalog entry adds no tile");
+    Expect(mapping.tiles.size() == 1 && mapping.tiles[0].protected_app &&
+               !mapping.tiles[0].native,
+           "a game key with no catalog entry adds no tile but the protected app");
     const std::vector<UserPlan> plans = Plan(mapping, NativeMatrix(), {});
-    Expect(plans.size() == 2 && plans[0].rows.empty() && plans[1].rows.empty(),
+    bool applied = false;
+    for (const UserPlan& plan : plans)
+        for (const PlanRow& row : plan.rows)
+            if (row.reason != "protected app") applied = true;
+    Expect(plans.size() == 2 && !applied,
            "a game key with no catalog entry is applied to no user");
     const std::vector<std::string> lines = VS::Report(mapping, NativeMatrix(), {});
     Expect(HasLine(lines, "TILE_FILTER plan game=no-catalog status=unknown title=-"),

@@ -23,6 +23,8 @@ inline constexpr const char* kDefaultOutputDir = "/data/eglantineps5/tile-filter
 // catalog and the cached matrix export are the owner's files on the console.
 inline constexpr const char* kCatalogSwitch = "EDEN_VISIBILITY_CATALOG";
 inline constexpr const char* kCacheSwitch = "EDEN_VISIBILITY_CSV";
+// Native PS5 and PS4 games (issue #233) are planned only when this switch is set, read once at start.
+inline constexpr const char* kNativeSwitch = "EDEN_VISIBILITY_NATIVE";
 // Forwarder folders are read from the homebrew root only; a tile under another mount is not planned.
 inline constexpr const char* kForwarderRoot = "/data/homebrew";
 inline constexpr const char* kSnapshotFile = "app-snapshot.db";

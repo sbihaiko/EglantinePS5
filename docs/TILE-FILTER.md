@@ -46,6 +46,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
 | `EDEN_VISIBILITY_CATALOG` | yes | unset | local catalog file of the plan (roots, console users, games) |
 | `EDEN_VISIBILITY_CSV` | yes | unset | cached matrix export (CSV) that the plan reads |
+| `EDEN_VISIBILITY_NATIVE` | yes | unset (off) | unset, empty or `0`: native games are not planned; any other value: the `native` catalog lines map game keys to native title IDs |
 
 The payload applies the same `env.txt` files as the app, in the same order, before it reads the
 switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -149,7 +150,8 @@ appear in `inspect.log` after `TILE_FILTER integrity_check=ok`, in `TILE_FILTER 
 The plan runs in this order:
 
 1. It reads the catalog from `EDEN_VISIBILITY_CATALOG`. A line is one of `root <alias> <path>`,
-   `user <id>` or `game <key> <system> <ROM path>`. A `#` line is a comment.
+   `user <id>`, `game <key> <system> <ROM path>` or `native <key> <title ID>`. A `#` line is a
+   comment. A `native` title ID is a `PPSA` (PS5) or `CUSA` (PS4) ID with five digits.
 2. It reads and validates the matrix export from `EDEN_VISIBILITY_CSV`.
 3. It reads each folder under `/data/homebrew`. The title ID comes from `sce_sys/param.json`
    (`contentId`). The target, the `--rom` argument and `system_or_core` come from `forwarder.json`.
@@ -157,6 +159,9 @@ The plan runs in this order:
 4. It maps each matrix game to one tile. A ROM path under a catalog root becomes
    `<alias>:<relative path>`, so a basename alone never identifies a game. A title ID on two tiles
    is reused, and both tiles stay untouched. A game or tile with two candidates is ambiguous.
+   With `EDEN_VISIBILITY_NATIVE` set, a game key with a `native` line maps to that title ID. A game
+   with a native line and a forwarder tile is ambiguous. A game key with no catalog entry is
+   reported as `status=unknown` and is not planned.
 5. It plans each tile per user. A protected app stays visible. An unknown or ambiguous tile stays
    untouched. A user who is not in the matrix gets the unfiltered baseline, which hides nothing.
 
