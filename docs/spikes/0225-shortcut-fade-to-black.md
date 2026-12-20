@@ -5,12 +5,15 @@ forwarded game's arguments. This spike finds out on the console whether the shor
 frame of its own before it starts the main app, and how long passes from the shortcut press to the
 main app's first frame. The answer decides ticket 9 of spec #201.
 
-**Current status.** The startup frame trace and its host check exist. The RED run is in commit
-`eeb33a850c`, where the header was missing. The host check was not run on the build host for
-this status, so its result is not recorded here. The spike procedure and the result template are below. No console session has run this procedure
-yet, so every result field is `not yet measured`. The console run belongs to the owner: the owner
-hands this procedure to the console proxy Astra. The evidence must name the console firmware and
-the build, and a comment on spec #201 must record the result and the decision for ticket 9.
+**Current status.** The startup frame trace and its host check exist. The RED commit,
+"headless: test the startup frame trace switch and lines (RED)", comes before the header commit.
+A syntax-only compile of the check fails there, because the header is missing. The header commit
+makes that compile pass. The host check has not run on a Linux build host, so no run result is
+recorded here. The spike procedure and the result template are below. No console session has run
+this procedure yet, so every result field is `not yet measured`. The console run belongs to the
+owner: the owner hands this procedure to the console proxy Astra. The evidence must name the
+console firmware and the build. A comment on spec #201 must record the result and the decision for
+ticket 9. That comment is pending the owner.
 
 ## What the repository holds
 
@@ -178,6 +181,6 @@ Decision rule for ticket 9, applied after the evidence exists:
 
 `headless/startup_frame_trace.h` holds the switch, the once-only state and the line format.
 `headless/startup_frame_trace_check.cpp` is the host check. `tools/build-headless-host.sh` builds
-and runs it as `eden-startup-frame-trace-check` on the Linux build host, and the release
-workflow's host-tests job runs it in CI. `headless/env_file_check.cpp` checks that
-`EDEN_STARTUP_FRAME_TRACE` is read once at start.
+and runs it as `eden-startup-frame-trace-check` on the Linux build host. The release workflow
+does not run this check. Its lightweight checks compile `headless/env_file_check.cpp` directly,
+and that check asserts that `EDEN_STARTUP_FRAME_TRACE` is read once at start.
