@@ -2418,8 +2418,10 @@ int main(int argc, char** argv) {
                             pad->Consume({&*sample, 1});
                         if (command_poll == 0) {  // TEST BUILD ONLY: capture-once.txt asks for one frame capture.
                             std::error_code capture_error;
-                            if (std::filesystem::remove(Eden::AppFile("capture-once.txt"), capture_error))
-                                window.CaptureNextFrame(system.GPU().Renderer(), [] {});
+                            if (std::filesystem::remove(Eden::AppFile("capture-once.txt"), capture_error)) {
+                                auto& test_window = window;
+                                test_window.CaptureNextFrame(system.GPU().Renderer(), [] {});
+                            }
                         }
                         // The guest's Minus going down and up, with how long the state before it
                         // lasted: the touchpad's tap and long press (headless/pad.cpp) on real timing.
