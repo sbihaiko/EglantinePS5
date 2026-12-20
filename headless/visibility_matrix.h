@@ -39,9 +39,8 @@ inline constexpr const char* kSchemaColumn = "schema_version";
 inline constexpr const char* kRevisionColumn = "revision";
 inline constexpr const char* kGameKeyColumn = "game_key";
 inline constexpr const char* kSystemColumn = "system_or_core";
-inline constexpr const char* kLocatorColumn = "rom_locator";
 inline constexpr const char* kUserColumnPrefix = "user:";
-inline constexpr const char* kAliasPrefix = "alias:";
+inline constexpr char kUserIdSeparator = '|';
 
 struct Limits {
     std::size_t max_response_bytes = kMaxResponseBytes;
@@ -51,14 +50,13 @@ struct Limits {
 };
 
 struct User {
-    std::string id;    // local user ID from the user:<local-user-id> column
+    std::string id;    // local user ID from a user:<id> or "<label> | <id>" column
     std::string label; // display name, a label only and not part of the matrix identity
 };
 
 struct Game {
     std::string game_key;       // stable game key
     std::string system_or_core; // system or core name
-    std::string rom_locator;    // public game alias: alias:<slug>
     std::vector<std::uint8_t> visible; // 1 or 0, aligned with Matrix::users
 };
 
@@ -79,7 +77,7 @@ struct Matrix {
             const Game& a = games[i];
             const Game& b = other.games[i];
             if (a.game_key != b.game_key || a.system_or_core != b.system_or_core ||
-                a.rom_locator != b.rom_locator || a.visible != b.visible)
+                a.visible != b.visible)
                 return false;
         }
         return true;
@@ -109,7 +107,6 @@ enum class Error {
     invalid_game_key,
     duplicate_game_key,
     invalid_system_or_core,
-    invalid_rom_locator,
     invalid_cell_value,
     stale_revision,
     revision_not_incremented,
@@ -139,7 +136,6 @@ inline const char* ErrorName(Error error) {
     case Error::invalid_game_key: return "invalid_game_key";
     case Error::duplicate_game_key: return "duplicate_game_key";
     case Error::invalid_system_or_core: return "invalid_system_or_core";
-    case Error::invalid_rom_locator: return "invalid_rom_locator";
     case Error::invalid_cell_value: return "invalid_cell_value";
     case Error::stale_revision: return "stale_revision";
     case Error::revision_not_incremented: return "revision_not_incremented";
@@ -176,7 +172,7 @@ inline bool IsKeyChar(char c) {
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
 }
 
-// Lower-case token: [a-z0-9][a-z0-9._-]*. Used for a game key, a system or core, and an alias.
+// Lower-case token: [a-z0-9][a-z0-9._-]*. Used for a game key and a system or core.
 inline bool ValidKey(std::string_view value) {
     if (value.empty()) return false;
     const char first = value.front();
@@ -184,13 +180,6 @@ inline bool ValidKey(std::string_view value) {
     for (char c : value)
         if (!IsKeyChar(c)) return false;
     return true;
-}
-
-// Public ROM locator: alias:<slug>, never a console path or a title ID.
-inline bool ValidAlias(std::string_view value) {
-    const std::string_view prefix(kAliasPrefix);
-    if (value.size() <= prefix.size() || value.substr(0, prefix.size()) != prefix) return false;
-    return ValidKey(value.substr(prefix.size()));
 }
 
 // A formula cell or a Google Sheets formula error. Cells must be the literal 1 or 0.
@@ -277,6 +266,29 @@ inline bool ParseUserHeader(std::string_view cell, std::string& id, std::string&
     return true;
 }
 
+inline std::string_view Trim(std::string_view text) {
+    const std::size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    const std::size_t last = text.find_last_not_of(" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+
+// "<display name> | <local user ID>" (issue #231), the form of the owner's sheet:
+//   Atari-1 | 278477916       -> id "278477916", label "Atari-1"
+// The ID is after the last "|". Spaces around "|" are ignored. Both parts must be non-empty.
+inline bool ParsePipeUserHeader(std::string_view cell, std::string& id, std::string& label) {
+    const std::size_t bar = cell.rfind(kUserIdSeparator);
+    if (bar == std::string_view::npos) return false;
+    const std::string_view id_part = Trim(cell.substr(bar + 1));
+    const std::string_view label_part = Trim(cell.substr(0, bar));
+    if (id_part.empty() || label_part.empty()) return false;
+    for (char c : id_part)
+        if (!IsIdChar(c)) return false;
+    id.assign(id_part);
+    label.assign(label_part);
+    return true;
+}
+
 struct CsvFailure {
     Error error = Error::none;
     std::size_t record = 0;
@@ -332,8 +344,9 @@ inline CsvFailure ParseRecords(std::string_view text, const Limits& limits,
             record.push_back(std::move(field));
             if (record.size() > limits.max_columns)
                 return {Error::too_many_columns, record_no, "column count exceeds the limit"};
-            if (pos >= text.size())
-                return {Error::truncated, record_no, "missing final record terminator"};
+            // Google Sheets ends the export without a final line break (issue #232): the end of
+            // the text closes the last record. The fetch layer checks that the body is complete.
+            if (pos >= text.size()) break;
             const char delimiter = text[pos];
             if (delimiter == ',') {
                 ++pos;
@@ -388,9 +401,6 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
             return fail(Error::html_response, 0, "the response is an HTML page");
     }
 
-    // A complete export ends with a record terminator. A response cut mid-document has none.
-    if (csv.back() != '\n') return fail(Error::truncated, 0, "missing final record terminator");
-
     if (!detail::ValidUtf8(csv)) return fail(Error::invalid_utf8, 0, "invalid UTF-8");
     if (csv.find('\0') != std::string_view::npos)
         return fail(Error::malformed_csv, 0, "NUL byte in document");
@@ -401,12 +411,13 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
         return fail(csv_error.error, csv_error.record, csv_error.detail);
     if (records.empty()) return fail(Error::empty_document, 0, "the document is empty");
 
-    // Header: the five metadata columns first (in any order), then user:<id> columns.
-    enum MetaIndex { kSchema, kRevision, kGameKey, kSystem, kLocator, kMetaCount };
+    // Header: the four metadata columns first (in any order), then the user columns, each
+    // user:<id> or "<label> | <id>".
+    enum MetaIndex { kSchema, kRevision, kGameKey, kSystem, kMetaCount };
     const char* const meta_names[kMetaCount] = {kSchemaColumn, kRevisionColumn, kGameKeyColumn,
-                                                kSystemColumn, kLocatorColumn};
+                                                kSystemColumn};
     const std::vector<std::string>& header = records[0];
-    int meta_column[kMetaCount] = {-1, -1, -1, -1, -1};
+    int meta_column[kMetaCount] = {-1, -1, -1, -1};
     int meta_seen = 0;
     bool seen_user_column = false;
     std::vector<User> header_users;
@@ -427,11 +438,13 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
             ++meta_seen;
             continue;
         }
-        if (cell.rfind(kUserColumnPrefix, 0) == 0) {
+        const bool prefixed = cell.rfind(kUserColumnPrefix, 0) == 0;
+        if (prefixed || cell.find(kUserIdSeparator) != std::string::npos) {
             seen_user_column = true;
             User user;
-            if (!detail::ParseUserHeader(cell, user.id, user.label))
-                return fail(Error::malformed_header, 1, "malformed user column header");
+            const bool parsed = prefixed ? detail::ParseUserHeader(cell, user.id, user.label)
+                                         : detail::ParsePipeUserHeader(cell, user.id, user.label);
+            if (!parsed) return fail(Error::malformed_header, 1, "malformed user column header");
             if (!seen_user_ids.insert(user.id).second)
                 return fail(Error::duplicate_column, 1, "duplicate user column");
             header_users.push_back(std::move(user));
@@ -483,9 +496,6 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
         game.system_or_core = row[static_cast<std::size_t>(meta_column[kSystem])];
         if (!detail::ValidKey(game.system_or_core))
             return fail(Error::invalid_system_or_core, record_no, "invalid system_or_core");
-        game.rom_locator = row[static_cast<std::size_t>(meta_column[kLocator])];
-        if (!detail::ValidAlias(game.rom_locator))
-            return fail(Error::invalid_rom_locator, record_no, "rom_locator is not alias:<slug>");
         game.visible.assign(header_users.size(), 0);
         for (std::size_t u = 0; u < header_users.size(); ++u) {
             const std::string& cell = row[header_user_columns[u]];
