@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string_view>
 #include "hud_gpu_time.h"
+#include "loading_status.h"
 
 namespace Eden {
 // Counts contiguous presentation intervals; loading gaps are never reported as FPS.
@@ -156,6 +157,10 @@ namespace Loading {
 enum class Step : uint32_t { none, game, graphics, shaders, starting };
 inline std::atomic<uint32_t> step{0}, built{0}, total{0};
 inline std::atomic<int64_t> since{0};  // when the step began, in milliseconds
+inline std::atomic<bool> status_screen{false};  // EDEN_LOADING_STATUS, read once at start
+inline std::atomic<uint64_t> game_bytes{0};     // size of the selected game file
+inline void SetStatusScreen(bool on) { status_screen.store(on, std::memory_order_relaxed); }
+inline void SetGameSize(uint64_t bytes) { game_bytes.store(bytes, std::memory_order_relaxed); }
 inline int64_t Now() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
