@@ -816,7 +816,6 @@ EdenServices::EdenServices(std::string launch_error, Eden::Multiplayer::RoomClie
 }
 
 EdenServices::~EdenServices() {
-    Eden::Igdb::Stop();
     if (Eden::FilesystemAccess()) Eden::Remote::Stop();
     {
         const std::lock_guard lock(sync_lock_);
@@ -909,15 +908,6 @@ pe::ui::Home EdenServices::home() {
     for (const auto& name : history) {
         if (!IsFile(RomPath(name))) continue;
         home.recents.push_back({name, GameTitle(name), EnsureCover(name)});
-    }
-    {
-        std::vector<Eden::Igdb::Job> jobs;
-        if (home.last_exists && !home.last_title.empty() && Eden::FileExists(home.last_cover))
-            jobs.push_back({home.last_title, {}, home.last_cover});
-        for (const pe::ui::Recent& recent : home.recents)
-            if (!recent.title.empty() && Eden::FileExists(recent.cover))
-                jobs.push_back({recent.title, {}, recent.cover});
-        if (!jobs.empty()) Eden::Igdb::Prefetch(jobs);
     }
     // Missing keys or firmware is said once no other problem is, and only before any game was
     // played: the recent games take this place afterwards, and the encrypted ones say it on
@@ -1228,13 +1218,6 @@ std::vector<pe::ui::Game> EdenServices::games() {
     }
     std::sort(games.begin(), games.end(),
               [](const pe::ui::Game& a, const pe::ui::Game& b) { return a.name < b.name; });
-    {
-        std::vector<Eden::Igdb::Job> jobs;
-        for (const pe::ui::Game& game : games)
-            if (!game.name.empty() && Eden::FileExists(game.cover))
-                jobs.push_back({game.name, {}, game.cover});
-        if (!jobs.empty()) Eden::Igdb::Prefetch(jobs);
-    }
     g_roms_scan_complete.store(roms_read && roms_games > 0 && nfs_complete, std::memory_order_release);
     return games;
 }
@@ -2494,7 +2477,6 @@ void EdenServices::stop_save_sync() {
 }
 
 void EdenServices::will_play(const std::string& file) {
-    Eden::Igdb::Stop();
     if (!save_sync_wanted(file)) return;
     auto pending = ReadPending();
     const std::pair<std::string, std::string> job{CurrentProfile(user_), file};
