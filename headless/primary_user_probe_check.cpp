@@ -56,8 +56,9 @@ Sample MakeSample(std::int64_t t_ms, bool event_trigger, std::int32_t home_user,
     s.foreground_rc = 0;
     s.launcher = foreground_user;
     s.launcher_rc = 0;
-    s.controllers = {home_user};
-    s.octet = {home_user, -1, -1, -1};
+    // The controller and octet bindings stay on the first user; only Home/UI switches users.
+    s.controllers = {0x10000000};
+    s.octet = {0x10000000, -1, -1, -1};
     s.event_rc = kSdkNoEvent;
     return s;
 }
