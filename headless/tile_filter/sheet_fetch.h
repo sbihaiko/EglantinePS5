@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "sheet_csv.h"
+#include "../visibility_matrix.h"
 #include "sheet_log.h"
 #include "sheet_policy.h"
 
@@ -105,7 +105,7 @@ struct FetchOutcome {
     int ssl_verify_result = 0;
     bool recovered = false;
     std::string detail;
-    Csv::Matrix matrix;
+    VisibilityMatrix::Matrix matrix;
 };
 
 class SheetClient {
@@ -283,9 +283,10 @@ class SheetClient {
                 return fail(Failure::HttpStatus, status, 0, "unexpected_status");
             }
 
-            Csv::ParseResult parsed = Csv::ParseMatrix(response.body);
+            VisibilityMatrix::Result parsed = VisibilityMatrix::Parse(response.body);
             if (!parsed.ok) {
-                return fail(Failure::CsvInvalid, status, 0, Csv::ErrorName(parsed.error));
+                return fail(Failure::CsvInvalid, status, 0,
+                            VisibilityMatrix::ErrorName(parsed.error));
             }
             outcome.ok = true;
             outcome.failure = Failure::None;
@@ -384,7 +385,7 @@ class SheetPoller {
     }
 
     bool HasMatrix() const { return has_matrix_; }
-    const Csv::Matrix& LastMatrix() const { return last_matrix_; }
+    const VisibilityMatrix::Matrix& LastMatrix() const { return last_matrix_; }
     bool HadFailure() const { return had_failure_; }
     Failure LastFailure() const { return last_failure_; }
     int Attempts() const { return attempt_; }
@@ -397,7 +398,7 @@ class SheetPoller {
     int attempt_ = 0;
     int consecutive_throttles_ = 0;
     Failure last_failure_ = Failure::None;
-    Csv::Matrix last_matrix_;
+    VisibilityMatrix::Matrix last_matrix_;
 };
 
 } // namespace Eden::TileFilter

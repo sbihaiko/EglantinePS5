@@ -31,8 +31,8 @@ def find_compiler(names: tuple[str, ...]) -> str:
 
 
 REQUIRED = [
+    "headless/visibility_matrix.h",
     "headless/tile_filter/sheet_policy.h",
-    "headless/tile_filter/sheet_csv.h",
     "headless/tile_filter/sheet_log.h",
     "headless/tile_filter/sheet_fetch.h",
     "headless/tile_filter/sheet_elf.h",
@@ -48,7 +48,7 @@ if missing:
 
 TEST = r"""
 #include "tile_filter/sheet_policy.h"
-#include "tile_filter/sheet_csv.h"
+#include "visibility_matrix.h"
 #include "tile_filter/sheet_log.h"
 #include "tile_filter/sheet_fetch.h"
 #include "tile_filter/sheet_elf.h"
@@ -64,6 +64,7 @@ TEST = r"""
 #include <vector>
 
 using namespace Eden::TileFilter;
+namespace VisibilityMatrix = Eden::VisibilityMatrix;
 
 #define CHECK(cond)                                                                                 \
     do {                                                                                            \
@@ -76,33 +77,27 @@ using namespace Eden::TileFilter;
 namespace {
 
 const char* kValidCsv =
-    "\xEF\xBB\xBFversion,game_key,system_or_core,rom_locator,user:alice,user:bob\r\n"
-    "1,zelda,switch,\"games/Zelda, \"\"Ocarina\"\"\nLine2.nsp\",1,0\r\n"
-    "1,mario,snes,games/Mario.sfc,0,1\r\n";
+    "\xEF\xBB\xBFschema_version,revision,game_key,system_or_core,\"Alice, A | alice\",Bob | bob\r\n"
+    "1,1,zelda,switch,1,0\r\n"
+    "1,1,mario,snes,0,1";
 
 const char* kValidCsv2 =
-    "\xEF\xBB\xBFversion,game_key,system_or_core,rom_locator,user:alice,user:bob\r\n"
-    "1,zelda,switch,rom,0,1\r\n";
+    "schema_version,revision,game_key,system_or_core,Alice | alice,Bob | bob\r\n"
+    "1,1,zelda,switch,0,1";
 
 const std::string kHead =
-    "version,game_key,system_or_core,rom_locator,user:alice,user:bob\r\n";
+    "schema_version,revision,game_key,system_or_core,user:alice,user:bob\r\n";
 
-Csv::Matrix ExpectedMatrix() {
-    Csv::Matrix m;
-    m.version = 1;
-    m.users = {"alice", "bob"};
-    Csv::Row z;
-    z.game_key = "zelda";
-    z.system_or_core = "switch";
-    z.rom_locator = "games/Zelda, \"Ocarina\"\nLine2.nsp";
-    z.visible = {true, false};
-    m.rows.push_back(z);
-    Csv::Row mario;
-    mario.game_key = "mario";
-    mario.system_or_core = "snes";
-    mario.rom_locator = "games/Mario.sfc";
-    mario.visible = {false, true};
-    m.rows.push_back(mario);
+const char* kOwnerCsv =
+    "schema_version,revision,game_key,system_or_core,Alice | alice,Bob | bob\r\n"
+    "1,1,mario,snes,0,1\r\n"
+    "1,1,zelda,switch,1,0";
+
+VisibilityMatrix::Matrix ExpectedMatrix() {
+    VisibilityMatrix::Matrix m;
+    m.revision = 1;
+    m.users = {{"alice", "Alice, A"}, {"bob", "Bob"}};
+    m.games = {{"mario", "snes", {0, 1}}, {"zelda", "switch", {1, 0}}};
     return m;
 }
 
@@ -182,11 +177,12 @@ void CheckLogShape(const std::string& line, const std::string& elf, const std::s
     CHECK(line.find(" ca_source=" + ca + " ") != std::string::npos);
 }
 
-void BadCsv(const std::string& csv, Csv::Error expected, const char* label) {
-    const Csv::ParseResult result = Csv::ParseMatrix(csv);
+void BadCsv(const std::string& csv, VisibilityMatrix::Error expected, const char* label) {
+    const VisibilityMatrix::Result result = VisibilityMatrix::Parse(csv);
     if (result.ok || result.error != expected) {
         std::fprintf(stderr, "FAIL %s: ok=%d error=%s expected=%s\n", label, (int)result.ok,
-                     Csv::ErrorName(result.error), Csv::ErrorName(expected));
+                     VisibilityMatrix::ErrorName(result.error),
+                     VisibilityMatrix::ErrorName(expected));
         std::exit(1);
     }
 }
@@ -257,87 +253,121 @@ void TestUrlPolicy() {
 }
 
 void TestCsv() {
-    const Csv::ParseResult good = Csv::ParseMatrix(kValidCsv);
+    const VisibilityMatrix::Result good = VisibilityMatrix::Parse(kValidCsv);
     CHECK(good.ok);
     CHECK(good.matrix == ExpectedMatrix());
-    CHECK(good.matrix.version == 1);
+    CHECK(good.matrix.revision == 1);
     CHECK(good.matrix.users.size() == 2);
-    CHECK(good.matrix.users[0] == "alice");
-    CHECK(good.matrix.users[1] == "bob");
+    CHECK(good.matrix.users[0].id == "alice");
+    CHECK(good.matrix.users[0].label == "Alice, A");
+    CHECK(good.matrix.users[1].id == "bob");
 
     const char* reordered =
-        "\xEF\xBB\xBFversion,game_key,system_or_core,rom_locator,user:bob,user:alice\r\n"
-        "1,zelda,switch,\"games/Zelda, \"\"Ocarina\"\"\nLine2.nsp\",0,1\r\n"
-        "1,mario,snes,games/Mario.sfc,1,0\r\n";
-    const Csv::ParseResult re = Csv::ParseMatrix(reordered);
+        "schema_version,revision,game_key,system_or_core,Bob | bob,\"Alice, A | alice\"\r\n"
+        "1,1,mario,snes,1,0\r\n"
+        "1,1,zelda,switch,0,1";
+    const VisibilityMatrix::Result re = VisibilityMatrix::Parse(reordered);
     CHECK(re.ok);
     CHECK(re.matrix == ExpectedMatrix());
 
-    BadCsv("", Csv::Error::Empty, "empty");
-    std::string bad_utf8 = kHead + "1,key,switch,rom,1,";
+    const char* user_form =
+        "schema_version,revision,game_key,system_or_core,user:bob,user:alice\r\n"
+        "1,1,mario,snes,1,0\r\n"
+        "1,1,zelda,switch,0,1\r\n";
+    CHECK(VisibilityMatrix::Parse(user_form).matrix == ExpectedMatrix());
+
+    BadCsv("", VisibilityMatrix::Error::empty_document, "empty");
+    std::string bad_utf8 = kHead + "1,1,key,switch,1,";
     bad_utf8.push_back(static_cast<char>(0xFF));
     bad_utf8 += "\r\n";
-    BadCsv(bad_utf8, Csv::Error::InvalidUtf8, "invalid_utf8");
-    std::string nul = kHead + "1,key,switch,rom,1,";
+    BadCsv(bad_utf8, VisibilityMatrix::Error::invalid_utf8, "invalid_utf8");
+    std::string nul = kHead + "1,1,key,switch,1,";
     nul.push_back('\0');
     nul += "\r\n";
-    BadCsv(nul, Csv::Error::InvalidUtf8, "nul");
-    BadCsv("<!DOCTYPE html><html><body>login</body></html>", Csv::Error::HtmlPage, "html");
-    BadCsv(kHead + "1,key,switch,\"rom,1,0\r\n", Csv::Error::UnterminatedQuote, "unterminated");
-    BadCsv(kHead + "1,key,switch,\"rom\"x,1,0\r\n", Csv::Error::MalformedRow, "trailing");
-    BadCsv(kHead + "1,key,switch,rom,1\r\n", Csv::Error::MalformedRow, "short_row");
-    BadCsv(kHead + "1,key,switch,rom,1,0,9\r\n", Csv::Error::MalformedRow, "long_row");
-    BadCsv(kHead + "1,key,switch,rom,1,0\r\n\r\n", Csv::Error::MalformedRow, "blank_row");
-    BadCsv("ver,game_key,system_or_core,rom_locator,user:alice\r\n1,key,switch,rom,1\r\n",
-           Csv::Error::HeaderMissing, "header");
-    BadCsv("version,game_key,system_or_core,rom_locator\r\n1,key,switch,rom\r\n",
-           Csv::Error::NoUserColumns, "no_users");
-    BadCsv(kHead + "2,key,switch,rom,1,0\r\n", Csv::Error::UnsupportedVersion, "version");
-    BadCsv(kHead, Csv::Error::NoRows, "no_rows");
-    BadCsv("version,game_key,system_or_core,rom_locator,user:a,user:a\r\n"
-           "1,key,switch,rom,1,0\r\n",
-           Csv::Error::DuplicateUser, "duplicate_user");
-    BadCsv("version,game_key,system_or_core,rom_locator,user:bad/id\r\n"
-           "1,key,switch,rom,1\r\n",
-           Csv::Error::InvalidUser, "invalid_user_char");
-    BadCsv("version,game_key,system_or_core,rom_locator,user:\r\n"
-           "1,key,switch,rom,1\r\n",
-           Csv::Error::InvalidUser, "empty_user");
-    BadCsv("version,game_key,system_or_core,rom_locator,user:" + std::string(65, 'u') +
-               "\r\n1,key,switch,rom,1\r\n",
-           Csv::Error::InvalidUser, "long_user");
+    BadCsv(nul, VisibilityMatrix::Error::malformed_csv, "nul");
+    BadCsv("<!DOCTYPE html><html><body>login</body></html>", VisibilityMatrix::Error::html_response,
+           "html");
+    BadCsv(kHead + "1,1,key,switch,\"1,0\r\n", VisibilityMatrix::Error::truncated, "unterminated");
+    BadCsv(kHead + "1,1,key,switch,\"1\"x,0\r\n", VisibilityMatrix::Error::malformed_csv,
+           "trailing");
+    BadCsv(kHead + "1,1,key,switch,1\r\n", VisibilityMatrix::Error::malformed_row, "short_row");
+    BadCsv(kHead + "1,1,key,switch,1,0,9\r\n", VisibilityMatrix::Error::malformed_row, "long_row");
+    BadCsv(kHead + "1,1,key,switch,1,0\r\n\r\n", VisibilityMatrix::Error::malformed_row,
+           "blank_row");
+    BadCsv("ver,revision,game_key,system_or_core,user:alice\r\n1,1,key,switch,1\r\n",
+           VisibilityMatrix::Error::malformed_header, "header");
+    BadCsv("schema_version,revision,game_key,system_or_core\r\n1,1,key,switch\r\n",
+           VisibilityMatrix::Error::malformed_header, "no_users");
+    BadCsv("schema_version,revision,game_key,system_or_core,rom_locator,user:alice\r\n"
+           "1,1,key,switch,rom,1\r\n",
+           VisibilityMatrix::Error::malformed_header, "rom_locator");
+    BadCsv(kHead + "2,1,key,switch,1,0\r\n", VisibilityMatrix::Error::unsupported_version,
+           "version");
+    BadCsv(kHead, VisibilityMatrix::Error::empty_document, "no_rows");
+    BadCsv(kHead + "1,0,key,switch,1,0\r\n", VisibilityMatrix::Error::invalid_revision,
+           "revision_zero");
+    BadCsv(kHead + "1,1,a,switch,1,0\r\n1,2,b,switch,0,1\r\n",
+           VisibilityMatrix::Error::revision_mismatch, "revision_mismatch");
+    BadCsv("schema_version,revision,game_key,system_or_core,user:a,user:a\r\n"
+           "1,1,key,switch,1,0\r\n",
+           VisibilityMatrix::Error::duplicate_column, "duplicate_user");
+    BadCsv("schema_version,revision,game_key,system_or_core,user:bad/id\r\n"
+           "1,1,key,switch,1\r\n",
+           VisibilityMatrix::Error::malformed_header, "invalid_user_char");
+    BadCsv("schema_version,revision,game_key,system_or_core,user:\r\n"
+           "1,1,key,switch,1\r\n",
+           VisibilityMatrix::Error::malformed_header, "empty_user");
+    BadCsv("schema_version,revision,game_key,system_or_core,user:" +
+               std::string(VisibilityMatrix::kMaxFieldLength + 1, 'u') +
+               "\r\n1,1,key,switch,1\r\n",
+           VisibilityMatrix::Error::field_too_long, "long_user");
 
-    std::string wide = "version,game_key,system_or_core,rom_locator";
+    std::string wide = "schema_version,revision,game_key,system_or_core";
     for (int i = 0; i < 61; ++i) {
         wide += ",user:u" + std::to_string(i);
     }
-    wide += "\r\n1,key,switch,rom";
+    wide += "\r\n1,1,key,switch";
     for (int i = 0; i < 61; ++i) {
         wide += ",1";
     }
     wide += "\r\n";
-    BadCsv(wide, Csv::Error::TooManyColumns, "many_columns");
+    BadCsv(wide, VisibilityMatrix::Error::too_many_columns, "many_columns");
 
     std::string tall = kHead;
-    for (std::size_t i = 0; i <= kMaxRows; ++i) {
-        tall += "1,key" + std::to_string(i) + ",switch,rom,1,0\r\n";
+    for (std::size_t i = 0; i <= VisibilityMatrix::kMaxRows; ++i) {
+        tall += "1,1,key" + std::to_string(i) + ",switch,1,0\r\n";
     }
-    BadCsv(tall, Csv::Error::TooManyRows, "many_rows");
+    BadCsv(tall, VisibilityMatrix::Error::too_many_rows, "many_rows");
 
-    BadCsv(kHead + "1,key,switch," + std::string(kMaxFieldBytes + 1, 'r') + ",1,0\r\n",
-           Csv::Error::FieldTooLong, "field_long");
-    BadCsv(kHead + "1,key,switch,rom,,0\r\n", Csv::Error::BlankCell, "blank_cell");
-    BadCsv(kHead + "1,key,switch,rom,2,0\r\n", Csv::Error::InvalidCell, "invalid_cell");
-    BadCsv(kHead + "1,key,switch,rom,#REF!,0\r\n", Csv::Error::FormulaError, "formula_cell");
-    BadCsv(kHead + "1,key,switch,=A1,1,0\r\n", Csv::Error::FormulaError, "formula_meta");
-    BadCsv(kHead + "1,key,switch,rom,1,0\r\n1,key,switch,rom2,0,1\r\n",
-           Csv::Error::DuplicateGameKey, "duplicate_key");
-    BadCsv(kHead + "1,bad key,switch,rom,1,0\r\n", Csv::Error::InvalidGameKey, "game_key");
-    BadCsv(kHead + "1,key," + std::string(65, 's') + ",rom,1,0\r\n", Csv::Error::InvalidSystem,
-           "system");
-    BadCsv(kHead + "1,key,switch," + std::string(513, 'r') + ",1,0\r\n",
-           Csv::Error::InvalidRomLocator, "rom");
-    BadCsv(std::string(kMaxResponseBytes + 1, 'a'), Csv::Error::TooLarge, "too_large");
+    BadCsv(kHead + "1,1,key," + std::string(VisibilityMatrix::kMaxFieldLength + 1, 's') +
+               ",1,0\r\n",
+           VisibilityMatrix::Error::field_too_long, "field_long");
+    BadCsv(kHead + "1,1,key,switch,,0\r\n", VisibilityMatrix::Error::blank_cell, "blank_cell");
+    BadCsv(kHead + "1,1,key,switch,2,0\r\n", VisibilityMatrix::Error::invalid_cell_value,
+           "invalid_cell");
+    BadCsv(kHead + "1,1,key,switch,#REF!,0\r\n", VisibilityMatrix::Error::formula_error,
+           "formula_cell");
+    BadCsv(kHead + "1,1,=A1,switch,1,0\r\n", VisibilityMatrix::Error::formula_error,
+           "formula_meta");
+    BadCsv(kHead + "1,1,key,switch,1,0\r\n1,1,key,switch,0,1\r\n",
+           VisibilityMatrix::Error::duplicate_game_key, "duplicate_key");
+    BadCsv(kHead + "1,1,bad key,switch,1,0\r\n", VisibilityMatrix::Error::invalid_game_key,
+           "game_key");
+    BadCsv(kHead + "1,1,key,bad system,1,0\r\n",
+           VisibilityMatrix::Error::invalid_system_or_core, "system");
+    BadCsv(std::string(kMaxResponseBytes + 1, 'a'), VisibilityMatrix::Error::response_too_large,
+           "too_large");
+}
+
+void TestOwnerShapedExport() {
+    Fixture f;
+    f.replies.push_back(f.ValidReply(kOwnerCsv));
+    const FetchOutcome o = RunOnce(f);
+    CHECK(o.ok);
+    CHECK(o.failure == Failure::None);
+    CHECK(o.matrix == ExpectedMatrix());
+    CHECK(f.logs.size() == 1);
+    CHECK(f.logs[0].find(" error=none ") != std::string::npos);
 }
 
 void TestFetchSuccessAndLimits() {
@@ -407,7 +437,7 @@ void TestFetchSuccessAndLimits() {
         const FetchOutcome o = RunOnce(f);
         CHECK(!o.ok);
         CHECK(o.failure == Failure::ResponseTooLarge);
-        CHECK(!o.matrix.rows.size());
+        CHECK(o.matrix.games.empty());
         CHECK(f.logs.size() == 1);
         CHECK(f.logs[0].find(" error=response_too_large ") != std::string::npos);
     }
@@ -702,14 +732,14 @@ void TestFailures() {
         f.replies.push_back(f.ValidReply("<!DOCTYPE html><html>login</html>"));
         const FetchOutcome o = RunOnce(f);
         CHECK(o.failure == Failure::CsvInvalid);
-        CHECK(!o.matrix.rows.size());
+        CHECK(o.matrix.games.empty());
         CHECK(f.logs.size() == 1);
         CHECK(f.logs[0].find(" error=csv_invalid ") != std::string::npos);
-        CHECK(f.logs[0].find(" detail=html_page") != std::string::npos);
+        CHECK(f.logs[0].find(" detail=html_response") != std::string::npos);
     }
     {
         Fixture f;
-        f.replies.push_back(f.ValidReply(kHead + "1,key,switch,rom,,0\r\n"));
+        f.replies.push_back(f.ValidReply(kHead + "1,1,key,switch,,0\r\n"));
         const FetchOutcome o = RunOnce(f);
         CHECK(o.failure == Failure::CsvInvalid);
         CHECK(f.logs[0].find(" detail=blank_cell") != std::string::npos);
@@ -799,7 +829,7 @@ void TestPollerRecoveryAndLeaks() {
         CHECK(r3.fetch.recovered == true);
         CHECK(r3.next_delay_ms == kPollIntervalMs);
         CHECK(!poller.HadFailure());
-        CHECK(poller.LastMatrix() == Csv::ParseMatrix(kValidCsv2).matrix);
+        CHECK(poller.LastMatrix() == VisibilityMatrix::Parse(kValidCsv2).matrix);
 
         const PollResult r4 = poller.Poll(0);
         CHECK(r4.fetch.ok);
@@ -824,7 +854,7 @@ void TestPollerRecoveryAndLeaks() {
         const PollResult r = poller.Poll(0);
         CHECK(!r.fetch.ok);
         CHECK(!poller.HasMatrix());
-        CHECK(poller.LastMatrix().rows.empty());
+        CHECK(poller.LastMatrix().games.empty());
     }
     {
         // Repeated polling: one request at a time, one log line per poll, bounded delay.
@@ -960,6 +990,7 @@ int main(int argc, char** argv) {
     TestSwitchAndConfig();
     TestUrlPolicy();
     TestCsv();
+    TestOwnerShapedExport();
     TestFetchSuccessAndLimits();
     TestRedirects();
     TestFailures();
@@ -1073,10 +1104,16 @@ def main() -> int:
     assert not re.search(r"CURLOPT_PROTOCOLS_STR\s*,\s*\"(?!https\")", ps5)
     assert not re.search(r"CURLOPT_REDIR_PROTOCOLS_STR\s*,\s*\"(?!https\")", ps5)
 
+    # One parser: the fetch hands the body to the matrix parser, and no second CSV parser exists.
+    assert not (ROOT / "headless/tile_filter/sheet_csv.h").exists()
+    fetch = (ROOT / "headless/tile_filter/sheet_fetch.h").read_text()
+    assert '#include "../visibility_matrix.h"' in fetch
+    assert "VisibilityMatrix::Parse(response.body)" in fetch
+    assert "Csv::" not in fetch
+
     # Core headers are pure, do not read the environment, and write no live visibility.
     core = [
         "headless/tile_filter/sheet_policy.h",
-        "headless/tile_filter/sheet_csv.h",
         "headless/tile_filter/sheet_log.h",
         "headless/tile_filter/sheet_fetch.h",
         "headless/tile_filter/sheet_elf.h",
@@ -1114,6 +1151,9 @@ def main() -> int:
         "https://docs.google.com/spreadsheets/d/",
         "console",
         "Partial",
+        "VisibilityMatrix::Parse",
+        "schema_version",
+        "docs/VISIBILITY-MATRIX.md",
     ):
         assert needle in doc, f"docs/TILE_FILTER_FETCH.md must mention {needle!r}"
 

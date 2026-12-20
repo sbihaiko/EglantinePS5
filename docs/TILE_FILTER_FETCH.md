@@ -55,28 +55,41 @@ The switch is turned on only for the console spike.
   whose redirect chain runs past the deadline.
 - Response size: `kMaxResponseBytes = 262144` bytes (256 KiB), enforced in the write
   callback and rechecked before parsing. `CURLOPT_MAXFILESIZE_LARGE` is also set.
-- CSV limits: at most 4096 data rows, 64 columns, 1024 bytes per field, 64 bytes per
-  user ID and game key, 64 bytes per system, 512 bytes per ROM locator.
+- Matrix limits: at most 2000 game rows, 64 columns (metadata and user columns together)
+  and 256 bytes per decoded field.
 
-## CSV contract
+## Sheet contract
 
-The first row is `version,game_key,system_or_core,rom_locator`, followed by one or
-more `user:<local-user-id>` columns. The only supported version value is `1`. Each data
-row has the same field count. Every cell is exactly `1` or `0`. The parser accepts UTF-8
-with an optional BOM, quoted commas, escaped quotes, embedded newlines, LF and CRLF. It
-supports column reordering and sorts user IDs into the matrix, so reordered columns
-yield an equal matrix. It rejects as a whole:
+The fetch hands the response body to `VisibilityMatrix::Parse` in
+`headless/visibility_matrix.h`, the only sheet parser. The full contract is in
+`docs/VISIBILITY-MATRIX.md`. The fetch relies on these rules:
 
-- empty input, an HTML/XML page, invalid UTF-8, NUL, an unterminated quote, wrong field
-  counts, blank rows or blank cells, duplicate rows keys or user columns;
-- a bad header, missing user columns, an unsupported version, no data rows, invalid
-  user IDs, game keys, system names or ROM locators;
-- a cell other than `1` or `0`, formula errors (`=...`, `#REF!`, `#N/A`, `#DIV/0!`,
-  `#VALUE!`, `#NAME?`, `#NUM!`, `#NULL!`, `#ERROR!`, `#SPILL!`, `#CALC!`);
+- The first row has the four metadata columns `schema_version`, `revision`, `game_key` and
+  `system_or_core`, in any order. The owner's sheet has no `rom_locator` column. A header that
+  still has one fails as `malformed_header`.
+- One or more user columns follow. Each is `user:<local-user-id>` or
+  `<display name> | <local-user-id>`.
+- Every data row has the same field count. No cell is blank. Every matrix cell is `1` or `0`.
+- The last record may end without a final line break, as Google Sheets exports it.
+- The parser rejects the whole document on any error. It returns no matrix.
+- The fetch takes the body only when the transport reports a complete transfer
+  (`TransportCode::Ok`).
+- The fetch returns the parsed matrix. The revision rules of `VisibilityMatrix::Activate`
+  apply when the resident ELF consumes it. The resident ELF does not consume it yet.
+
+The parser rejects, as a whole:
+
+- empty input, an HTML/XML page, invalid UTF-8, a NUL byte, an unterminated quote, wrong
+  field counts, blank rows or blank cells, duplicate user columns, duplicate game keys;
+- a bad header (including `rom_locator`), missing metadata or user columns, an unsupported
+  `schema_version`, no game rows, a malformed user column, or a `revision` that is not a
+  positive integer or that differs between rows;
+- a cell other than `1` or `0`, and a formula cell (one that starts with `=` or `#`, or with
+  `Err:`);
 - oversize input, fields, rows and columns.
 
-The parser returns a `Csv::Matrix` in memory. No code writes `app.db`, `tbl_iconinfo`
-or any live visibility data.
+The parser returns a `VisibilityMatrix::Matrix` in memory. No code writes `app.db`,
+`tbl_iconinfo` or any live visibility data.
 
 ## Failures, logging and recovery
 
@@ -99,7 +112,7 @@ Distinct logged failures (`error=`):
   failures apply exponential backoff from 1000 ms up to 300000 ms.
 - `network_lost`: resolver, connect, send, receive or timeout transport failures.
 - Also: `deadline_exceeded`, `response_too_large`, `redirect_rejected`, `redirect_limit`,
-  `http_status`, `csv_invalid` (with the CSV error name in `detail`), `busy`,
+  `http_status`, `csv_invalid` (with the matrix error name in `detail`), `busy`,
   `invalid_url`, `disabled`.
 
 `SheetPoller` waits 60000 ms ±10% jitter between polls, allows one request at a time and
@@ -107,7 +120,7 @@ refuses a re-entrant poll with `busy`. After a successful poll that follows a fa
 logs `event=recovered`; failed polls keep the last validated matrix and never clear it.
 After `kMaxThrottleRetries = 4` consecutive throttled polls the delay returns to the
 normal poll interval. Each poll sends one request, so there is no unbounded retry loop.
-The client holds one `SheetConfig`, one `Csv::Matrix` and fixed-size counters; repeated
+The client holds one `SheetConfig`, one `VisibilityMatrix::Matrix` and fixed-size counters; repeated
 polls allocate no growing history.
 
 ## Resident ELF integration
@@ -158,3 +171,5 @@ timestamps; record the gate result and the log lines. No console run has happene
     redirect logs `error=redirect_rejected`; a fourth redirect logs `error=redirect_limit`.
 12. Bounds: response over 256 KiB logs `error=response_too_large`; connect over 5 s or
     total over 15 s logs the timeout (`error=network_lost` or `error=deadline_exceeded`).
+13. Owner export: the owner's real sheet, fetched by the resident ELF, logs `event=fetched`
+    and `error=none`. The host check feeds only an owner-shaped body, not the real export.
