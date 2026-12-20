@@ -239,6 +239,11 @@ DualSense:
   PS5 game). EglantinePS5 asks it to rediscover a DS4 that joins later by
   writing `/data/poords4/reset-game-pad-bridge`.
 
+Bluetooth pads from other platforms (Xbox, 8BitDo) come through **AnyPad**
+(`sbihaiko/any-pad`, a fork of [elmonomalvad0/any-pad](https://github.com/elmonomalvad0/any-pad)).
+[docs/CONTROLLERS.md](docs/CONTROLLERS.md) lists every controller of this
+console, its path, its console user, and how to pair it and switch it off.
+
 octet and PoorDS4 are separate payloads and are not part of EglantinePS5. Both
 start from the console's autoload list. A USB pad through octet reaches
 EglantinePS5 as an ordinary DualSense; a DS4 reaches it through PoorDS4.
