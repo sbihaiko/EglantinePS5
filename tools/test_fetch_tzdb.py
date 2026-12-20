@@ -7,16 +7,51 @@ configure time. A tree that is already present needs no network, and every CMake
 release workflow and of the headless native build receives LICHII_TZDB_PATH.
 """
 
+import http.server
 import os
 import pathlib
 import subprocess
 import tempfile
+import threading
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FETCH = ROOT / "tools" / "fetch-tzdb.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 NATIVE = ROOT / "tools" / "build-headless-native.sh"
+
+
+class FetchRetryTest(unittest.TestCase):
+    def test_refused_download_is_retried_five_times(self):
+        hits = []
+
+        class Refuse(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_error(403)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as scratch:
+                env = dict(
+                    os.environ,
+                    TZDB_ARCHIVE_URL=f"http://127.0.0.1:{server.server_port}/archive.tar.gz",
+                    TZDB_RETRY_SECONDS="0",
+                    no_proxy="127.0.0.1",
+                )
+                run = subprocess.run(
+                    ["bash", str(FETCH), str(pathlib.Path(scratch, "tzdb"))],
+                    capture_output=True, text=True, env=env, timeout=120,
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(len(hits), 5)
 
 
 class FetchTzdbTest(unittest.TestCase):
