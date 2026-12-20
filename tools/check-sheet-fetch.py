@@ -333,8 +333,10 @@ void TestCsv() {
     BadCsv(kHead + "1,key,switch,rom,1,0\r\n1,key,switch,rom2,0,1\r\n",
            Csv::Error::DuplicateGameKey, "duplicate_key");
     BadCsv(kHead + "1,bad key,switch,rom,1,0\r\n", Csv::Error::InvalidGameKey, "game_key");
-    BadCsv(kHead + "1,key,,rom,1,0\r\n", Csv::Error::InvalidSystem, "system");
-    BadCsv(kHead + "1,key,switch,,1,0\r\n", Csv::Error::InvalidRomLocator, "rom");
+    BadCsv(kHead + "1,key," + std::string(65, 's') + ",rom,1,0\r\n", Csv::Error::InvalidSystem,
+           "system");
+    BadCsv(kHead + "1,key,switch," + std::string(513, 'r') + ",1,0\r\n",
+           Csv::Error::InvalidRomLocator, "rom");
     BadCsv(std::string(kMaxResponseBytes + 1, 'a'), Csv::Error::TooLarge, "too_large");
 }
 
@@ -480,6 +482,7 @@ void TestRedirects() {
     }
     {
         Fixture f;
+        f.config.export_url = base;
         for (int i = 0; i < 4; ++i) {
             TransportResponse r;
             r.code = TransportCode::Ok;
@@ -998,7 +1001,8 @@ def main() -> int:
             print(result.stderr)
             return result.returncode
         env = dict(os.environ)
-        env.setdefault("ASAN_OPTIONS", "detect_leaks=1")
+        if sys.platform.startswith("linux"):
+            env.setdefault("ASAN_OPTIONS", "detect_leaks=1")
         result = subprocess.run(
             [str(binary)], text=True, capture_output=True, timeout=180, env=env
         )
