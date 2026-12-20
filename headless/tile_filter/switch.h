@@ -14,6 +14,12 @@ inline constexpr const char* kInspectMode = "inspect";
 // firmware 11.20 layout differs.
 inline constexpr const char* kDefaultDatabase = "/system_data/priv/mms/app.db";
 inline constexpr const char* kDefaultOutputDir = "/data/eglantineps5/tile-filter";
+// The visibility plan (spec #195, issue #207) reads EDEN_VISIBILITY_PLAN once at start. The local
+// catalog and the cached matrix export are the owner's files on the console.
+inline constexpr const char* kCatalogSwitch = "EDEN_VISIBILITY_CATALOG";
+inline constexpr const char* kCacheSwitch = "EDEN_VISIBILITY_CSV";
+// Forwarder folders are read from the homebrew root only; a tile under another mount is not planned.
+inline constexpr const char* kForwarderRoot = "/data/homebrew";
 inline constexpr const char* kSnapshotFile = "app-snapshot.db";
 inline constexpr const char* kLogFile = "inspect.log";
 

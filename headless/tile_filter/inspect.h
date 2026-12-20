@@ -8,6 +8,9 @@ namespace Eden::TileFilter {
 struct InspectOptions {
     std::string database_path;
     std::string output_dir;
+    bool visibility_plan = false;
+    std::string visibility_catalog;
+    std::string visibility_cache;
 };
 
 struct InspectResult {

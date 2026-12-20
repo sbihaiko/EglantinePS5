@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Host check of the game-to-tile resolver and the protection policy (visibility_plan.h, spec #195,
+// issue #207). No console is needed: every case runs on the fixtures here.
+#include "visibility_plan.h"
+#include "visibility_matrix.h"
+#include "visibility_scan.h"
+
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace Eden::VisibilityPlan;
+namespace VM = Eden::VisibilityMatrix;
+namespace VS = Eden::VisibilityScan;
+
+namespace {
+
+int failures = 0;
+
+void Expect(bool condition, const char* label) {
+    std::printf("%s %s\n", condition ? "PASS" : "FAIL", label);
+    if (!condition) ++failures;
+}
+
+const GameRow* FindGame(const Mapping& mapping, std::string_view game_key) {
+    for (const GameRow& row : mapping.games)
+        if (row.game_key == game_key) return &row;
+    return nullptr;
+}
+
+const TileRow* FindTile(const Mapping& mapping, std::string_view title_id) {
+    for (const TileRow& row : mapping.tiles)
+        if (row.title_id == title_id) return &row;
+    return nullptr;
+}
+
+const PlanRow* FindRow(const UserPlan& plan, std::string_view title_id) {
+    for (const PlanRow& row : plan.rows)
+        if (row.title_id == title_id) return &row;
+    return nullptr;
+}
+
+const UserPlan* FindUser(const std::vector<UserPlan>& plans, std::string_view user_id) {
+    for (const UserPlan& plan : plans)
+        if (plan.user_id == user_id) return &plan;
+    return nullptr;
+}
+
+bool HasHidden(const UserPlan& plan) {
+    for (const PlanRow& row : plan.rows)
+        if (row.action == Action::hidden) return true;
+    return false;
+}
+
+const std::vector<StorageRoot> kRoots = {
+    {"usb-games", "/mnt/usb0/eden/roms"},
+    {"game-files", "/data/eglantineps5/roms"},
+};
+
+TileRecord Tile(std::string title, std::string rom, std::string system = "switch",
+                std::string target = "PPSA98515") {
+    return TileRecord{std::move(title), std::move(target), std::move(rom), std::move(system)};
+}
+
+CatalogGame Game(std::string key, std::string rom, std::string system = "switch") {
+    return CatalogGame{std::move(key), std::move(system), std::move(rom)};
+}
+
+void CheckRomIdentity() {
+    Expect(RomIdentity("/mnt/usb0/eden/roms/Zelda.nsp", kRoots) == "usb-games:Zelda.nsp",
+           "absolute ROM under a storage root uses the root alias");
+    Expect(RomIdentity("rpg/Game.xci", kRoots) == "game-files:rpg/Game.xci",
+           "relative ROM uses the game-files alias");
+    Expect(RomIdentity("/mnt/usb0/eden/roms//rpg/./Game.xci", kRoots) == "usb-games:rpg/Game.xci",
+           "repeated slashes and dot segments normalise to one identity");
+    Expect(RomIdentity("/mnt/usb0/eden/roms2/Zelda.nsp", kRoots).empty(),
+           "a root prefix must end on a path segment");
+    Expect(RomIdentity("/mnt/usb9/eden/roms/Zelda.nsp", kRoots).empty(),
+           "an absolute ROM outside every root is unresolved");
+    Expect(RomIdentity("../Zelda.nsp", kRoots).empty(), "a relative ROM with .. is unresolved");
+    Expect(RomIdentity("Zelda.nsp", {}).empty(),
+           "a basename without a declared root is unresolved");
+    Expect(RomIdentity("/mnt/usb0/eden/roms/Zelda.nsp", {{"usb-a", "/mnt/usb0/eden/roms"}}) !=
+               RomIdentity("/mnt/usb1/eden/roms/Zelda.nsp", {{"usb-b", "/mnt/usb1/eden/roms"}}),
+           "the same basename under two storage roots is two games");
+    Expect(RomIdentity("/mnt/usb0/eden/roms/Zelda.nsp", {{"usb-games", "/mnt/usb1/eden/roms"}}).empty(),
+           "a storage root alias is bound to the path declared for it");
+}
+
+void CheckOneToOne() {
+    const Mapping mapping = Resolve({Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp")},
+                                    {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp")}, kRoots);
+    const GameRow* game = FindGame(mapping, "zelda-botw");
+    Expect(game != nullptr && game->status == Status::mapped && game->title_id == "PPSA99201",
+           "one forwarder with the same ROM and system maps to one game");
+    const TileRow* tile = FindTile(mapping, "PPSA99201");
+    Expect(tile != nullptr && tile->status == Status::mapped && tile->game_key == "zelda-botw",
+           "the tile maps back to the same game");
+}
+
+void CheckTitleIdReuse() {
+    const Mapping mapping = Resolve({Tile("PPSA99202", "/mnt/usb0/eden/roms/A.nsp"),
+                                     Tile("PPSA99202", "/mnt/usb0/eden/roms/B.nsp")},
+                                    {Game("game-a", "/mnt/usb0/eden/roms/A.nsp"),
+                                     Game("game-b", "/mnt/usb0/eden/roms/B.nsp")},
+                                    kRoots);
+    const TileRow* tile = FindTile(mapping, "PPSA99202");
+    Expect(tile != nullptr && tile->status == Status::reused, "a title ID used twice is reused");
+    const GameRow* game = FindGame(mapping, "game-a");
+    Expect(game != nullptr && game->status == Status::unknown && game->title_id.empty(),
+           "a game whose tile reuses a title ID is not mapped");
+}
+
+void CheckAmbiguousGame() {
+    const Mapping mapping = Resolve({Tile("PPSA99203", "/mnt/usb0/eden/roms/Dup.nsp"),
+                                     Tile("PPSA99204", "/mnt/usb0/eden/roms/Dup.nsp")},
+                                    {Game("dup-game", "/mnt/usb0/eden/roms/Dup.nsp")}, kRoots);
+    const GameRow* game = FindGame(mapping, "dup-game");
+    Expect(game != nullptr && game->status == Status::ambiguous && game->title_id.empty(),
+           "a game with two candidate tiles is rejected as ambiguous");
+    const TileRow* tile = FindTile(mapping, "PPSA99203");
+    Expect(tile != nullptr && tile->status == Status::ambiguous,
+           "each candidate tile of an ambiguous game is reported as ambiguous");
+}
+
+void CheckAmbiguousTile() {
+    const Mapping mapping = Resolve({Tile("PPSA99205", "/mnt/usb0/eden/roms/Same.nsp")},
+                                    {Game("same-one", "/mnt/usb0/eden/roms/Same.nsp"),
+                                     Game("same-two", "/mnt/usb0/eden/roms/Same.nsp")},
+                                    kRoots);
+    const TileRow* tile = FindTile(mapping, "PPSA99205");
+    Expect(tile != nullptr && tile->status == Status::ambiguous && tile->game_key.empty(),
+           "a tile with two candidate games is rejected as ambiguous");
+    const GameRow* game = FindGame(mapping, "same-one");
+    Expect(game != nullptr && game->status == Status::ambiguous,
+           "a game sharing an ambiguous tile is not mapped");
+}
+
+void CheckInvalidMetadata() {
+    const Mapping mapping = Resolve(
+        {Tile("PPSA99206", "/mnt/usb0/eden/roms/Wrong.nsp", "switch", "PPSA00001"),
+         Tile("PPSA99207", "/mnt/usb0/eden/roms/NoSystem.nsp", ""),
+         Tile("PPSA9920", "/mnt/usb0/eden/roms/Short.nsp"),
+         Tile("PPSA99208", "/mnt/usb9/eden/roms/Gone.nsp")},
+        {Game("wrong-target", "/mnt/usb0/eden/roms/Wrong.nsp"),
+         Game("no-system", "/mnt/usb0/eden/roms/NoSystem.nsp"),
+         Game("short-title", "/mnt/usb0/eden/roms/Short.nsp"),
+         Game("gone", "/mnt/usb9/eden/roms/Gone.nsp")},
+        kRoots);
+    Expect(FindTile(mapping, "PPSA99206")->status == Status::unknown,
+           "a forwarder with another target is unknown");
+    Expect(FindTile(mapping, "PPSA99207")->status == Status::unknown,
+           "a forwarder without a system or core is unknown");
+    Expect(FindTile(mapping, "PPSA9920")->status == Status::unknown,
+           "a malformed title ID is unknown");
+    Expect(FindTile(mapping, "PPSA99208")->status == Status::unknown,
+           "a forwarder with an unresolved ROM is unknown");
+    Expect(FindGame(mapping, "wrong-target")->status == Status::unknown,
+           "a game without a valid candidate tile is unknown");
+}
+
+void CheckProtectedApp() {
+    const Mapping mapping = Resolve({Tile("PPSA98515", "/mnt/usb0/eden/roms/Emu.nsp")},
+                                    {Game("emu-game", "/mnt/usb0/eden/roms/Emu.nsp")}, kRoots);
+    const TileRow* tile = FindTile(mapping, "PPSA98515");
+    Expect(tile != nullptr && tile->protected_app, "the emulator app is listed as protected");
+    Expect(IsProtected("PPSA98515") && !IsProtected("PPSA99201"),
+           "only the listed title IDs are protected");
+    const Mapping empty = Resolve({}, {}, kRoots);
+    const TileRow* absent = FindTile(empty, "PPSA98515");
+    Expect(absent != nullptr && absent->protected_app && absent->status == Status::unknown,
+           "a protected app with no tile record is still listed in the plan");
+}
+
+VM::Matrix Fixture() {
+    const std::string csv =
+        "schema_version,revision,game_key,system_or_core,user:alice,user:bob\n"
+        "1,3,zelda-botw,switch,1,0\n"
+        "1,3,dup-game,switch,1,1\n"
+        "1,3,emu-game,switch,0,0\n"
+        "1,3,same-one,switch,1,0\n"
+        "1,3,wrong-target,switch,1,0\n";
+    const VM::Result result = VM::Parse(csv);
+    if (!result.ok) std::printf("fixture matrix rejected: %s\n", VM::ErrorName(result.error));
+    return result.matrix;
+}
+
+void CheckPlan() {
+    const Mapping mapping = Resolve(
+        {Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp"),
+         Tile("PPSA99203", "/mnt/usb0/eden/roms/Dup.nsp"),
+         Tile("PPSA99204", "/mnt/usb0/eden/roms/Dup.nsp"),
+         Tile("PPSA99202", "/mnt/usb0/eden/roms/Reused.nsp"),
+         Tile("PPSA99202", "/mnt/usb0/eden/roms/Reused2.nsp"),
+         Tile("PPSA98515", "/mnt/usb0/eden/roms/Emu.nsp")},
+        {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp"),
+         Game("dup-game", "/mnt/usb0/eden/roms/Dup.nsp"),
+         Game("emu-game", "/mnt/usb0/eden/roms/Emu.nsp")},
+        kRoots);
+    const std::vector<UserPlan> plans = Plan(mapping, Fixture(), {"alice", "bob", "carol"});
+
+    const UserPlan* alice = FindUser(plans, "alice");
+    const UserPlan* bob = FindUser(plans, "bob");
+    const UserPlan* carol = FindUser(plans, "carol");
+    Expect(alice != nullptr && !alice->baseline, "a managed user gets a filtered plan");
+    Expect(alice && FindRow(*alice, "PPSA99201")->action == Action::visible,
+           "a mapped tile the user sees stays visible");
+    Expect(bob && FindRow(*bob, "PPSA99201")->action == Action::hidden,
+           "a mapped tile the user does not see is hidden");
+    Expect(bob && FindRow(*bob, "PPSA99203")->action == Action::untouched,
+           "an ambiguous tile stays untouched in the plan");
+    Expect(bob && FindRow(*bob, "PPSA99202")->action == Action::untouched,
+           "a reused title ID stays untouched in the plan");
+    Expect(bob && FindRow(*bob, "PPSA99208") == nullptr,
+           "a tile absent from the mapping is not in the plan");
+    Expect(bob && FindRow(*bob, "PPSA98515")->action == Action::visible,
+           "a protected app never appears as hidden for a user who cannot see its game");
+    Expect(alice && FindRow(*alice, "PPSA98515")->action == Action::visible,
+           "a protected app stays visible for a user who sees its game");
+    Expect(bob && HasHidden(*bob), "bob has at least one hidden tile");
+    Expect(carol != nullptr && carol->baseline && !HasHidden(*carol),
+           "an unknown user receives the unfiltered baseline");
+    Expect(carol && FindRow(*carol, "PPSA99201")->action == Action::visible,
+           "the baseline shows a mapped tile");
+}
+
+bool HasLine(const std::vector<std::string>& lines, std::string_view wanted) {
+    for (const std::string& line : lines)
+        if (line == wanted) return true;
+    return false;
+}
+
+void CheckSwitch() {
+    Expect(!VS::SwitchEnabled(nullptr), "the plan switch is off when unset");
+    Expect(!VS::SwitchEnabled(""), "the plan switch is off when empty");
+    Expect(!VS::SwitchEnabled("0"), "the plan switch is off when 0");
+    Expect(VS::SwitchEnabled("1"), "the plan switch is on for 1");
+}
+
+void CheckCatalog() {
+    const std::string text =
+        "# owner catalog, local to the console\n"
+        "root usb-games /mnt/usb0/eden/roms/\n"
+        "root game-files /data/eglantineps5/roms\n"
+        "user alice\n"
+        "user bob\n"
+        "game zelda-botw switch /mnt/usb0/eden/roms/Zelda.nsp\n";
+    VS::Catalog catalog;
+    Expect(VS::ParseCatalog(text, catalog), "a well-formed catalog parses");
+    Expect(catalog.roots.size() == 2 && catalog.roots[0].path == "/mnt/usb0/eden/roms",
+           "a trailing slash on a storage root is dropped");
+    Expect(catalog.users.size() == 2 && catalog.users[1] == "bob",
+           "console users are read in order");
+    Expect(catalog.games.size() == 1 && catalog.games[0].system_or_core == "switch" &&
+               catalog.games[0].rom == "/mnt/usb0/eden/roms/Zelda.nsp",
+           "a game line keeps its system and ROM path");
+    VS::Catalog bad;
+    Expect(!VS::ParseCatalog("root usb-games\n", bad), "a root line without a path is rejected");
+    Expect(!VS::ParseCatalog("game zelda-botw switch\n", bad),
+           "a game line without a ROM is rejected");
+}
+
+void CheckForwarderParse() {
+    const std::string forwarder =
+        "{\"format\":\"ps5-forwarder/1\",\"target\":\"PPSA98515\","
+        "\"args\":[\"--rom\",\"/mnt/usb0/eden/roms/Zelda.nsp\"],"
+        "\"creator\":\"EglantinePS5\",\"system_or_core\":\"switch\"}";
+    const std::string param =
+        "{\n  \"conceptId\": \"99201\",\n"
+        "  \"contentId\": \"UP9000-PPSA99201_00-PS5FORWARDER0000\",\n  \"contentVersion\": \"01.000.000\"\n}";
+    const TileRecord tile = VS::ParseForwarder(forwarder, param);
+    Expect(tile.title_id == "PPSA99201", "the title ID comes from the param contentId");
+    Expect(tile.target == "PPSA98515", "the target comes from the forwarder metadata");
+    Expect(tile.rom == "/mnt/usb0/eden/roms/Zelda.nsp", "the ROM comes from the --rom argument");
+    Expect(tile.system_or_core == "switch", "the system or core comes from the forwarder metadata");
+    const TileRecord bare =
+        VS::ParseForwarder("{\"target\":\"PPSA98515\",\"args\":[\"--rom\",\"Zelda.nsp\"]}", "{}");
+    Expect(bare.title_id.empty() && bare.system_or_core.empty(),
+           "a forwarder without a contentId or a system keeps those fields empty");
+    Expect(bare.rom == "Zelda.nsp", "a relative --rom is read as written");
+}
+
+void CheckReport() {
+    const std::vector<CatalogGame> games = {
+        Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp")};
+    const std::vector<TileRecord> tiles = {Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp")};
+    const Mapping mapping = Resolve(tiles, games, kRoots);
+    const std::vector<std::string> lines = VS::Report(mapping, Fixture(), {"carol"});
+
+    Expect(HasLine(lines, "TILE_FILTER plan game=zelda-botw status=mapped title=PPSA99201"),
+           "the report prints the game to tile mapping");
+    Expect(HasLine(lines, "TILE_FILTER plan tile=PPSA99201 status=mapped game=zelda-botw protected=no"),
+           "the report prints the tile to game mapping");
+    Expect(HasLine(lines, "TILE_FILTER plan user=bob tile=PPSA99201 action=hidden reason=user does not see game"),
+           "the report prints a hidden change for a managed user");
+    Expect(HasLine(lines, "TILE_FILTER plan user=bob changes hidden=1 visible=1 untouched=0"),
+           "the report counts the planned changes per managed user");
+    Expect(HasLine(lines, "TILE_FILTER plan user=carol baseline=yes"),
+           "the report marks an unknown user as the baseline");
+    Expect(HasLine(lines, "TILE_FILTER plan user=carol tile=PPSA99201 action=visible reason=baseline"),
+           "the baseline plan shows the tile visible");
+    bool leaks_path = false;
+    for (const std::string& line : lines)
+        if (line.find("/mnt/") != std::string::npos) leaks_path = true;
+    Expect(!leaks_path, "the report prints no ROM path");
+}
+
+void CheckMatrixMissingGame() {
+    const Mapping mapping = Resolve({Tile("PPSA99209", "/mnt/usb0/eden/roms/Absent.nsp")},
+                                    {Game("absent-game", "/mnt/usb0/eden/roms/Absent.nsp")}, kRoots);
+    const std::vector<UserPlan> plans = Plan(mapping, Fixture(), {"bob"});
+    const UserPlan* bob = FindUser(plans, "bob");
+    Expect(bob && FindRow(*bob, "PPSA99209")->action == Action::untouched,
+           "a mapped game missing from the matrix stays untouched");
+}
+
+} // namespace
+
+int main() {
+    CheckRomIdentity();
+    CheckOneToOne();
+    CheckTitleIdReuse();
+    CheckAmbiguousGame();
+    CheckAmbiguousTile();
+    CheckInvalidMetadata();
+    CheckProtectedApp();
+    CheckPlan();
+    CheckMatrixMissingGame();
+    CheckSwitch();
+    CheckCatalog();
+    CheckForwarderParse();
+    CheckReport();
+    std::printf("visibility plan check: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
+    return failures == 0 ? 0 : 1;
+}
