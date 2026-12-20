@@ -316,6 +316,108 @@ void CheckMatrixMissingGame() {
            "a mapped game missing from the matrix stays untouched");
 }
 
+VM::Matrix NativeMatrix() {
+    const std::string csv =
+        "schema_version,revision,game_key,system_or_core,user:alice,user:bob\n"
+        "1,4,native-game,switch,1,0\n"
+        "1,4,emu-game,switch,0,0\n"
+        "1,4,no-catalog,switch,1,1\n";
+    return VM::Parse(csv).matrix;
+}
+
+void CheckNativeMapping() {
+    const Mapping mapping = Resolve({}, {CatalogGame{"native-game", "switch", ""}}, kRoots,
+                                    {NativeGame{"native-game", "PPSA99210"}});
+    const GameRow* game = FindGame(mapping, "native-game");
+    Expect(game != nullptr && game->status == Status::mapped && game->title_id == "PPSA99210",
+           "a native title ID maps a game key to its tile");
+    const TileRow* tile = FindTile(mapping, "PPSA99210");
+    Expect(tile != nullptr && tile->status == Status::mapped && tile->native &&
+               tile->game_key == "native-game",
+           "the native tile maps back to the game and is marked native");
+
+    const Mapping dual = Resolve({Tile("PPSA99211", "/mnt/usb0/eden/roms/Dual.nsp")},
+                                 {Game("dual-game", "/mnt/usb0/eden/roms/Dual.nsp")}, kRoots,
+                                 {NativeGame{"dual-game", "PPSA99212"}});
+    const GameRow* both = FindGame(dual, "dual-game");
+    Expect(both != nullptr && both->status == Status::ambiguous && both->title_id.empty(),
+           "a game with a forwarder tile and a native title ID is ambiguous");
+
+    const Mapping shared = Resolve({Tile("PPSA99213", "/mnt/usb0/eden/roms/Reuse.nsp")},
+                                   {CatalogGame{"native-reuse", "switch", ""}}, kRoots,
+                                   {NativeGame{"native-reuse", "PPSA99213"}});
+    const GameRow* reused = FindGame(shared, "native-reuse");
+    Expect(reused != nullptr && reused->status == Status::reused && reused->title_id.empty(),
+           "a native title ID that a forwarder tile also uses is reused");
+}
+
+void CheckNativeMissingMapping() {
+    const Mapping mapping = Resolve({}, {CatalogGame{"no-catalog", "switch", ""}}, kRoots, {});
+    const GameRow* game = FindGame(mapping, "no-catalog");
+    Expect(game != nullptr && game->status == Status::unknown && game->title_id.empty(),
+           "a game key with no catalog entry is unknown");
+    Expect(mapping.tiles.empty(), "a game key with no catalog entry adds no tile");
+    const std::vector<UserPlan> plans = Plan(mapping, NativeMatrix(), {});
+    Expect(plans.size() == 2 && plans[0].rows.empty() && plans[1].rows.empty(),
+           "a game key with no catalog entry is applied to no user");
+    const std::vector<std::string> lines = VS::Report(mapping, NativeMatrix(), {});
+    Expect(HasLine(lines, "TILE_FILTER plan game=no-catalog status=unknown title=-"),
+           "the report prints the game key with no catalog entry");
+}
+
+void CheckNativePlan() {
+    const Mapping mapping = Resolve({}, {CatalogGame{"native-game", "switch", ""}}, kRoots,
+                                    {NativeGame{"native-game", "PPSA99210"}});
+    const std::vector<UserPlan> plans = Plan(mapping, NativeMatrix(), {"carol"});
+    const UserPlan* alice = FindUser(plans, "alice");
+    const UserPlan* bob = FindUser(plans, "bob");
+    const UserPlan* carol = FindUser(plans, "carol");
+    Expect(alice && FindRow(*alice, "PPSA99210") &&
+               FindRow(*alice, "PPSA99210")->action == Action::visible,
+           "a native game the user sees stays visible");
+    Expect(bob && FindRow(*bob, "PPSA99210") && FindRow(*bob, "PPSA99210")->action == Action::hidden,
+           "a native game the user does not see is hidden");
+    Expect(carol && carol->baseline && FindRow(*carol, "PPSA99210") &&
+               FindRow(*carol, "PPSA99210")->action == Action::visible,
+           "the baseline shows a native game");
+}
+
+void CheckNativeProtected() {
+    const Mapping mapping = Resolve({}, {CatalogGame{"emu-game", "switch", ""}}, kRoots,
+                                    {NativeGame{"emu-game", "PPSA98515"}});
+    const std::vector<UserPlan> plans = Plan(mapping, NativeMatrix(), {});
+    const UserPlan* bob = FindUser(plans, "bob");
+    Expect(bob && FindRow(*bob, "PPSA98515") &&
+               FindRow(*bob, "PPSA98515")->action == Action::visible,
+           "a protected native title stays visible for a user who does not see its game");
+    Expect(bob && !HasHidden(*bob), "a protected native title is never hidden");
+}
+
+void CheckNativeCatalog() {
+    VS::Catalog catalog;
+    Expect(VS::ParseCatalog("native zelda-botw PPSA99201\nnative pad-game CUSA01234\n", catalog) &&
+               catalog.natives.size() == 2 && catalog.natives[1].game_key == "pad-game" &&
+               catalog.natives[1].title_id == "CUSA01234",
+           "a native line maps a game key to a PS5 or PS4 title ID");
+    VS::Catalog bad;
+    Expect(!VS::ParseCatalog("native zelda-botw\n", bad),
+           "a native line without a title ID is rejected");
+    Expect(!VS::ParseCatalog("native zelda-botw PPSA9\n", bad),
+           "a native line with a short title ID is rejected");
+    Expect(!VS::ParseCatalog("native zelda-botw XXXX01234\n", bad),
+           "a native line with another title ID prefix is rejected");
+}
+
+void CheckNativeReport() {
+    const Mapping mapping = Resolve({}, {CatalogGame{"native-game", "switch", ""}}, kRoots,
+                                    {NativeGame{"native-game", "PPSA99210"}});
+    const std::vector<std::string> lines = VS::Report(mapping, NativeMatrix(), {});
+    Expect(HasLine(lines, "TILE_FILTER plan game=native-game status=mapped title=PPSA99210"),
+           "the report prints the native game with its title ID");
+    Expect(HasLine(lines, "TILE_FILTER plan user=bob native game=native-game title=PPSA99210 action=hidden reason=user does not see game"),
+           "the report prints the native game's value for each user");
+}
+
 } // namespace
 
 int main() {
@@ -328,6 +430,12 @@ int main() {
     CheckProtectedApp();
     CheckPlan();
     CheckMatrixMissingGame();
+    CheckNativeMapping();
+    CheckNativeMissingMapping();
+    CheckNativePlan();
+    CheckNativeProtected();
+    CheckNativeCatalog();
+    CheckNativeReport();
     CheckSwitch();
     CheckCatalog();
     CheckForwarderParse();
