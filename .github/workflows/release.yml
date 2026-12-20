@@ -145,6 +145,7 @@ jobs:
           python3 -B tools/check-ps5-sysmix-ready.py
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-sheet-fetch.py
+          python3 -B tools/check-igdb-facts.py
 
       # A pull request's artifact is named by its number and its own commit (github.sha is a
       # temporary merge commit there); the version in param.json stays the release's.
@@ -429,6 +430,7 @@ jobs:
           python3 -B tools/check-ps5-sysmix-ready.py
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-sheet-fetch.py
+          python3 -B tools/check-igdb-facts.py
           python3 -B tools/check-smb-share.py
           python3 -B tools/test_start_samba_share.py
           python3 -B tools/test_tile_filter_inspect.py
