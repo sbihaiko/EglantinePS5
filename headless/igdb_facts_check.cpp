@@ -1,41 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Host check of the IGDB facts cache next to the cover (igdb_facts.h, #220): the cache format,
-// missing fields, the Twitch client credential, a stubbed IGDB, and a game start that never waits
-// on the network.
+// Host check of the IGDB facts cache reader (igdb_facts.h, #220). The console only reads
+// `<hash>.json` next to `<hash>.tga` in the covers folder; tools/igdb-fetch.py writes it on the
+// Mac. The check covers a valid file, a missing file, a malformed file, an oversized file, a
+// missing field and an unknown schema, with no network.
+//
+// With one argument (a cover path), the check prints the facts it reads from the cache next to
+// that cover, one `key=value` line each, so tools/check-igdb-facts.py can feed it a file that
+// tools/igdb-fetch.py wrote and compare the two sides.
 #include "igdb_facts.h"
 
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
-#include <memory>
-#include <mutex>
 #include <string>
 #include <sys/types.h>
 #include <unistd.h>
-#include <utility>
-#include <vector>
 
 namespace {
 
 using Eden::Igdb::CachePath;
-using Eden::Igdb::Credential;
 using Eden::Igdb::Facts;
-using Eden::Igdb::HttpRequest;
-using Eden::Igdb::HttpResponse;
-using Eden::Igdb::Job;
 using Eden::Igdb::ReadFacts;
-using Eden::Igdb::Transport;
-using Eden::Igdb::WriteFacts;
 namespace fs = std::filesystem;
-
-constexpr const char* kId = "fake-client-id-7Q";
-constexpr const char* kSecret = "fake-client-secret-9Z";
-constexpr const char* kToken = "fake-access-token-3T";
 
 int failures = 0;
 
@@ -44,13 +30,6 @@ void Check(bool ok, const std::string& what) {
         std::fprintf(stderr, "FAIL: %s\n", what.c_str());
         ++failures;
     }
-}
-
-bool ReadFile(const fs::path& path, std::string& out) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return false;
-    out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    return true;
 }
 
 bool WriteFile(const fs::path& path, const std::string& text) {
@@ -75,365 +54,138 @@ struct TempDir {
     }
 };
 
-struct Recorder {
-    std::mutex mutex;
-    std::vector<HttpRequest> requests;
-    void Add(const HttpRequest& request) {
-        const std::lock_guard lock(mutex);
-        requests.push_back(request);
-    }
-    std::vector<HttpRequest> Snapshot() {
-        const std::lock_guard lock(mutex);
-        return requests;
-    }
-};
+const std::string kFull = R"({
+ "schema": "igdb-facts/1",
+ "source": "igdb",
+ "igdb_id": 400709,
+ "title": "Star Fox",
+ "year": 2026,
+ "developer": "Nintendo EPD",
+ "publisher": "Nintendo",
+ "platforms": ["Nintendo Switch 2", "Nintendo Switch 2"],
+ "cover": "0a1b2c3d.cover.jpg",
+ "keyart": "0a1b2c3d.keyart.jpg",
+ "match_score": 1.0
+}
+)";
 
-struct Logs {
-    std::mutex mutex;
-    std::vector<std::string> lines;
-    Eden::Igdb::Log Sink() {
-        return [this](const std::string& line) {
-            const std::lock_guard lock(mutex);
-            lines.push_back(line);
-        };
-    }
-    std::vector<std::string> Snapshot() {
-        const std::lock_guard lock(mutex);
-        return lines;
-    }
-};
-
-const std::string kTokenReply = std::string{"{\"access_token\":\""} + kToken +
-                                "\",\"expires_in\":3600,\"token_type\":\"bearer\"}";
-
-const std::string kFullGame =
-    R"([{"name":"Test Game","first_release_date":1483228800,)"
-    R"("involved_companies":[{"developer":true,"publisher":false,"company":{"name":"Dev Studio"}},)"
-    R"({"developer":false,"publisher":true,"company":{"name":"Pub House"}}],)"
-    R"("platforms":[{"name":"Nintendo Switch"},{"name":"PC"}],"cover":{"image_id":"co123"}}])";
-
-const std::string kMissingFieldsGame =
-    R"([{"name":"Missing Game","first_release_date":1577836800,)"
-    R"("involved_companies":[{"developer":true,"company":{"name":""}},{"publisher":true,"company":{}}],)"
-    R"("platforms":[{"name":""}],"cover":{"image_id":""}}])";
-
-const std::string kMissingYearGame =
-    R"([{"name":"No Year","involved_companies":[{"developer":true,"company":{"name":"Only Dev"}}]}])";
-
-bool Contains(const std::string& text, const std::string& needle) {
-    return text.find(needle) != std::string::npos;
+void TestPathNextToCover() {
+    Check(CachePath("/data/eglantineps5/covers/0a1b2c3d.tga") ==
+              "/data/eglantineps5/covers/0a1b2c3d.json",
+          "the cache sits next to the cover with the same stem");
+    Check(CachePath("/a.b/cover") == "/a.b/cover.json", "a cover with no extension keeps its name");
 }
 
-bool HasHeader(const HttpRequest& request, const std::string& name, const std::string& value) {
-    for (const auto& [key, header_value] : request.headers)
-        if (key == name && header_value == value) return true;
-    return false;
-}
-
-void TestSwitchAndCredential(const TempDir& temp) {
-    unsetenv(Eden::Igdb::kSwitch);
-    const bool default_off = Eden::Igdb::Enabled();
-    setenv(Eden::Igdb::kSwitch, "1", 1);
-    const bool after_set = Eden::Igdb::Enabled();
-    unsetenv(Eden::Igdb::kSwitch);
-    Check(std::string{Eden::Igdb::kSwitch} == "EDEN_IGDB_FACTS",
-          "the switch name is not EDEN_IGDB_FACTS");
-    Check(!default_off, "EDEN_IGDB_FACTS is not off by default");
-    Check(!after_set, "EDEN_IGDB_FACTS is not read once at start");
-    Check(!Eden::Igdb::SwitchEnabled(nullptr) && !Eden::Igdb::SwitchEnabled("") &&
-              !Eden::Igdb::SwitchEnabled("0"),
-          "an unset, empty or zero switch turned the facts on");
-    Check(Eden::Igdb::SwitchEnabled("1") && Eden::Igdb::SwitchEnabled("true") &&
-              Eden::Igdb::SwitchEnabled("yes") && Eden::Igdb::SwitchEnabled("on"),
-          "a truthy switch did not turn the facts on");
-
-    const fs::path credential_path = temp.path / "igdb.txt";
-    Check(WriteFile(credential_path,
-                    "# Twitch client credential\nclient_id=fake-client-id-7Q\n"
-                    "client_secret = fake-client-secret-9Z \nother=ignored\n"),
-          "could not write the test credential file");
-    const Credential credential = Eden::Igdb::ReadCredentials(credential_path.string());
-    Check(credential.client_id == kId && credential.client_secret == kSecret &&
-              !credential.Empty(),
-          "the credential file did not give the client id and secret");
-    Check(Eden::Igdb::ReadCredentials((temp.path / "missing.txt").string()).Empty(),
-          "a missing credential file gave a credential");
-}
-
-void TestCacheFormatAndMissingFields(const TempDir& temp) {
-    Check(CachePath("/data/eglantineps5/covers/1234abcd.tga") ==
-              "/data/eglantineps5/covers/1234abcd.json",
-          "the cache path is not next to the local game cover");
-    Check(CachePath("/data/eglantineps5/covers/remote-romm-42.tga") ==
-              "/data/eglantineps5/covers/remote-romm-42.json",
-          "the cache path is not next to the remote game cover");
-    Check(CachePath("/data/foo.bar/cover.tga") == "/data/foo.bar/cover.json",
-          "a dot in a folder name changed the cache path");
-    Check(CachePath("/data/eglantineps5/covers/cover") == "/data/eglantineps5/covers/cover.json",
-          "a cover without an extension did not get a .json cache path");
-
-    const auto recorder = std::make_shared<Recorder>();
-    const Transport transport = [recorder](const HttpRequest& request) {
-        recorder->Add(request);
-        if (request.url == "https://id.twitch.tv/oauth2/token") return HttpResponse{200, kTokenReply, "", false};
-        if (request.url == "https://api.igdb.com/v4/games") {
-            if (Contains(request.body, "Missing Game")) return HttpResponse{200, kMissingFieldsGame, "", false};
-            if (Contains(request.body, "No Year")) return HttpResponse{200, kMissingYearGame, "", false};
-            return HttpResponse{200, kFullGame, "", false};
-        }
-        return HttpResponse{0, "", "unexpected request", false};
-    };
-    Logs logs;
-    const Credential credential{kId, kSecret};
-    Eden::Igdb::Worker worker(credential, transport, logs.Sink());
-    const std::string cover = (temp.path / "1234abcd.tga").string();
-    const std::string missing_cover = (temp.path / "missing.tga").string();
-    const std::string no_year_cover = (temp.path / "noyear.tga").string();
-    worker.Enqueue({{"Test Game", "", cover},
-                    {"Missing Game", "", missing_cover},
-                    {"No Year", "", no_year_cover}});
-    worker.WaitIdle();
-    worker.Stop();
-    worker.Wait();
-
-    std::string cache;
-    Check(ReadFile(CachePath(cover), cache), "the fetch did not write the .json cache next to the cover");
-    const std::string expected =
-        "{\n"
-        "  \"year\": 2017,\n"
-        "  \"developer\": \"Dev Studio\",\n"
-        "  \"publisher\": \"Pub House\",\n"
-        "  \"platforms\": [\"Nintendo Switch\", \"PC\"],\n"
-        "  \"portrait_cover\": \"https://images.igdb.com/igdb/image/upload/t_cover_big/co123.jpg\"\n"
-        "}\n";
-    Check(cache == expected, "the cache format is not the expected JSON object: " + cache);
-
+void TestValid(const TempDir& temp) {
+    const fs::path cover = temp.path / "0a1b2c3d.tga";
+    Check(WriteFile(temp.path / "0a1b2c3d.json", kFull), "write the valid cache");
     Facts facts;
-    Check(ReadFacts(cover, &facts), "ReadFacts did not read the written cache");
-    Check(facts.year == 2017 && facts.developer == "Dev Studio" && facts.publisher == "Pub House",
-          "ReadFacts did not read year, developer and publisher");
-    Check(facts.platforms == std::vector<std::string>{"Nintendo Switch", "PC"},
-          "ReadFacts did not read the platforms");
-    Check(facts.portrait_cover ==
-              "https://images.igdb.com/igdb/image/upload/t_cover_big/co123.jpg",
-          "ReadFacts did not read the portrait cover");
-
-    std::string missing_cache;
-    Check(ReadFile(CachePath(missing_cover), missing_cache),
-          "the fetch did not write the cache for the game with missing fields");
-    Check(missing_cache == "{\n  \"year\": 2020\n}\n",
-          "the missing fields were not absent from the cache: " + missing_cache);
-    Check(!Contains(missing_cache, "developer") && !Contains(missing_cache, "publisher") &&
-              !Contains(missing_cache, "platforms") && !Contains(missing_cache, "portrait_cover") &&
-              !Contains(missing_cache, "\"\""),
-          "a missing field left a placeholder in the cache");
-    Facts missing_facts;
-    Check(ReadFacts(missing_cover, &missing_facts) && missing_facts.year == 2020 &&
-              missing_facts.developer.empty() && missing_facts.publisher.empty() &&
-              missing_facts.platforms.empty() && missing_facts.portrait_cover.empty(),
-          "ReadFacts did not leave the missing fields absent");
-
-    std::string no_year_cache;
-    Check(ReadFile(CachePath(no_year_cover), no_year_cache),
-          "the fetch did not write the cache for the game with no year");
-    Check(no_year_cache == "{\n  \"developer\": \"Only Dev\"\n}\n",
-          "the missing year was not absent from the cache: " + no_year_cache);
-    Check(!Contains(no_year_cache, "year") && !Contains(no_year_cache, "N/A") &&
-              !Contains(no_year_cache, "Unknown"),
-          "a missing year left a placeholder in the cache");
-
-    const auto requests = recorder->Snapshot();
-    Check(requests.size() == 4,
-          "the fetch did not make one token request and one IGDB request per game: " +
-              std::to_string(requests.size()));
-    if (requests.size() >= 2) {
-        Check(requests[0].url == "https://id.twitch.tv/oauth2/token" &&
-                  requests[0].method == "POST" &&
-                  requests[0].content_type == "application/x-www-form-urlencoded",
-              "the Twitch token request is not a form POST");
-        Check(Contains(requests[0].body, "client_id=") &&
-                  Contains(requests[0].body, "client_secret=") &&
-                  Contains(requests[0].body, "grant_type=client_credentials"),
-              "the Twitch token request body lacks the client credential");
-        Check(!Contains(requests[0].url, kId) && !Contains(requests[0].url, kSecret) &&
-                  !Contains(requests[0].url, kToken),
-              "the client credential is in the Twitch token request URL");
-        Check(requests[1].url == "https://api.igdb.com/v4/games" &&
-                  requests[1].method == "POST" && requests[1].content_type == "text/plain",
-              "the IGDB request is not a text POST");
-        Check(requests[1].authorization == std::string{"Bearer "} + kToken,
-              "the IGDB request does not carry the Twitch bearer token");
-        Check(HasHeader(requests[1], "Client-ID", kId),
-              "the IGDB request does not carry the Twitch Client-ID header");
-        Check(Contains(requests[1].body, "search \"Test Game\";") &&
-                  Contains(requests[1].body, "first_release_date") &&
-                  Contains(requests[1].body, "involved_companies.company.name") &&
-                  Contains(requests[1].body, "involved_companies.developer") &&
-                  Contains(requests[1].body, "involved_companies.publisher") &&
-                  Contains(requests[1].body, "platforms.name") &&
-                  Contains(requests[1].body, "cover.image_id"),
-              "the IGDB request does not ask for all the facts");
-    }
-    for (const HttpRequest& request : requests)
-        Check(!Contains(request.url, kId) && !Contains(request.url, kSecret) &&
-                  !Contains(request.url, kToken),
-              "a credential is in a request URL");
-
-    Check(!Contains(cache, kId) && !Contains(cache, kSecret) && !Contains(cache, kToken),
-          "a credential was written to the cache");
-    for (const std::string& line : logs.Snapshot())
-        Check(!Contains(line, kId) && !Contains(line, kSecret) && !Contains(line, kToken),
-              "a credential was written to a log line: " + line);
-
-    // Escapes and absent fields in the cache itself.
-    Facts special;
-    special.year = 2024;
-    special.developer = "A \"quoted\" \\ studio";
-    special.platforms = {"Nintendo Switch 2", "PC"};
-    const std::string special_cover = (temp.path / "special.tga").string();
-    Check(WriteFacts(special_cover, special), "WriteFacts did not write the cache");
-    Facts special_read;
-    Check(ReadFacts(special_cover, &special_read) && special_read.year == 2024 &&
-              special_read.developer == special.developer &&
-              special_read.platforms == special.platforms &&
-              special_read.publisher.empty() && special_read.portrait_cover.empty(),
-          "the cache did not round-trip an escaped developer or absent fields");
-    Facts invalid;
-    Check(!Eden::Igdb::ParseFacts("not json", &invalid), "ParseFacts accepted invalid JSON");
-    Check(!ReadFacts((temp.path / "absent.tga").string(), &invalid),
-          "ReadFacts accepted a missing cache file");
+    Check(ReadFacts(cover.string(), &facts), "a valid cache is read");
+    Check(facts.title == "Star Fox", "the title is read");
+    Check(facts.year == 2026, "the year is read");
+    Check(facts.developer == "Nintendo EPD", "the developer is read");
+    Check(facts.publisher == "Nintendo", "the publisher is read");
+    Check(facts.platforms.size() == 1 && facts.platforms[0] == "Nintendo Switch 2",
+          "the platforms are read once each");
 }
 
-void TestCredentialNeverLoggedOnError(const TempDir& temp) {
-    const Credential credential{kId, kSecret};
-    const std::string token_failure =
-        std::string{"denied client_id="} + kId + " client_secret=" + kSecret;
-    {
-        Logs logs;
-        const auto recorder = std::make_shared<Recorder>();
-        const Transport transport = [recorder, &token_failure](const HttpRequest& request) {
-            recorder->Add(request);
-            if (request.url == "https://id.twitch.tv/oauth2/token")
-                return HttpResponse{401, std::string{"{\"message\":\""} + kSecret + "\"}", token_failure, false};
-            return HttpResponse{0, "", "unexpected request", false};
-        };
-        Eden::Igdb::Worker worker(credential, transport, logs.Sink());
-        const std::string cover = (temp.path / "token-error.tga").string();
-        worker.Enqueue({{"Token Error", "", cover}});
-        worker.WaitIdle();
-        worker.Stop();
-        worker.Wait();
-        Check(!fs::exists(CachePath(cover)), "a failed token request wrote a cache file");
-        const auto lines = logs.Snapshot();
-        Check(!lines.empty(), "a failed token request wrote no log line");
-        for (const std::string& line : lines)
-            Check(!Contains(line, kId) && !Contains(line, kSecret) && !Contains(line, kToken),
-                  "a failed token request logged a credential: " + line);
-    }
-    {
-        Logs logs;
-        const auto recorder = std::make_shared<Recorder>();
-        const Transport transport = [recorder](const HttpRequest& request) {
-            recorder->Add(request);
-            if (request.url == "https://id.twitch.tv/oauth2/token")
-                return HttpResponse{200, kTokenReply, "", false};
-            if (request.url == "https://api.igdb.com/v4/games") {
-                const std::string error = std::string{"rejected token "} + kToken +
-                                          " for client_id=" + kId + " secret=" + kSecret;
-                return HttpResponse{500, std::string{"{\"message\":\""} + kSecret + "\"}", error, false};
-            }
-            return HttpResponse{0, "", "unexpected request", false};
-        };
-        Eden::Igdb::Worker worker(credential, transport, logs.Sink());
-        const std::string cover = (temp.path / "api-error.tga").string();
-        worker.Enqueue({{"API Error", "", cover}});
-        worker.WaitIdle();
-        worker.Stop();
-        worker.Wait();
-        Check(!fs::exists(CachePath(cover)), "a failed IGDB request wrote a cache file");
-        const auto lines = logs.Snapshot();
-        Check(!lines.empty(), "a failed IGDB request wrote no log line");
-        for (const std::string& line : lines)
-            Check(!Contains(line, kId) && !Contains(line, kSecret) && !Contains(line, kToken),
-                  "a failed IGDB request logged a credential: " + line);
-    }
+void TestMissingField(const TempDir& temp) {
+    const fs::path cover = temp.path / "11111111.tga";
+    Check(WriteFile(temp.path / "11111111.json",
+                    R"({"schema":"igdb-facts/1","title":"Only Year","year":1999})"),
+          "write the cache with missing fields");
+    Facts facts;
+    Check(ReadFacts(cover.string(), &facts), "a cache with missing fields is read");
+    Check(facts.year == 1999, "the present year is read");
+    Check(facts.developer.empty() && facts.publisher.empty() && facts.platforms.empty(),
+          "a missing field stays empty, never a placeholder");
 }
 
-void TestGameStartNeverWaitsOnNetwork(const TempDir& temp) {
-    const Credential credential{kId, kSecret};
-    const std::string cover = (temp.path / "loading.tga").string();
-    Facts cached;
-    cached.year = 2016;
-    cached.developer = "Cached Dev";
-    Check(WriteFacts(cover, cached), "could not write the cached facts for the loading screen");
+void TestMissingFile(const TempDir& temp) {
+    Facts facts;
+    facts.title = "untouched";
+    Check(!ReadFacts((temp.path / "22222222.tga").string(), &facts), "a missing cache is not read");
+    Check(facts.title == "untouched", "a missing cache leaves the facts alone");
+    Check(!ReadFacts((temp.path / "22222222.tga").string(), nullptr), "a null target is refused");
+}
 
-    struct Gate {
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool entered = false;
-        bool release = false;
+void TestMalformed(const TempDir& temp) {
+    const char* bad[] = {
+        "",
+        "{",
+        "[]",
+        "not json",
+        R"({"schema":"igdb-facts/1","year":2020,})",
+        R"({"schema":"igdb-facts/1","title":"x"} trailing)",
+        R"({"title":"no schema","year":2020})",
+        R"({"schema":"igdb-facts/2","year":2020})",
     };
-    const auto gate = std::make_shared<Gate>();
-    const auto calls = std::make_shared<std::atomic<int>>(0);
-    const Transport blocking = [gate, calls](const HttpRequest&) {
-        calls->fetch_add(1);
-        std::unique_lock lock(gate->mutex);
-        gate->entered = true;
-        gate->cv.notify_all();
-        gate->cv.wait(lock, [&gate] { return gate->release; });
-        return HttpResponse{200, kTokenReply, "", false};
-    };
-    Logs logs;
-    Eden::Igdb::Worker worker(credential, blocking, logs.Sink());
-    worker.Enqueue({{"Loading Game", "", cover}});
-    bool entered = false;
-    {
-        std::unique_lock lock(gate->mutex);
-        entered = gate->cv.wait_for(lock, std::chrono::seconds(2), [&gate] { return gate->entered; });
+    int index = 0;
+    for (const char* text : bad) {
+        const std::string stem = "3333333" + std::to_string(index++);
+        Check(WriteFile(temp.path / (stem + ".json"), text), "write a malformed cache");
+        Facts facts;
+        facts.title = "untouched";
+        Check(!ReadFacts((temp.path / (stem + ".tga")).string(), &facts),
+              std::string{"a malformed cache is refused: "} + text);
+        Check(facts.title == "untouched", "a malformed cache leaves the facts alone");
     }
-    Check(entered, "the background fetch did not reach the network request");
+    // Wrong types are dropped one by one; the rest of the file still counts.
+    Check(WriteFile(temp.path / "44444444.json",
+                    R"({"schema":"igdb-facts/1","title":"Typed","year":"2020","developer":7,)"
+                    R"("publisher":"","platforms":"Switch"})"),
+          "write a cache with wrong types");
+    Facts facts;
+    Check(ReadFacts((temp.path / "44444444.tga").string(), &facts), "a cache with wrong types is read");
+    Check(facts.title == "Typed" && facts.year == 0 && facts.developer.empty() &&
+              facts.publisher.empty() && facts.platforms.empty(),
+          "a field of the wrong type stays empty");
+}
 
-    const auto read_start = std::chrono::steady_clock::now();
-    Facts launch;
-    const bool have = ReadFacts(cover, &launch);
-    const auto read_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now() - read_start)
-                             .count();
-    Check(have && launch.year == 2016 && launch.developer == "Cached Dev",
-          "the loading screen did not read the cached facts");
-    Check(read_ms < 200, "the loading screen waited on the blocked network request");
+void TestOversized(const TempDir& temp) {
+    std::string text = R"({"schema":"igdb-facts/1","title":")";
+    text.append(Eden::Igdb::kMaxCacheBytes, 'x');
+    text += "\"}";
+    Check(WriteFile(temp.path / "55555555.json", text), "write an oversized cache");
+    Facts facts;
+    Check(!ReadFacts((temp.path / "55555555.tga").string(), &facts), "an oversized cache is refused");
+}
 
-    const auto stop_start = std::chrono::steady_clock::now();
-    worker.Stop();
-    const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now() - stop_start)
-                             .count();
-    Check(stop_ms < 200, "the game start stop waited on the blocked network request");
+void TestSwitch() {
+    Check(!Eden::Igdb::SwitchEnabled(nullptr), "the switch is off when unset");
+    Check(!Eden::Igdb::SwitchEnabled(""), "the switch is off when empty");
+    Check(!Eden::Igdb::SwitchEnabled("0"), "the switch is off at 0");
+    Check(Eden::Igdb::SwitchEnabled("1"), "the switch is on at 1");
+}
 
-    {
-        const std::lock_guard lock(gate->mutex);
-        gate->release = true;
+int Print(const char* cover) {
+    Facts facts;
+    if (!ReadFacts(cover, &facts)) {
+        std::printf("read=0\n");
+        return 1;
     }
-    gate->cv.notify_all();
-    worker.Wait();
-    Check(calls->load() == 1, "the stopped fetch started another network request");
-    Facts after;
-    Check(ReadFacts(cover, &after) && after.year == 2016 && after.developer == "Cached Dev",
-          "the stopped fetch overwrote the cache the loading screen reads");
+    std::printf("read=1\ntitle=%s\nyear=%d\ndeveloper=%s\npublisher=%s\n", facts.title.c_str(),
+                facts.year, facts.developer.c_str(), facts.publisher.c_str());
+    for (const std::string& platform : facts.platforms) std::printf("platform=%s\n", platform.c_str());
+    return 0;
 }
 
 } // namespace
 
-int main() {
-    TempDir temp;
-    TestSwitchAndCredential(temp);
-    TestCacheFormatAndMissingFields(temp);
-    TestCredentialNeverLoggedOnError(temp);
-    TestGameStartNeverWaitsOnNetwork(temp);
+int main(int argc, char** argv) {
+    if (argc == 2) return Print(argv[1]);
+    const TempDir temp;
+    TestPathNextToCover();
+    TestValid(temp);
+    TestMissingField(temp);
+    TestMissingFile(temp);
+    TestMalformed(temp);
+    TestOversized(temp);
+    TestSwitch();
     if (failures != 0) {
-        std::fprintf(stderr, "igdb facts check failed: %d failure(s)\n", failures);
+        std::fprintf(stderr, "igdb facts reader: %d failure(s)\n", failures);
         return 1;
     }
-    std::puts("igdb facts cache PASS");
+    std::printf("igdb facts reader PASS\n");
     return 0;
 }
