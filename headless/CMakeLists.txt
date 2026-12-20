@@ -432,6 +432,9 @@ else()
     add_executable(eden-guest-clock-check "${EDEN_PORT_DIR}/guest_clock_check.cpp")
     target_include_directories(eden-guest-clock-check PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_compile_options(eden-guest-clock-check PRIVATE -UNDEBUG)
+    # The startup frame trace (startup_frame_trace.h; issue #225), written with assert().
+    add_executable(eden-startup-frame-trace-check "${EDEN_PORT_DIR}/startup_frame_trace_check.cpp")
+    target_compile_options(eden-startup-frame-trace-check PRIVATE -UNDEBUG)
 endif()
 target_include_directories(eden-headless PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # The app version has one home, sce_sys/param.json (contentVersion), which the package carries as
