@@ -35,6 +35,7 @@
 #include "display_refresh.h"
 #include "diagnostics.h"
 #include "hud.h"
+#include "startup_frame_trace.h"
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -361,6 +362,8 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
         present_manager.Present(generated);
+        Eden::StartupFrameTrace::FramePresented("Vulkan", "game");
+        Eden::StartupFrameTrace::FirstGameFrameShown("Vulkan");
         Eden::CountPresentedFrame();
     }
 #endif
@@ -389,6 +392,8 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         present_manager.Present(frame);
         Eden::CountPresentedFrame();
     }
+    Eden::StartupFrameTrace::FramePresented("Vulkan", "game");
+    Eden::StartupFrameTrace::FirstGameFrameShown("Vulkan");
     const auto presented = trace ? std::chrono::steady_clock::now()
                                  : std::chrono::steady_clock::time_point{};
 #if defined(__PROSPERO__) // PS5
@@ -435,6 +440,7 @@ void RendererVulkan::PresentLoading() {
                               swapchain.GetImageViewFormat(), {}, true);
     scheduler.Flush(*frame->render_ready);
     present_manager.Present(frame);
+    Eden::StartupFrameTrace::FramePresented("Vulkan", "loading");
 }
 
 HdrPresent RendererVulkan::UpdateHdrPresent() {
