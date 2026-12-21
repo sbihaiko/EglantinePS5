@@ -70,6 +70,7 @@ public:
     virtual bool Commit() = 0;
     virtual void Rollback() = 0;
     virtual bool RetireJournal() = 0;
+    virtual std::string Identity() { return {}; }
 };
 
 namespace detail {

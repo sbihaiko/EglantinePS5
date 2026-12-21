@@ -45,6 +45,8 @@ public:
     bool journal_on_disk = false;
     bool retired = false;
     bool dead = false;
+    bool reports_identity = true;
+    std::string identity = "dev-1:ino-1";
     Journal journal;
     std::string fail_at;
     std::string die_after;
@@ -115,6 +117,15 @@ public:
         retired = true;
         Finish("retire");
         return true;
+    }
+
+    std::string Identity() override { return reports_identity ? identity : std::string(); }
+
+    void ReplaceDatabase() {
+        identity = "dev-1:ino-2";
+        for (Row& row : committed)
+            if (row.title_id == kTestTile) row.visible = kHidden;
+        working = committed;
     }
 
     void Restart() {
@@ -254,12 +265,41 @@ void CheckOwnershipAndOrder() {
            "restore refuses a journal whose tile row no longer exists, and writes nothing");
 }
 
+void CheckDatabaseReplacement() {
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        Expect(SerializeJournal(store.journal).find("identity=dev-1:ino-1\n") != std::string::npos,
+               "the journal records the database identity before the write");
+    }
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.ReplaceDatabase();
+        store.calls.clear();
+        const Report refused = RestoreFromJournal(store, store.journal);
+        Expect(refused.result != Result::ok && Visible(store, kTestTile) == kHidden && store.journal_on_disk &&
+                   Join(store.calls).find("update") == std::string::npos,
+               "restore refuses a replaced database, writes nothing and keeps the journal");
+    }
+    {
+        DrillStore store;
+        store.reports_identity = false;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.ReplaceDatabase();
+        const Report restored = RestoreFromJournal(store, store.journal);
+        Expect(restored.result == Result::ok && Visible(store, kTestTile) == kVisible,
+               "a journal without a recorded identity restores as before");
+    }
+}
+
 } // namespace
 
 int main() {
     CheckKillPoints();
     CheckFailureInjection();
     CheckOwnershipAndOrder();
+    CheckDatabaseReplacement();
     if (failures != 0) {
         std::printf("FAIL %d drill check(s)\n", failures);
         return 1;
