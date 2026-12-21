@@ -119,6 +119,16 @@ void CheckRegistrationReset() {
     Expect(ledger.Conflicts().empty(), "a single reset is not a conflict");
 }
 
+void CheckForwarderRecreation() {
+    RegistryStore store;
+    Ledger ledger;
+    Tick(store, ledger, 0);
+    store.visible = 1;
+    const VA::OnceReport recreated = Tick(store, ledger, kTickPeriodMs);
+    Expect(recreated.batch.result == VA::Result::ok && store.visible == 0,
+           "a recreated forwarder that resets the tile is restored to hidden by the next tick");
+}
+
 void CheckFightHold() {
     RegistryStore store;
     Ledger ledger;
@@ -183,6 +193,7 @@ int main() {
     CheckSwitch();
     CheckTimer();
     CheckRegistrationReset();
+    CheckForwarderRecreation();
     CheckFightHold();
     CheckPersistentConflict();
     CheckStatus();

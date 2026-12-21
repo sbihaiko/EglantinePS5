@@ -2,6 +2,7 @@
 // Host drill of the single-tile write and restore (visibility_write.h, spec #195, issue #215, Spike 6).
 // The store models app.db with fault injection: a transaction sees its own writes, a commit publishes
 // them, and a killed process loses its open transaction. No console is needed.
+#include "visibility_matrix.h"
 #include "visibility_write.h"
 
 #include <cstdio>
@@ -347,6 +348,60 @@ void CheckDatabaseReplacement() {
     }
 }
 
+void CheckRestoreInjection() {
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.fail_at = "begin";
+        const Report report = RestoreFromJournal(store, store.journal);
+        Expect(report.result == Result::transaction_failed && Visible(store, kTestTile) == kHidden &&
+                   store.journal_on_disk && UnrelatedRowsSeeded(store),
+               "a restore that hits SQLite contention on BEGIN IMMEDIATE keeps the row hidden and the journal");
+    }
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.fail_at = "commit";
+        const Report report = RestoreFromJournal(store, store.journal);
+        Expect(report.result == Result::commit_failed && Visible(store, kTestTile) == kHidden &&
+                   store.journal_on_disk && UnrelatedRowsSeeded(store),
+               "a restore whose commit fails rolls back, keeps the row hidden and keeps the journal");
+    }
+}
+
+void CheckRecoveryFromJournalText() {
+    const char* const points[] = {"journal", "begin", "update", "commit"};
+    for (const char* point : points) {
+        DrillStore store;
+        store.die_after = point;
+        SingleTileWrite(store, "/db", TestTarget());
+        const std::string on_disk = SerializeJournal(store.journal);
+        store.Restart();
+        Journal parsed;
+        const bool parsed_ok = ParseJournal(on_disk, parsed);
+        const Report report = RestoreFromJournal(store, parsed);
+        const std::string label = std::string("a daemon killed after ") + point +
+                                  " is recovered from the journal file alone";
+        Expect(parsed_ok && report.result == Result::ok && Visible(store, kTestTile) == kVisible &&
+                   UnrelatedRowsSeeded(store),
+               label.c_str());
+    }
+}
+
+void CheckRecoveryToolVisible() {
+    Target target;
+    Expect(ValidateTarget("1", "PPSA98515", target) == TargetError::protected_title &&
+               Eden::VisibilityPlan::IsProtected("PPSA98515"),
+           "the write refuses the recovery tool title, so the recovery tool stays visible");
+}
+
+void CheckCorruptCachedMatrix() {
+    const std::string corrupt =
+        "schema_version,revision,game_key,system_or_core,user:1\n1,1,g1,genesis,7\n";
+    const Eden::VisibilityMatrix::Activation activation = Eden::VisibilityMatrix::Activate(corrupt, nullptr);
+    Expect(!activation.ok, "a corrupt cached matrix does not activate, so no row is written from it");
+}
+
 } // namespace
 
 int main() {
@@ -356,6 +411,10 @@ int main() {
     CheckFailureInjection();
     CheckOwnershipAndOrder();
     CheckDatabaseReplacement();
+    CheckRestoreInjection();
+    CheckRecoveryFromJournalText();
+    CheckRecoveryToolVisible();
+    CheckCorruptCachedMatrix();
     if (failures != 0) {
         std::printf("FAIL %d drill check(s)\n", failures);
         return 1;

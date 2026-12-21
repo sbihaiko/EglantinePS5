@@ -317,6 +317,12 @@ The host check covers:
    `EDEN_VISIBILITY_DB_IDENTITY` is on at write time.
 9. A test tile hidden before the write gets no snapshot, no journal and no update. A test tile that
    holds neither value makes the restore refuse, with no update.
+10. A restore that hits SQLite contention on `BEGIN IMMEDIATE`, or a failed commit, keeps the row hidden and keeps the journal.
+11. A daemon killed after the journal, `BEGIN IMMEDIATE`, the update or the commit is recovered from the
+   serialized journal file alone, as the restore ELF reads it. The host model restarts the store and parses
+   the text. It does not run the ELF.
+12. The write refuses the recovery tool title `PPSA98515`, so the recovery tool stays visible.
+13. A corrupt cached matrix does not activate, so no row is written from it.
 
 These checks run against the current logic. They lock the existing behaviour and needed no code change.
 
