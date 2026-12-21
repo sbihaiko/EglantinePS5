@@ -491,6 +491,46 @@ void CheckNoFinalTerminator() {
     ExpectError(kHeader, Error::empty_document, "header only with no terminator");
 }
 
+// Issue #245: the console names a user table tbl_iconinfo_<10-digit ID>, with leading zeros. A
+// decimal user ID shorter than 10 digits maps to the zero-padded form; any other ID keeps its value.
+void CheckUserIdPadding() {
+    const Result nine = Parse(Doc("schema_version,revision,game_key,system_or_core,Name | 278477928",
+                                  {"1,1,genesis-sonic,genesis,1"}));
+    assert(nine.ok);
+    assert(nine.matrix.users[0].id == "0278477928");
+    assert(Visible(nine.matrix, "genesis-sonic", "278477928") == std::optional<bool>(true));
+    assert(Visible(nine.matrix, "genesis-sonic", "0278477928") == std::optional<bool>(true));
+
+    const Result ten = Parse(Doc("schema_version,revision,game_key,system_or_core,Name | 0278477928",
+                                 {"1,1,genesis-sonic,genesis,1"}));
+    assert(ten.ok);
+    assert(ten.matrix.users[0].id == "0278477928");
+    assert(ten.matrix == nine.matrix);
+
+    const Result prefixed = Parse(Doc("schema_version,revision,game_key,system_or_core,user:278477928",
+                                      {"1,1,genesis-sonic,genesis,1"}));
+    assert(prefixed.ok);
+    assert(prefixed.matrix.users[0].id == "0278477928");
+
+    const Result word = Parse(Doc("schema_version,revision,game_key,system_or_core,Name | atari-1",
+                                  {"1,1,genesis-sonic,genesis,1"}));
+    assert(word.ok);
+    assert(word.matrix.users[0].id == "atari-1");
+    const Result mixed = Parse(Doc("schema_version,revision,game_key,system_or_core,Name | 27847a",
+                                   {"1,1,genesis-sonic,genesis,1"}));
+    assert(mixed.ok);
+    assert(mixed.matrix.users[0].id == "27847a");
+    const Result long_id = Parse(Doc("schema_version,revision,game_key,system_or_core,Name | 12345678901",
+                                     {"1,1,genesis-sonic,genesis,1"}));
+    assert(long_id.ok);
+    assert(long_id.matrix.users[0].id == "12345678901");
+
+    // The 9-digit and the 10-digit form name the same user, so both columns are duplicates.
+    ExpectError(Doc("schema_version,revision,game_key,system_or_core,A | 278477928,B | 0278477928",
+                    {"1,1,genesis-sonic,genesis,1,0"}),
+                Error::duplicate_column, "9-digit and 10-digit forms of one user id");
+}
+
 // Issue #231: a user column may be "<display name> | <local user ID>".
 void CheckPipeUserHeader() {
     const Result pipe = Parse(Doc(
@@ -501,9 +541,9 @@ void CheckPipeUserHeader() {
                      pipe.record, pipe.detail.c_str());
     assert(pipe.ok);
     assert(pipe.matrix.users.size() == 2);
-    assert(pipe.matrix.users[0].id == "278477916");
+    assert(pipe.matrix.users[0].id == "0278477916");
     assert(pipe.matrix.users[0].label == "Atari-1");
-    assert(pipe.matrix.users[1].id == "278477928");
+    assert(pipe.matrix.users[1].id == "0278477928");
     assert(pipe.matrix.users[1].label == "User B");
     assert(Visible(pipe.matrix, "genesis-sonic", "278477916") == std::optional<bool>(true));
     assert(Visible(pipe.matrix, "genesis-sonic", "278477928") == std::optional<bool>(false));
@@ -513,7 +553,7 @@ void CheckPipeUserHeader() {
         "schema_version,revision,game_key,system_or_core,A | B | 278477916",
         {"1,1,genesis-sonic,genesis,1"}));
     assert(last_pipe.ok);
-    assert(last_pipe.matrix.users[0].id == "278477916");
+    assert(last_pipe.matrix.users[0].id == "0278477916");
     assert(last_pipe.matrix.users[0].label == "A | B");
 
     // Both header forms in one document, and the same matrix as the user: form.
@@ -771,6 +811,7 @@ int main() {
     CheckTemplate();
     CheckNoFinalTerminator();
     CheckPipeUserHeader();
+    CheckUserIdPadding();
     CheckRealisticExport();
     assert(std::string(ErrorName(Error::unsupported_version)) == "unsupported_version");
     assert(std::string(ErrorName(Error::revision_not_incremented)) == "revision_not_incremented");

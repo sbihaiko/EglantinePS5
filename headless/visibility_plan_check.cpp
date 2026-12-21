@@ -424,6 +424,32 @@ void CheckNativeReport() {
            "the report prints the native game's value for each user");
 }
 
+// Issue #245: the sheet names a user "Name | 278477928"; the catalog names the same user
+// "user 0278477928", the suffix of its table tbl_iconinfo_0278477928.
+void CheckUserIdPadding() {
+    VS::Catalog catalog;
+    Expect(VS::ParseCatalog("user 278477928\nuser 0278477916\nuser alice\n", catalog) &&
+               catalog.users.size() == 3 && catalog.users[0] == "0278477928" &&
+               catalog.users[1] == "0278477916" && catalog.users[2] == "alice",
+           "a catalog user of 9 digits is zero-padded to 10, other IDs keep their value");
+
+    const VM::Result sheet = VM::Parse(
+        "schema_version,revision,game_key,system_or_core,Name | 278477928\n"
+        "1,1,zelda-botw,switch,0\n");
+    Expect(sheet.ok, "the sheet with a 9-digit user ID parses");
+    const Mapping mapping = Resolve({Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp")},
+                                    {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp")}, kRoots);
+    const std::vector<UserPlan> plans = Plan(mapping, sheet.matrix, {"0278477928"});
+    const UserPlan* user = FindUser(plans, "0278477928");
+    Expect(plans.size() == 1 && user != nullptr && !user->baseline,
+           "the sheet ID 278477928 and the catalog ID 0278477928 plan one managed user");
+    Expect(user && FindRow(*user, "PPSA99201") && FindRow(*user, "PPSA99201")->action == Action::hidden,
+           "the padded user gets the sheet value for its tile");
+    const std::vector<UserPlan> raw = Plan(mapping, sheet.matrix, {"278477928"});
+    Expect(raw.size() == 1 && raw[0].user_id == "0278477928" && !raw[0].baseline,
+           "a 9-digit console user ID also matches the padded sheet user");
+}
+
 } // namespace
 
 int main() {
@@ -444,6 +470,7 @@ int main() {
     CheckNativeReport();
     CheckSwitch();
     CheckCatalog();
+    CheckUserIdPadding();
     CheckForwarderParse();
     CheckReport();
     std::printf("visibility plan check: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
