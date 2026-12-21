@@ -450,9 +450,155 @@ void CheckUserIdPadding() {
            "a 9-digit console user ID also matches the padded sheet user");
 }
 
+// Issue #246: the forwarder writer writes no system_or_core, so a forwarder tile reaches a matrix
+// row only through an explicit "tile <key> <title ID>" catalog line.
+const char* const kForwarderNoSystem =
+    "{\"format\":\"ps5-forwarder/1\",\"target\":\"PPSA98515\","
+    "\"args\":[\"--rom\",\"/mnt/usb0/eden/roms/%s\"],\"creator\":\"EglantinePS5\"}";
+
+TileRecord ForwarderTile(const std::string& title, const std::string& rom) {
+    char forwarder[512];
+    std::snprintf(forwarder, sizeof(forwarder), kForwarderNoSystem, rom.c_str());
+    const std::string param = "{\"contentId\": \"UP9000-" + title + "_00-PS5FORWARDER0000\"}";
+    return VS::ParseForwarder(forwarder, param);
+}
+
+void CheckTileLinkCatalog() {
+    VS::Catalog catalog;
+    Expect(VS::ParseCatalog("tile star-fox PPSA99204\ntile pad-game CUSA01234\n", catalog) &&
+               catalog.tiles.size() == 2 && catalog.tiles[0].game_key == "star-fox" &&
+               catalog.tiles[0].title_id == "PPSA99204" && catalog.tiles[1].title_id == "CUSA01234",
+           "a tile line maps a game key to a title ID");
+    VS::Catalog bad;
+    Expect(!VS::ParseCatalog("tile star-fox\n", bad), "a tile line without a title ID is rejected");
+    Expect(!VS::ParseCatalog("tile star-fox PPSA9920\n", bad),
+           "a tile line with a short title ID is rejected");
+    Expect(!VS::ParseCatalog("tile star-fox ppsa99204\n", bad),
+           "a tile line with a lowercase title ID prefix is rejected");
+    Expect(!VS::ParseCatalog("tile star-fox PPSA9920X\n", bad),
+           "a tile line with a non-digit title ID suffix is rejected");
+}
+
+void CheckTileLinkForwarder() {
+    const Mapping mapping =
+        Resolve({ForwarderTile("PPSA99204", "StarFox.z64")},
+                {CatalogGame{"star-fox", "n64", ""}}, kRoots, {}, {TileLink{"star-fox", "PPSA99204"}});
+    const GameRow* game = FindGame(mapping, "star-fox");
+    Expect(game != nullptr && game->status == Status::mapped && game->title_id == "PPSA99204",
+           "a tile line maps a game to a forwarder tile without system_or_core");
+    const TileRow* tile = FindTile(mapping, "PPSA99204");
+    Expect(tile != nullptr && tile->status == Status::mapped && tile->game_key == "star-fox" &&
+               !tile->native,
+           "the forwarder tile named by a tile line maps back to the game");
+}
+
+void CheckTileLinkWinsOverRom() {
+    const Mapping mapping = Resolve({Tile("PPSA99214", "/mnt/usb0/eden/roms/Rom.nsp"),
+                                     Tile("PPSA99215", "/mnt/usb0/eden/roms/Other.nsp")},
+                                    {Game("rom-game", "/mnt/usb0/eden/roms/Rom.nsp")}, kRoots, {},
+                                    {TileLink{"rom-game", "PPSA99215"}});
+    const GameRow* game = FindGame(mapping, "rom-game");
+    Expect(game != nullptr && game->status == Status::mapped && game->title_id == "PPSA99215",
+           "a tile line wins over the ROM path match");
+    const TileRow* rom_tile = FindTile(mapping, "PPSA99214");
+    Expect(rom_tile != nullptr && rom_tile->status == Status::unknown,
+           "the ROM path tile of a game with a tile line is not mapped");
+}
+
+void CheckTileLinkNative() {
+    const Mapping mapping = Resolve({}, {CatalogGame{"native-game", "switch", ""}}, kRoots, {},
+                                    {TileLink{"native-game", "PPSA99210"}});
+    const GameRow* game = FindGame(mapping, "native-game");
+    Expect(game != nullptr && game->status == Status::mapped && game->title_id == "PPSA99210",
+           "a tile line maps a game to a native tile");
+    const TileRow* tile = FindTile(mapping, "PPSA99210");
+    Expect(tile != nullptr && tile->status == Status::mapped && tile->native &&
+               tile->game_key == "native-game",
+           "a tile line without a forwarder folder adds a native tile");
+
+    const Mapping both = Resolve({ForwarderTile("PPSA99204", "StarFox.z64")},
+                                 {CatalogGame{"star-fox", "n64", ""}}, kRoots,
+                                 {NativeGame{"star-fox", "PPSA99204"}},
+                                 {TileLink{"star-fox", "PPSA99204"}});
+    const TileRow* forwarder = FindTile(both, "PPSA99204");
+    Expect(FindGame(both, "star-fox")->status == Status::mapped && forwarder != nullptr &&
+               forwarder->status == Status::mapped,
+           "a tile line is never a reuse, also next to a native line of the same game");
+}
+
+void CheckTileLinkAmbiguous() {
+    const Mapping title = Resolve({ForwarderTile("PPSA99216", "Shared.z64")},
+                                  {CatalogGame{"key-one", "n64", ""}, CatalogGame{"key-two", "n64", ""}},
+                                  kRoots, {},
+                                  {TileLink{"key-one", "PPSA99216"}, TileLink{"key-two", "PPSA99216"}});
+    Expect(FindGame(title, "key-one")->status == Status::ambiguous &&
+               FindGame(title, "key-two")->status == Status::ambiguous &&
+               FindGame(title, "key-one")->title_id.empty(),
+           "two keys naming one title ID are both ambiguous");
+    Expect(FindTile(title, "PPSA99216")->status == Status::ambiguous,
+           "a title ID named by two keys is ambiguous");
+
+    const Mapping key = Resolve({ForwarderTile("PPSA99217", "A.z64"), ForwarderTile("PPSA99218", "B.z64")},
+                                {CatalogGame{"two-tiles", "n64", ""}}, kRoots, {},
+                                {TileLink{"two-tiles", "PPSA99217"}, TileLink{"two-tiles", "PPSA99218"}});
+    Expect(FindGame(key, "two-tiles")->status == Status::ambiguous &&
+               FindTile(key, "PPSA99217")->status == Status::ambiguous &&
+               FindTile(key, "PPSA99218")->status == Status::ambiguous,
+           "one key with two tile lines leaves the game and both tiles ambiguous");
+
+    const std::string csv = "schema_version,revision,game_key,system_or_core,user:alice\n"
+                            "1,5,key-one,n64,0\n1,5,key-two,n64,0\n";
+    const std::vector<UserPlan> plans = Plan(title, VM::Parse(csv).matrix, {});
+    const UserPlan* alice = FindUser(plans, "alice");
+    Expect(alice && FindRow(*alice, "PPSA99216")->action == Action::untouched,
+           "an ambiguous tile line leaves the tile untouched");
+}
+
+// The console case of issue #246: two users, star-fox hidden for one, the forwarder tile PPSA99204.
+void CheckTileLinkConsoleCase() {
+    VS::Catalog catalog;
+    const bool parsed = VS::ParseCatalog("user 0278477937\n"
+                                         "user 0278477928\n"
+                                         "native star-fox PPSA99204\n"
+                                         "tile star-fox PPSA99204\n",
+                                         catalog);
+    Expect(parsed, "the console catalog with a tile line parses");
+    const std::string csv =
+        "schema_version,revision,game_key,system_or_core,user:0278477937,user:0278477928\n"
+        "1,1,star-fox,n64,0,1\n";
+    const VM::Result matrix = VM::Parse(csv);
+    Expect(matrix.ok, "the console matrix parses");
+    std::vector<CatalogGame> games;
+    for (const VM::Game& row : matrix.matrix.games)
+        games.push_back({row.game_key, row.system_or_core, {}});
+    const Mapping mapping = Resolve({ForwarderTile("PPSA99204", "StarFox.z64"),
+                                     ForwarderTile("PPSA99205", "Other.z64")},
+                                    games, catalog.roots, catalog.natives, catalog.tiles);
+    const std::vector<std::string> lines = VS::Report(mapping, matrix.matrix, catalog.users);
+    Expect(HasLine(lines, "TILE_FILTER plan game=star-fox status=mapped title=PPSA99204"),
+           "the console case maps star-fox to PPSA99204");
+    Expect(HasLine(lines, "TILE_FILTER plan tile=PPSA99204 status=mapped game=star-fox protected=no"),
+           "the console case maps PPSA99204 back to star-fox");
+    const std::vector<UserPlan> plans = Plan(mapping, matrix.matrix, catalog.users);
+    std::size_t changes = 0;
+    for (const UserPlan& plan : plans)
+        for (const PlanRow& row : plan.rows)
+            if (row.action == Action::hidden) ++changes;
+    const UserPlan* hidden_user = FindUser(plans, "0278477937");
+    Expect(changes == 1 && hidden_user && FindRow(*hidden_user, "PPSA99204") &&
+               FindRow(*hidden_user, "PPSA99204")->action == Action::hidden,
+           "the console case plans one change for the user who does not see star-fox");
+}
+
 } // namespace
 
 int main() {
+    CheckTileLinkCatalog();
+    CheckTileLinkForwarder();
+    CheckTileLinkWinsOverRom();
+    CheckTileLinkNative();
+    CheckTileLinkAmbiguous();
+    CheckTileLinkConsoleCase();
     CheckRomIdentity();
     CheckOneToOne();
     CheckTitleIdReuse();
