@@ -1410,7 +1410,7 @@ bool EdenServices::home_shortcut_enabled() {
 }
 
 bool EdenServices::home_shortcut(const pe::ui::Game& game) {
-    return HomeShortcutSwitch() && Eden::Forwarder::Exists(HomeShortcutRoot(), game.file);
+    return HomeShortcutSwitch() && Eden::Forwarder::Registered(HomeShortcutRoot(), game.file);
 }
 
 bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {

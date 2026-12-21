@@ -573,9 +573,15 @@ bool Exists(const std::string &root, std::string_view rom)
     return !FolderFor(root, rom).empty();
 }
 
-bool Registered(const std::string &root, std::string_view rom, const std::string &)
+bool Registered(const std::string &root, std::string_view rom, const std::string &apps_root)
 {
-    return Exists(root, rom);
+    const std::string folder = FolderFor(root, rom);
+    if (folder.empty())
+        return false;
+    std::error_code ec;
+    if (!fs::is_directory(apps_root, ec))
+        return true;
+    return fs::exists(fs::path{apps_root} / folder, ec);
 }
 
 int Remove(const std::string &root, std::string_view rom)
