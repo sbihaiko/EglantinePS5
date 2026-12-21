@@ -182,6 +182,13 @@ jobs:
       - name: Fetch dependencies
         run: make deps
 
+      - name: Host check of the console apply adapter
+        run: |
+          SQLITE_DIR=.deps/sqlite-amalgamation-3550000
+          clang-18 -std=c11 -O1 -w -DSQLITE_THREADSAFE=0 -c "$SQLITE_DIR/sqlite3.c" -o "$RUNNER_TEMP/sqlite3.o"
+          clang++-18 -std=c++20 -Wall -Wextra -I headless -I "$SQLITE_DIR" headless/visibility_apply_adapter_check.cpp headless/tile_filter/apply_once.cpp "$RUNNER_TEMP/sqlite3.o" -o "$RUNNER_TEMP/eden-visibility-apply-adapter-check"
+          "$RUNNER_TEMP/eden-visibility-apply-adapter-check"
+
       # After `make deps`: a restored RADV folder would otherwise stand in for the git checkout
       # it lives in, and deps.py would not fetch that checkout. With the driver go the Payload
       # SDK and zlib its build sets up beside it: the final link takes libraries from that SDK.
