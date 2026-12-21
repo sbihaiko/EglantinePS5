@@ -323,7 +323,8 @@ The host check covers:
    the text. It does not run the ELF.
 12. The write refuses the recovery tool title `PPSA98515`, so the recovery tool stays visible.
 13. A corrupt cached matrix does not activate, so no row is written from it.
-14. A title ID used by two tiles gets no desired row, so the apply path never writes it.
+14. Two tiles that share a title ID go through `Resolve`, `Plan` and apply-once. The apply path never observes
+   or writes that title ID, and the other tile still hides.
 
 These checks run against the current logic. They lock the existing behaviour and needed no code change.
 

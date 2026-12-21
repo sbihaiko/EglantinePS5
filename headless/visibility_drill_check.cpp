@@ -6,6 +6,7 @@
 #include "visibility_matrix.h"
 #include "visibility_write.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -396,20 +397,67 @@ void CheckRecoveryToolVisible() {
            "the write refuses the recovery tool title, so the recovery tool stays visible");
 }
 
+class ApplyStore final : public Eden::VisibilityApply::Store {
+public:
+    int visible = kVisible;
+    std::vector<std::string> observed_titles;
+    std::vector<std::string> updated_titles;
+
+    bool AcquireLock(int) override { return true; }
+    void ReleaseLock() override {}
+    bool SentinelPresent() override { return false; }
+    bool ReadSpace(std::uint64_t& free_bytes, std::uint64_t& database_bytes) override {
+        free_bytes = 10ULL * 1024 * 1024;
+        database_bytes = 1024;
+        return true;
+    }
+    bool JournalMode(std::string& mode) override {
+        mode = "delete";
+        return true;
+    }
+    bool Observe(const std::string&, const std::string& title_id,
+                 Eden::VisibilityApply::Observed& observed) override {
+        observed_titles.push_back(title_id);
+        observed.rows = 1;
+        observed.visible = visible;
+        return true;
+    }
+    bool WriteCache(const std::string&) override { return true; }
+    bool Snapshot(std::string& snapshot_path) override {
+        snapshot_path = "/out/reuse-snapshot.db";
+        return true;
+    }
+    bool WriteJournal(const Eden::VisibilityApply::BatchJournal&) override { return true; }
+    bool Begin() override { return true; }
+    bool UpdateVisible(const Eden::VisibilityApply::Change& change, int& changed) override {
+        changed = visible == change.from ? 1 : 0;
+        if (changed == 1) {
+            visible = change.to;
+            updated_titles.push_back(change.title_id);
+        }
+        return true;
+    }
+    bool Commit() override { return true; }
+    void Rollback() override {}
+};
+
 void CheckReusedTitleNotWritten() {
     constexpr const char* kReusedTile = "PPSA99204";
-    Eden::VisibilityPlan::UserPlan plan;
-    plan.user_id = "1";
-    plan.rows = {{kTestTile, Eden::VisibilityPlan::Action::hidden, "hidden"},
-                 {kReusedTile, Eden::VisibilityPlan::Action::untouched, "reused title ID"},
-                 {kOtherTile, Eden::VisibilityPlan::Action::visible, "visible"}};
-    const std::vector<Eden::VisibilityApply::Desired> desired =
-        Eden::VisibilityApply::DesiredFromPlans({plan});
-    bool reused_written = false;
-    for (const Eden::VisibilityApply::Desired& row : desired)
-        if (row.title_id == kReusedTile) reused_written = true;
-    Expect(desired.size() == 2 && !reused_written,
-           "a title ID used by two tiles gets no write, and the other rows still do");
+    const Eden::VisibilityPlan::Mapping mapping = Eden::VisibilityPlan::Resolve(
+        {{kReusedTile, "PPSA98515", "/mnt/usb0/eden/roms/ReusedA.nsp", "switch"},
+         {kReusedTile, "PPSA98515", "/mnt/usb0/eden/roms/ReusedB.nsp", "switch"},
+         {kOtherTile, "PPSA98515", "/mnt/usb0/eden/roms/Zelda.nsp", "switch"}},
+        {{"zelda-botw", "switch", "/mnt/usb0/eden/roms/Zelda.nsp"}}, {{"usb-games", "/mnt/usb0/eden/roms"}});
+    const std::string csv = "schema_version,revision,game_key,system_or_core,user:1\n1,1,zelda-botw,switch,0\n";
+    ApplyStore store;
+    const Eden::VisibilityApply::OnceReport report =
+        Eden::VisibilityApply::ApplyOnce(store, csv, nullptr, mapping, {"1"}, "/db", "drill-reuse", true);
+    bool reused_observed = false;
+    for (const std::string& title : store.observed_titles)
+        if (title == kReusedTile) reused_observed = true;
+    Expect(report.batch.result == Eden::VisibilityApply::Result::ok && !reused_observed &&
+               store.updated_titles == std::vector<std::string>{kOtherTile},
+           "apply-once never observes or writes a title ID used by two tiles, and the other tile still hides");
 }
 
 void CheckCorruptCachedMatrix() {
