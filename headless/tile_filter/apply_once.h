@@ -21,6 +21,10 @@ struct ApplyOptions {
 // Each command prints its TILE_FILTER lines and appends them to the apply log. Each returns 0 on success.
 int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
                  const std::vector<std::string>& users);
+// The same batch on an export already in memory, for the sync step (issue #240). options.matrix_path is
+// not read.
+int RunApplyOnceCsv(const ApplyOptions& options, const std::string& csv,
+                    const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users);
 int RunStatus(const ApplyOptions& options);
 int RunDisable(const ApplyOptions& options);
 int RunApplyRestore(const ApplyOptions& options, const std::string& operation);

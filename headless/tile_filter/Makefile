@@ -59,14 +59,15 @@ CONSOLE_CURL_RENAMES := --redefine-sym fcntl=__wrap_fcntl --redefine-sym __real_
 	$(foreach name,$(CONSOLE_CURL_OWN),--redefine-sym $(name)=console_curl_$(name))
 
 OBJECTS := $(WORK)main.o $(WORK)inspect.o $(WORK)sqlite3.o $(WORK)sheet_ps5.o \
-	$(WORK)curl_console.o $(WORK)self_update_sha256.o $(WORK)single_write.o $(WORK)apply_once.o
+	$(WORK)curl_console.o $(WORK)self_update_sha256.o $(WORK)single_write.o $(WORK)apply_once.o \
+	$(WORK)sync_once.o
 RESTORE_OBJECTS := $(WORK)restore_main.o $(WORK)single_write.o $(WORK)sqlite3.o
 
 .PHONY: all clean
 
 all: $(OUTPUT) $(RESTORE_OUTPUT)
 
-$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h apply_once.h plan_inputs.h tile_files.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h ../visibility_measure.h
+$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h apply_once.h sync_once.h sheet_fetch.h plan_inputs.h tile_files.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h ../visibility_measure.h ../visibility_poll.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
@@ -78,6 +79,10 @@ $(WORK)apply_once.o: apply_once.cpp apply_once.h plan_inputs.h tile_files.h swit
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
+$(WORK)sync_once.o: sync_once.cpp sync_once.h apply_once.h sheet_fetch.h sheet_log.h sheet_policy.h tile_files.h switch.h ../visibility_matrix.h ../visibility_plan.h ../visibility_poll.h
+	@mkdir -p -- $(@D)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
 $(WORK)restore_main.o: restore_main.cpp single_write.h switch.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
@@ -86,7 +91,7 @@ $(WORK)inspect.o: inspect.cpp inspect.h switch.h plan_inputs.h tile_files.h ../v
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(WORK)sheet_ps5.o: sheet_ps5.cpp sheet_ps5.h sheet_fetch.h ../visibility_matrix.h sheet_log.h sheet_policy.h ../update_check/console_curl.h
+$(WORK)sheet_ps5.o: sheet_ps5.cpp sheet_ps5.h sheet_fetch.h ../visibility_matrix.h ../visibility_poll.h sheet_log.h sheet_policy.h ../update_check/console_curl.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 

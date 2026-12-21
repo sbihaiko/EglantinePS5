@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../visibility_matrix.h"
+#include "../visibility_poll.h"
 #include "sheet_log.h"
 #include "sheet_policy.h"
 
@@ -62,6 +63,9 @@ struct TransportRequest {
     std::size_t max_response_bytes = kMaxResponseBytes;
     std::string user_agent = kUserAgent;
     std::string ca_source;
+    // Conditional request headers (issue #240). Empty means the header is not sent.
+    std::string if_none_match;
+    std::string if_modified_since;
 };
 
 struct TransportResponse {
@@ -106,6 +110,13 @@ struct FetchOutcome {
     bool recovered = false;
     std::string detail;
     VisibilityMatrix::Matrix matrix;
+    // Issue #240: a 304 answer to a conditional request, the validated body, the raw Retry-After
+    // header of a throttled answer, and the validators of a fresh answer.
+    bool not_modified = false;
+    std::string body;
+    std::string retry_after;
+    std::string etag;
+    std::string last_modified;
 };
 
 class SheetClient {
@@ -115,7 +126,9 @@ class SheetClient {
 
     const SheetConfig& config() const { return config_; }
 
-    FetchOutcome Fetch(bool had_prior_failure = false, int attempt = 1) const {
+    // validators, when set, makes the request conditional. Only a conditional request accepts a 304.
+    FetchOutcome Fetch(bool had_prior_failure = false, int attempt = 1,
+                       const VisibilityPoll::Validators* validators = nullptr) const {
         FetchOutcome outcome;
         outcome.attempt = attempt;
 
@@ -162,6 +175,18 @@ class SheetClient {
         int redirects = 0;
         std::size_t received_bytes = 0;
         const char* validation = "not_run";
+        std::string if_none_match;
+        std::string if_modified_since;
+        if (validators != nullptr) {
+            for (const VisibilityPoll::Header& header : VisibilityPoll::ConditionalHeaders(*validators)) {
+                if (header.name == "If-None-Match") {
+                    if_none_match = header.value;
+                } else {
+                    if_modified_since = header.value;
+                }
+            }
+        }
+        const bool conditional = !if_none_match.empty() || !if_modified_since.empty();
 
         auto fail = [&](Failure failure, int status, int retry_after_ms,
                         std::string detail) -> FetchOutcome {
@@ -191,6 +216,8 @@ class SheetClient {
             request.max_response_bytes = kMaxResponseBytes;
             request.user_agent = kUserAgent;
             request.ca_source = config_.ca_source;
+            request.if_none_match = if_none_match;
+            request.if_modified_since = if_modified_since;
             TransportResponse response;
             if (runtime_.transport) {
                 response = runtime_.transport(request);
@@ -276,11 +303,23 @@ class SheetClient {
                 current_url = std::move(next_url);
                 continue;
             }
+            if (status == 304 && conditional) {
+                outcome.ok = false;
+                outcome.not_modified = true;
+                outcome.failure = Failure::None;
+                outcome.status = status;
+                outcome.redirects = redirects;
+                outcome.detail = "not_modified";
+                Emit("not_modified", Failure::None, status, attempt, 0, outcome.detail,
+                     received_bytes, validation);
+                return outcome;
+            }
             if (status == 403 || status == 404) {
                 return fail(Failure::SharingRevoked, status, 0, "status");
             }
             if (status == 429 || status == 503) {
                 const int retry_after_ms = ParseRetryAfterMs(response.retry_after);
+                outcome.retry_after = response.retry_after;
                 return fail(Failure::Throttled, status, retry_after_ms, "retry_after");
             }
             if (status != 200) {
@@ -300,6 +339,9 @@ class SheetClient {
             outcome.recovered = had_prior_failure;
             outcome.detail = had_prior_failure ? "after_failure" : "ok";
             outcome.matrix = std::move(parsed.matrix);
+            outcome.body = std::move(response.body);
+            outcome.etag = std::move(response.etag);
+            outcome.last_modified = std::move(response.last_modified);
             Emit(had_prior_failure ? "recovered" : "fetched", Failure::None, status, attempt, 0,
                  outcome.detail, received_bytes, "ok");
             return outcome;

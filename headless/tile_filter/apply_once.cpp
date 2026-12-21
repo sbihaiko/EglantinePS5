@@ -229,10 +229,9 @@ private:
     int lock_fd_ = -1;
 };
 
-} // namespace
-
-int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
-                 const std::vector<std::string>& users) {
+// Runs the batch on the export in csv, or on the export file at options.matrix_path when csv is null.
+int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
+                const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users) {
     std::vector<std::string> lines;
     lines.push_back("TILE_FILTER apply operation=" + options.operation +
                     " database=" + options.database_path);
@@ -243,7 +242,9 @@ int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& map
         return 1;
     }
     std::string csv;
-    if (!ReadText(options.matrix_path, csv)) {
+    if (csv_text != nullptr) {
+        csv = *csv_text;
+    } else if (!ReadText(options.matrix_path, csv)) {
         lines.push_back("TILE_FILTER apply result=matrix_unreadable");
         Report(options, lines);
         return 1;
@@ -275,6 +276,18 @@ int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& map
                         VA::ConflictName(row.conflict));
     Report(options, lines);
     return report.batch.result == VA::Result::ok ? 0 : 1;
+}
+
+} // namespace
+
+int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
+                 const std::vector<std::string>& users) {
+    return ApplyExport(options, nullptr, mapping, users);
+}
+
+int RunApplyOnceCsv(const ApplyOptions& options, const std::string& csv,
+                    const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users) {
+    return ApplyExport(options, &csv, mapping, users);
 }
 
 int RunStatus(const ApplyOptions& options) {

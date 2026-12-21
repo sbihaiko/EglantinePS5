@@ -11,9 +11,12 @@
 #include "sheet_ps5.h"
 #include "single_write.h"
 #include "switch.h"
+#include "sync_once.h"
+#include "../visibility_poll.h"
 #include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -142,6 +145,58 @@ int RunApplyMode(const char* command)
     return Eden::TileFilter::RunApplyOnce(options, mapping, catalog.users);
 }
 
+int RunSyncMode(const char* elf_path)
+{
+    if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch))) {
+        std::fprintf(stderr, "tile-filter: sync is off (set %s=1 to apply)\n",
+                     Eden::TileFilter::kApplySwitch);
+        return 0;
+    }
+    std::string elf_sha256;
+    if (!Eden::TileFilter::ElfHashFile(elf_path, elf_sha256)) {
+        std::fprintf(stderr, "tile-filter: cannot hash the running ELF at %s\n", elf_path);
+        return 1;
+    }
+    const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);
+    const char* const gid = std::getenv(Eden::TileFilter::kGidSwitch);
+    const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
+        sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
+    if (!config.fetch_enabled) {
+        std::fprintf(stderr, "tile-filter: sync is off (set %s=1 to fetch)\n",
+                     Eden::TileFilter::kFetchSwitch);
+        return 0;
+    }
+    Eden::TileFilter::SyncContext context;
+    context.options = ApplyOptionsFromEnv();
+    if (context.options.cache_path.empty()) {
+        std::fprintf(stderr, "tile-filter: sync refused: %s is unset\n", Eden::TileFilter::kCacheSwitch);
+        return 1;
+    }
+    const char* const catalog_path = std::getenv(Eden::TileFilter::kCatalogSwitch);
+    Eden::VisibilityScan::Catalog catalog;
+    std::string catalog_text;
+    if (catalog_path == nullptr || !Eden::TileFilter::ReadText(catalog_path, catalog_text) ||
+        !Eden::VisibilityScan::ParseCatalog(catalog_text, catalog)) {
+        std::fprintf(stderr, "tile-filter: sync refused: catalog unreadable\n");
+        return 1;
+    }
+    mkdir(context.options.output_dir.c_str(), 0777);
+    const bool natives =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
+    const Eden::TileFilter::SheetClient client(config, Eden::TileFilter::SheetPs5Runtime(config));
+    context.users = catalog.users;
+    context.fetch = [&client](const Eden::VisibilityPoll::Validators& validators, bool had_failure,
+                              int attempt) { return client.Fetch(had_failure, attempt, &validators); };
+    context.map = [&catalog, natives](const Eden::VisibilityMatrix::Matrix& matrix) {
+        return Eden::TileFilter::MapMatrix(catalog, matrix, natives, Eden::TileFilter::kForwarderRoot);
+    };
+    context.now_unix = []() -> std::int64_t { return static_cast<std::int64_t>(std::time(nullptr)); };
+    context.jitter_permille =
+        Eden::VisibilityPoll::JitterPermille(static_cast<std::uint64_t>(std::time(nullptr)));
+    Eden::TileFilter::SyncState state;
+    return Eden::TileFilter::RunSyncOnce(context, state).exit_code;
+}
+
 int RunFetchMode(const char* elf_path)
 {
     std::string elf_sha256;
@@ -174,6 +229,9 @@ int main(int argc, char** argv)
     }
     if (std::strcmp(mode, Eden::TileFilter::kFetchMode) == 0) {
         return RunFetchMode(argc > 0 ? argv[0] : "");
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kSyncMode) == 0) {
+        return RunSyncMode(argc > 0 ? argv[0] : "");
     }
     if (std::strcmp(mode, Eden::TileFilter::kWriteMode) == 0) {
         return RunWriteMode();

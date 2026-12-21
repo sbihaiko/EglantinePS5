@@ -40,7 +40,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 
 | Switch | Read once at start | Default | Values |
 |---|---|---|---|
-| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; any other value: exit 2 |
+| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; `sync`: one sheet fetch and one apply-once, only when `EDEN_VISIBILITY_APPLY` and `EDEN_TILE_FILTER_FETCH` are on (issue #240); any other value: exit 2 |
 | `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
 | `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
@@ -302,6 +302,64 @@ Provisional decisions, not yet confirmed by the owner:
 - `restore --all` sets a row back to its recorded value. The batch records `from=1` for every row it hides, so a row first seen after a registration returns to `visible=1`. A row with `from=0` comes only from the ownership ledger, which does not exist yet.
 
 Open parts of #211: the ownership ledger that sets `owned`, and the console run.
+
+## Sync from the sheet (issue #240)
+
+**Current status.** The sync step exists in `headless/tile_filter/sync_once.cpp`, and the host check
+`headless/visibility_sync_check.cpp` passes in CI. No console session has run `sync`.
+
+| Switch | Meaning |
+|---|---|
+| `EDEN_TILE_FILTER=sync` | Runs one sync step, then exits. Needs `EDEN_VISIBILITY_APPLY=1` and `EDEN_TILE_FILTER_FETCH=1`. |
+| `EDEN_TILE_FILTER_FETCH` | Set to `1` to allow the fetch. Without it, `sync` does nothing and exits `0`. |
+| `EDEN_TILE_FILTER_SHEET_ID`, `EDEN_TILE_FILTER_GID` | The sheet export, as for `fetch` (`docs/TILE_FILTER_FETCH.md`). |
+| `EDEN_VISIBILITY_CSV` | The cache path. `sync` refuses to run without it. |
+| `EDEN_VISIBILITY_CATALOG` | The catalog that maps the matrix games to the tiles. `sync` refuses to run without it. |
+
+`EDEN_VISIBILITY_MATRIX_FILE` is not read by `sync`.
+
+One sync step runs in this order:
+
+1. It reads the cache and validates it. A cache that does not validate counts as no cache.
+2. It fetches the export once through the sheet client. The client validates the whole document before
+   it returns it. With a valid cache, the request carries the `ETag` and `Last-Modified` of the cached
+   document as `If-None-Match` and `If-Modified-Since`.
+3. It classifies the answer with the poll rules of `headless/visibility_poll.h`: fresh, not modified,
+   throttled or failed. A rejected document is a failed fetch.
+4. Fresh: it runs apply-once on the fetched document through the adapter. The adapter caches the
+   document after its own validation. A document the adapter refuses, for example an older revision,
+   leaves the cache unchanged.
+5. Failed with a cache: it runs apply-once on the cached matrix through the adapter.
+6. Failed with no cache: it writes nothing and does no filtering.
+7. Not modified or throttled: it writes nothing and keeps the cached matrix.
+8. It prints one line `TILE_FILTER sync kind=<kind> filter=<filter> failure=<failure> status=<status>
+   apply=<skipped|fetched|cached> apply_exit=<code> failures=<count> next_delay_ms=<ms>`.
+
+The next fetch waits one poll period (60 seconds, with jitter) after a fresh or not-modified answer. A
+throttled answer waits for `Retry-After`, capped at one hour, or one poll period when the header is
+absent or invalid. Only a failed fetch advances the backoff: 1 second, doubled after each failure, up to
+5 minutes. `sync` runs one step and exits, so it only prints the delay. The watch mode (issue #241) will
+call `RunSyncOnce` on a timer with the same state.
+
+Exit codes: the apply-once exit code when apply-once ran, `1` for a failed fetch with no cache, and `0`
+for a not-modified or throttled answer.
+
+Provisional decisions, not yet confirmed by the owner:
+
+- A throttled answer does not apply the cached matrix. The spec says only that it keeps the cache.
+- The validators live in memory. A one-shot `sync` starts with none, so it never gets a not-modified
+  answer. Only the watch mode keeps them between steps.
+- The operation id of a sync batch is `apply-<epoch>`, as for apply-once.
+
+**Owner steps on the console (not run).**
+
+1. Prepare a sheet with two users. Hide one game for one user.
+2. Set `EDEN_TILE_FILTER=sync`, `EDEN_VISIBILITY_APPLY=1`, `EDEN_TILE_FILTER_FETCH=1`,
+   `EDEN_TILE_FILTER_SHEET_ID`, `EDEN_TILE_FILTER_GID`, `EDEN_VISIBILITY_CSV` and
+   `EDEN_VISIBILITY_CATALOG` in `/data/eglantineps5/env.txt`.
+3. Start `/data/homebrew/PPSA98515/tile-filter.elf` by hand through Ariel `exec`. Wait for exit code `0`.
+4. Check that the game is hidden for that user only. Record the `TILE_FILTER sync` line on issue #240.
+5. Set `EDEN_TILE_FILTER=0` after the run.
 
 ## Reconcile on a timer (issue #214)
 

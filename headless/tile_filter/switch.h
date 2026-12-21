@@ -59,5 +59,8 @@ inline constexpr const char* kApplySentinelFile = "apply-disabled";
 inline constexpr const char* kApplyLockFile = "apply.lock";
 inline constexpr const char* kApplyLogFile = "apply.log";
 inline constexpr const char* kApplySnapshotPrefix = "apply-snapshot-";
+// EDEN_TILE_FILTER=sync (issue #240) fetches the sheet export once with the fetch switches above, then
+// runs apply-once on the fetched or the cached matrix. It runs only when EDEN_VISIBILITY_APPLY is 1.
+inline constexpr const char* kSyncMode = "sync";
 
 } // namespace Eden::TileFilter

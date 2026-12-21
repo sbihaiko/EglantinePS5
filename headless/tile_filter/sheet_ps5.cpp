@@ -212,6 +212,22 @@ TransportResponse SheetPs5Transport(const TransportRequest& request) {
     (void)curl_easy_setopt(easy, CURLOPT_MAXFILESIZE_LARGE,
                            static_cast<curl_off_t>(request.max_response_bytes));
 
+    // Conditional request headers (issue #240), sent only when the caller set a validator.
+    struct curl_slist* request_headers = nullptr;
+    if (!request.if_none_match.empty()) {
+        const std::string line = "If-None-Match: " + request.if_none_match;
+        struct curl_slist* const next = curl_slist_append(request_headers, line.c_str());
+        request_headers = next != nullptr ? next : request_headers;
+    }
+    if (!request.if_modified_since.empty()) {
+        const std::string line = "If-Modified-Since: " + request.if_modified_since;
+        struct curl_slist* const next = curl_slist_append(request_headers, line.c_str());
+        request_headers = next != nullptr ? next : request_headers;
+    }
+    if (request_headers != nullptr) {
+        (void)curl_easy_setopt(easy, CURLOPT_HTTPHEADER, request_headers);
+    }
+
     ResponseBuffer buffer;
     buffer.limit = request.max_response_bytes;
     TransferSink sink{&buffer};
@@ -227,6 +243,7 @@ TransportResponse SheetPs5Transport(const TransportRequest& request) {
     (void)curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
     (void)curl_easy_getinfo(easy, CURLINFO_SSL_VERIFYRESULT, &verify_result);
     curl_easy_cleanup(easy);
+    curl_slist_free_all(request_headers);
 
     response.status = static_cast<int>(status);
     response.ssl_verify_result = static_cast<int>(verify_result);

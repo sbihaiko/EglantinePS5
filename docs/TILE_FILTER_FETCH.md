@@ -117,6 +117,12 @@ Distinct logged failures (`error=`):
   `http_status`, `csv_invalid` (with the matrix error name in `detail`), `busy`,
   `invalid_url`, `disabled`.
 
+A caller can pass the validators of its cached document to `SheetClient::Fetch` (issue #240). The
+request then carries `If-None-Match` and `If-Modified-Since`, and a 304 answer returns
+`not_modified` with `event=not_modified` and `error=none`. Without validators a 304 stays
+`http_status`. A fresh outcome also carries the validated body, `ETag` and `Last-Modified`, and a
+throttled outcome carries the raw `Retry-After` header.
+
 `SheetPoller` waits 60000 ms ±10% jitter between polls, allows one request at a time and
 refuses a re-entrant poll with `busy`. After a successful poll that follows a failure it
 logs `event=recovered`; failed polls keep the last validated matrix and never clear it.
