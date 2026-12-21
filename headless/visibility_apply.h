@@ -134,8 +134,9 @@ inline bool ParseChange(std::string_view text, Change& change) {
     if (third == std::string_view::npos || text.find('|', third + 1) != std::string_view::npos)
         return false;
     VW::Target target;
-    if (VW::ValidateTarget(text.substr(0, first), text.substr(first + 1, second - first - 1), target) !=
-        VW::TargetError::none)
+    // A batch record may hold an allowlisted ID (issue #243); a restore reads it whatever the switch says.
+    if (VW::ValidateTarget(text.substr(0, first), text.substr(first + 1, second - first - 1), target,
+                           true) != VW::TargetError::none)
         return false;
     if (!BinaryValue(text.substr(second + 1, third - second - 1), change.from) ||
         !BinaryValue(text.substr(third + 1), change.to))
@@ -237,7 +238,9 @@ inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::ve
         const Desired& want = desired[i];
         const Observed& seen = observed[i];
         VW::Target target;
-        if (VW::ValidateTarget(want.suffix, want.title_id, target) != VW::TargetError::none) {
+        // An allowlisted ID (issue #243) enters the plan only from a catalog parsed with
+        // EDEN_VISIBILITY_ALLOWLIST on, so the batch accepts it here.
+        if (VW::ValidateTarget(want.suffix, want.title_id, target, true) != VW::TargetError::none) {
             plan.conflicts.push_back({want.suffix, want.title_id, Conflict::invalid_target});
             continue;
         }

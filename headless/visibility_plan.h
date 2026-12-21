@@ -95,6 +95,19 @@ inline constexpr ProtectedApp kProtectedApps[] = {
 
 inline bool IsProtected(std::string_view title_id);
 
+// Fixed allowlist (issue #243): title IDs outside PPSA and CUSA that the filter may hide. The list is a
+// constant, not a switch: the Orbit Store, the media gallery and the PlayStation Store. The write and the
+// catalog accept them only when EDEN_VISIBILITY_ALLOWLIST is on, read once at start. The protected list
+// still wins over this list.
+inline constexpr std::string_view kAllowlistedTitles[] = {"ORBT00001", "NPXS40075", "NPXS40047"};
+inline constexpr const char* kAllowlistSwitch = "EDEN_VISIBILITY_ALLOWLIST";
+
+inline bool IsAllowlisted(std::string_view title_id) {
+    for (std::string_view id : kAllowlistedTitles)
+        if (id == title_id) return true;
+    return false;
+}
+
 enum class Action { visible, hidden, untouched };
 
 struct PlanRow {
@@ -254,7 +267,8 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
             row.status = Status::ambiguous;
         } else if (candidates == 1) {
             game_native[j] = true;
-            if (!detail::ValidNativeTitleId(native->title_id)) {
+            // An allowlisted ID reaches the natives only through a catalog parsed with the switch on.
+            if (!detail::ValidNativeTitleId(native->title_id) && !IsAllowlisted(native->title_id)) {
                 row.status = Status::unknown;
             } else if (title_uses[native->title_id] > 1) {
                 row.status = Status::reused;

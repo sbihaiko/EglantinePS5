@@ -89,15 +89,21 @@ inline bool IsBinary(int value) { return value == kHidden || value == kVisible; 
 
 } // namespace detail
 
-inline TargetError ValidateTarget(std::string_view suffix, std::string_view title_id, Target& target) {
+// A title ID is PPSA or CUSA with five digits. With allowlist on (issue #243), an ID of
+// VisibilityPlan::kAllowlistedTitles is also valid. Every other ID is bad_title. A protected app is
+// always refused.
+inline TargetError ValidateTarget(std::string_view suffix, std::string_view title_id, Target& target,
+                                  bool allowlist = false) {
     if (suffix.empty() || suffix.size() > 64) return TargetError::bad_suffix;
     for (char c : suffix)
         if (!detail::IsIdentifierChar(c)) return TargetError::bad_suffix;
-    if (title_id.size() != 9) return TargetError::bad_title;
-    const std::string_view prefix = title_id.substr(0, 4);
-    if (prefix != "PPSA" && prefix != "CUSA") return TargetError::bad_title;
-    for (std::size_t i = 4; i < title_id.size(); ++i)
-        if (!detail::IsDigit(title_id[i])) return TargetError::bad_title;
+    if (!(allowlist && VisibilityPlan::IsAllowlisted(title_id))) {
+        if (title_id.size() != 9) return TargetError::bad_title;
+        const std::string_view prefix = title_id.substr(0, 4);
+        if (prefix != "PPSA" && prefix != "CUSA") return TargetError::bad_title;
+        for (std::size_t i = 4; i < title_id.size(); ++i)
+            if (!detail::IsDigit(title_id[i])) return TargetError::bad_title;
+    }
     if (VisibilityPlan::IsProtected(title_id)) return TargetError::protected_title;
     target.suffix = std::string(suffix);
     target.table = "tbl_iconinfo_" + target.suffix;
@@ -166,7 +172,9 @@ inline bool ParseJournal(std::string_view text, Journal& journal) {
     };
     if (!binary(values[4], journal.old_visible) || !binary(values[5], journal.new_visible))
         return false;
-    if (ValidateTarget(values[2], values[3], journal.target) != TargetError::none) return false;
+    // A restore accepts an allowlisted ID whatever the switch says now, so a write made with the
+    // switch on can still be undone after the switch goes off.
+    if (ValidateTarget(values[2], values[3], journal.target, true) != TargetError::none) return false;
     journal.database = std::string(values[0]);
     journal.snapshot = std::string(values[1]);
     journal.identity = identity;

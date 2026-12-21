@@ -35,6 +35,8 @@ Eden::TileFilter::SingleWriteOptions WriteOptionsFromEnv()
                              : Eden::TileFilter::kDefaultOutputDir;
     options.suffix = suffix != nullptr ? suffix : "";
     options.title_id = title != nullptr ? title : "";
+    options.allowlist =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kAllowlistSwitch));
     return options;
 }
 
@@ -115,7 +117,9 @@ int RunApplyMode(const char* command)
     Eden::VisibilityScan::Catalog catalog;
     std::string catalog_text;
     if (catalog_path == nullptr || !Eden::TileFilter::ReadText(catalog_path, catalog_text) ||
-        !Eden::VisibilityScan::ParseCatalog(catalog_text, catalog)) {
+        !Eden::VisibilityScan::ParseCatalog(
+            catalog_text, catalog,
+            Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kAllowlistSwitch)))) {
         std::fprintf(stderr, "tile-filter: apply refused: catalog unreadable\n");
         return 1;
     }
@@ -203,6 +207,8 @@ int main(int argc, char** argv)
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kSwitch));
     options.visibility_native =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
+    options.visibility_allowlist =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kAllowlistSwitch));
     options.visibility_catalog = catalog != nullptr ? catalog : "";
     options.visibility_cache = cache != nullptr ? cache : "";
     const Eden::TileFilter::InspectResult result = Eden::TileFilter::Inspect(options);

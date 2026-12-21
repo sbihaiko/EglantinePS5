@@ -152,7 +152,7 @@ void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string
     std::string catalog_text;
     VisibilityScan::Catalog catalog;
     if (!ReadText(options.visibility_catalog, catalog_text) ||
-        !VisibilityScan::ParseCatalog(catalog_text, catalog)) {
+        !VisibilityScan::ParseCatalog(catalog_text, catalog, options.visibility_allowlist)) {
         lines.push_back("TILE_FILTER plan catalog=unreadable result=error");
         return;
     }

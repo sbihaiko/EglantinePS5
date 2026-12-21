@@ -152,10 +152,11 @@ public:
         return ok;
     }
 
-    // An invalid target is left to the planner, which reports it as a conflict.
+    // An invalid target is left to the planner, which reports it as a conflict. An allowlisted ID (issue
+    // #243) comes only from a catalog parsed with EDEN_VISIBILITY_ALLOWLIST on, or from a batch record.
     bool Observe(const std::string& suffix, const std::string& title_id, VA::Observed& observed) override {
         VW::Target target;
-        if (VW::ValidateTarget(suffix, title_id, target) != VW::TargetError::none)
+        if (VW::ValidateTarget(suffix, title_id, target, true) != VW::TargetError::none)
             return true;
         const std::string sql = VW::SelectSql(target);
         sqlite3_stmt* statement = nullptr;
@@ -197,7 +198,7 @@ public:
 
     bool UpdateVisible(const VA::Change& change, int& changed) override {
         VW::Target target;
-        if (VW::ValidateTarget(change.suffix, change.title_id, target) != VW::TargetError::none)
+        if (VW::ValidateTarget(change.suffix, change.title_id, target, true) != VW::TargetError::none)
             return false;
         const std::string sql = VW::UpdateSql(target);
         sqlite3_stmt* statement = nullptr;

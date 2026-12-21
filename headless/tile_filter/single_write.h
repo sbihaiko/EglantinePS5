@@ -10,6 +10,8 @@ struct SingleWriteOptions {
     std::string output_dir;
     std::string suffix;
     std::string title_id;
+    // EDEN_VISIBILITY_ALLOWLIST (issue #243), read once at start: also accept an allowlisted title ID.
+    bool allowlist = false;
 };
 
 // Sets visible = 0 on one row after a durable snapshot and a durable journal. Returns 0 when the row ends hidden.

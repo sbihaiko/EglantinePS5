@@ -291,7 +291,7 @@ std::string ReportFields(const VW::Report& report, const std::string& journal_pa
 int RunSingleTileWrite(const SingleWriteOptions& options) {
     VW::Target target;
     const VW::TargetError error =
-        VW::ValidateTarget(options.suffix, options.title_id, target);
+        VW::ValidateTarget(options.suffix, options.title_id, target, options.allowlist);
     if (error != VW::TargetError::none) {
         std::fprintf(stderr, "tile-filter: visibility write refused: %s\n", TargetErrorName(error));
         return 2;
@@ -394,7 +394,7 @@ int MeasureRun(const SingleWriteOptions& options, const VW::Target& target,
 int RunMeasure(const SingleWriteOptions& options, const std::string& case_label,
                const std::string& delay_value, bool detach) {
     VW::Target target;
-    const VW::TargetError error = VW::ValidateTarget(options.suffix, options.title_id, target);
+    const VW::TargetError error = VW::ValidateTarget(options.suffix, options.title_id, target, options.allowlist);
     if (error != VW::TargetError::none) {
         std::fprintf(stderr, "tile-filter: visibility measure refused: %s\n", TargetErrorName(error));
         return 2;

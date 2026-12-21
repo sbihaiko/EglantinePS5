@@ -10,6 +10,8 @@ struct InspectOptions {
     std::string output_dir;
     bool visibility_plan = false;
     bool visibility_native = false;
+    // EDEN_VISIBILITY_ALLOWLIST (issue #243): the catalog accepts allowlisted native title IDs.
+    bool visibility_allowlist = false;
     std::string visibility_catalog;
     std::string visibility_cache;
 };

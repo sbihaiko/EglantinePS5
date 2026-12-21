@@ -57,6 +57,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_RECONCILE` | yes | unset (off) | unset, empty or `0`: the reconcile timer does nothing; any other value: the timer runs apply-once once per 60 seconds, with the bounds in the reconcile section (issue #214) |
 | `EDEN_VISIBILITY_JOURNAL_RETIRE` | yes | unset (off) | unset, empty or `0`: a successful restore leaves the journal in place; any other value: a successful restore renames `visibility-write.journal` to `visibility-write.journal.retired` (issue #215) |
 | `EDEN_VISIBILITY_DB_IDENTITY` | yes | unset (off) | unset, empty or `0`: the write records no database identity; any other value: the write records the device and inode of the database file in the journal, and a restore refuses a database file with another identity (issue #215) |
+| `EDEN_VISIBILITY_ALLOWLIST` | yes | unset (off) | unset, empty or `0`: only `PPSA` and `CUSA` title IDs are valid; any other value: the single-tile write, `measure`, the catalog `native` lines of `inspect` and `apply-once` also accept the fixed allowlist `ORBT00001`, `NPXS40075` and `NPXS40047` (issue #243) |
 
 The payload and the restore ELF apply the same `env.txt` files as the app, in the same order, before they
 read the switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -161,7 +162,8 @@ The plan runs in this order:
 
 1. It reads the catalog from `EDEN_VISIBILITY_CATALOG`. A line is one of `root <alias> <path>`,
    `user <id>`, `game <key> <system> <ROM path>` or `native <key> <title ID>`. A `#` line is a
-   comment. A `native` title ID is a `PPSA` (PS5) or `CUSA` (PS4) ID with five digits.
+   comment. A `native` title ID is a `PPSA` (PS5) or `CUSA` (PS4) ID with five digits. With
+   `EDEN_VISIBILITY_ALLOWLIST` on, it may also be an ID of the fixed allowlist (see below).
 2. It reads and validates the matrix export from `EDEN_VISIBILITY_CSV`.
 3. It reads each folder under `/data/homebrew`. The title ID comes from `sce_sys/param.json`
    (`contentId`). The target, the `--rom` argument and `system_or_core` come from `forwarder.json`.
@@ -182,6 +184,32 @@ owner must supply them before the list can cover them.
 A forwarder folder without a `system_or_core` value in `forwarder.json` stays unknown. The
 current forwarder writer does not write that value, so no tile maps until the writer adds it.
 Host tests: `headless/visibility_plan_check.cpp`.
+
+## Fixed allowlist of other title IDs (issue #243)
+
+**Current status.** The allowlist and its host check `headless/visibility_allowlist_check.cpp` exist.
+No console session has hidden an allowlisted tile yet.
+
+The write accepts only `PPSA` and `CUSA` title IDs. Some apps that the owner wants to hide have other
+IDs. The allowlist is a constant in `headless/visibility_plan.h` (`kAllowlistedTitles`), not a switch:
+
+| Title ID | App |
+|---|---|
+| `ORBT00001` | Orbit Store |
+| `NPXS40075` | Media gallery |
+| `NPXS40047` | PlayStation Store |
+
+Rules:
+
+1. With `EDEN_VISIBILITY_ALLOWLIST` off (the default), every ID outside `PPSA` and `CUSA` is refused
+   with `bad_title`, as before.
+2. With the switch on, the single-tile write and `measure` accept an allowlisted ID in
+   `EDEN_VISIBILITY_WRITE_TITLE`. A catalog `native <key> <title ID>` line may name an allowlisted ID,
+   so `apply-once` and the `inspect` plan map it like a native game.
+3. Every other ID outside `PPSA` and `CUSA` stays refused with `bad_title`.
+4. The protected list wins. `PPSA98515` is refused with `protected_title` and stays visible in every plan.
+5. A restore reads a single-tile journal or a batch record that holds an allowlisted ID whatever the switch
+   says, so a write made with the switch on can still be undone after the switch goes off.
 
 ## Single-tile write and restore (issue #208)
 
@@ -239,6 +267,7 @@ The adapter reads these switches once at start. All of them are off by default.
 | `EDEN_VISIBILITY_MATRIX_FILE` | The matrix export that `apply-once` reads. |
 | `EDEN_VISIBILITY_CSV` | The cache path. The validated matrix is written here. |
 | `EDEN_TILE_FILTER_OPERATION` | The operation id that `restore` sets back. |
+| `EDEN_VISIBILITY_ALLOWLIST` | Set to `1` to let catalog `native` lines name the fixed allowlist (issue #243). |
 
 `apply-once` runs in this order:
 
