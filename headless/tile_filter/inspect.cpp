@@ -20,7 +20,6 @@
 namespace Eden::TileFilter {
 namespace {
 
-constexpr int kBackupPagesPerStep = 256;
 constexpr int kBackupTimeoutMs = 15000;
 
 struct Database {
