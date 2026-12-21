@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Read-only app.db snapshot for the tile filter inspect mode (spec #195, issue #203).
 #include "inspect.h"
+#include "plan_inputs.h"
 #include "switch.h"
 #include "../visibility_scan.h"
 #include <sqlite3.h>
@@ -146,46 +147,6 @@ std::string Elapsed(const std::chrono::steady_clock::time_point& start,
     return std::to_string(ElapsedMs(start, now)) + "ms";
 }
 
-bool ReadText(const std::string& path, std::string& text)
-{
-    std::FILE* file = std::fopen(path.c_str(), "rb");
-    if (file == nullptr)
-        return false;
-    char buffer[4096];
-    std::size_t count = 0;
-    while ((count = std::fread(buffer, 1, sizeof buffer, file)) > 0)
-        text.append(buffer, count);
-    std::fclose(file);
-    return true;
-}
-
-// Reads each forwarder folder's forwarder.json and param.json. The folder name only locates the
-// files; the tile identity comes from the metadata.
-std::vector<VisibilityPlan::TileRecord> ScanForwarders(const std::string& root)
-{
-    std::vector<VisibilityPlan::TileRecord> tiles;
-    DIR* dir = opendir(root.c_str());
-    if (dir == nullptr)
-        return tiles;
-    while (const dirent* entry = readdir(dir)) {
-        const std::string name = entry->d_name;
-        if (name.empty() || name[0] == '.')
-            continue;
-        std::string forwarder;
-        std::string param;
-        if (!ReadText(root + "/" + name + "/forwarder.json", forwarder))
-            continue;
-        ReadText(root + "/" + name + "/sce_sys/param.json", param);
-        tiles.push_back(VisibilityScan::ParseForwarder(forwarder, param));
-    }
-    closedir(dir);
-    std::sort(tiles.begin(), tiles.end(), [](const VisibilityPlan::TileRecord& a,
-                                             const VisibilityPlan::TileRecord& b) {
-        return a.title_id != b.title_id ? a.title_id < b.title_id : a.rom < b.rom;
-    });
-    return tiles;
-}
-
 // Reads the catalog and the cached matrix export, then appends the plan lines. It reads files only.
 void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string>& lines)
 {
@@ -211,18 +172,8 @@ void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string
                     " users=" + std::to_string(parsed.matrix.users.size()) +
                     " games=" + std::to_string(parsed.matrix.games.size()));
 
-    std::vector<VisibilityPlan::CatalogGame> games;
-    for (const VisibilityMatrix::Game& row : parsed.matrix.games) {
-        VisibilityPlan::CatalogGame game{row.game_key, row.system_or_core, {}};
-        for (const VisibilityPlan::CatalogGame& known : catalog.games)
-            if (known.game_key == row.game_key && known.system_or_core == row.system_or_core)
-                game.rom = known.rom;
-        games.push_back(std::move(game));
-    }
-    const std::vector<VisibilityPlan::NativeGame> natives =
-        options.visibility_native ? catalog.natives : std::vector<VisibilityPlan::NativeGame>{};
     const VisibilityPlan::Mapping mapping =
-        VisibilityPlan::Resolve(ScanForwarders(kForwarderRoot), games, catalog.roots, natives);
+        MapMatrix(catalog, parsed.matrix, options.visibility_native, kForwarderRoot);
     for (const std::string& line : VisibilityScan::Report(mapping, parsed.matrix, catalog.users))
         lines.push_back(line);
 }

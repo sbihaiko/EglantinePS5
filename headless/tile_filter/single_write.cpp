@@ -2,10 +2,10 @@
 // SQLite adapter of the single-tile visibility write and its restore (spec #195, issue #208).
 #include "single_write.h"
 #include "switch.h"
+#include "tile_files.h"
 #include "../visibility_scan.h"
 #include "../visibility_write.h"
 #include "../visibility_measure.h"
-#include <sqlite3.h>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -23,66 +23,12 @@ namespace VW = Eden::VisibilityWrite;
 namespace VM = Eden::VisibilityMeasure;
 
 constexpr int kBusyTimeoutMs = 5000;
-constexpr int kBackupPagesPerStep = 256;
-constexpr int kBackupMaxBusySteps = 150;
-constexpr int kBackupBusySleepMs = 100;
 
 // Set once a detached measure run points stdout at the measure log, so its lines are not written twice.
 bool g_stdout_is_log = false;
 
-std::string DirectoryOf(const std::string& path) {
-    const std::size_t slash = path.rfind('/');
-    if (slash == std::string::npos)
-        return ".";
-    return path.substr(0, slash == 0 ? 1 : slash);
-}
-
 std::string JournalPath(const std::string& output_dir) {
     return output_dir + "/" + kWriteJournalFile;
-}
-
-bool FsyncPath(const std::string& path) {
-    const int fd = open(path.c_str(), O_RDONLY);
-    if (fd < 0)
-        return false;
-    const bool ok = fsync(fd) == 0;
-    close(fd);
-    return ok;
-}
-
-bool WriteDurable(const std::string& path, const std::string& text) {
-    const std::string temporary = path + ".tmp";
-    const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0)
-        return false;
-    std::size_t written = 0;
-    bool ok = true;
-    while (ok && written < text.size()) {
-        const ssize_t count = write(fd, text.data() + written, text.size() - written);
-        if (count <= 0)
-            ok = false;
-        else
-            written += static_cast<std::size_t>(count);
-    }
-    ok = (fsync(fd) == 0) && ok;
-    ok = (close(fd) == 0) && ok;
-    if (!ok || std::rename(temporary.c_str(), path.c_str()) != 0) {
-        std::remove(temporary.c_str());
-        return false;
-    }
-    return FsyncPath(DirectoryOf(path));
-}
-
-bool ReadFile(const std::string& path, std::string& text) {
-    std::FILE* file = std::fopen(path.c_str(), "rb");
-    if (file == nullptr)
-        return false;
-    char buffer[4096];
-    std::size_t count = 0;
-    while ((count = std::fread(buffer, 1, sizeof buffer, file)) > 0)
-        text.append(buffer, count);
-    std::fclose(file);
-    return true;
 }
 
 void AppendLogTo(const std::string& output_dir, const char* file_name,
@@ -144,42 +90,6 @@ const char* TargetErrorName(VW::TargetError error) {
     return "unknown";
 }
 
-bool ExecOk(sqlite3* db, const char* sql) {
-    return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
-}
-
-bool IntegrityOk(sqlite3* db) {
-    sqlite3_stmt* statement = nullptr;
-    if (sqlite3_prepare_v2(db, "PRAGMA integrity_check", -1, &statement, nullptr) != SQLITE_OK) {
-        sqlite3_finalize(statement);
-        return false;
-    }
-    const int rc = sqlite3_step(statement);
-    const unsigned char* text = rc == SQLITE_ROW ? sqlite3_column_text(statement, 0) : nullptr;
-    const bool ok = text != nullptr && std::string(reinterpret_cast<const char*>(text)) == "ok";
-    sqlite3_finalize(statement);
-    return ok;
-}
-
-bool CopyDatabase(sqlite3* source, sqlite3* destination) {
-    sqlite3_backup* backup = sqlite3_backup_init(destination, "main", source, "main");
-    if (backup == nullptr)
-        return false;
-    int rc = SQLITE_OK;
-    int busy_steps = 0;
-    do {
-        rc = sqlite3_backup_step(backup, kBackupPagesPerStep);
-        if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) {
-            if (++busy_steps > kBackupMaxBusySteps)
-                break;
-            sqlite3_sleep(kBackupBusySleepMs);
-            rc = SQLITE_OK;
-        }
-    } while (rc == SQLITE_OK);
-    const int finish = sqlite3_backup_finish(backup);
-    return rc == SQLITE_DONE && finish == SQLITE_OK;
-}
-
 class SqliteStore final : public VW::Store {
 public:
     SqliteStore(std::string database, std::string output_dir, bool retire_journal, bool report_identity)
@@ -201,24 +111,7 @@ public:
     bool Snapshot(std::string& snapshot_path) override {
         snapshot_path = output_dir_ + "/" + kWriteSnapshotPrefix +
                         std::to_string(static_cast<long long>(std::time(nullptr))) + ".db";
-        const std::string temporary = snapshot_path + ".tmp";
-        std::remove(temporary.c_str());
-        sqlite3* copy = nullptr;
-        if (sqlite3_open_v2(temporary.c_str(), &copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
-                            nullptr) != SQLITE_OK) {
-            sqlite3_close(copy);
-            return false;
-        }
-        bool ok = CopyDatabase(db_, copy) && ExecOk(copy, "PRAGMA journal_mode=DELETE") &&
-                  IntegrityOk(copy);
-        ok = (sqlite3_close(copy) == SQLITE_OK) && ok;
-        ok = ok && FsyncPath(temporary) && std::rename(temporary.c_str(), snapshot_path.c_str()) == 0 &&
-             FsyncPath(output_dir_);
-        if (!ok) {
-            std::remove(temporary.c_str());
-            return false;
-        }
-        return true;
+        return WriteSnapshot(db_, snapshot_path);
     }
 
     bool ReadRows(const VW::Target& target, std::vector<int>& visible_values) override {
@@ -276,9 +169,7 @@ public:
 
     std::string Identity() override {
         if (!report_identity_) return {};
-        struct stat info {};
-        if (stat(database_.c_str(), &info) != 0) return "unavailable";
-        return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
+        return FileIdentity(database_);
     }
 
 private:
@@ -427,7 +318,7 @@ int RunSingleTileWrite(const SingleWriteOptions& options) {
 int RunRestore(const std::string& output_dir) {
     std::string text;
     VW::Journal journal;
-    if (!ReadFile(JournalPath(output_dir), text) || !VW::ParseJournal(text, journal)) {
+    if (!ReadText(JournalPath(output_dir), text) || !VW::ParseJournal(text, journal)) {
         std::fprintf(stderr, "tile-filter: restore refused: no valid journal in %s\n",
                      output_dir.c_str());
         return 1;

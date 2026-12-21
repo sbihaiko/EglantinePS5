@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Console adapter of the apply-once batch: apply-once, status, disable and restore (spec #195, issue
+// #239). The batch logic sits in visibility_apply.h; this file binds it to SQLite, the lock and the files.
+#pragma once
+#include "switch.h"
+#include "../visibility_plan.h"
+
+#include <string>
+#include <vector>
+
+namespace Eden::TileFilter {
+
+struct ApplyOptions {
+    std::string database_path;
+    std::string output_dir;
+    std::string cache_path;
+    std::string matrix_path;
+    std::string operation;
+};
+
+// Each command prints its TILE_FILTER lines and appends them to the apply log. Each returns 0 on success.
+int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
+                 const std::vector<std::string>& users);
+int RunStatus(const ApplyOptions& options);
+int RunDisable(const ApplyOptions& options);
+int RunApplyRestore(const ApplyOptions& options, const std::string& operation);
+
+} // namespace Eden::TileFilter

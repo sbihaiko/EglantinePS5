@@ -221,10 +221,24 @@ The writer measurement (issue #237) uses this write and restore. Its procedure a
 ## Apply once for the full matrix (issue #211)
 
 **Current status.** The pure logic exists in `headless/visibility_apply.h`, and the host check
-`headless/visibility_apply_check.cpp` passes. The console adapter, the command line and the
-ownership ledger do not exist yet. No console session has run the batch.
+`headless/visibility_apply_check.cpp` passes. The console adapter exists in `headless/tile_filter/apply_once.cpp`.
+Its host check is `headless/visibility_apply_adapter_check.cpp`. The ownership ledger does not exist yet, so
+`owned` stays false and the batch only hides. No console session has run the batch.
 
-`apply-once` runs in this order. The console adapter will read `EDEN_VISIBILITY_APPLY` once at start, default off. No code reads that switch yet:
+The adapter reads these switches once at start. All of them are off by default.
+
+| Switch | Meaning |
+|---|---|
+| `EDEN_TILE_FILTER=apply-once` | Runs `apply-once`. Needs `EDEN_VISIBILITY_APPLY=1`. |
+| `EDEN_TILE_FILTER=status` | Prints the rows set per user, the sentinel state and the last recovery record. |
+| `EDEN_TILE_FILTER=disable` | Creates the sentinel file `apply-disabled`. |
+| `EDEN_TILE_FILTER=restore` | Runs `restore`. Needs `EDEN_TILE_FILTER_OPERATION=<operation>`. |
+| `EDEN_VISIBILITY_APPLY` | Set to `1` to allow the four commands. |
+| `EDEN_VISIBILITY_MATRIX_FILE` | The matrix export that `apply-once` reads. |
+| `EDEN_VISIBILITY_CSV` | The cache path. The validated matrix is written here. |
+| `EDEN_TILE_FILTER_OPERATION` | The operation id that `restore` sets back. |
+
+`apply-once` runs in this order:
 
 1. It validates the matrix export and stops on the first rejected document.
 2. It caches the validated export. The batch never reads the network.
@@ -233,18 +247,25 @@ ownership ledger do not exist yet. No console session has run the batch.
 5. It takes the write lock with a bounded timeout of 3 seconds.
 6. It observes every planned row. A conflict stops the batch before any write.
 7. It makes no snapshot and writes nothing when the matrix already holds.
-8. It checks free space for two copies of the database, plus a 1 MiB margin.
-9. It takes a snapshot, then writes the recovery record `eglantineps5-tile-filter-batch 1`.
-10. It runs one transaction. It revalidates the rows, changes each row by its old value, then commits.
-11. It verifies every row after the commit. A mismatch aborts the batch.
-12. It checks that the journal mode did not change.
+8. It takes a snapshot, then writes the recovery record `eglantineps5-tile-filter-batch 1`.
+9. It runs one transaction. It revalidates the rows, changes each row by its old value, then commits.
+10. It verifies every row after the commit. A mismatch aborts the batch.
+11. It checks that the journal mode did not change.
 
 `restore <operation>` plans its changes from the recovery record. It sets back only the rows that
 the batch changed. A row that holds neither value is a conflict, and the restore writes nothing for it.
-A row hidden before the batch is not in the record, so it keeps its state.
+A row hidden before the batch is not in the record, so it keeps its state. A restore into a replaced
+database is refused when the record holds the database identity.
 
-Open parts of #211: the SQLite adapter, the `apply-once`, `status`, `disable` and `restore`
-commands, the ownership ledger that sets `owned`, and the console run.
+Provisional decisions, not yet confirmed by the owner:
+
+- Free space is not checked. The console has no `statfs`, so the adapter assumes ample space and relies on the snapshot write to fail on a full disk.
+- `status` reads the last recovery record, not the live database.
+- `restore` covers only the last recorded batch.
+- Snapshots are not pruned yet.
+- The operation id is `apply-<epoch>`.
+
+Open parts of #211: the ownership ledger that sets `owned`, and the console run.
 
 ## Reconcile on a timer (issue #214)
 

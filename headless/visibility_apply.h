@@ -78,6 +78,7 @@ enum class Result {
     commit_failed,
     verify_failed,
     journal_mode_changed,
+    database_replaced,
 };
 
 struct BatchJournal {
@@ -85,6 +86,7 @@ struct BatchJournal {
     std::string snapshot;
     std::string operation;
     std::vector<Change> changes;
+    std::string identity;
 };
 
 class Store {
@@ -103,6 +105,7 @@ public:
     virtual bool UpdateVisible(const Change& change, int& changed) = 0;
     virtual bool Commit() = 0;
     virtual void Rollback() = 0;
+    virtual std::string Identity() { return {}; }
 };
 
 namespace detail {
@@ -183,6 +186,7 @@ inline std::string SerializeBatch(const BatchJournal& journal) {
     text += "database=" + journal.database + "\n";
     text += "snapshot=" + journal.snapshot + "\n";
     text += "operation=" + journal.operation + "\n";
+    if (!journal.identity.empty()) text += "identity=" + journal.identity + "\n";
     for (const Change& change : journal.changes)
         text += "change=" + change.suffix + "|" + change.title_id + "|" +
                 std::to_string(change.from) + "|" + std::to_string(change.to) + "\n";
@@ -209,7 +213,13 @@ inline bool ParseBatch(std::string_view text, BatchJournal& journal) {
     parsed.database = std::string(database);
     parsed.snapshot = std::string(snapshot);
     parsed.operation = std::string(operation);
-    for (std::size_t i = 4; i + 1 < lines.size(); ++i) {
+    std::size_t next = 4;
+    std::string_view identity;
+    if (detail::Field(lines[next], "identity=", identity)) {
+        parsed.identity = std::string(identity);
+        ++next;
+    }
+    for (std::size_t i = next; i + 1 < lines.size(); ++i) {
         std::string_view value;
         Change change;
         if (!detail::Field(lines[i], "change=", value) || !detail::ParseChange(value, change))
@@ -378,7 +388,8 @@ inline BatchReport ApplyBatch(Store& store, const BatchInput& input) {
         report.result = Result::snapshot_failed;
         return report;
     }
-    const BatchJournal journal{input.database, report.snapshot, input.operation, plan.changes};
+    const BatchJournal journal{input.database, report.snapshot, input.operation, plan.changes,
+                               store.Identity()};
     if (!store.WriteJournal(journal)) {
         report.result = Result::journal_failed;
         return report;
@@ -400,6 +411,10 @@ inline BatchReport RestoreOperation(Store& store, const BatchJournal& journal) {
         return report;
     }
     detail::LockGuard guard(store);
+    if (!journal.identity.empty() && store.Identity() != journal.identity) {
+        report.result = Result::database_replaced;
+        return report;
+    }
     std::vector<Observed> observed = detail::Identities(journal.changes);
     if (!detail::ObserveRows(store, observed)) {
         report.result = Result::observe_failed;

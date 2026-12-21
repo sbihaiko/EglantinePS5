@@ -3,15 +3,19 @@
 #include "../visibility_scan.h"
 #include "../visibility_measure.h"
 #include "../visibility_write.h"
+#include "apply_once.h"
 #include "env_files.h"
 #include "inspect.h"
+#include "plan_inputs.h"
 #include "sheet_elf.h"
 #include "sheet_ps5.h"
 #include "single_write.h"
 #include "switch.h"
+#include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
@@ -60,6 +64,72 @@ int RunMeasureMode()
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityMeasure::kDetachSwitch)));
 }
 
+Eden::TileFilter::ApplyOptions ApplyOptionsFromEnv()
+{
+    const char* const database = std::getenv(Eden::TileFilter::kDatabaseSwitch);
+    const char* const output = std::getenv(Eden::TileFilter::kOutputSwitch);
+    const char* const cache = std::getenv(Eden::TileFilter::kCacheSwitch);
+    const char* const matrix = std::getenv(Eden::TileFilter::kMatrixSwitch);
+    Eden::TileFilter::ApplyOptions options;
+    options.database_path = (database != nullptr && database[0] != '\0')
+                                ? database
+                                : Eden::TileFilter::kDefaultDatabase;
+    options.output_dir = (output != nullptr && output[0] != '\0')
+                             ? output
+                             : Eden::TileFilter::kDefaultOutputDir;
+    options.cache_path = cache != nullptr ? cache : "";
+    options.matrix_path = matrix != nullptr ? matrix : "";
+    return options;
+}
+
+int RunApplyMode(const char* command)
+{
+    if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch))) {
+        std::fprintf(stderr, "tile-filter: apply is off (set %s=1 to apply)\n",
+                     Eden::TileFilter::kApplySwitch);
+        return 0;
+    }
+    Eden::TileFilter::ApplyOptions options = ApplyOptionsFromEnv();
+    mkdir(options.output_dir.c_str(), 0777);
+    if (std::strcmp(command, Eden::TileFilter::kStatusMode) == 0)
+        return Eden::TileFilter::RunStatus(options);
+    if (std::strcmp(command, Eden::TileFilter::kDisableMode) == 0)
+        return Eden::TileFilter::RunDisable(options);
+    if (std::strcmp(command, Eden::TileFilter::kRestoreMode) == 0) {
+        const char* const operation = std::getenv(Eden::TileFilter::kOperationSwitch);
+        if (operation == nullptr || operation[0] == '\0') {
+            std::fprintf(stderr, "tile-filter: restore needs %s\n", Eden::TileFilter::kOperationSwitch);
+            return 2;
+        }
+        return Eden::TileFilter::RunApplyRestore(options, operation);
+    }
+    const char* const catalog_path = std::getenv(Eden::TileFilter::kCatalogSwitch);
+    Eden::VisibilityScan::Catalog catalog;
+    std::string catalog_text;
+    if (catalog_path == nullptr || !Eden::TileFilter::ReadText(catalog_path, catalog_text) ||
+        !Eden::VisibilityScan::ParseCatalog(catalog_text, catalog)) {
+        std::fprintf(stderr, "tile-filter: apply refused: catalog unreadable\n");
+        return 1;
+    }
+    std::string csv;
+    if (options.cache_path.empty() || !Eden::TileFilter::ReadText(options.matrix_path, csv)) {
+        std::fprintf(stderr, "tile-filter: apply refused: matrix or cache path unset or unreadable\n");
+        return 1;
+    }
+    const Eden::VisibilityMatrix::Result parsed = Eden::VisibilityMatrix::Parse(csv);
+    if (!parsed.ok) {
+        std::fprintf(stderr, "tile-filter: apply refused: matrix rejected: %s\n",
+                     Eden::VisibilityMatrix::ErrorName(parsed.error));
+        return 1;
+    }
+    options.operation = "apply-" + std::to_string(static_cast<long long>(std::time(nullptr)));
+    const Eden::VisibilityPlan::Mapping mapping = Eden::TileFilter::MapMatrix(
+        catalog, parsed.matrix,
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch)),
+        Eden::TileFilter::kForwarderRoot);
+    return Eden::TileFilter::RunApplyOnce(options, mapping, catalog.users);
+}
+
 int RunFetchMode(const char* elf_path)
 {
     std::string elf_sha256;
@@ -98,6 +168,12 @@ int main(int argc, char** argv)
     }
     if (std::strcmp(mode, Eden::TileFilter::kMeasureMode) == 0) {
         return RunMeasureMode();
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kApplyOnceMode) == 0 ||
+        std::strcmp(mode, Eden::TileFilter::kStatusMode) == 0 ||
+        std::strcmp(mode, Eden::TileFilter::kDisableMode) == 0 ||
+        std::strcmp(mode, Eden::TileFilter::kRestoreMode) == 0) {
+        return RunApplyMode(mode);
     }
     if (std::strcmp(mode, Eden::TileFilter::kInspectMode) != 0) {
         std::fprintf(stderr, "tile-filter: unsupported EDEN_TILE_FILTER mode: %s\n", mode);

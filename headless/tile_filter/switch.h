@@ -38,5 +38,20 @@ inline constexpr const char* kWriteLogFile = "visibility-write.log";
 // and EDEN_VISIBILITY_WRITE are both on. It logs to its own file in the output directory.
 inline constexpr const char* kMeasureMode = "measure";
 inline constexpr const char* kMeasureLogFile = "visibility-measure.log";
+// The apply-once command (spec #195, issue #239) runs only when EDEN_VISIBILITY_APPLY is 1, read once
+// at start. The matrix export is read from EDEN_VISIBILITY_MATRIX_FILE and cached at EDEN_VISIBILITY_CSV.
+// restore takes its operation from EDEN_TILE_FILTER_OPERATION.
+inline constexpr const char* kApplySwitch = "EDEN_VISIBILITY_APPLY";
+inline constexpr const char* kMatrixSwitch = "EDEN_VISIBILITY_MATRIX_FILE";
+inline constexpr const char* kOperationSwitch = "EDEN_TILE_FILTER_OPERATION";
+inline constexpr const char* kApplyOnceMode = "apply-once";
+inline constexpr const char* kStatusMode = "status";
+inline constexpr const char* kDisableMode = "disable";
+inline constexpr const char* kRestoreMode = "restore";
+inline constexpr const char* kApplyRecordFile = "apply-record.txt";
+inline constexpr const char* kApplySentinelFile = "apply-disabled";
+inline constexpr const char* kApplyLockFile = "apply.lock";
+inline constexpr const char* kApplyLogFile = "apply.log";
+inline constexpr const char* kApplySnapshotPrefix = "apply-snapshot-";
 
 } // namespace Eden::TileFilter

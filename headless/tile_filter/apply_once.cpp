@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "apply_once.h"
+#include "plan_inputs.h"
+#include "tile_files.h"
+#include "../visibility_apply.h"
+
+#include <fcntl.h>
+#include <sqlite3.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Eden::TileFilter {
+namespace {
+
+namespace VA = Eden::VisibilityApply;
+namespace VW = Eden::VisibilityWrite;
+
+constexpr int kBusyTimeoutMs = 5000;
+constexpr int kLockPollMs = 50;
+// The console has no statfs, so free space reads as ample. The snapshot write still fails on a full disk.
+constexpr std::uint64_t kUnknownFreeBytes = std::uint64_t{1} << 40;
+
+std::string Join(const std::string& directory, const char* name) {
+    return directory + "/" + name;
+}
+
+bool FileExists(const std::string& path) {
+    struct stat info {};
+    return stat(path.c_str(), &info) == 0;
+}
+
+void Report(const ApplyOptions& options, const std::vector<std::string>& lines) {
+    for (const std::string& line : lines)
+        std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    std::FILE* file = std::fopen(Join(options.output_dir, kApplyLogFile).c_str(), "ab");
+    if (file == nullptr)
+        return;
+    for (const std::string& line : lines)
+        std::fprintf(file, "%s\n", line.c_str());
+    std::fclose(file);
+}
+
+const char* ResultName(VA::Result result) {
+    switch (result) {
+    case VA::Result::ok: return "ok";
+    case VA::Result::disabled: return "disabled";
+    case VA::Result::stopped_by_sentinel: return "stopped_by_sentinel";
+    case VA::Result::lock_timeout: return "lock_timeout";
+    case VA::Result::observe_failed: return "observe_failed";
+    case VA::Result::conflict: return "conflict";
+    case VA::Result::no_space: return "no_space";
+    case VA::Result::cache_failed: return "cache_failed";
+    case VA::Result::snapshot_failed: return "snapshot_failed";
+    case VA::Result::journal_failed: return "journal_failed";
+    case VA::Result::transaction_failed: return "transaction_failed";
+    case VA::Result::revalidate_failed: return "revalidate_failed";
+    case VA::Result::rows_changed_mismatch: return "rows_changed_mismatch";
+    case VA::Result::commit_failed: return "commit_failed";
+    case VA::Result::verify_failed: return "verify_failed";
+    case VA::Result::journal_mode_changed: return "journal_mode_changed";
+    case VA::Result::database_replaced: return "database_replaced";
+    }
+    return "unknown";
+}
+
+class ApplyStore final : public VA::Store {
+public:
+    ApplyStore(std::string database, std::string output_dir, std::string cache_path)
+        : database_(std::move(database)), output_dir_(std::move(output_dir)),
+          cache_path_(std::move(cache_path)) {}
+
+    ~ApplyStore() override {
+        ReleaseLock();
+        if (db_ != nullptr)
+            sqlite3_close(db_);
+    }
+
+    ApplyStore(const ApplyStore&) = delete;
+    ApplyStore& operator=(const ApplyStore&) = delete;
+
+    bool Open() {
+        if (sqlite3_open_v2(database_.c_str(), &db_, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_busy_timeout(db_, kBusyTimeoutMs);
+        return true;
+    }
+
+    // The POSIX record lock releases when the file closes, so a process that exits frees it.
+    bool AcquireLock(int timeout_ms) override {
+        lock_fd_ = open(Join(output_dir_, kApplyLockFile).c_str(), O_RDWR | O_CREAT, 0644);
+        if (lock_fd_ < 0)
+            return false;
+        int waited_ms = 0;
+        for (;;) {
+            struct flock lock {};
+            lock.l_type = F_WRLCK;
+            lock.l_whence = SEEK_SET;
+            if (fcntl(lock_fd_, F_SETLK, &lock) == 0)
+                return true;
+            if ((errno != EAGAIN && errno != EACCES) || waited_ms >= timeout_ms)
+                break;
+            sqlite3_sleep(kLockPollMs);
+            waited_ms += kLockPollMs;
+        }
+        close(lock_fd_);
+        lock_fd_ = -1;
+        return false;
+    }
+
+    void ReleaseLock() override {
+        if (lock_fd_ < 0)
+            return;
+        close(lock_fd_);
+        lock_fd_ = -1;
+    }
+
+    bool SentinelPresent() override { return FileExists(Join(output_dir_, kApplySentinelFile)); }
+
+    bool ReadSpace(std::uint64_t& free_bytes, std::uint64_t& database_bytes) override {
+        struct stat info {};
+        if (stat(database_.c_str(), &info) != 0)
+            return false;
+        free_bytes = kUnknownFreeBytes;
+        database_bytes = static_cast<std::uint64_t>(info.st_size);
+        return true;
+    }
+
+    bool JournalMode(std::string& mode) override {
+        sqlite3_stmt* statement = nullptr;
+        bool ok = sqlite3_prepare_v2(db_, "PRAGMA journal_mode", -1, &statement, nullptr) == SQLITE_OK &&
+                  sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_text(statement, 0) != nullptr;
+        if (ok)
+            mode = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
+        sqlite3_finalize(statement);
+        return ok;
+    }
+
+    // An invalid target is left to the planner, which reports it as a conflict.
+    bool Observe(const std::string& suffix, const std::string& title_id, VA::Observed& observed) override {
+        VW::Target target;
+        if (VW::ValidateTarget(suffix, title_id, target) != VW::TargetError::none)
+            return true;
+        const std::string sql = VW::SelectSql(target);
+        sqlite3_stmt* statement = nullptr;
+        if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
+            sqlite3_finalize(statement);
+            return false;
+        }
+        sqlite3_bind_text(statement, 1, title_id.c_str(), -1, SQLITE_TRANSIENT);
+        std::vector<int> values;
+        int rc = SQLITE_OK;
+        while ((rc = sqlite3_step(statement)) == SQLITE_ROW)
+            values.push_back(sqlite3_column_type(statement, 0) == SQLITE_NULL
+                                 ? -1
+                                 : sqlite3_column_int(statement, 0));
+        sqlite3_finalize(statement);
+        if (rc != SQLITE_DONE)
+            return false;
+        observed.rows = static_cast<int>(values.size());
+        observed.visible = values.size() == 1 ? values[0] : -1;
+        return true;
+    }
+
+    bool WriteCache(const std::string& csv) override { return WriteDurable(cache_path_, csv); }
+
+    bool Snapshot(std::string& snapshot_path) override {
+        snapshot_path = output_dir_ + "/" + kApplySnapshotPrefix +
+                        std::to_string(static_cast<long long>(std::time(nullptr))) + ".db";
+        return WriteSnapshot(db_, snapshot_path);
+    }
+
+    bool WriteJournal(const VA::BatchJournal& journal) override {
+        return WriteDurable(Join(output_dir_, kApplyRecordFile), VA::SerializeBatch(journal));
+    }
+
+    bool Begin() override { return ExecOk(db_, "BEGIN IMMEDIATE"); }
+
+    bool UpdateVisible(const VA::Change& change, int& changed) override {
+        VW::Target target;
+        if (VW::ValidateTarget(change.suffix, change.title_id, target) != VW::TargetError::none)
+            return false;
+        const std::string sql = VW::UpdateSql(target);
+        sqlite3_stmt* statement = nullptr;
+        if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
+            sqlite3_finalize(statement);
+            return false;
+        }
+        sqlite3_bind_int(statement, 1, change.to);
+        sqlite3_bind_text(statement, 2, target.title_id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(statement, 3, change.from);
+        const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+        sqlite3_finalize(statement);
+        changed = sqlite3_changes(db_);
+        return ok;
+    }
+
+    bool Commit() override { return ExecOk(db_, "COMMIT"); }
+
+    void Rollback() override { ExecOk(db_, "ROLLBACK"); }
+
+    std::string Identity() override { return FileIdentity(database_); }
+
+private:
+    std::string database_;
+    std::string output_dir_;
+    std::string cache_path_;
+    sqlite3* db_ = nullptr;
+    int lock_fd_ = -1;
+};
+
+} // namespace
+
+int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
+                 const std::vector<std::string>& users) {
+    std::vector<std::string> lines;
+    lines.push_back("TILE_FILTER apply operation=" + options.operation +
+                    " database=" + options.database_path);
+    ApplyStore store(options.database_path, options.output_dir, options.cache_path);
+    if (store.SentinelPresent()) {
+        lines.push_back("TILE_FILTER apply result=stopped_by_sentinel");
+        Report(options, lines);
+        return 1;
+    }
+    std::string csv;
+    if (!ReadText(options.matrix_path, csv)) {
+        lines.push_back("TILE_FILTER apply result=matrix_unreadable");
+        Report(options, lines);
+        return 1;
+    }
+    std::string cached_text;
+    VisibilityMatrix::Result cached{};
+    if (ReadText(options.cache_path, cached_text))
+        cached = VisibilityMatrix::Parse(cached_text);
+    if (!store.Open()) {
+        lines.push_back("TILE_FILTER apply result=open_failed");
+        Report(options, lines);
+        return 1;
+    }
+    const VA::OnceReport report =
+        VA::ApplyOnce(store, csv, cached.ok ? &cached.matrix : nullptr, mapping, users,
+                      options.database_path, options.operation, true);
+    if (report.error != VisibilityMatrix::Error::none) {
+        lines.push_back(std::string("TILE_FILTER apply result=rejected error=") +
+                        VisibilityMatrix::ErrorName(report.error));
+        Report(options, lines);
+        return 1;
+    }
+    lines.push_back(std::string("TILE_FILTER apply result=") + ResultName(report.batch.result) +
+                    " revision=" + std::to_string(report.generation) +
+                    " changes=" + std::to_string(report.batch.changes.size()) +
+                    " noop=" + (report.batch.noop ? "yes" : "no") + " snapshot=" + report.batch.snapshot);
+    for (const VA::ConflictRow& row : report.batch.conflicts)
+        lines.push_back("TILE_FILTER apply conflict=" + row.suffix + "|" + row.title_id + "|" +
+                        VA::ConflictName(row.conflict));
+    Report(options, lines);
+    return report.batch.result == VA::Result::ok ? 0 : 1;
+}
+
+int RunStatus(const ApplyOptions& options) {
+    std::vector<std::string> lines;
+    lines.push_back(std::string("TILE_FILTER status sentinel=") +
+                    (FileExists(Join(options.output_dir, kApplySentinelFile)) ? "present" : "absent"));
+    std::string text;
+    if (!ReadText(Join(options.output_dir, kApplyRecordFile), text)) {
+        lines.push_back("TILE_FILTER status last_record=none");
+        Report(options, lines);
+        return 0;
+    }
+    VA::BatchJournal journal;
+    if (!VA::ParseBatch(text, journal)) {
+        lines.push_back("TILE_FILTER status last_record=unreadable");
+        Report(options, lines);
+        return 1;
+    }
+    lines.push_back("TILE_FILTER status last_record=" + journal.operation +
+                    " snapshot=" + journal.snapshot);
+    std::map<std::string, int> rows_set;
+    for (const VA::Change& change : journal.changes) {
+        ++rows_set[change.suffix];
+        lines.push_back("TILE_FILTER status change user=" + change.suffix +
+                        " title_id=" + change.title_id + " from=" + std::to_string(change.from) +
+                        " to=" + std::to_string(change.to));
+    }
+    for (const auto& [user, count] : rows_set)
+        lines.push_back("TILE_FILTER status user=" + user + " rows_set=" + std::to_string(count));
+    Report(options, lines);
+    return 0;
+}
+
+int RunDisable(const ApplyOptions& options) {
+    const bool ok = WriteDurable(Join(options.output_dir, kApplySentinelFile), "disabled\n");
+    Report(options, {ok ? "TILE_FILTER disable sentinel=created" : "TILE_FILTER disable result=failed"});
+    return ok ? 0 : 1;
+}
+
+int RunApplyRestore(const ApplyOptions& options, const std::string& operation) {
+    std::vector<std::string> lines;
+    std::string text;
+    VA::BatchJournal journal;
+    if (!ReadText(Join(options.output_dir, kApplyRecordFile), text) || !VA::ParseBatch(text, journal)) {
+        lines.push_back("TILE_FILTER restore result=no_record");
+        Report(options, lines);
+        return 1;
+    }
+    if (journal.operation != operation) {
+        lines.push_back("TILE_FILTER restore result=operation_mismatch operation=" + operation +
+                        " recorded=" + journal.operation);
+        Report(options, lines);
+        return 1;
+    }
+    lines.push_back("TILE_FILTER restore operation=" + journal.operation +
+                    " database=" + journal.database);
+    ApplyStore store(journal.database, options.output_dir, options.cache_path);
+    if (!store.Open()) {
+        lines.push_back("TILE_FILTER restore result=open_failed");
+        Report(options, lines);
+        return 1;
+    }
+    const VA::BatchReport report = VA::RestoreOperation(store, journal);
+    lines.push_back(std::string("TILE_FILTER restore result=") + ResultName(report.result) +
+                    " changes=" + std::to_string(report.changes.size()) +
+                    " noop=" + (report.noop ? "yes" : "no"));
+    for (const VA::ConflictRow& row : report.conflicts)
+        lines.push_back("TILE_FILTER restore conflict=" + row.suffix + "|" + row.title_id + "|" +
+                        VA::ConflictName(row.conflict));
+    Report(options, lines);
+    return report.result == VA::Result::ok ? 0 : 1;
+}
+
+} // namespace Eden::TileFilter
