@@ -56,14 +56,21 @@ Run one case at a time. Start with `baseline`. Repeat the procedure for each tri
 table below.
 
 1. Confirm that the test row holds `visible = 1`. Use the existing inspect or read path.
-2. Set the switches in the table above in `/data/eglantineps5/env.txt`. Use `EDEN_VISIBILITY_MEASURE_CASE=baseline` for the first run.
+2. Set the switches in the table above in `/data/eglantineps5/env.txt`. Set `EDEN_VISIBILITY_MEASURE_DETACH=1`
+   and `EDEN_VISIBILITY_MEASURE_DELAY_S=<seconds>`, from `0` to `600`. Use `EDEN_VISIBILITY_MEASURE_CASE=baseline`
+   for the first run.
 3. Start `/data/homebrew/PPSA98515/tile-filter.elf` by hand through Ariel `exec`. Do not use `hbldr`.
-4. Start the trigger for the case within the first 30 seconds of the window. Record the wall-clock time of the trigger. The `baseline` case has no trigger.
-5. Wait until the payload exits. The window is 60 seconds. Exit code `0` means the row was restored.
+   With detach on, `exec` returns at once and releases the Ariel gate. The run continues in the background.
+4. Start the trigger for the case after the delay has passed, within the first 30 seconds of the window.
+   The delay starts when `exec` returns. Record the wall-clock time of the trigger. The `baseline` case has no trigger.
+5. Wait until `visibility-measure.log` holds the line `TILE_FILTER measure exit=`. The window is 60 seconds
+   after the delay. `exit=0` means the row was restored. A refusal before detach shows as the `exec` result
+   and a `refused_delay` line, with no `exit=` line.
 6. Pull `visibility-measure.log` and `visibility-write.log` from `/data/eglantineps5/tile-filter` with FTP.
    Keep both files private. They hold the table suffix of a real user. Do not commit them or attach them to an issue.
 7. Copy only the result values into the slots below. Do not copy the user suffix, the title ID or any path.
-8. Set `EDEN_TILE_FILTER=0`. Remove `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` from `env.txt`.
+8. Set `EDEN_TILE_FILTER=0`. Remove `EDEN_VISIBILITY_MEASURE`, `EDEN_VISIBILITY_WRITE`,
+   `EDEN_VISIBILITY_MEASURE_DETACH` and `EDEN_VISIBILITY_MEASURE_DELAY_S` from `env.txt`.
 9. Repeat from step 1 for the next case.
 
 ## Results

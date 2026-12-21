@@ -52,6 +52,8 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_WRITE_TITLE` | yes | unset | the forwarder title ID of the one tile, for example `PPSA99200` |
 | `EDEN_VISIBILITY_MEASURE` | yes | unset (off) | unset, empty or `0`: `measure` does nothing; any other value, with `EDEN_VISIBILITY_WRITE` on: `measure` runs the writer measurement (issue #237) |
 | `EDEN_VISIBILITY_MEASURE_CASE` | yes | unset | the case label of one measurement run, up to 32 letters, digits, `-` or `_` |
+| `EDEN_VISIBILITY_MEASURE_DELAY_S` | yes | `0` | whole seconds from `0` to `600`, the wait before `measure` reads the row; unset or empty is `0`; any other value, or a value above `600`, refuses the run with exit 2 and logs `result=refused_delay` |
+| `EDEN_VISIBILITY_MEASURE_DETACH` | yes | unset (off) | unset, empty or `0`: `measure` runs in the exec session; any other value: `measure` forks, the parent exits `0` at once, and the child runs in a new session with stdout and stderr in `visibility-measure.log`; the child logs `TILE_FILTER measure pid=<pid>` and a final `TILE_FILTER measure exit=<code>` line |
 
 The payload applies the same `env.txt` files as the app, in the same order, before it reads the
 switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
