@@ -172,3 +172,8 @@ Findings:
 - The forwarder sweep is the only trigger that changed the file stamps more than the mode's own write. It removed the
   tile (`writer_changes=5`). It caused one busy read and one busy probe. A writer that retries on busy is enough.
 - The mode saw no `locked` result and no `other` result in any case.
+
+Registration value. A second pass registered a title that `app.db` did not hold, with a new title ID. ShadowMountPlus logged
+`[REG] Installed NEW!`. A read-only copy of `app.db` showed `visible=1` for both test users in the new row. A tile
+that returns under a known title ID gets `[REG] Skip (already present in app.db)` and keeps its row. The row of a
+removed tile stays in `app.db`. So a new title starts visible for every user, and the next poll of the filter must hide it.
