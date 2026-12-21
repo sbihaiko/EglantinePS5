@@ -4,8 +4,8 @@ This spike finds three facts on the console. It finds which component writes `ap
 It finds whether a registration resets the `visible` value of a tile. It finds how SQLite locking
 behaves while the live writers run. The spike uses one test row. It restores that row at the end.
 
-**Current status.** The measurement mode exists. Its host check runs in CI. No console session has run
-the mode. Every result slot below reads `not yet measured`. The console run belongs to the owner.
+**Current status.** The baseline case ran on the console on 2026-12-21 (firmware 11.20). The trigger cases
+are not measured yet. The section "Console run of 2026-12-21" below says why.
 
 ## What the repository holds
 
@@ -74,7 +74,7 @@ Fill one row for each case. Use the summary line from `visibility-measure.log`.
 
 | Case label | Trigger | Stamp change at (ms) | Trigger time | Writer named | Result |
 |---|---|---|---|---|---|
-| `baseline` | none | not yet measured | not applicable | not yet measured | not yet measured |
+| `baseline` | none | only the mode's own write (`writer_changes=1`) | not applicable | none | pass |
 | `shadowmountplus-registration` | ShadowMountPlus registration | not yet measured | not yet measured | not yet measured | not yet measured |
 | `forwarder-sweep` | EglantinePS5 forwarder sweep | not yet measured | not yet measured | not yet measured | not yet measured |
 | `recreated-tile` | recreated tile | not yet measured | not yet measured | not yet measured | not yet measured |
@@ -84,7 +84,7 @@ Fill one row for each case. Use the summary line from `visibility-measure.log`.
 
 | Case label | `changes` | `resets_to_visible` | Reset seen at (ms) | Result |
 |---|---|---|---|---|
-| `baseline` | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | 0 | 0 | not applicable | pass |
 | `shadowmountplus-registration` | not yet measured | not yet measured | not yet measured | not yet measured |
 | `forwarder-sweep` | not yet measured | not yet measured | not yet measured | not yet measured |
 | `recreated-tile` | not yet measured | not yet measured | not yet measured | not yet measured |
@@ -94,7 +94,7 @@ Fill one row for each case. Use the summary line from `visibility-measure.log`.
 
 | Case label | `read_busy` | `read_locked` | `read_other` | `lock_probes` | `lock_ok` | `lock_busy` | `lock_locked` | Result |
 |---|---|---|---|---|---|---|---|---|
-| `baseline` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | 0 | 0 | 0 | 60 | 60 | 0 | 0 | pass |
 | `shadowmountplus-registration` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
 | `forwarder-sweep` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
 | `recreated-tile` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
@@ -104,10 +104,39 @@ Fill one row for each case. Use the summary line from `visibility-measure.log`.
 
 | Case label | `restored visible` | `restored code` | Final `result` line | Result |
 |---|---|---|---|---|
-| `baseline` | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | 1 | 0 | `result=ok` | pass |
 | `shadowmountplus-registration` | not yet measured | not yet measured | not yet measured | not yet measured |
 | `forwarder-sweep` | not yet measured | not yet measured | not yet measured | not yet measured |
 | `recreated-tile` | not yet measured | not yet measured | not yet measured | not yet measured |
 | `title-id-reuse` | not yet measured | not yet measured | not yet measured | not yet measured |
 
 The restored row passes when `restored visible=1`, `restored code=0` and `result=ok`.
+
+## Console run of 2026-12-21
+
+Three windows ran. Each window read the row 240 times and ran 60 lock probes. Each window ended with
+`changes=0`, `resets_to_visible=0`, `read_busy=0`, `lock_busy=0`, `lock_locked=0`, `restored visible=1`,
+`restored code=0` and `result=ok`. Only the baseline window counts as a measured case.
+
+1. `baseline`: no trigger. The only `app.db` stamp change was the mode's own write.
+2. Window labelled `shadowmountplus-registration`: the trigger was a rewrite of the test tile's
+   `sce_sys/icon0.png` with the same bytes. ShadowMountPlus did not register the tile again. Its log shows
+   no install line in the window. So this window is a second baseline, not a registration case.
+3. Window labelled `smp-startup-sync`: the plan was a ShadowMountPlus restart inside the window.
+   Ariel runs one gated command at a time. While the payload ran under `exec`, every `kill` and `exec`
+   for ShadowMountPlus returned `approval_busy`. So the trigger did not run, and this window is a third baseline.
+
+Facts found on the way:
+
+- ShadowMountPlus reloads its `app.db` title list after every `app.db` write. It logs
+  `[DB] loaded app.db title list` about 8 s after each write of the mode. It did not change the row.
+- ShadowMountPlus logs `[REG] Installed NEW!` only for a title that `app.db` does not hold. A rewrite of a
+  registered tile's art does not register it again.
+- A ShadowMountPlus restart through Ariel left the old process as a zombie. The new process did not stay up.
+  The console restarted about 5 minutes later. The cause of that restart is not known. The autoloader then
+  started ShadowMountPlus again. The test row stayed
+  `visible=1` for both test users after the restart. The row was not hidden during that restart, so this is
+  not a reset measurement.
+
+How to measure the trigger cases: start the trigger from a channel other than Ariel `exec`, or give the mode
+a start delay so the trigger runs first. The registration case needs a tile that `app.db` does not hold.
