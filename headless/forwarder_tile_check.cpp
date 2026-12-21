@@ -598,6 +598,13 @@ void CheckRegistration()
     assert(Registered(r, "Zelda.nsp", a));
     assert(Registered(r, "/b/roms/Zelda.nsp", a));
     assert(!Registered(r, "Mario.nsp", a));
+    // A stale folder and a live one share a ROM: the registered one decides.
+    fs::copy(root / id, root / "PPSA99299", fs::copy_options::recursive);
+    fs::remove_all(apps / id);
+    fs::create_directories(apps / "PPSA99299");
+    assert(Registered(r, "Zelda.nsp", a));
+    fs::remove_all(root / "PPSA99299");
+    fs::remove_all(apps / "PPSA99299");
     // Remove deletes an unregistered folder too.
     fs::remove_all(apps / id);
     assert(Remove(r, "Zelda.nsp") == 1);

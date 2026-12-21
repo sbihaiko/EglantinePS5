@@ -575,13 +575,25 @@ bool Exists(const std::string &root, std::string_view rom)
 
 bool Registered(const std::string &root, std::string_view rom, const std::string &apps_root)
 {
-    const std::string folder = FolderFor(root, rom);
-    if (folder.empty())
-        return false;
+    // Any folder of the game that the console registered is enough: a stale folder and a live
+    // one can share a ROM.
     std::error_code ec;
-    if (!fs::is_directory(apps_root, ec))
-        return true;
-    return fs::exists(fs::path{apps_root} / folder, ec);
+    for (const fs::directory_entry &entry : fs::directory_iterator(root, ec))
+    {
+        std::string json;
+        std::error_code is_dir_ec;
+        if (!entry.is_directory(is_dir_ec) || !ReadFile(entry.path() / "forwarder.json", json) ||
+            !IsForwarderFor(json, rom))
+            continue;
+        std::error_code apps_ec;
+        if (!fs::is_directory(apps_root, apps_ec))
+            return true; // the sandbox hides apps_root: the folder alone decides
+        std::error_code exists_ec;
+        const bool registered = fs::exists(fs::path{apps_root} / entry.path().filename(), exists_ec);
+        if (exists_ec || registered)
+            return true; // an unreadable answer counts as registered, never as a regression
+    }
+    return false;
 }
 
 int Remove(const std::string &root, std::string_view rom)
