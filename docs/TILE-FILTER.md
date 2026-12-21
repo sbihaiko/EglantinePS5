@@ -323,6 +323,8 @@ The host check covers:
    the text. It does not run the ELF.
 12. The write refuses the recovery tool title `PPSA98515`, so the recovery tool stays visible.
 13. A corrupt cached matrix does not activate, so no row is written from it.
+14. Two tiles that share a title ID go through `Resolve`, `Plan` and apply-once. The apply path never observes
+   or writes that title ID, and the other tile still hides.
 
 These checks run against the current logic. They lock the existing behaviour and needed no code change.
 
@@ -332,8 +334,9 @@ The host check does not cover these points, and the console runs must cover them
   shows the replaced file.
 - Forwarder recreation and a sweep that resets `visible`: the reconcile section covers the timer, not the
   console run.
-- Autoload disabled: the apply-once adapter does not exist yet, so the drill runs the write and the restore only.
-- Recovery through the restore ELF after a killed daemon and after a disabled build.
+- Autoload disabled on the console: the apply-once adapter has a host check (`headless/visibility_apply_adapter_check.cpp`),
+  but no console run has checked it with autoload disabled.
+- Recovery through the restore ELF after a killed daemon and after a disabled build (owner steps 10 to 17).
 - Disk-full and SQLite contention on the console, not in a fixture.
 
 **Decision needed from the owner.** The restore takes a snapshot first, so a disk-full state blocks the
@@ -352,3 +355,17 @@ disk is full.
 7. Start the restore ELF a second time. Check that it refuses with no journal and that the tile stays visible.
 8. Set `EDEN_TILE_FILTER=0` and `EDEN_VISIBILITY_WRITE=0` after the run, so the payload stays off by default.
 9. Pull `visibility-write.log` and `visibility-write.journal.retired` to the host with FTP. Keep both private.
+
+**Owner steps for a killed daemon (criterion 8, not run).** Use the same env.txt as steps 1 and 2.
+
+10. Start `/data/homebrew/PPSA98515/tile-filter.elf` by hand through Ariel `exec`, with autoload disabled.
+11. Reset the console while the write runs, after `visibility-write.journal` appears on the console and before the log shows `commit`.
+12. Wait for the console to boot to the Home screen. Check that the test tile is visible or hidden, and note which.
+13. Start `/data/homebrew/PPSA98515/tile-filter-restore.elf` by hand through Ariel `exec`. Wait for exit code `0`.
+14. Check that the test tile is visible for the test user. Check that `visibility-write.journal.retired` exists.
+
+**Owner steps for a disabled build (criterion 9, not run).** Use the same env.txt as steps 1 and 2.
+
+15. Write the test tile hidden with steps 3 and 4 above.
+16. Set `EDEN_TILE_FILTER=0` in env.txt, so the payload stays off, and reboot with autoload disabled.
+17. Start `/data/homebrew/PPSA98515/tile-filter-restore.elf` by hand through Ariel `exec`. Wait for exit code `0`. Check that the test tile is visible again.
