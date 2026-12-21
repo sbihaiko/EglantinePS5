@@ -68,8 +68,11 @@ int RunMeasureMode()
         return 0;
     }
     const char* const case_label = std::getenv(Eden::VisibilityMeasure::kCaseSwitch);
-    return Eden::TileFilter::RunMeasure(WriteOptionsFromEnv(),
-                                        case_label != nullptr ? case_label : "");
+    const char* const delay = std::getenv(Eden::VisibilityMeasure::kDelaySwitch);
+    return Eden::TileFilter::RunMeasure(
+        WriteOptionsFromEnv(), case_label != nullptr ? case_label : "",
+        delay != nullptr ? delay : "",
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityMeasure::kDetachSwitch)));
 }
 
 int RunFetchMode(const char* elf_path)

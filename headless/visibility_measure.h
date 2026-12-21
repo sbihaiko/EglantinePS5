@@ -12,6 +12,9 @@ namespace Eden::VisibilityMeasure {
 
 inline constexpr const char* kSwitch = "EDEN_VISIBILITY_MEASURE";
 inline constexpr const char* kCaseSwitch = "EDEN_VISIBILITY_MEASURE_CASE";
+inline constexpr const char* kDelaySwitch = "EDEN_VISIBILITY_MEASURE_DELAY_S";
+inline constexpr const char* kDetachSwitch = "EDEN_VISIBILITY_MEASURE_DETACH";
+inline constexpr int kMaxDelayS = 600;
 inline constexpr long long kWindowMs = 60000;
 inline constexpr long long kIntervalMs = 250;
 inline constexpr int kLockProbeEvery = 4;
@@ -50,7 +53,18 @@ inline bool ValidCaseLabel(std::string_view label) {
     return true;
 }
 
-inline bool ParseDelaySeconds(std::string_view, int&) { return false; }
+// An empty value is no delay. Otherwise the value holds only decimal digits and stays at most kMaxDelayS.
+inline bool ParseDelaySeconds(std::string_view value, int& seconds) {
+    seconds = 0;
+    long long total = 0;
+    for (char c : value) {
+        if (c < '0' || c > '9') return false;
+        total = total * 10 + (c - '0');
+        if (total > kMaxDelayS) return false;
+    }
+    seconds = static_cast<int>(total);
+    return true;
+}
 
 class Tally {
 public:

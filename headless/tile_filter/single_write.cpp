@@ -26,6 +26,9 @@ constexpr int kBackupPagesPerStep = 256;
 constexpr int kBackupMaxBusySteps = 150;
 constexpr int kBackupBusySleepMs = 100;
 
+// Set once a detached measure run points stdout at the measure log, so its lines are not written twice.
+bool g_stdout_is_log = false;
+
 std::string DirectoryOf(const std::string& path) {
     const std::size_t slash = path.rfind('/');
     if (slash == std::string::npos)
@@ -83,9 +86,11 @@ bool ReadFile(const std::string& path, std::string& text) {
 
 void AppendLogTo(const std::string& output_dir, const char* file_name,
                  const std::vector<std::string>& lines) {
-    for (const std::string& line : lines)
-        std::printf("%s\n", line.c_str());
-    std::fflush(stdout);
+    if (!g_stdout_is_log) {
+        for (const std::string& line : lines)
+            std::printf("%s\n", line.c_str());
+        std::fflush(stdout);
+    }
     std::FILE* file = std::fopen((output_dir + "/" + file_name).c_str(), "ab");
     if (file == nullptr)
         return;
@@ -332,6 +337,34 @@ long long WallClockMs() {
         .count();
 }
 
+// The parent exits 0 at once. The child returns in a new session with stdout and stderr in the measure log.
+bool DetachToLog(const std::string& output_dir) {
+    const std::string log_path = output_dir + "/" + kMeasureLogFile;
+    const int probe = open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (probe < 0)
+        return false;
+    close(probe);
+    std::fflush(stdout);
+    std::fflush(stderr);
+    const pid_t child = fork();
+    if (child < 0)
+        return false;
+    if (child > 0)
+        _exit(0);
+    setsid();
+    const int log = open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    const int null = open("/dev/null", O_RDONLY);
+    if (log < 0 || null < 0)
+        _exit(1);
+    dup2(null, STDIN_FILENO);
+    dup2(log, STDOUT_FILENO);
+    dup2(log, STDERR_FILENO);
+    close(null);
+    close(log);
+    g_stdout_is_log = true;
+    return true;
+}
+
 std::string ReportFields(const VW::Report& report, const std::string& journal_path) {
     return " old_visible=" + std::to_string(report.old_visible) +
            " read_back=" + std::to_string(report.read_back) +
@@ -392,18 +425,12 @@ int RunRestore(const std::string& output_dir) {
     return report.result == VW::Result::ok ? 0 : 1;
 }
 
-int RunMeasure(const SingleWriteOptions& options, const std::string& case_label) {
-    VW::Target target;
-    const VW::TargetError error = VW::ValidateTarget(options.suffix, options.title_id, target);
-    if (error != VW::TargetError::none) {
-        std::fprintf(stderr, "tile-filter: visibility measure refused: %s\n", TargetErrorName(error));
-        return 2;
-    }
-    if (!VM::ValidCaseLabel(case_label)) {
-        std::fprintf(stderr, "tile-filter: visibility measure refused: bad case label\n");
-        return 2;
-    }
-    mkdir(options.output_dir.c_str(), 0777);
+namespace {
+
+int MeasureRun(const SingleWriteOptions& options, const VW::Target& target,
+               const std::string& case_label, int delay_s) {
+    if (delay_s > 0)
+        sqlite3_sleep(delay_s * 1000);
     MeasureProbe probe(options.database_path);
     if (!probe.Open()) {
         AppendLogTo(options.output_dir, kMeasureLogFile, {"TILE_FILTER measure result=open_failed"});
@@ -444,6 +471,41 @@ int RunMeasure(const SingleWriteOptions& options, const std::string& case_label)
                  tally.Summary(WallClockMs()),
                  std::string("TILE_FILTER measure result=") + (ok ? "ok" : "restore_failed")});
     return ok ? 0 : 1;
+}
+
+} // namespace
+
+int RunMeasure(const SingleWriteOptions& options, const std::string& case_label,
+               const std::string& delay_value, bool detach) {
+    VW::Target target;
+    const VW::TargetError error = VW::ValidateTarget(options.suffix, options.title_id, target);
+    if (error != VW::TargetError::none) {
+        std::fprintf(stderr, "tile-filter: visibility measure refused: %s\n", TargetErrorName(error));
+        return 2;
+    }
+    if (!VM::ValidCaseLabel(case_label)) {
+        std::fprintf(stderr, "tile-filter: visibility measure refused: bad case label\n");
+        return 2;
+    }
+    mkdir(options.output_dir.c_str(), 0777);
+    int delay_s = 0;
+    if (!VM::ParseDelaySeconds(delay_value, delay_s)) {
+        std::fprintf(stderr, "tile-filter: visibility measure refused: bad delay\n");
+        AppendLogTo(options.output_dir, kMeasureLogFile, {"TILE_FILTER measure result=refused_delay"});
+        return 2;
+    }
+    if (!detach)
+        return MeasureRun(options, target, case_label, delay_s);
+    if (!DetachToLog(options.output_dir)) {
+        std::fprintf(stderr, "tile-filter: visibility measure refused: cannot detach\n");
+        return 1;
+    }
+    AppendLogTo(options.output_dir, kMeasureLogFile,
+                {"TILE_FILTER measure pid=" + std::to_string(static_cast<long long>(getpid()))});
+    const int rc = MeasureRun(options, target, case_label, delay_s);
+    AppendLogTo(options.output_dir, kMeasureLogFile,
+                {"TILE_FILTER measure exit=" + std::to_string(rc)});
+    return rc;
 }
 
 } // namespace Eden::TileFilter

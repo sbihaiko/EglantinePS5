@@ -19,7 +19,10 @@ int RunSingleTileWrite(const SingleWriteOptions& options);
 int RunRestore(const std::string& output_dir);
 
 // Writes one row hidden, samples its visible value and the app.db writers for one minute, then restores
-// the row through the journal. The case label names the trigger under test. Returns 0 when the row ends visible.
-int RunMeasure(const SingleWriteOptions& options, const std::string& case_label);
+// the row through the journal. The case label names the trigger under test. The delay value (0 to 600
+// seconds, empty for none) waits before the row is read. With detach, the parent exits 0 at once and the
+// child logs its pid and exit code to the measure log. Returns 0 when the row ends visible.
+int RunMeasure(const SingleWriteOptions& options, const std::string& case_label,
+               const std::string& delay_value, bool detach);
 
 } // namespace Eden::TileFilter
