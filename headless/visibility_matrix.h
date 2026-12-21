@@ -42,6 +42,19 @@ inline constexpr const char* kSystemColumn = "system_or_core";
 inline constexpr const char* kUserColumnPrefix = "user:";
 inline constexpr char kUserIdSeparator = '|';
 
+// The console names the icon table of a user tbl_iconinfo_<10 decimal digits>, with leading zeros
+// (issue #245). A user ID made only of decimal digits and shorter than 10 digits maps to the
+// zero-padded 10-digit form, so "278477928" and "0278477928" name the same user. Any other ID keeps
+// its value. The matrix, the catalog and the plan read every user ID through this one rule.
+inline constexpr std::size_t kUserIdDigits = 10;
+
+inline std::string CanonicalUserId(std::string_view id) {
+    if (id.empty() || id.size() >= kUserIdDigits) return std::string{id};
+    for (char c : id)
+        if (c < '0' || c > '9') return std::string{id};
+    return std::string(kUserIdDigits - id.size(), '0') + std::string{id};
+}
+
 struct Limits {
     std::size_t max_response_bytes = kMaxResponseBytes;
     std::size_t max_rows = kMaxRows;
@@ -274,7 +287,7 @@ inline std::string_view Trim(std::string_view text) {
 }
 
 // "<display name> | <local user ID>" (issue #231), the form of the owner's sheet:
-//   Atari-1 | 278477916       -> id "278477916", label "Atari-1"
+//   Atari-1 | 278477916       -> id "278477916", label "Atari-1" (Parse pads it to "0278477916")
 // The ID is after the last "|". Spaces around "|" are ignored. Both parts must be non-empty.
 inline bool ParsePipeUserHeader(std::string_view cell, std::string& id, std::string& label) {
     const std::size_t bar = cell.rfind(kUserIdSeparator);
@@ -445,6 +458,7 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
             const bool parsed = prefixed ? detail::ParseUserHeader(cell, user.id, user.label)
                                          : detail::ParsePipeUserHeader(cell, user.id, user.label);
             if (!parsed) return fail(Error::malformed_header, 1, "malformed user column header");
+            user.id = CanonicalUserId(user.id);
             if (!seen_user_ids.insert(user.id).second)
                 return fail(Error::duplicate_column, 1, "duplicate user column");
             header_users.push_back(std::move(user));
@@ -587,9 +601,10 @@ inline Activation Activate(std::string_view csv, const Matrix* active,
 // The cell for one game and one user; nullopt when the game or the user is not in the matrix.
 inline std::optional<bool> Visible(const Matrix& matrix, std::string_view game_key,
                                    std::string_view user_id) {
+    const std::string id = CanonicalUserId(user_id);
     std::size_t user_index = matrix.users.size();
     for (std::size_t i = 0; i < matrix.users.size(); ++i) {
-        if (matrix.users[i].id == user_id) {
+        if (matrix.users[i].id == id) {
             user_index = i;
             break;
         }

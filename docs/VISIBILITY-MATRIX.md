@@ -41,6 +41,22 @@ The display name is a label only. The matrix keys a user by the local user ID, s
 label keeps that user's matrix. Two columns with the same local user ID are duplicate columns,
 even when their labels differ or they use different forms.
 
+The console names the icon table of a user `tbl_iconinfo_<ID>`, and the ID has 10 decimal
+digits with leading zeros, for example `tbl_iconinfo_0278477928` (issue #245). The owner's sheet
+can drop the leading zero, as in `Bihaiko | 278477928`. One rule reads every user ID: in the
+matrix header, in a catalog `user` line, and in the console user list of the plan.
+
+| User ID | Read as | Why |
+|---|---|---|
+| `278477928` | `0278477928` | decimal digits, shorter than 10: zero-padded to 10 digits |
+| `0278477928` | `0278477928` | decimal digits, 10 digits: kept |
+| `12345678901` | `12345678901` | decimal digits, longer than 10: kept |
+| `atari-1` | `atari-1` | not only decimal digits: kept |
+
+So `278477928` and `0278477928` name the same user and the same table, and two columns with
+these IDs are duplicate columns. The rule is `VisibilityMatrix::CanonicalUserId` in
+`headless/visibility_matrix.h`.
+
 Every data row has one game. The `game_key` is the stable row key. The `system_or_core` column
 names the console system or the emulator core. A console path or a title ID such as `PPSA99200`
 is not a valid `game_key` and rejects the document.
@@ -157,4 +173,6 @@ clang++-18 -std=c++20 -Wall -Wextra -I headless \
 
 `headless/visibility_matrix_check.cpp` covers each accept case and each reject case, the revision
 mechanism, atomic rejection, the limits, the runtime switch, the template file, both user header
-forms, a document with no final line break, and a fixture shaped like the owner's real export.
+forms, the zero-padded user ID, a document with no final line break, and a fixture shaped like
+the owner's real export. `headless/visibility_plan_check.cpp` plans a sheet header
+`Name | 278477928` against the catalog line `user 0278477928`.

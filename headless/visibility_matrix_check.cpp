@@ -630,7 +630,7 @@ void CheckRealisticExport() {
     assert(result.ok);
     assert(result.matrix.revision == 1);
     assert(result.matrix.users.size() == 4);
-    assert(result.matrix.users[0].id == "278477916");
+    assert(result.matrix.users[0].id == "0278477916");
     assert(result.matrix.users[0].label == "Atari-1");
     assert(result.matrix.games.size() == 4);
     assert(result.matrix.games[0].game_key == "atari-pitfall");

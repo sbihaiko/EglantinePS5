@@ -183,7 +183,7 @@ void CheckStatus() {
     Expect(VA::SerializeStatus(status) ==
                "active_user=1\ndesired_generation=7\napplied_generation=6\n"
                "cache_age_seconds=120\nlast_error=verify_failed\nrestore_available=yes\n"
-               "conflict=1|PPSA99200|persistent_rewrite\n",
+               "conflict=0000000001|PPSA99200|persistent_rewrite\n",
            "status lists the persistent conflict after the existing fields");
 }
 

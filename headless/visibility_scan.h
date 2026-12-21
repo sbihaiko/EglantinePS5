@@ -89,8 +89,9 @@ inline const char* StatusName(VisibilityPlan::Status status) {
 } // namespace detail
 
 // One directive per line: "root <alias> <path>", "user <id>", "game <key> <system> <ROM path>" or
-// "native <key> <title ID>". Blank lines and lines starting with # are ignored. Any other line
-// rejects the catalog. A native title ID is PPSA or CUSA; with allowlist on (EDEN_VISIBILITY_ALLOWLIST,
+// "native <key> <title ID>". A user ID goes through VisibilityMatrix::CanonicalUserId.
+// Blank lines and lines starting with # are ignored. Any other line rejects the catalog.
+// A native title ID is PPSA or CUSA; with allowlist on (EDEN_VISIBILITY_ALLOWLIST,
 // issue #243) it may also be an ID of VisibilityPlan::kAllowlistedTitles.
 inline bool ParseCatalog(std::string_view text, Catalog& out, bool allowlist = false) {
     out = Catalog{};
@@ -115,7 +116,7 @@ inline bool ParseCatalog(std::string_view text, Catalog& out, bool allowlist = f
             out.roots.push_back({std::string{alias}, std::string{path}});
         } else if (verb == "user") {
             if (rest.empty()) return false;
-            out.users.push_back(std::string{rest});
+            out.users.push_back(VisibilityMatrix::CanonicalUserId(rest));
         } else if (verb == "game") {
             const std::size_t second = rest.find(' ');
             if (second == std::string_view::npos) return false;

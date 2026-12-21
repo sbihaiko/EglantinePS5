@@ -91,10 +91,10 @@ bool CreateFixture() {
         return false;
     }
     const bool ok =
-        ExecSql(db, "CREATE TABLE tbl_iconinfo_1 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
-        ExecSql(db, "CREATE TABLE tbl_iconinfo_2 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
-        ExecSql(db, "INSERT INTO tbl_iconinfo_1 VALUES ('PPSA00001', 1), ('PPSA00002', 0)") &&
-        ExecSql(db, "INSERT INTO tbl_iconinfo_2 VALUES ('PPSA00001', 1), ('PPSA00002', 1)");
+        ExecSql(db, "CREATE TABLE tbl_iconinfo_0000000001 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
+        ExecSql(db, "CREATE TABLE tbl_iconinfo_0000000002 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
+        ExecSql(db, "INSERT INTO tbl_iconinfo_0000000001 VALUES ('PPSA00001', 1), ('PPSA00002', 0)") &&
+        ExecSql(db, "INSERT INTO tbl_iconinfo_0000000002 VALUES ('PPSA00001', 1), ('PPSA00002', 1)");
     return sqlite3_close(db) == SQLITE_OK && ok;
 }
 
@@ -105,7 +105,9 @@ int Visible(const std::string& suffix, const std::string& title_id) {
         sqlite3_close(db);
         return -1;
     }
-    const std::string sql = "SELECT visible FROM tbl_iconinfo_" + suffix + " WHERE titleId = ?1";
+    // The matrix pads the user IDs 1 and 2 to the 10-digit table suffix (issue #245).
+    const std::string sql = "SELECT visible FROM tbl_iconinfo_" +
+                            Eden::VisibilityMatrix::CanonicalUserId(suffix) + " WHERE titleId = ?1";
     sqlite3_stmt* statement = nullptr;
     int value = -1;
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) == SQLITE_OK) {

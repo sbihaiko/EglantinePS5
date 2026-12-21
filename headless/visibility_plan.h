@@ -326,7 +326,8 @@ inline std::vector<UserPlan> Plan(const Mapping& mapping, const VisibilityMatrix
             plan.rows.push_back(detail::ManagedRow(tile, matrix, user.id));
         plans.push_back(std::move(plan));
     }
-    for (const std::string& user_id : console_users) {
+    for (const std::string& console_user : console_users) {
+        const std::string user_id = VisibilityMatrix::CanonicalUserId(console_user);
         bool managed = false;
         for (const VisibilityMatrix::User& user : matrix.users)
             if (user.id == user_id) managed = true;
