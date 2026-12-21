@@ -31,6 +31,10 @@ const std::string kCache = kDirectory + "/cache.csv";
 const std::string kMatrixFile = kDirectory + "/matrix.csv";
 const std::string kOperation = "apply-test";
 
+std::string RecordPath(const std::string& operation) {
+    return kDirectory + "/" + TF::kApplyRecordPrefix + operation + ".txt";
+}
+
 const char* kMatrixRevision1 =
     "schema_version,revision,game_key,system_or_core,user:1,user:2\n"
     "1,1,game-a,ps4,0,1\n"
@@ -40,6 +44,11 @@ const char* kMatrixRevision2 =
     "schema_version,revision,game_key,system_or_core,user:1,user:2\n"
     "1,2,game-a,ps4,1,1\n"
     "1,2,game-b,ps4,0,1\n";
+
+const char* kMatrixRevision3 =
+    "schema_version,revision,game_key,system_or_core,user:1,user:2\n"
+    "1,3,game-a,ps4,1,0\n"
+    "1,3,game-b,ps4,0,1\n";
 
 bool WriteText(const std::string& path, const std::string& text) {
     std::FILE* file = std::fopen(path.c_str(), "wb");
@@ -66,6 +75,9 @@ bool ExecSql(sqlite3* db, const char* sql) {
 void ResetFiles() {
     for (const std::string& path : {kDatabase, kDatabase + "-journal", kMoved, kCache, kMatrixFile,
                                     kDirectory + "/" + TF::kApplyRecordFile,
+                                    kDirectory + "/" + TF::kApplyIndexFile,
+                                    RecordPath("apply-test"), RecordPath("apply-first"),
+                                    RecordPath("apply-second"),
                                     kDirectory + "/" + TF::kApplySentinelFile,
                                     kDirectory + "/" + TF::kApplyLockFile})
         std::remove(path.c_str());
@@ -115,8 +127,8 @@ Eden::VisibilityPlan::Mapping BuildMapping() {
                    {{"usb-games", "/mnt/usb0/eden/roms"}});
 }
 
-TF::ApplyOptions Options() {
-    return TF::ApplyOptions{kDatabase, kDirectory, kCache, kMatrixFile, kOperation};
+TF::ApplyOptions Options(const std::string& operation = kOperation) {
+    return TF::ApplyOptions{kDatabase, kDirectory, kCache, kMatrixFile, operation};
 }
 
 } // namespace
@@ -158,6 +170,21 @@ int main() {
     Expect(Visible("1", "PPSA00002") == 0, "restore leaves the row the batch did not change");
     Expect(Visible("2", "PPSA00001") == 1, "restore leaves user 2 as it was");
     Expect(TF::RunStatus(options) == 0, "status exits 0 after restore");
+
+    ResetFiles();
+    Expect(CreateFixture(), "restore-all fixture database is created");
+    Expect(WriteText(kMatrixFile, kMatrixRevision1), "restore-all matrix revision 1 is written");
+    Expect(TF::RunApplyOnce(Options("apply-first"), mapping, users) == 0, "the first batch hides a row for user 1");
+    Expect(WriteText(kMatrixFile, kMatrixRevision3), "matrix revision 3 is written to the matrix file");
+    Expect(TF::RunApplyOnce(Options("apply-second"), mapping, users) == 0, "the second batch hides a row for user 2");
+    Expect(Visible("1", "PPSA00001") == 0 && Visible("2", "PPSA00001") == 0,
+           "both batches hide the game for their users before restore --all");
+
+    Expect(TF::RunRestoreAll(options) == 0, "restore --all exits 0 for two batches");
+    Expect(Visible("1", "PPSA00001") == 1, "restore --all sets back the row the first batch changed");
+    Expect(Visible("2", "PPSA00001") == 1, "restore --all sets back the row the second batch changed");
+    Expect(Visible("1", "PPSA00002") == 0, "restore --all leaves a row no batch changed");
+    Expect(Visible("2", "PPSA00002") == 1, "restore --all leaves the other user's row no batch changed");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
