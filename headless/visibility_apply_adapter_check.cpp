@@ -81,8 +81,8 @@ bool CreateFixture() {
     const bool ok =
         ExecSql(db, "CREATE TABLE tbl_iconinfo_1 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
         ExecSql(db, "CREATE TABLE tbl_iconinfo_2 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
-        ExecSql(db, "INSERT INTO tbl_iconinfo_1 VALUES ('CUSA00001', 1), ('CUSA00002', 0)") &&
-        ExecSql(db, "INSERT INTO tbl_iconinfo_2 VALUES ('CUSA00001', 1), ('CUSA00002', 1)");
+        ExecSql(db, "INSERT INTO tbl_iconinfo_1 VALUES ('PPSA00001', 1), ('PPSA00002', 0)") &&
+        ExecSql(db, "INSERT INTO tbl_iconinfo_2 VALUES ('PPSA00001', 1), ('PPSA00002', 1)");
     return sqlite3_close(db) == SQLITE_OK && ok;
 }
 
@@ -108,8 +108,8 @@ int Visible(const std::string& suffix, const std::string& title_id) {
 // Two games on two tiles. Each row lists the user 1 value first, then the user 2 value.
 Eden::VisibilityPlan::Mapping BuildMapping() {
     using namespace Eden::VisibilityPlan;
-    return Resolve({{"CUSA00001", "PPSA98515", "/mnt/usb0/eden/roms/A.pkg", "ps4"},
-                    {"CUSA00002", "PPSA98515", "/mnt/usb0/eden/roms/B.pkg", "ps4"}},
+    return Resolve({{"PPSA00001", "PPSA98515", "/mnt/usb0/eden/roms/A.pkg", "ps4"},
+                    {"PPSA00002", "PPSA98515", "/mnt/usb0/eden/roms/B.pkg", "ps4"}},
                    {{"game-a", "ps4", "/mnt/usb0/eden/roms/A.pkg"},
                     {"game-b", "ps4", "/mnt/usb0/eden/roms/B.pkg"}},
                    {{"usb-games", "/mnt/usb0/eden/roms"}});
@@ -132,20 +132,20 @@ int main() {
     const TF::ApplyOptions options = Options();
 
     Expect(TF::RunApplyOnce(options, mapping, users) == 0, "apply-once exits 0 on the fixture");
-    Expect(Visible("1", "CUSA00001") == 0, "apply hides the game for user 1");
-    Expect(Visible("1", "CUSA00002") == 0, "apply leaves a row it did not change as it was");
-    Expect(Visible("2", "CUSA00001") == 1, "apply keeps the game visible for user 2");
+    Expect(Visible("1", "PPSA00001") == 0, "apply hides the game for user 1");
+    Expect(Visible("1", "PPSA00002") == 0, "apply leaves a row it did not change as it was");
+    Expect(Visible("2", "PPSA00001") == 1, "apply keeps the game visible for user 2");
     Expect(TF::RunStatus(options) == 0, "status exits 0 after apply");
 
     Expect(TF::RunDisable(options) == 0, "disable creates the sentinel");
     Expect(WriteText(kMatrixFile, kMatrixRevision2), "matrix revision 2 is written to the matrix file");
     Expect(TF::RunApplyOnce(options, mapping, users) != 0, "apply-once refuses while the sentinel exists");
     Expect(ReadText(kCache) == kMatrixRevision1, "a refused apply leaves the cache unchanged");
-    Expect(Visible("1", "CUSA00001") == 0, "a refused apply leaves the database unchanged");
+    Expect(Visible("1", "PPSA00001") == 0, "a refused apply leaves the database unchanged");
     std::remove((kDirectory + "/" + TF::kApplySentinelFile).c_str());
 
     Expect(TF::RunApplyRestore(options, "apply-other") != 0, "restore refuses another operation");
-    Expect(Visible("1", "CUSA00001") == 0, "a refused restore leaves the database unchanged");
+    Expect(Visible("1", "PPSA00001") == 0, "a refused restore leaves the database unchanged");
 
     Expect(std::rename(kDatabase.c_str(), kMoved.c_str()) == 0, "the database is moved aside");
     Expect(WriteText(kDatabase, ""), "an empty file replaces the database path");
@@ -154,9 +154,9 @@ int main() {
     Expect(std::rename(kMoved.c_str(), kDatabase.c_str()) == 0, "the database is moved back");
 
     Expect(TF::RunApplyRestore(options, kOperation) == 0, "restore exits 0 for the batch operation");
-    Expect(Visible("1", "CUSA00001") == 1, "restore sets back the row the batch changed");
-    Expect(Visible("1", "CUSA00002") == 0, "restore leaves the row the batch did not change");
-    Expect(Visible("2", "CUSA00001") == 1, "restore leaves user 2 as it was");
+    Expect(Visible("1", "PPSA00001") == 1, "restore sets back the row the batch changed");
+    Expect(Visible("1", "PPSA00002") == 0, "restore leaves the row the batch did not change");
+    Expect(Visible("2", "PPSA00001") == 1, "restore leaves user 2 as it was");
     Expect(TF::RunStatus(options) == 0, "status exits 0 after restore");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
