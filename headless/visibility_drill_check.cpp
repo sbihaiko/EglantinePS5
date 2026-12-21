@@ -2,6 +2,7 @@
 // Host drill of the single-tile write and restore (visibility_write.h, spec #195, issue #215, Spike 6).
 // The store models app.db with fault injection: a transaction sees its own writes, a commit publishes
 // them, and a killed process loses its open transaction. No console is needed.
+#include "visibility_apply.h"
 #include "visibility_matrix.h"
 #include "visibility_write.h"
 
@@ -395,6 +396,22 @@ void CheckRecoveryToolVisible() {
            "the write refuses the recovery tool title, so the recovery tool stays visible");
 }
 
+void CheckReusedTitleNotWritten() {
+    constexpr const char* kReusedTile = "PPSA99204";
+    Eden::VisibilityPlan::UserPlan plan;
+    plan.user_id = "1";
+    plan.rows = {{kTestTile, Eden::VisibilityPlan::Action::hidden, "hidden"},
+                 {kReusedTile, Eden::VisibilityPlan::Action::untouched, "reused title ID"},
+                 {kOtherTile, Eden::VisibilityPlan::Action::visible, "visible"}};
+    const std::vector<Eden::VisibilityApply::Desired> desired =
+        Eden::VisibilityApply::DesiredFromPlans({plan});
+    bool reused_written = false;
+    for (const Eden::VisibilityApply::Desired& row : desired)
+        if (row.title_id == kReusedTile) reused_written = true;
+    Expect(desired.size() == 2 && !reused_written,
+           "a title ID used by two tiles gets no write, and the other rows still do");
+}
+
 void CheckCorruptCachedMatrix() {
     const std::string corrupt =
         "schema_version,revision,game_key,system_or_core,user:1\n1,1,g1,genesis,7\n";
@@ -414,6 +431,7 @@ int main() {
     CheckRestoreInjection();
     CheckRecoveryFromJournalText();
     CheckRecoveryToolVisible();
+    CheckReusedTitleNotWritten();
     CheckCorruptCachedMatrix();
     if (failures != 0) {
         std::printf("FAIL %d drill check(s)\n", failures);
