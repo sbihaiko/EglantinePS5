@@ -1410,7 +1410,10 @@ bool EdenServices::home_shortcut_enabled() {
 }
 
 bool EdenServices::home_shortcut(const pe::ui::Game& game) {
-    return HomeShortcutSwitch() && Eden::Forwarder::Registered(HomeShortcutRoot(), game.file);
+    if (!HomeShortcutSwitch()) return false;
+    // The same key as set_home_shortcut, so both answer for the same folder.
+    const std::string key = Eden::Forwarder::KeyOf(game.file.empty() ? game_path(game.file) : game.file);
+    return !key.empty() && Eden::Forwarder::Registered(HomeShortcutRoot(), key);
 }
 
 bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {
@@ -1425,6 +1428,10 @@ bool EdenServices::set_home_shortcut(const pe::ui::Game& game, bool on) {
     }
     std::error_code ec;
     if (rom.empty() || !std::filesystem::is_regular_file(rom, ec)) return false;
+    // A folder the console no longer registers (the owner deleted the tile from the Home) is
+    // replaced by a new one: the console registers a new folder, not one that already exists.
+    if (Eden::Forwarder::Exists(root, key) && !Eden::Forwarder::Registered(root, key))
+        Eden::Forwarder::Remove(root, key);
     std::string png = Eden::Forwarder::CoverPng(game.cover);
     if (png.empty()) png = Eden::Forwarder::PlaceholderPng();
     const std::string id = Eden::Forwarder::Create(root, Eden::AppFile("forwarder/template"), key, game.name,

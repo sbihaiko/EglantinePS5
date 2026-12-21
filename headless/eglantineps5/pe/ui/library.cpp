@@ -353,7 +353,7 @@ void Launcher::press_library(Key key)
         }
         {
             Game &chosen = games_[static_cast<std::size_t>(library_.selected)];
-            const bool on = !services_.home_shortcut(chosen);
+            const bool on = !chosen.pinned; // the footer label reads the same field
             const bool done = services_.set_home_shortcut(chosen, on);
             if (done)
                 chosen.pinned = on;
