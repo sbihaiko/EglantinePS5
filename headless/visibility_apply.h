@@ -48,7 +48,7 @@ struct Change {
     int to = VW::kHidden;
 };
 
-enum class Conflict { row_count, invalid_value, invalid_target };
+enum class Conflict { row_count, invalid_value, invalid_target, persistent_rewrite };
 
 struct ConflictRow {
     std::string suffix;
@@ -438,6 +438,7 @@ struct Status {
     std::uint64_t cache_age_seconds = 0;
     std::string last_error = "none";
     bool restore_available = false;
+    std::vector<ConflictRow> conflicts;
 };
 
 inline std::string SerializeStatus(const Status& status) {
