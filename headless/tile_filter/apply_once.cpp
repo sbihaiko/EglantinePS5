@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <ctime>
 #include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -48,6 +49,12 @@ void Report(const ApplyOptions& options, const std::vector<std::string>& lines) 
     for (const std::string& line : lines)
         std::fprintf(file, "%s\n", line.c_str());
     std::fclose(file);
+}
+
+bool AppendIndex(const std::string& directory, const std::string& operation) {
+    std::string index;
+    ReadText(Join(directory, kApplyIndexFile), index);
+    return WriteDurable(Join(directory, kApplyIndexFile), index + operation + "\n");
 }
 
 const char* ResultName(VA::Result result) {
@@ -180,7 +187,10 @@ public:
     }
 
     bool WriteJournal(const VA::BatchJournal& journal) override {
-        return WriteDurable(Join(output_dir_, kApplyRecordFile), VA::SerializeBatch(journal));
+        const std::string text = VA::SerializeBatch(journal);
+        return WriteDurable(Join(output_dir_, kApplyRecordFile), text) &&
+               WriteDurable(output_dir_ + "/" + kApplyRecordPrefix + journal.operation + ".txt", text) &&
+               AppendIndex(output_dir_, journal.operation);
     }
 
     bool Begin() override { return ExecOk(db_, "BEGIN IMMEDIATE"); }
@@ -335,6 +345,48 @@ int RunApplyRestore(const ApplyOptions& options, const std::string& operation) {
                         VA::ConflictName(row.conflict));
     Report(options, lines);
     return report.result == VA::Result::ok ? 0 : 1;
+}
+
+int RunRestoreAll(const ApplyOptions& options) {
+    std::vector<std::string> lines;
+    std::string index;
+    if (!ReadText(Join(options.output_dir, kApplyIndexFile), index)) {
+        lines.push_back("TILE_FILTER restore-all result=no_record");
+        Report(options, lines);
+        return 1;
+    }
+    std::vector<std::string> operations;
+    std::istringstream stream(index);
+    for (std::string operation; std::getline(stream, operation);)
+        operations.push_back(operation);
+    for (auto operation = operations.rbegin(); operation != operations.rend(); ++operation) {
+        std::string text;
+        VA::BatchJournal journal;
+        if (!ReadText(options.output_dir + "/" + kApplyRecordPrefix + *operation + ".txt", text) ||
+            !VA::ParseBatch(text, journal)) {
+            lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=no_record");
+            Report(options, lines);
+            return 1;
+        }
+        ApplyStore store(journal.database, options.output_dir, options.cache_path);
+        if (!store.Open()) {
+            lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=open_failed");
+            Report(options, lines);
+            return 1;
+        }
+        const VA::BatchReport report = VA::RestoreOperation(store, journal);
+        lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=" +
+                        ResultName(report.result) + " changes=" + std::to_string(report.changes.size()));
+        for (const VA::ConflictRow& row : report.conflicts)
+            lines.push_back("TILE_FILTER restore-all conflict=" + row.suffix + "|" + row.title_id + "|" +
+                            VA::ConflictName(row.conflict));
+        if (report.result != VA::Result::ok) {
+            Report(options, lines);
+            return 1;
+        }
+    }
+    Report(options, lines);
+    return 0;
 }
 
 } // namespace Eden::TileFilter

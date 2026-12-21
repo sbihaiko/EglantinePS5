@@ -24,5 +24,7 @@ int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& map
 int RunStatus(const ApplyOptions& options);
 int RunDisable(const ApplyOptions& options);
 int RunApplyRestore(const ApplyOptions& options, const std::string& operation);
+// Restores every recorded operation, newest first, and stops at the first one that does not restore.
+int RunRestoreAll(const ApplyOptions& options);
 
 } // namespace Eden::TileFilter

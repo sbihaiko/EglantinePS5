@@ -233,6 +233,8 @@ The adapter reads these switches once at start. All of them are off by default.
 | `EDEN_TILE_FILTER=status` | Prints the rows set per user, the sentinel state and the last recovery record. |
 | `EDEN_TILE_FILTER=disable` | Creates the sentinel file `apply-disabled`. |
 | `EDEN_TILE_FILTER=restore` | Runs `restore`. Needs `EDEN_TILE_FILTER_OPERATION=<operation>`. |
+| `EDEN_TILE_FILTER=restore-all` | Runs `restore --all`. Needs `EDEN_VISIBILITY_APPLY=1` and `EDEN_VISIBILITY_RESTORE_ALL=1`. |
+| `EDEN_VISIBILITY_RESTORE_ALL` | Set to `1` to allow `restore-all`. |
 | `EDEN_VISIBILITY_APPLY` | Set to `1` to allow the four commands. |
 | `EDEN_VISIBILITY_MATRIX_FILE` | The matrix export that `apply-once` reads. |
 | `EDEN_VISIBILITY_CSV` | The cache path. The validated matrix is written here. |
@@ -257,13 +259,18 @@ the batch changed. A row that holds neither value is a conflict, and the restore
 A row hidden before the batch is not in the record, so it keeps its state. A restore into a replaced
 database is refused when the record holds the database identity.
 
+`restore --all` reads each batch record in the order the batches ran, and restores the newest first. It
+stops at the first record that does not restore. Each batch writes its record to `apply-record-<operation>.txt`
+and appends its operation id to `apply-index.txt`. A reconcile write is one batch, so it is one operation.
+
 Provisional decisions, not yet confirmed by the owner:
 
 - Free space is not checked. The console has no `statfs`, so the adapter assumes ample space and relies on the snapshot write to fail on a full disk.
 - `status` reads the last recovery record, not the live database.
 - `restore` covers only the last recorded batch.
-- Snapshots are not pruned yet.
+- Snapshots are not pruned yet. Two batches in the same second share one snapshot file name.
 - The operation id is `apply-<epoch>`.
+- `restore --all` sets a row back to its recorded value. The batch records `from=1` for every row it hides, so a row first seen after a registration returns to `visible=1`. A row with `from=0` comes only from the ownership ledger, which does not exist yet.
 
 Open parts of #211: the ownership ledger that sets `owned`, and the console run.
 

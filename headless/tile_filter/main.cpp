@@ -91,6 +91,14 @@ int RunApplyMode(const char* command)
     }
     Eden::TileFilter::ApplyOptions options = ApplyOptionsFromEnv();
     mkdir(options.output_dir.c_str(), 0777);
+    if (std::strcmp(command, Eden::TileFilter::kRestoreAllMode) == 0) {
+        if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kRestoreAllSwitch))) {
+            std::fprintf(stderr, "tile-filter: restore-all is off (set %s=1 to restore all)\n",
+                         Eden::TileFilter::kRestoreAllSwitch);
+            return 0;
+        }
+        return Eden::TileFilter::RunRestoreAll(options);
+    }
     if (std::strcmp(command, Eden::TileFilter::kStatusMode) == 0)
         return Eden::TileFilter::RunStatus(options);
     if (std::strcmp(command, Eden::TileFilter::kDisableMode) == 0)
@@ -172,7 +180,8 @@ int main(int argc, char** argv)
     if (std::strcmp(mode, Eden::TileFilter::kApplyOnceMode) == 0 ||
         std::strcmp(mode, Eden::TileFilter::kStatusMode) == 0 ||
         std::strcmp(mode, Eden::TileFilter::kDisableMode) == 0 ||
-        std::strcmp(mode, Eden::TileFilter::kRestoreMode) == 0) {
+        std::strcmp(mode, Eden::TileFilter::kRestoreMode) == 0 ||
+        std::strcmp(mode, Eden::TileFilter::kRestoreAllMode) == 0) {
         return RunApplyMode(mode);
     }
     if (std::strcmp(mode, Eden::TileFilter::kInspectMode) != 0) {

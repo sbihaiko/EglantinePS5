@@ -48,7 +48,13 @@ inline constexpr const char* kApplyOnceMode = "apply-once";
 inline constexpr const char* kStatusMode = "status";
 inline constexpr const char* kDisableMode = "disable";
 inline constexpr const char* kRestoreMode = "restore";
+// restore-all (issue #239) runs only when EDEN_VISIBILITY_RESTORE_ALL is 1, read once at start.
+inline constexpr const char* kRestoreAllSwitch = "EDEN_VISIBILITY_RESTORE_ALL";
+inline constexpr const char* kRestoreAllMode = "restore-all";
 inline constexpr const char* kApplyRecordFile = "apply-record.txt";
+// Each batch also keeps its own record, and the index lists the operations in the order they ran.
+inline constexpr const char* kApplyRecordPrefix = "apply-record-";
+inline constexpr const char* kApplyIndexFile = "apply-index.txt";
 inline constexpr const char* kApplySentinelFile = "apply-disabled";
 inline constexpr const char* kApplyLockFile = "apply.lock";
 inline constexpr const char* kApplyLogFile = "apply.log";
