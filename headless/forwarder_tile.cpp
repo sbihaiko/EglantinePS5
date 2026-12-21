@@ -573,6 +573,11 @@ bool Exists(const std::string &root, std::string_view rom)
     return !FolderFor(root, rom).empty();
 }
 
+bool Registered(const std::string &root, std::string_view rom, const std::string &)
+{
+    return Exists(root, rom);
+}
+
 int Remove(const std::string &root, std::string_view rom)
 {
     int removed = 0;

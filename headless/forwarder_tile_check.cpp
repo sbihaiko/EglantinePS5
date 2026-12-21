@@ -570,6 +570,46 @@ void CheckLibraryPin()
     assert(fs::exists(f.root / usb) && fs::exists(f.root / id));
 }
 
+// The home screen shortcut is on only while the console still registers the tile.
+void CheckRegistration()
+{
+    const fs::path base = fs::temp_directory_path() / ("forwarder-reg-" + std::to_string(getpid()));
+    fs::remove_all(base);
+    const fs::path root = base / "homebrew";
+    const fs::path apps = base / "user-app";
+    const fs::path tmpl = base / "template";
+    Spit(tmpl / "eboot.bin", "eboot");
+    Spit(tmpl / "sce_module" / "libc.prx", "libc");
+    fs::create_directories(root);
+    fs::create_directories(apps);
+    const std::string r = root.string();
+    const std::string a = apps.string();
+
+    // None: no folder.
+    assert(!Registered(r, "Zelda.nsp", a));
+    // Folder only: the owner removed the tile from the Home.
+    const std::string id = Create(r, tmpl.string(), "Zelda.nsp", "Zelda", "EglantinePS5 1.2.3", "png");
+    assert(!id.empty() && Exists(r, "Zelda.nsp"));
+    assert(!Registered(r, "Zelda.nsp", a));
+    // Create again on the folder stays safe and keeps its title ID.
+    assert(Create(r, tmpl.string(), "Zelda.nsp", "Zelda", "EglantinePS5 1.2.3", "png") == id);
+    // Folder plus registration.
+    fs::create_directories(apps / id);
+    assert(Registered(r, "Zelda.nsp", a));
+    assert(Registered(r, "/b/roms/Zelda.nsp", a));
+    assert(!Registered(r, "Mario.nsp", a));
+    // Remove deletes an unregistered folder too.
+    fs::remove_all(apps / id);
+    assert(Remove(r, "Zelda.nsp") == 1);
+    assert(!fs::exists(root / id));
+    // An unreadable apps root falls back to the folder alone.
+    assert(!Registered(r, "Zelda.nsp", (base / "missing").string()));
+    const std::string again = Create(r, tmpl.string(), "Zelda.nsp", "Zelda", "EglantinePS5 1.2.3", "png");
+    assert(Registered(r, "Zelda.nsp", (base / "missing").string()));
+    (void)again;
+    fs::remove_all(base);
+}
+
 } // namespace
 
 int main()
@@ -590,6 +630,7 @@ int main()
     CheckWriteRemoveSweep();
     CheckSweepMatchesBasename();
     CheckLibraryPin();
+    CheckRegistration();
     std::puts("forwarder tile check passed");
     return 0;
 }

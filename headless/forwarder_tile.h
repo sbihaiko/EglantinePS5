@@ -17,6 +17,8 @@ inline constexpr std::string_view kHomebrewRoot = "/data/homebrew";
 // Reserved by heydemoura/ps5-forwarder-format registry/targets.json at 22e8762.
 inline constexpr std::string_view kReservedTitleIds[] = {"PPSA99008", "PPSA99764", "PPSA99203",
                                                          "PPSA50011", "PPSA00000"};
+// Where the console registers an installed tile, one folder per title ID.
+inline constexpr std::string_view kAppsRoot = "/user/app";
 inline constexpr int kFirstTitleNumber = 99200;
 inline constexpr int kLastTitleNumber = 99899;
 
@@ -101,6 +103,10 @@ std::string Create(const std::string &root, const std::string &template_dir, std
                    std::string_view name, std::string_view creator, std::string_view png,
                    std::string_view source = {});
 bool Exists(const std::string &root, std::string_view rom);
+// True when the game's folder exists and the console registered it: /user/app/<TITLE_ID> exists.
+// After the owner removes the tile from the Home, the folder stays and the registration is gone.
+// When apps_root itself cannot be read (the sandbox blocks it), the folder alone decides.
+bool Registered(const std::string &root, std::string_view rom, const std::string &apps_root = std::string{kAppsRoot});
 // Removes the forwarders of that game. Returns how many folders were removed.
 int Remove(const std::string &root, std::string_view rom);
 // Removes the forwarders whose game is not in live_roms, naming each removed folder to log.
