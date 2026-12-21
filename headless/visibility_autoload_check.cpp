@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Host check of the autoload start gate (spec #195, issue #216): the bounded retry count, the
+// persisted failed-start counter that a success resets, and the disable sentinel that prevents the
+// start. The pure gate runs against a fake store; the file adapter runs against a scratch folder.
+#include "tile_filter/autoload.h"
+#include "tile_filter/switch.h"
+#include "visibility_autoload.h"
+
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace {
+
+namespace VL = Eden::VisibilityAutoload;
+namespace TF = Eden::TileFilter;
+
+int failures = 0;
+
+void Expect(bool condition, const char* label) {
+    std::printf("%s %s\n", condition ? "PASS" : "FAIL", label);
+    if (!condition) ++failures;
+}
+
+class FakeStore final : public VL::Store {
+public:
+    bool sentinel = false;
+    bool exists = false;
+    bool read_fails = false;
+    bool write_fails = false;
+    std::string text;
+    int writes = 0;
+
+    bool SentinelPresent() override { return sentinel; }
+    bool ReadCounter(std::string& out, bool& present) override {
+        if (read_fails) return false;
+        present = exists;
+        out = exists ? text : std::string();
+        return true;
+    }
+    bool WriteCounter(const std::string& value) override {
+        if (write_fails) return false;
+        ++writes;
+        exists = true;
+        text = value;
+        return true;
+    }
+    int Counter() const {
+        int value = -1;
+        if (!exists || !VL::ParseCounter(text, value)) return -1;
+        return value;
+    }
+};
+
+// One start through the gate. ran counts the runs, and exit_code is what the run returns.
+VL::Outcome Start(FakeStore& store, bool enabled, int retries, int exit_code, int& ran) {
+    return VL::Guard(store, enabled, retries, [&ran, exit_code]() {
+        ++ran;
+        return exit_code;
+    });
+}
+
+void CheckRetriesSwitch() {
+    int retries = 0;
+    Expect(VL::ParseRetries(nullptr, retries) && retries == VL::kDefaultRetries,
+           "unset retries switch gives the default");
+    Expect(VL::ParseRetries("", retries) && retries == VL::kDefaultRetries,
+           "empty retries switch gives the default");
+    Expect(VL::ParseRetries("5", retries) && retries == 5, "retries switch 5 reads 5");
+    Expect(VL::ParseRetries("1", retries) && retries == 1, "retries switch 1 reads 1");
+    Expect(VL::ParseRetries("10", retries) && retries == 10, "retries switch 10 reads 10");
+    Expect(!VL::ParseRetries("0", retries), "retries switch 0 is refused");
+    Expect(!VL::ParseRetries("11", retries), "retries switch above the cap is refused");
+    Expect(!VL::ParseRetries("-1", retries), "negative retries switch is refused");
+    Expect(!VL::ParseRetries("3x", retries), "retries switch with trailing text is refused");
+    Expect(!VL::ParseRetries("abc", retries), "retries switch with letters is refused");
+}
+
+void CheckCounterText() {
+    int value = -1;
+    Expect(VL::ParseCounter(VL::SerializeCounter(0), value) && value == 0, "counter 0 round trips");
+    Expect(VL::ParseCounter(VL::SerializeCounter(7), value) && value == 7, "counter 7 round trips");
+    Expect(!VL::ParseCounter("", value), "empty counter text is refused");
+    Expect(!VL::ParseCounter("failed_starts=1\n", value), "counter without header is refused");
+    Expect(!VL::ParseCounter(std::string(VL::kCounterHeader) + "\nfailed_starts=-1\n", value),
+           "negative counter is refused");
+    Expect(!VL::ParseCounter(std::string(VL::kCounterHeader) + "\nfailed_starts=x\n", value),
+           "non-numeric counter is refused");
+    Expect(!VL::ParseCounter(std::string(VL::kCounterHeader) + "\nfailed_starts=2", value),
+           "truncated counter is refused");
+}
+
+void CheckOff() {
+    FakeStore store;
+    int ran = 0;
+    const VL::Outcome outcome = Start(store, false, 3, 0, ran);
+    Expect(outcome.gate == VL::Gate::off, "off: gate is off");
+    Expect(ran == 0, "off: the payload does not run");
+    Expect(store.writes == 0 && !store.exists, "off: no counter is written");
+}
+
+void CheckSentinel() {
+    FakeStore store;
+    store.sentinel = true;
+    int ran = 0;
+    const VL::Outcome outcome = Start(store, true, 3, 0, ran);
+    Expect(outcome.gate == VL::Gate::sentinel, "sentinel: gate is sentinel");
+    Expect(ran == 0, "sentinel: the payload does not run");
+    Expect(store.writes == 0, "sentinel: no counter is written");
+
+    FakeStore failed;
+    failed.exists = true;
+    failed.text = VL::SerializeCounter(1);
+    failed.sentinel = true;
+    Start(failed, true, 3, 0, ran);
+    Expect(ran == 0 && failed.Counter() == 1, "sentinel: an existing counter stays unchanged");
+}
+
+void CheckSuccessResets() {
+    FakeStore store;
+    int ran = 0;
+    const VL::Outcome outcome = Start(store, true, 3, 0, ran);
+    Expect(outcome.gate == VL::Gate::start && ran == 1, "success: the payload runs once");
+    Expect(outcome.exit_code == 0, "success: the exit code is the run's");
+    Expect(store.Counter() == 0, "success: the counter is reset to 0");
+
+    store.text = VL::SerializeCounter(2);
+    Start(store, true, 3, 0, ran);
+    Expect(ran == 2 && store.Counter() == 0, "success after two failures resets the counter");
+}
+
+void CheckBoundedRetries() {
+    FakeStore store;
+    int ran = 0;
+    for (int start = 1; start <= 3; ++start) {
+        const VL::Outcome outcome = Start(store, true, 3, 1, ran);
+        Expect(outcome.gate == VL::Gate::start && outcome.exit_code == 1,
+               "failing start runs while under the bound");
+        Expect(store.Counter() == start, "failing start leaves the counter incremented");
+    }
+    Expect(ran == 3, "three failing starts ran three times");
+    const VL::Outcome stopped = Start(store, true, 3, 1, ran);
+    Expect(stopped.gate == VL::Gate::retries_exhausted, "fourth start stops at the bound");
+    Expect(ran == 3, "a stopped start does not run the payload");
+    Expect(store.Counter() == 3, "a stopped start leaves the counter at the bound");
+    Expect(stopped.failed_starts == 3 && stopped.retries == 3, "the stop reports counter and bound");
+
+    const VL::Outcome again = Start(store, true, 3, 0, ran);
+    Expect(again.gate == VL::Gate::retries_exhausted && ran == 3,
+           "a stopped start stays stopped on the next boot");
+
+    const VL::Outcome raised = Start(store, true, 4, 0, ran);
+    Expect(raised.gate == VL::Gate::start && ran == 4 && store.Counter() == 0,
+           "a raised bound lets one more start run, and its success resets the counter");
+}
+
+void CheckCrashCounts() {
+    FakeStore store;
+    VL::Decision decision = VL::Begin(store, true, 3);
+    Expect(decision.gate == VL::Gate::start, "crash: begin allows the start");
+    Expect(store.Counter() == 1, "crash: the counter is persisted before the run");
+    // The run crashes: Finish never runs. The next boot sees one failed start.
+    decision = VL::Begin(store, true, 3);
+    Expect(decision.gate == VL::Gate::start && decision.failed_starts == 1,
+           "crash: the next start sees the crashed start as failed");
+}
+
+void CheckCounterFaults() {
+    FakeStore corrupt;
+    corrupt.exists = true;
+    corrupt.text = "garbage";
+    int ran = 0;
+    VL::Outcome outcome = Start(corrupt, true, 3, 0, ran);
+    Expect(outcome.gate == VL::Gate::counter_unreadable && ran == 0,
+           "corrupt counter: the payload does not run");
+    Expect(corrupt.writes == 0 && corrupt.text == "garbage", "corrupt counter: the file is kept");
+
+    FakeStore unreadable;
+    unreadable.read_fails = true;
+    outcome = Start(unreadable, true, 3, 0, ran);
+    Expect(outcome.gate == VL::Gate::counter_unreadable && ran == 0,
+           "unreadable counter: the payload does not run");
+
+    FakeStore readonly;
+    readonly.write_fails = true;
+    outcome = Start(readonly, true, 3, 0, ran);
+    Expect(outcome.gate == VL::Gate::counter_write_failed && ran == 0,
+           "counter write failure: the payload does not run");
+}
+
+void CheckGateNames() {
+    Expect(std::string(VL::GateName(VL::Gate::start)) == "start", "gate name start");
+    Expect(std::string(VL::GateName(VL::Gate::off)) == "off", "gate name off");
+    Expect(std::string(VL::GateName(VL::Gate::sentinel)) == "sentinel", "gate name sentinel");
+    Expect(std::string(VL::GateName(VL::Gate::retries_exhausted)) == "retries_exhausted",
+           "gate name retries_exhausted");
+    Expect(std::string(VL::GateName(VL::Gate::counter_unreadable)) == "counter_unreadable",
+           "gate name counter_unreadable");
+    Expect(std::string(VL::GateName(VL::Gate::counter_write_failed)) == "counter_write_failed",
+           "gate name counter_write_failed");
+}
+
+const std::string kDirectory = "autoload-check";
+
+void ResetDirectory() {
+    mkdir(kDirectory.c_str(), 0777);
+    for (const char* name : {TF::kAutoloadCounterFile, TF::kApplySentinelFile, TF::kAutoloadLogFile})
+        std::remove((kDirectory + "/" + name).c_str());
+}
+
+std::string ReadFile(const std::string& path) {
+    std::string text;
+    TF::ReadText(path, text);
+    return text;
+}
+
+void CheckFileAdapter() {
+    ResetDirectory();
+    int ran = 0;
+    auto fail = [&ran]() {
+        ++ran;
+        return 1;
+    };
+    for (int start = 0; start < 2; ++start)
+        Expect(TF::RunAutoload(kDirectory, true, 2, fail) == 1, "file: a failing start exits 1");
+    {
+        TF::AutoloadFileStore store(kDirectory);
+        std::string text;
+        bool present = false;
+        int value = -1;
+        Expect(store.ReadCounter(text, present) && present && VL::ParseCounter(text, value) &&
+                   value == 2,
+               "file: the counter persists across processes");
+    }
+    Expect(TF::RunAutoload(kDirectory, true, 2, fail) == 1 && ran == 2,
+           "file: the start past the bound does not run");
+    const std::string log = ReadFile(kDirectory + "/" + TF::kAutoloadLogFile);
+    Expect(log.find("TILE_FILTER autoload gate=retries_exhausted failed_starts=2 retries=2") !=
+               std::string::npos,
+           "file: the log names the exhausted bound");
+
+    std::remove((kDirectory + "/" + TF::kAutoloadCounterFile).c_str());
+    auto succeed = [&ran]() {
+        ++ran;
+        return 0;
+    };
+    Expect(TF::RunAutoload(kDirectory, true, 2, succeed) == 0 && ran == 3,
+           "file: a removed counter lets the start run");
+    int value = -1;
+    Expect(VL::ParseCounter(ReadFile(kDirectory + "/" + TF::kAutoloadCounterFile), value) &&
+               value == 0,
+           "file: a success writes counter 0");
+
+    TF::WriteDurable(kDirectory + "/" + TF::kApplySentinelFile, "disabled\n");
+    Expect(TF::RunAutoload(kDirectory, true, 2, succeed) == 0 && ran == 3,
+           "file: the apply-disabled sentinel prevents the start");
+    Expect(ReadFile(kDirectory + "/" + TF::kAutoloadLogFile).find("TILE_FILTER autoload gate=sentinel") !=
+               std::string::npos,
+           "file: the log names the sentinel");
+    ResetDirectory();
+}
+
+} // namespace
+
+int main() {
+    CheckRetriesSwitch();
+    CheckCounterText();
+    CheckOff();
+    CheckSentinel();
+    CheckSuccessResets();
+    CheckBoundedRetries();
+    CheckCrashCounts();
+    CheckCounterFaults();
+    CheckGateNames();
+    CheckFileAdapter();
+    if (failures != 0) {
+        std::printf("%d check(s) failed\n", failures);
+        return EXIT_FAILURE;
+    }
+    std::printf("visibility autoload check passed\n");
+    return EXIT_SUCCESS;
+}
