@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Host check of apply-once for the full matrix (visibility_apply.h, spec #195, issue #211). No console
+// is needed: the store is a fake that records every call in order.
+#include "visibility_apply.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using namespace Eden::VisibilityApply;
+namespace VM = Eden::VisibilityMatrix;
+namespace VP = Eden::VisibilityPlan;
+
+namespace {
+
+int failures = 0;
+
+void Expect(bool condition, const char* label) {
+    std::printf("%s %s\n", condition ? "PASS" : "FAIL", label);
+    if (!condition) ++failures;
+}
+
+std::string Join(const std::vector<std::string>& items) {
+    std::string joined;
+    for (const std::string& item : items) {
+        if (!joined.empty()) joined += ",";
+        joined += item;
+    }
+    return joined;
+}
+
+constexpr const char* kDatabase = "/system_data/priv/mms/app.db";
+constexpr const char* kTitle = "PPSA99200";
+constexpr std::uint64_t kMiB = 1024 * 1024;
+
+Desired Want(int visible) { return Desired{"1", kTitle, visible}; }
+
+Observed Seen(int rows, int visible, bool owned) {
+    Observed observed;
+    observed.suffix = "1";
+    observed.title_id = kTitle;
+    observed.rows = rows;
+    observed.visible = visible;
+    observed.owned = owned;
+    return observed;
+}
+
+class FakeStore final : public Store {
+public:
+    bool lock_ok = true;
+    bool sentinel = false;
+    std::uint64_t free_bytes = 10 * kMiB;
+    std::uint64_t database_bytes = 1024;
+    std::string mode_before = "delete";
+    std::string mode_after = "delete";
+    bool snapshot_ok = true;
+    bool journal_ok = true;
+    bool cache_ok = true;
+    bool commit_applies = true;
+    bool race_on_begin = false;
+    int race_rows = 1;
+    int race_visible = 1;
+
+    Observed row = Seen(1, 1, false);
+    std::vector<std::string> calls;
+    BatchJournal journal;
+    std::string cache;
+
+    bool AcquireLock(int timeout_ms) override {
+        calls.push_back("lock:" + std::to_string(timeout_ms));
+        return lock_ok;
+    }
+    void ReleaseLock() override { calls.push_back("unlock"); }
+    bool SentinelPresent() override {
+        calls.push_back("sentinel");
+        return sentinel;
+    }
+    bool ReadSpace(std::uint64_t& free, std::uint64_t& database) override {
+        calls.push_back("space");
+        free = free_bytes;
+        database = database_bytes;
+        return true;
+    }
+    bool JournalMode(std::string& mode) override {
+        calls.push_back("mode");
+        mode = mode_reads_++ == 0 ? mode_before : mode_after;
+        return true;
+    }
+    bool Observe(const std::string&, const std::string&, Observed& observed) override {
+        calls.push_back("observe");
+        observed = row;
+        return true;
+    }
+    bool WriteCache(const std::string& csv) override {
+        calls.push_back("cache");
+        cache = csv;
+        return cache_ok;
+    }
+    bool Snapshot(std::string& snapshot_path) override {
+        calls.push_back("snapshot");
+        snapshot_path = "/out/batch-snapshot.db";
+        return snapshot_ok;
+    }
+    bool WriteJournal(const BatchJournal& written) override {
+        calls.push_back("journal");
+        journal = written;
+        return journal_ok;
+    }
+    bool Begin() override {
+        calls.push_back("begin");
+        pending_ = false;
+        if (race_on_begin) {
+            row.rows = race_rows;
+            row.visible = race_visible;
+        }
+        return true;
+    }
+    bool UpdateVisible(const Change& change, int& changed) override {
+        calls.push_back("update");
+        changed = row.rows == 1 && row.visible == change.from ? 1 : 0;
+        pending_ = changed == 1;
+        pending_to_ = change.to;
+        return true;
+    }
+    bool Commit() override {
+        calls.push_back("commit");
+        if (pending_ && commit_applies) row.visible = pending_to_;
+        pending_ = false;
+        return true;
+    }
+    void Rollback() override {
+        calls.push_back("rollback");
+        pending_ = false;
+    }
+
+private:
+    int mode_reads_ = 0;
+    bool pending_ = false;
+    int pending_to_ = 0;
+};
+
+void CheckBatchJournal() {
+    BatchJournal journal;
+    journal.database = kDatabase;
+    journal.snapshot = "/data/eglantineps5/tile-filter/batch-snapshot-100.db";
+    journal.operation = "op-100";
+    journal.changes = {{"1", "PPSA99200", 1, 0}, {"1", "PPSA99201", 1, 0}};
+    const std::string expected =
+        "eglantineps5-tile-filter-batch 1\n"
+        "database=/system_data/priv/mms/app.db\n"
+        "snapshot=/data/eglantineps5/tile-filter/batch-snapshot-100.db\n"
+        "operation=op-100\n"
+        "change=1|PPSA99200|1|0\n"
+        "change=1|PPSA99201|1|0\n"
+        "end\n";
+    Expect(SerializeBatch(journal) == expected,
+           "the batch journal lists each change with its old and new value");
+
+    BatchJournal parsed;
+    Expect(ParseBatch(expected, parsed) && parsed.operation == "op-100" &&
+               parsed.changes.size() == 2 && parsed.changes[1].title_id == "PPSA99201" &&
+               parsed.changes[1].from == 1 && parsed.changes[1].to == 0,
+           "a batch journal parses back to the same changes");
+    Expect(!ParseBatch(expected.substr(0, expected.size() - 4), parsed),
+           "a torn batch journal without the end line is refused");
+    Expect(!ParseBatch("eglantineps5-tile-filter-batch 1\ndatabase=/x\nsnapshot=/y\n"
+                       "operation=op\nchange=1|PPSA98515|1|0\nend\n",
+                       parsed),
+           "a batch journal that names the protected app is refused");
+    Expect(!ParseBatch("eglantineps5-tile-filter-batch 1\ndatabase=/x\nsnapshot=/y\n"
+                       "operation=op\nchange=1|PPSA99200|2|0\nend\n",
+                       parsed),
+           "a batch journal with a value other than 0 or 1 is refused");
+}
+
+void CheckConflictPlanner() {
+    const PlanResult same = PlanChanges({Want(1)}, {Seen(1, 1, false)});
+    Expect(same.changes.empty() && same.conflicts.empty(), "an unchanged row plans no change");
+
+    const PlanResult hide = PlanChanges({Want(0)}, {Seen(1, 1, false)});
+    Expect(hide.changes.size() == 1 && hide.changes[0].from == 1 && hide.changes[0].to == 0,
+           "a visible row the matrix hides plans visible = 0");
+
+    const PlanResult keep = PlanChanges({Want(1)}, {Seen(1, 0, false)});
+    Expect(keep.changes.empty() && keep.conflicts.empty(),
+           "a row hidden before the filter stays hidden");
+
+    const PlanResult show = PlanChanges({Want(1)}, {Seen(1, 0, true)});
+    Expect(show.changes.size() == 1 && show.changes[0].from == 0 && show.changes[0].to == 1,
+           "a row this filter hid becomes visible again");
+
+    const PlanResult missing = PlanChanges({Want(1)}, {Seen(0, -1, false)});
+    Expect(missing.conflicts.size() == 1 && missing.conflicts[0].conflict == Conflict::row_count,
+           "a missing row is a conflict and plans no change");
+
+    const PlanResult duplicate = PlanChanges({Want(0)}, {Seen(2, 1, false)});
+    Expect(duplicate.conflicts.size() == 1 && duplicate.changes.empty() &&
+               duplicate.conflicts[0].conflict == Conflict::row_count,
+           "a duplicate row is a conflict and plans no change");
+
+    const PlanResult bad_value = PlanChanges({Want(0)}, {Seen(1, 2, false)});
+    Expect(bad_value.conflicts.size() == 1 && bad_value.conflicts[0].conflict == Conflict::invalid_value,
+           "a before-value other than 0 or 1 is a conflict");
+
+    const PlanResult bad_suffix =
+        PlanChanges({Desired{"1; DROP TABLE x", kTitle, 0}}, {Seen(1, 1, false)});
+    Expect(bad_suffix.conflicts.size() == 1 &&
+               bad_suffix.conflicts[0].conflict == Conflict::invalid_target,
+           "a target that fails the identifier check is a conflict");
+
+    const PlanResult protected_title =
+        PlanChanges({Desired{"1", "PPSA98515", 0}}, {Seen(1, 1, false)});
+    Expect(protected_title.conflicts.size() == 1 &&
+               protected_title.conflicts[0].conflict == Conflict::invalid_target,
+           "the protected app is never a planned target");
+}
+
+void CheckRestorePlanner() {
+    BatchJournal journal;
+    journal.changes = {{"1", kTitle, 1, 0}};
+
+    const PlanResult restored = PlanRestore(journal, {Seen(1, 0, true)});
+    Expect(restored.changes.size() == 1 && restored.changes[0].from == 0 &&
+               restored.changes[0].to == 1 && restored.conflicts.empty(),
+           "restore sets the journaled old value back");
+
+    const PlanResult done = PlanRestore(journal, {Seen(1, 1, false)});
+    Expect(done.changes.empty() && done.conflicts.empty(),
+           "a row already at the old value causes no write");
+
+    const PlanResult neither = PlanRestore(journal, {Seen(1, 2, false)});
+    Expect(neither.conflicts.size() == 1 && neither.conflicts[0].conflict == Conflict::invalid_value,
+           "a row that holds neither value is a conflict and is not written");
+
+    const PlanResult missing = PlanRestore(journal, {Seen(0, -1, false)});
+    Expect(missing.conflicts.size() == 1 && missing.conflicts[0].conflict == Conflict::row_count,
+           "a missing row is a conflict on restore");
+
+    const PlanResult untouched = PlanRestore(BatchJournal{}, {});
+    Expect(untouched.changes.empty() && untouched.conflicts.empty(),
+           "a row hidden before the batch is not in the journal and gets no restore");
+}
+
+void CheckBatchOrder() {
+    FakeStore store;
+    const BatchReport report = ApplyBatch(store, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(report.result == Result::ok && !report.noop && report.changes.size() == 1,
+           "a visible row the matrix hides is written and verified");
+    Expect(store.row.visible == 0, "the live row holds 0 after commit");
+    Expect(store.journal.operation == "op-100" && store.journal.changes.size() == 1 &&
+               store.journal.changes[0].from == 1 && store.journal.changes[0].to == 0,
+           "the recovery record holds the old value before the transaction");
+    Expect(Join(store.calls) ==
+               "sentinel,lock:3000,observe,mode,space,snapshot,journal,begin,observe,update,"
+               "commit,observe,mode,unlock",
+           "the batch runs sentinel, lock, snapshot, journal, transaction, verify, then unlock");
+}
+
+void CheckBatchNoop() {
+    FakeStore store;
+    const BatchReport report = ApplyBatch(store, BatchInput{kDatabase, "op-100", {Want(1)}});
+    Expect(report.result == Result::ok && report.noop,
+           "a matrix that already holds causes no write");
+    Expect(Join(store.calls) == "sentinel,lock:3000,observe,unlock",
+           "a no-op reconciliation takes no snapshot and writes nothing");
+}
+
+void CheckBatchGuards() {
+    FakeStore sentinel;
+    sentinel.sentinel = true;
+    const BatchReport stopped = ApplyBatch(sentinel, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(stopped.result == Result::stopped_by_sentinel && Join(sentinel.calls) == "sentinel",
+           "the sentinel stops the batch before the lock and any read");
+
+    FakeStore locked;
+    locked.lock_ok = false;
+    const BatchReport timed_out = ApplyBatch(locked, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(timed_out.result == Result::lock_timeout &&
+               Join(locked.calls) == "sentinel,lock:3000",
+           "a write lock that times out stops the batch before any read");
+
+    FakeStore conflict;
+    conflict.row = Seen(2, 1, false);
+    const BatchReport conflicted = ApplyBatch(conflict, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(conflicted.result == Result::conflict && !conflicted.conflicts.empty() &&
+               Join(conflict.calls) == "sentinel,lock:3000,observe,unlock",
+           "a conflict stops the batch before the snapshot");
+
+    FakeStore full;
+    full.free_bytes = kMiB;
+    const BatchReport no_space = ApplyBatch(full, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(no_space.result == Result::no_space &&
+               Join(full.calls) == "sentinel,lock:3000,observe,mode,space,unlock",
+           "a batch without free space for a copy takes no snapshot");
+
+    FakeStore snapshot;
+    snapshot.snapshot_ok = false;
+    const BatchReport no_snapshot = ApplyBatch(snapshot, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(no_snapshot.result == Result::snapshot_failed && snapshot.row.visible == 1 &&
+               Join(snapshot.calls).find("journal") == std::string::npos,
+           "a failed snapshot writes no recovery record and no row");
+}
+
+void CheckRevalidation() {
+    FakeStore before_value;
+    before_value.race_on_begin = true;
+    before_value.race_visible = 0;
+    const BatchReport changed = ApplyBatch(before_value, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(changed.result == Result::revalidate_failed,
+           "a before-value changed by another writer aborts the batch");
+    Expect(Join(before_value.calls).find("update") == std::string::npos &&
+               Join(before_value.calls).find("commit") == std::string::npos,
+           "the revalidation failure writes no row and commits nothing");
+
+    FakeStore cardinality;
+    cardinality.race_on_begin = true;
+    cardinality.race_rows = 2;
+    const BatchReport rows = ApplyBatch(cardinality, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(rows.result == Result::revalidate_failed,
+           "a row count changed by another writer aborts the batch");
+}
+
+void CheckPostCommit() {
+    FakeStore lost;
+    lost.commit_applies = false;
+    const BatchReport mismatch = ApplyBatch(lost, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(mismatch.result == Result::verify_failed,
+           "a row that does not hold the new value after commit aborts the batch");
+
+    FakeStore mode;
+    mode.mode_after = "wal";
+    const BatchReport changed_mode = ApplyBatch(mode, BatchInput{kDatabase, "op-100", {Want(0)}});
+    Expect(changed_mode.result == Result::journal_mode_changed,
+           "a journal mode that changes during the batch aborts it");
+}
+
+void CheckRestoreOperation() {
+    FakeStore store;
+    store.row = Seen(1, 0, true);
+    BatchJournal journal;
+    journal.database = kDatabase;
+    journal.snapshot = "/out/batch-snapshot.db";
+    journal.operation = "op-100";
+    journal.changes = {{"1", kTitle, 1, 0}};
+    const BatchReport report = RestoreOperation(store, journal);
+    Expect(report.result == Result::ok && store.row.visible == 1,
+           "restore op-100 sets the journaled old value back");
+}
+
+void CheckRetention() {
+    std::vector<Entry> entries;
+    for (std::int64_t i = 1; i <= 10; ++i)
+        entries.push_back({"snap-" + std::to_string(i), i * 100});
+    const std::vector<std::string> expired = ExpiredNames(entries, kKeepSnapshots);
+    Expect(expired == std::vector<std::string>({"snap-2", "snap-1"}),
+           "the two oldest snapshots expire when eight are kept");
+    Expect(ExpiredNames(entries, 20).empty(), "no entry expires while the count is within the limit");
+}
+
+void CheckFreeSpace() {
+    Expect(HasFreeSpace(10 * kMiB, 1024), "a 10 MiB volume has room for a copy of a small database");
+    Expect(!HasFreeSpace(kMiB, 1024), "a volume with only the margin has no room for a copy");
+    Expect(!HasFreeSpace(3 * kMiB, 2 * kMiB), "two copies of a 2 MiB database do not fit in 3 MiB");
+    Expect(HasFreeSpace(3 * kMiB, kMiB), "two copies of a 1 MiB database fit in 3 MiB");
+}
+
+void CheckStatus() {
+    Status status;
+    status.active_user = "1";
+    status.desired_generation = 7;
+    status.applied_generation = 6;
+    status.cache_age_seconds = 120;
+    status.last_error = "verify_failed";
+    status.restore_available = true;
+    Expect(SerializeStatus(status) ==
+               "active_user=1\ndesired_generation=7\napplied_generation=6\n"
+               "cache_age_seconds=120\nlast_error=verify_failed\nrestore_available=yes\n",
+           "the status record lists the user, both generations, cache age, error and restore");
+}
+
+void CheckApplyOnce() {
+    VP::Mapping mapping;
+    mapping.tiles.push_back(VP::TileRow{kTitle, VP::Status::mapped, "g1", false, false});
+    const std::string csv = "schema_version,revision,game_key,system_or_core,user:1\n1,1,g1,genesis,0\n";
+
+    FakeStore off;
+    const OnceReport disabled =
+        ApplyOnce(off, csv, nullptr, mapping, {"1", "2"}, kDatabase, "op-100", false);
+    Expect(disabled.batch.result == Result::disabled && !disabled.cached && off.calls.empty(),
+           "with the switch off, apply-once reads, caches and writes nothing");
+
+    FakeStore invalid;
+    const OnceReport rejected = ApplyOnce(invalid, "<html>Sign in</html>", nullptr, mapping,
+                                          {"1", "2"}, kDatabase, "op-100", true);
+    Expect(rejected.error != VM::Error::none && !rejected.cached && invalid.calls.empty(),
+           "an invalid export is rejected before the cache and the batch");
+
+    FakeStore valid;
+    const OnceReport applied =
+        ApplyOnce(valid, csv, nullptr, mapping, {"1", "2"}, kDatabase, "op-100", true);
+    Expect(applied.cached && applied.generation == 1 && valid.cache == csv &&
+               applied.batch.result == Result::ok && valid.row.visible == 0,
+           "apply-once caches the validated matrix and hides the tile for the managed user");
+    Expect(Join(valid.calls) ==
+               "cache,sentinel,lock:3000,observe,mode,space,snapshot,journal,begin,observe,"
+               "update,commit,observe,mode,unlock",
+           "apply-once caches before the batch and skips the console user outside the matrix");
+}
+
+} // namespace
+
+int main() {
+    CheckBatchJournal();
+    CheckConflictPlanner();
+    CheckRestorePlanner();
+    CheckBatchOrder();
+    CheckBatchNoop();
+    CheckBatchGuards();
+    CheckRevalidation();
+    CheckPostCommit();
+    CheckRestoreOperation();
+    CheckRetention();
+    CheckFreeSpace();
+    CheckStatus();
+    CheckApplyOnce();
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
