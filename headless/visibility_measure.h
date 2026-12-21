@@ -40,18 +40,91 @@ struct Totals {
     int writer_changes = 0;
 };
 
-inline bool ValidCaseLabel(std::string_view) { return false; }
+inline bool ValidCaseLabel(std::string_view label) {
+    if (label.empty() || label.size() > 32) return false;
+    for (char c : label) {
+        const bool allowed = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                             (c >= 'A' && c <= 'Z') || c == '-' || c == '_';
+        if (!allowed) return false;
+    }
+    return true;
+}
 
 class Tally {
 public:
-    std::vector<std::string> OnRead(long long, Reading) { return {}; }
-    std::vector<std::string> OnLock(long long, int) { return {}; }
-    std::vector<std::string> OnStamp(long long, const std::string&) { return {}; }
-    std::string Summary(long long) const { return {}; }
+    std::vector<std::string> OnRead(long long at_ms, Reading reading) {
+        ++totals_.reads;
+        if (reading.code != kCodeOk) {
+            CountFailedRead(reading.code);
+            return {Head(at_ms, "read_code") + " code=" + std::to_string(reading.code)};
+        }
+        if (reading.visible != 0 && reading.visible != 1) {
+            ++totals_.read_other;
+            return {Head(at_ms, "read_code") + " code=0 visible=none"};
+        }
+        ++totals_.read_ok;
+        std::vector<std::string> lines;
+        if (last_visible_ != -1 && reading.visible != last_visible_) {
+            ++totals_.changes;
+            if (reading.visible == 1) ++totals_.resets_to_visible;
+            lines.push_back(Head(at_ms, "change") + " from=" + std::to_string(last_visible_) +
+                            " to=" + std::to_string(reading.visible));
+        }
+        last_visible_ = reading.visible;
+        return lines;
+    }
+
+    std::vector<std::string> OnLock(long long at_ms, int code) {
+        ++totals_.lock_probes;
+        if (code == kCodeOk) ++totals_.lock_ok;
+        else if (code == kCodeBusy) ++totals_.lock_busy;
+        else if (code == kCodeLocked) ++totals_.lock_locked;
+        else ++totals_.lock_other;
+        return {Head(at_ms, "lock") + " code=" + std::to_string(code)};
+    }
+
+    std::vector<std::string> OnStamp(long long at_ms, const std::string& stamp) {
+        if (stamped_ && stamp == last_stamp_) return {};
+        stamped_ = true;
+        last_stamp_ = stamp;
+        ++totals_.writer_changes;
+        return {Head(at_ms, "writer") + " stamp=" + stamp};
+    }
+
+    std::string Summary(long long at_ms) const {
+        const Totals& t = totals_;
+        return Head(at_ms, "summary") + " reads=" + std::to_string(t.reads) +
+               " read_ok=" + std::to_string(t.read_ok) +
+               " read_busy=" + std::to_string(t.read_busy) +
+               " read_locked=" + std::to_string(t.read_locked) +
+               " read_other=" + std::to_string(t.read_other) +
+               " changes=" + std::to_string(t.changes) +
+               " resets_to_visible=" + std::to_string(t.resets_to_visible) +
+               " lock_probes=" + std::to_string(t.lock_probes) +
+               " lock_ok=" + std::to_string(t.lock_ok) +
+               " lock_busy=" + std::to_string(t.lock_busy) +
+               " lock_locked=" + std::to_string(t.lock_locked) +
+               " lock_other=" + std::to_string(t.lock_other) +
+               " writer_changes=" + std::to_string(t.writer_changes);
+    }
+
     const Totals& totals() const { return totals_; }
 
 private:
+    static std::string Head(long long at_ms, const char* kind) {
+        return std::string("TILE_FILTER measure ") + kind + " at_ms=" + std::to_string(at_ms);
+    }
+
+    void CountFailedRead(int code) {
+        if (code == kCodeBusy) ++totals_.read_busy;
+        else if (code == kCodeLocked) ++totals_.read_locked;
+        else ++totals_.read_other;
+    }
+
     Totals totals_;
+    int last_visible_ = -1;
+    bool stamped_ = false;
+    std::string last_stamp_;
 };
 
 } // namespace Eden::VisibilityMeasure

@@ -2,6 +2,7 @@
 // Resident tile filter payload entry point (spec #195, issue #203).
 #include "../env_file.h"
 #include "../visibility_scan.h"
+#include "../visibility_measure.h"
 #include "../visibility_write.h"
 #include "inspect.h"
 #include "sheet_elf.h"
@@ -30,13 +31,8 @@ void ApplyEnvFiles()
     }
 }
 
-int RunWriteMode()
+Eden::TileFilter::SingleWriteOptions WriteOptionsFromEnv()
 {
-    if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityWrite::kSwitch))) {
-        std::fprintf(stderr, "tile-filter: visibility write is off (set %s=1 to write)\n",
-                     Eden::VisibilityWrite::kSwitch);
-        return 0;
-    }
     const char* const database = std::getenv(Eden::TileFilter::kDatabaseSwitch);
     const char* const output = std::getenv(Eden::TileFilter::kOutputSwitch);
     const char* const suffix = std::getenv(Eden::VisibilityWrite::kUserSwitch);
@@ -50,7 +46,30 @@ int RunWriteMode()
                              : Eden::TileFilter::kDefaultOutputDir;
     options.suffix = suffix != nullptr ? suffix : "";
     options.title_id = title != nullptr ? title : "";
-    return Eden::TileFilter::RunSingleTileWrite(options);
+    return options;
+}
+
+int RunWriteMode()
+{
+    if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityWrite::kSwitch))) {
+        std::fprintf(stderr, "tile-filter: visibility write is off (set %s=1 to write)\n",
+                     Eden::VisibilityWrite::kSwitch);
+        return 0;
+    }
+    return Eden::TileFilter::RunSingleTileWrite(WriteOptionsFromEnv());
+}
+
+int RunMeasureMode()
+{
+    if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityMeasure::kSwitch)) ||
+        !Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityWrite::kSwitch))) {
+        std::fprintf(stderr, "tile-filter: visibility measure is off (set %s=1 and %s=1)\n",
+                     Eden::VisibilityMeasure::kSwitch, Eden::VisibilityWrite::kSwitch);
+        return 0;
+    }
+    const char* const case_label = std::getenv(Eden::VisibilityMeasure::kCaseSwitch);
+    return Eden::TileFilter::RunMeasure(WriteOptionsFromEnv(),
+                                        case_label != nullptr ? case_label : "");
 }
 
 int RunFetchMode(const char* elf_path)
@@ -88,6 +107,9 @@ int main(int argc, char** argv)
     }
     if (std::strcmp(mode, Eden::TileFilter::kWriteMode) == 0) {
         return RunWriteMode();
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kMeasureMode) == 0) {
+        return RunMeasureMode();
     }
     if (std::strcmp(mode, Eden::TileFilter::kInspectMode) != 0) {
         std::fprintf(stderr, "tile-filter: unsupported EDEN_TILE_FILTER mode: %s\n", mode);

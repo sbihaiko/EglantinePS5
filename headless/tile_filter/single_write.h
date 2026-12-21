@@ -18,4 +18,8 @@ int RunSingleTileWrite(const SingleWriteOptions& options);
 // Puts back the old value that the journal in output_dir recorded. Returns 0 when the row ends as journaled.
 int RunRestore(const std::string& output_dir);
 
+// Writes one row hidden, samples its visible value and the app.db writers for one minute, then restores
+// the row through the journal. The case label names the trigger under test. Returns 0 when the row ends visible.
+int RunMeasure(const SingleWriteOptions& options, const std::string& case_label);
+
 } // namespace Eden::TileFilter

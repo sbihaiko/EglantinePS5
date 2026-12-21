@@ -34,5 +34,9 @@ inline constexpr const char* kWriteMode = "write";
 inline constexpr const char* kWriteSnapshotPrefix = "visibility-write-snapshot-";
 inline constexpr const char* kWriteJournalFile = "visibility-write.journal";
 inline constexpr const char* kWriteLogFile = "visibility-write.log";
+// The writer measurement (issue #237) runs in measure mode only, and only when EDEN_VISIBILITY_MEASURE
+// and EDEN_VISIBILITY_WRITE are both on. It logs to its own file in the output directory.
+inline constexpr const char* kMeasureMode = "measure";
+inline constexpr const char* kMeasureLogFile = "visibility-measure.log";
 
 } // namespace Eden::TileFilter

@@ -3,7 +3,9 @@
 #include "single_write.h"
 #include "switch.h"
 #include "../visibility_write.h"
+#include "../visibility_measure.h"
 #include <sqlite3.h>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <fcntl.h>
@@ -17,6 +19,7 @@ namespace Eden::TileFilter {
 namespace {
 
 namespace VW = Eden::VisibilityWrite;
+namespace VM = Eden::VisibilityMeasure;
 
 constexpr int kBusyTimeoutMs = 5000;
 constexpr int kBackupPagesPerStep = 256;
@@ -78,16 +81,21 @@ bool ReadFile(const std::string& path, std::string& text) {
     return true;
 }
 
-void AppendLog(const std::string& output_dir, const std::vector<std::string>& lines) {
+void AppendLogTo(const std::string& output_dir, const char* file_name,
+                 const std::vector<std::string>& lines) {
     for (const std::string& line : lines)
         std::printf("%s\n", line.c_str());
     std::fflush(stdout);
-    std::FILE* file = std::fopen((output_dir + "/" + kWriteLogFile).c_str(), "ab");
+    std::FILE* file = std::fopen((output_dir + "/" + file_name).c_str(), "ab");
     if (file == nullptr)
         return;
     for (const std::string& line : lines)
         std::fprintf(file, "%s\n", line.c_str());
     std::fclose(file);
+}
+
+void AppendLog(const std::string& output_dir, const std::vector<std::string>& lines) {
+    AppendLogTo(output_dir, kWriteLogFile, lines);
 }
 
 const char* ResultName(VW::Result result) {
@@ -253,6 +261,77 @@ private:
     std::string output_dir_;
 };
 
+// Reads with no busy wait, so every lock held by another writer shows as a result code.
+class MeasureProbe final {
+public:
+    explicit MeasureProbe(std::string database) : database_(std::move(database)) {}
+
+    ~MeasureProbe() {
+        if (db_ != nullptr)
+            sqlite3_close(db_);
+    }
+
+    bool Open() {
+        if (sqlite3_open_v2(database_.c_str(), &db_, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_busy_timeout(db_, 0);
+        return true;
+    }
+
+    VM::Reading ReadVisible(const VW::Target& target) {
+        VM::Reading reading;
+        const std::string sql = VW::SelectSql(target);
+        sqlite3_stmt* statement = nullptr;
+        int rc = sqlite3_prepare_v2(db_, sql.c_str(), -1, &statement, nullptr);
+        if (rc != SQLITE_OK) {
+            sqlite3_finalize(statement);
+            reading.code = rc;
+            return reading;
+        }
+        sqlite3_bind_text(statement, 1, target.title_id.c_str(), -1, SQLITE_TRANSIENT);
+        std::vector<int> values;
+        while ((rc = sqlite3_step(statement)) == SQLITE_ROW)
+            values.push_back(sqlite3_column_type(statement, 0) == SQLITE_NULL
+                                 ? -1
+                                 : sqlite3_column_int(statement, 0));
+        sqlite3_finalize(statement);
+        reading.code = rc == SQLITE_DONE ? SQLITE_OK : rc;
+        if (reading.code == SQLITE_OK && values.size() == 1)
+            reading.visible = values[0];
+        return reading;
+    }
+
+    int ProbeWriteLock() {
+        const int rc = sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr);
+        if (rc == SQLITE_OK)
+            sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        return rc;
+    }
+
+private:
+    sqlite3* db_ = nullptr;
+    std::string database_;
+};
+
+std::string DescribeFile(const char* label, const std::string& path) {
+    struct stat info {};
+    if (stat(path.c_str(), &info) != 0)
+        return std::string(label) + "=absent";
+    return std::string(label) + "=" + std::to_string(static_cast<long long>(info.st_size)) + "@" +
+           std::to_string(static_cast<long long>(info.st_mtime));
+}
+
+std::string WriterStamp(const std::string& database) {
+    return DescribeFile("app_db", database) + " " + DescribeFile("journal", database + "-journal") +
+           " " + DescribeFile("wal", database + "-wal");
+}
+
+long long WallClockMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
 std::string ReportFields(const VW::Report& report, const std::string& journal_path) {
     return " old_visible=" + std::to_string(report.old_visible) +
            " read_back=" + std::to_string(report.read_back) +
@@ -311,6 +390,60 @@ int RunRestore(const std::string& output_dir) {
                     ReportFields(report, JournalPath(output_dir)));
     AppendLog(output_dir, lines);
     return report.result == VW::Result::ok ? 0 : 1;
+}
+
+int RunMeasure(const SingleWriteOptions& options, const std::string& case_label) {
+    VW::Target target;
+    const VW::TargetError error = VW::ValidateTarget(options.suffix, options.title_id, target);
+    if (error != VW::TargetError::none) {
+        std::fprintf(stderr, "tile-filter: visibility measure refused: %s\n", TargetErrorName(error));
+        return 2;
+    }
+    if (!VM::ValidCaseLabel(case_label)) {
+        std::fprintf(stderr, "tile-filter: visibility measure refused: bad case label\n");
+        return 2;
+    }
+    mkdir(options.output_dir.c_str(), 0777);
+    MeasureProbe probe(options.database_path);
+    if (!probe.Open()) {
+        AppendLogTo(options.output_dir, kMeasureLogFile, {"TILE_FILTER measure result=open_failed"});
+        return 1;
+    }
+    const VM::Reading start = probe.ReadVisible(target);
+    const std::string head = "TILE_FILTER measure case=" + case_label + " table=" + target.table +
+                             " title_id=" + target.title_id +
+                             " start_visible=" + std::to_string(start.visible);
+    if (start.code != SQLITE_OK || start.visible != VW::kVisible) {
+        AppendLogTo(options.output_dir, kMeasureLogFile,
+                    {head, "TILE_FILTER measure result=precondition_failed"});
+        return 1;
+    }
+    AppendLogTo(options.output_dir, kMeasureLogFile, {head});
+    if (RunSingleTileWrite(options) != 0) {
+        AppendLogTo(options.output_dir, kMeasureLogFile,
+                    {"TILE_FILTER measure result=write_failed restore=run the restore ELF by hand"});
+        return 1;
+    }
+    VM::Tally tally;
+    const int samples = static_cast<int>(VM::kWindowMs / VM::kIntervalMs);
+    for (int i = 0; i < samples; ++i) {
+        const long long at_ms = WallClockMs();
+        AppendLogTo(options.output_dir, kMeasureLogFile, tally.OnRead(at_ms, probe.ReadVisible(target)));
+        AppendLogTo(options.output_dir, kMeasureLogFile,
+                    tally.OnStamp(at_ms, WriterStamp(options.database_path)));
+        if (i % VM::kLockProbeEvery == 0)
+            AppendLogTo(options.output_dir, kMeasureLogFile, tally.OnLock(at_ms, probe.ProbeWriteLock()));
+        sqlite3_sleep(static_cast<int>(VM::kIntervalMs));
+    }
+    const int restore_rc = RunRestore(options.output_dir);
+    const VM::Reading restored = probe.ReadVisible(target);
+    const bool ok = restore_rc == 0 && restored.code == SQLITE_OK && restored.visible == VW::kVisible;
+    AppendLogTo(options.output_dir, kMeasureLogFile,
+                {"TILE_FILTER measure restored visible=" + std::to_string(restored.visible) +
+                     " code=" + std::to_string(restored.code),
+                 tally.Summary(WallClockMs()),
+                 std::string("TILE_FILTER measure result=") + (ok ? "ok" : "restore_failed")});
+    return ok ? 0 : 1;
 }
 
 } // namespace Eden::TileFilter

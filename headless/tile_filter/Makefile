@@ -66,11 +66,11 @@ RESTORE_OBJECTS := $(WORK)restore_main.o $(WORK)single_write.o $(WORK)sqlite3.o
 
 all: $(OUTPUT) $(RESTORE_OUTPUT)
 
-$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h
+$(WORK)main.o: main.cpp inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h ../visibility_measure.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(WORK)single_write.o: single_write.cpp single_write.h switch.h ../visibility_write.h ../visibility_plan.h
+$(WORK)single_write.o: single_write.cpp single_write.h switch.h ../visibility_write.h ../visibility_measure.h ../visibility_plan.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
