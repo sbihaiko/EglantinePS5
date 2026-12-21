@@ -13,11 +13,12 @@ bin="$build/loading-harness"
 source_file="$root/tools/loading_harness.cpp"
 stb_write="$root/tools/launcher/stb/stb_image_write.h"
 stb_image="$root/Eglantine/externals/stb/stb_image.h"
+card_header="$root/headless/loading_card.h"
 
-if [[ ! -x $bin || $source_file -nt $bin || $stb_write -nt $bin || $stb_image -nt $bin ]]; then
+if [[ ! -x $bin || $source_file -nt $bin || $stb_write -nt $bin || $stb_image -nt $bin || $card_header -nt $bin ]]; then
     mkdir -p "$build"
     flags=(-std=c++20 -O2 -Wall -Wextra -Wno-deprecated-declarations
-           -I "$root/tools/launcher/stb" -I "$root/Eglantine/externals/stb")
+           -I "$root/tools/launcher/stb" -I "$root/Eglantine/externals/stb" -I "$root/headless")
     if [[ $(uname -s) == Darwin ]]; then
         "$cxx" "${flags[@]}" "$source_file" -o "$bin.tmp" -framework OpenGL
     else

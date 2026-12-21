@@ -29,6 +29,8 @@
 #include "stb_image.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "loading_card.h"
 
 namespace {
 
@@ -52,6 +54,9 @@ struct Options {
     std::string shaders = "headless";
     std::string out;
     std::string texture;
+    std::string cover;
+    std::string position;
+    std::string font;
     std::string state = "2,450,0,0,0";
     float seconds = 6.0f;
 };
@@ -70,6 +75,12 @@ Options ParseOptions(int argc, char** argv) {
             options.out = value("--out");
         } else if (arg == "--texture") {
             options.texture = value("--texture");
+        } else if (arg == "--cover") {
+            options.cover = value("--cover");
+        } else if (arg == "--position") {
+            options.position = value("--position");
+        } else if (arg == "--font") {
+            options.font = value("--font");
         } else if (arg == "--state") {
             options.state = value("--state");
         } else if (arg == "--seconds") {
@@ -240,6 +251,34 @@ int main(int argc, char** argv) {
         }
         texture_pixels.assign(pixels, pixels + size_t(kWidth) * kHeight * 4);
         stbi_image_free(pixels);
+    }
+
+    if (!options.cover.empty()) {
+        if (!options.texture.empty()) Die("--cover and --texture cannot both be given");
+        if (!Eden::LoadingCard::Enabled()) Die("--cover needs EDEN_LOADING_CARD=1");
+        int width = 0, height = 0, channels = 0;
+        stbi_uc* cover = stbi_load(options.cover.c_str(), &width, &height, &channels, STBI_rgb_alpha);
+        if (!cover) Die("cannot read cover " + options.cover);
+        Eden::LoadingCard::Input input;
+        input.cover_rgba.assign(cover, cover + size_t(width) * height * 4);
+        input.cover_width = width;
+        input.cover_height = height;
+        stbi_image_free(cover);
+        if (!Eden::Igdb::ReadFacts(options.cover, &input.facts))
+            Die("no facts cache next to " + options.cover);
+        if (!options.position.empty()) {
+            const size_t slash = options.position.find('/');
+            if (slash == std::string::npos) Die("--position needs N/TOTAL");
+            input.index = std::atoi(options.position.substr(0, slash).c_str());
+            input.total = std::atoi(options.position.substr(slash + 1).c_str());
+        }
+        const std::string font_path =
+            options.font.empty() ? options.shaders + "/../third_party/fonts/Montserrat-Medium.ttf"
+                                 : options.font;
+        const std::string font_bytes = Slurp(font_path);
+        input.font.assign(font_bytes.begin(), font_bytes.end());
+        texture_pixels = Eden::LoadingCard::Compose(input);
+        if (texture_pixels.size() != size_t(kWidth) * kHeight * 4) Die("the card did not compose");
     }
 
     const GLuint program = glCreateProgram();

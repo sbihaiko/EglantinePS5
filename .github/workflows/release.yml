@@ -445,6 +445,7 @@ jobs:
           python3 -B tools/check-sheet-fetch.py
           python3 -B tools/check-igdb-facts.py
           python3 -B tools/check-loading-texture.py
+          python3 -B tools/check-loading-card.py
           python3 -B tools/check-smb-share.py
           python3 -B tools/test_start_samba_share.py
           python3 -B tools/test_igdb_fetch.py
