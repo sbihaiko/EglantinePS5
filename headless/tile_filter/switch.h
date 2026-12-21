@@ -62,5 +62,11 @@ inline constexpr const char* kApplySnapshotPrefix = "apply-snapshot-";
 // EDEN_TILE_FILTER=sync (issue #240) fetches the sheet export once with the fetch switches above, then
 // runs apply-once on the fetched or the cached matrix. It runs only when EDEN_VISIBILITY_APPLY is 1.
 inline constexpr const char* kSyncMode = "sync";
+// EDEN_TILE_FILTER=autoload (issue #216) is the start path of the console autoloader. It runs
+// apply-once behind the autoload gate, only when EDEN_VISIBILITY_AUTOLOAD and EDEN_VISIBILITY_APPLY are
+// both on. The gate keeps its failed-start counter and its log in the output directory.
+inline constexpr const char* kAutoloadMode = "autoload";
+inline constexpr const char* kAutoloadCounterFile = "autoload-attempts.txt";
+inline constexpr const char* kAutoloadLogFile = "autoload.log";
 
 } // namespace Eden::TileFilter

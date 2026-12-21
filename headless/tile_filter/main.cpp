@@ -4,6 +4,7 @@
 #include "../visibility_measure.h"
 #include "../visibility_write.h"
 #include "apply_once.h"
+#include "autoload.h"
 #include "env_files.h"
 #include "inspect.h"
 #include "plan_inputs.h"
@@ -197,6 +198,32 @@ int RunSyncMode(const char* elf_path)
     return Eden::TileFilter::RunSyncOnce(context, state).exit_code;
 }
 
+// The start path of the console autoloader (issue #216): apply-once behind the autoload gate.
+int RunAutoloadMode()
+{
+    const bool enabled =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityAutoload::kSwitch)) &&
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch));
+    int retries = 0;
+    if (!Eden::VisibilityAutoload::ParseRetries(
+            std::getenv(Eden::VisibilityAutoload::kRetriesSwitch), retries)) {
+        std::fprintf(stderr, "tile-filter: %s must be a whole number from 1 to %d\n",
+                     Eden::VisibilityAutoload::kRetriesSwitch, Eden::VisibilityAutoload::kMaxRetries);
+        return 2;
+    }
+    if (!enabled)
+        std::fprintf(stderr, "tile-filter: autoload is off (set %s=1 and %s=1)\n",
+                     Eden::VisibilityAutoload::kSwitch, Eden::TileFilter::kApplySwitch);
+    const char* const output = std::getenv(Eden::TileFilter::kOutputSwitch);
+    const std::string output_dir = (output != nullptr && output[0] != '\0')
+                                       ? output
+                                       : Eden::TileFilter::kDefaultOutputDir;
+    mkdir(output_dir.c_str(), 0777);
+    return Eden::TileFilter::RunAutoload(output_dir, enabled, retries, []() {
+        return RunApplyMode(Eden::TileFilter::kApplyOnceMode);
+    });
+}
+
 int RunFetchMode(const char* elf_path)
 {
     std::string elf_sha256;
@@ -238,6 +265,9 @@ int main(int argc, char** argv)
     }
     if (std::strcmp(mode, Eden::TileFilter::kMeasureMode) == 0) {
         return RunMeasureMode();
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kAutoloadMode) == 0) {
+        return RunAutoloadMode();
     }
     if (std::strcmp(mode, Eden::TileFilter::kApplyOnceMode) == 0 ||
         std::strcmp(mode, Eden::TileFilter::kStatusMode) == 0 ||

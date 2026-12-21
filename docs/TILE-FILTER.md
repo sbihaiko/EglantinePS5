@@ -40,7 +40,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 
 | Switch | Read once at start | Default | Values |
 |---|---|---|---|
-| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; `sync`: one sheet fetch and one apply-once, only when `EDEN_VISIBILITY_APPLY` and `EDEN_TILE_FILTER_FETCH` are on (issue #240); any other value: exit 2 |
+| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; `sync`: one sheet fetch and one apply-once, only when `EDEN_VISIBILITY_APPLY` and `EDEN_TILE_FILTER_FETCH` are on (issue #240); `autoload`: apply-once behind the autoload gate, only when `EDEN_VISIBILITY_AUTOLOAD` and `EDEN_VISIBILITY_APPLY` are on (issue #216); the apply commands in the apply-once section; any other value: exit 2 |
 | `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
 | `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
@@ -58,6 +58,8 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_JOURNAL_RETIRE` | yes | unset (off) | unset, empty or `0`: a successful restore leaves the journal in place; any other value: a successful restore renames `visibility-write.journal` to `visibility-write.journal.retired` (issue #215) |
 | `EDEN_VISIBILITY_DB_IDENTITY` | yes | unset (off) | unset, empty or `0`: the write records no database identity; any other value: the write records the device and inode of the database file in the journal, and a restore refuses a database file with another identity (issue #215) |
 | `EDEN_VISIBILITY_ALLOWLIST` | yes | unset (off) | unset, empty or `0`: only `PPSA` and `CUSA` title IDs are valid; any other value: the single-tile write, `measure`, the catalog `native` lines of `inspect` and `apply-once` also accept the fixed allowlist `ORBT00001`, `NPXS40075` and `NPXS40047` (issue #243) |
+| `EDEN_VISIBILITY_AUTOLOAD` | yes | unset (off) | unset, empty or `0`: `autoload` does nothing and exits `0`; any other value, with `EDEN_VISIBILITY_APPLY` on: `autoload` runs apply-once behind the start gate (issue #216) |
+| `EDEN_VISIBILITY_AUTOLOAD_RETRIES` | yes | `3` | whole number from `1` to `10`: the number of failed starts in a row after which `autoload` stops starting; unset or empty is `3`; any other value refuses the run with exit 2 |
 
 The payload and the restore ELF apply the same `env.txt` files as the app, in the same order, before they
 read the switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -453,3 +455,72 @@ disk is full.
 7. Start the restore ELF a second time. Check that it refuses with no journal and that the tile stays visible.
 8. Set `EDEN_TILE_FILTER=0` and `EDEN_VISIBILITY_WRITE=0` after the run, so the payload stays off by default.
 9. Pull `visibility-write.log` and `visibility-write.journal.retired` to the host with FTP. Keep both private.
+
+## Autoload rollout (issue #216)
+
+**Current status.** The start gate exists in `headless/visibility_autoload.h` and its file adapter in
+`headless/tile_filter/autoload.h`. The host check `headless/visibility_autoload_check.cpp` passes. The
+rollout tool `tools/tile-filter-autoload.py` and its test `tools/test_tile_filter_autoload.py` exist. No
+console session has started the payload from the autoloader.
+
+The console autoloader reads `/mnt/usb0/ps5_autoloader/autoload.txt` at boot and starts each payload it
+names. The autoloader gives the payload no arguments, so the payload reads its mode from `env.txt`.
+`EDEN_TILE_FILTER=autoload` selects the start path. A manual start through Ariel `exec` with the same
+`env.txt` runs the same start path.
+
+The start path runs in this order:
+
+1. It stops with exit `0` when `EDEN_VISIBILITY_AUTOLOAD` or `EDEN_VISIBILITY_APPLY` is off.
+2. It stops with exit `0` while the sentinel file `apply-disabled` exists. The counter stays unchanged.
+3. It reads the counter file `autoload-attempts.txt`. A counter that cannot be read stops the start with
+   exit `1`. The file stays unchanged.
+4. It stops with exit `1` when the counter has reached `EDEN_VISIBILITY_AUTOLOAD_RETRIES`.
+5. It writes the counter plus one before the run, so a start that crashes counts as failed.
+6. It runs apply-once, as `EDEN_TILE_FILTER=apply-once` does.
+7. A run with exit `0` resets the counter to `0`. A failed run keeps the counter.
+
+The counter and the log `autoload.log` sit in the output directory beside `apply-disabled`. The log has
+one `TILE_FILTER autoload gate=<gate> failed_starts=<n> retries=<n>` line per start. A start that runs
+adds one `TILE_FILTER autoload result=<ok|failed> exit=<code> counter=<reset|reset_failed|kept>` line.
+The gates are `start`, `off`, `sentinel`, `retries_exhausted`, `counter_unreadable` and
+`counter_write_failed`.
+
+After a stop at the bound, the payload does not start again at the next boot. To start again, fix the
+cause, then delete `/data/eglantineps5/tile-filter/autoload-attempts.txt` over FTP. A raised
+`EDEN_VISIBILITY_AUTOLOAD_RETRIES` also allows more starts.
+
+### Rollout tool
+
+`tools/tile-filter-autoload.py` edits local copies of `autoload.txt` and `/data/eglantineps5/env.txt`.
+It never connects to the console.
+
+- `enable` adds the line `tile-filter.elf` before `orbit_store.elf`, or at the end when that line is
+  missing. It writes `EDEN_TILE_FILTER=autoload`, `EDEN_VISIBILITY_AUTOLOAD=1` and
+  `EDEN_VISIBILITY_APPLY=1`. `--retries <n>` also writes `EDEN_VISIBILITY_AUTOLOAD_RETRIES`. It warns
+  for each of `EDEN_VISIBILITY_CATALOG`, `EDEN_VISIBILITY_MATRIX_FILE` and `EDEN_VISIBILITY_CSV` that
+  the file does not set.
+- `disable` removes the payload line and writes `EDEN_VISIBILITY_AUTOLOAD=0`. `EDEN_VISIBILITY_APPLY`
+  stays as it is.
+- `--check` writes nothing and exits `1` when a file would change. A second `enable` changes nothing.
+
+Assumption, not yet checked on the console: the autoloader takes a payload name relative to its own
+folder, as the other lines do. The tool therefore writes `tile-filter.elf`, and the ELF must sit in
+`/mnt/usb0/ps5_autoloader/`. `--elf` sets another name.
+
+**Owner steps on the console (not run).** Spec #195 allows the autoload only after every spike passes.
+
+1. Copy `build/tile-filter/tile-filter.elf` to `/mnt/usb0/ps5_autoloader/` over FTP.
+2. Pull `/mnt/usb0/ps5_autoloader/autoload.txt` and `/data/eglantineps5/env.txt` over FTP.
+3. Run `python3 tools/tile-filter-autoload.py enable --autoload autoload.txt --env env.txt --check`.
+   Read the planned changes and the warnings.
+4. Run the same command without `--check`. Push both files back over FTP.
+5. Restart the console and run the jailbreak. Read `/data/eglantineps5/tile-filter/autoload.log` and
+   `apply.log` through Ariel `cat`.
+6. To check the bound, make the start fail, for example with an unreadable matrix file. Restart until
+   `autoload.log` shows `gate=retries_exhausted`.
+7. To check the sentinel, set `EDEN_TILE_FILTER=disable` and start the payload by hand through Ariel
+   `exec`. Set `EDEN_TILE_FILTER=autoload` again. Restart and find `gate=sentinel` in `autoload.log`.
+   Delete `apply-disabled` over FTP after the check.
+8. Check that system apps, recovery tools, ShadowMountPlus and the emulator apps stay visible and
+   launchable for each user.
+9. To roll back, run the tool with `disable`, push both files and restart.

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// File adapter of the autoload start gate (spec #195, issue #216). The counter and the log sit in the
+// output directory beside the apply-disabled sentinel. The gate logic is in visibility_autoload.h.
+#pragma once
+#include "switch.h"
+#include "tile_files.h"
+#include "../visibility_autoload.h"
+
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Eden::TileFilter {
+
+class AutoloadFileStore final : public VisibilityAutoload::Store {
+public:
+    explicit AutoloadFileStore(std::string output_dir) : output_dir_(std::move(output_dir)) {}
+
+    bool SentinelPresent() override {
+        struct stat info {};
+        return stat((output_dir_ + "/" + kApplySentinelFile).c_str(), &info) == 0;
+    }
+
+    bool ReadCounter(std::string& text, bool& present) override {
+        const std::string path = output_dir_ + "/" + kAutoloadCounterFile;
+        struct stat info {};
+        if (stat(path.c_str(), &info) != 0) {
+            present = false;
+            text.clear();
+            return true;
+        }
+        present = true;
+        text.clear();
+        return S_ISREG(info.st_mode) && ReadText(path, text);
+    }
+
+    bool WriteCounter(const std::string& text) override {
+        return WriteDurable(output_dir_ + "/" + kAutoloadCounterFile, text);
+    }
+
+private:
+    std::string output_dir_;
+};
+
+inline void AutoloadReport(const std::string& output_dir, const std::vector<std::string>& lines) {
+    for (const std::string& line : lines)
+        std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    std::FILE* file = std::fopen((output_dir + "/" + kAutoloadLogFile).c_str(), "ab");
+    if (file == nullptr)
+        return;
+    for (const std::string& line : lines)
+        std::fprintf(file, "%s\n", line.c_str());
+    std::fclose(file);
+}
+
+// One autoload start. The off gate and the sentinel exit 0, since they are deliberate. A stop at the
+// bound and a counter fault exit 1. A start that runs exits with the run's code.
+template <typename Run>
+int RunAutoload(const std::string& output_dir, bool enabled, int retries, Run&& run) {
+    namespace VL = VisibilityAutoload;
+    AutoloadFileStore store(output_dir);
+    const VL::Decision decision = VL::Begin(store, enabled, retries);
+    std::vector<std::string> lines;
+    lines.push_back(std::string("TILE_FILTER autoload gate=") + VL::GateName(decision.gate) +
+                    " failed_starts=" + std::to_string(decision.failed_starts) +
+                    " retries=" + std::to_string(decision.retries));
+    if (decision.gate != VL::Gate::start) {
+        AutoloadReport(output_dir, lines);
+        return (decision.gate == VL::Gate::off || decision.gate == VL::Gate::sentinel) ? 0 : 1;
+    }
+    AutoloadReport(output_dir, lines);
+    const int exit_code = run();
+    const bool reset = exit_code == 0 && VL::Finish(store, true);
+    AutoloadReport(output_dir,
+                   {std::string("TILE_FILTER autoload result=") + (exit_code == 0 ? "ok" : "failed") +
+                    " exit=" + std::to_string(exit_code) + " counter=" +
+                    (exit_code == 0 ? (reset ? "reset" : "reset_failed") : "kept")});
+    return exit_code;
+}
+
+} // namespace Eden::TileFilter
