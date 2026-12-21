@@ -247,13 +247,13 @@ void CheckRestore() {
     journal.new_visible = kHidden;
     const Report restored = RestoreFromJournal(changed, journal);
     Expect(restored.result == Result::ok && restored.read_back == 1 &&
-               Join(changed.calls) == "read,snapshot,begin,update(1,0),commit,read",
+               Join(changed.calls) == "read,snapshot,begin,update(1,0),commit,read,retire",
            "restore puts the journaled old value back when the row still holds the new value");
 
     FakeStore already;
     already.rows = {kVisible};
     const Report noop = RestoreFromJournal(already, journal);
-    Expect(noop.result == Result::ok && noop.noop && Join(already.calls) == "read",
+    Expect(noop.result == Result::ok && noop.noop && Join(already.calls) == "read,retire",
            "restore leaves a row that already holds the old value alone");
 
     FakeStore foreign;

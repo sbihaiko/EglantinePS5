@@ -55,9 +55,10 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_MEASURE_DELAY_S` | yes | `0` | whole seconds from `0` to `600`, the wait before `measure` reads the row; unset or empty is `0`; any other value, or a value above `600`, refuses the run with exit 2 and logs `result=refused_delay` |
 | `EDEN_VISIBILITY_MEASURE_DETACH` | yes | unset (off) | unset, empty or `0`: `measure` runs in the exec session; any other value: `measure` forks, the parent exits `0` at once, and the child runs in a new session with stdout and stderr in `visibility-measure.log`; the child logs `TILE_FILTER measure pid=<pid>` and a final `TILE_FILTER measure exit=<code>` line |
 | `EDEN_VISIBILITY_RECONCILE` | yes | unset (off) | unset, empty or `0`: the reconcile timer does nothing; any other value: the timer runs apply-once once per 60 seconds, with the bounds in the reconcile section (issue #214) |
+| `EDEN_VISIBILITY_JOURNAL_RETIRE` | yes | unset (off) | unset, empty or `0`: a successful restore leaves the journal in place; any other value: a successful restore renames `visibility-write.journal` to `visibility-write.journal.retired` (issue #215) |
 
-The payload applies the same `env.txt` files as the app, in the same order, before it reads the
-switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
+The payload and the restore ELF apply the same `env.txt` files as the app, in the same order, before they
+read the switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
 `/data/eglantineps5/env.txt`. A later file wins.
 
 The default database path is the documented path from the 13.60 notes. If firmware 11.20 keeps
@@ -205,8 +206,13 @@ The write runs in this order:
 
 The restore ELF `tile-filter-restore.elf` reads `visibility-write.journal` and sets the old value
 back. It takes a snapshot first. It leaves the row alone when the row already holds the old value.
-It refuses when the row holds neither value. It reads the database path from the journal, so it
-needs no `env.txt` switch. Each write replaces the journal, so one restore undoes the last write only.
+It refuses when the row holds neither value. It reads the database path from the journal. Each write
+replaces the journal, so one restore undoes the last write only.
+
+With `EDEN_VISIBILITY_JOURNAL_RETIRE` set, a restore that ends with the old value renames the journal to
+`visibility-write.journal.retired`. A later restore then finds no journal and writes nothing, so it cannot
+undo a change that the owner made after the restore. The rule is off by default. Until the owner sets the
+switch, a second restore on the same journal can still undo a later change to the tile.
 
 The writer measurement (issue #237) uses this write and restore. Its procedure and result slots are in
 `docs/spikes/0237-app-db-writers.md`.
@@ -264,3 +270,48 @@ The hold bounds the number of writes to a row that a writer keeps resetting. A h
 63 second restore bound. Its restore waits for the hold to end.
 
 The retry state lives in memory. A payload restart clears the holds and the persistent conflicts.
+
+## Failure drill (issue #215)
+
+**Current status.** The host check `headless/visibility_drill_check.cpp` exists and passes. It runs the
+single-tile write and the restore against a fault-injecting model of `app.db`. No console session has run
+the drill. The console drill below is an owner step and has not run.
+
+The host check covers:
+
+1. A process kill after each boundary: snapshot, journal, `BEGIN IMMEDIATE`, update and commit. Each kill
+   ends with the test tile visible after the restore, and unrelated rows unchanged.
+2. A failed snapshot (disk-full or missing backup), a failed journal write, SQLite contention on
+   `BEGIN IMMEDIATE`, and a failed commit. Each leaves every row unchanged.
+3. A restore without a backup writes nothing and keeps the journal.
+4. A corrupt or truncated journal is refused.
+5. The snapshot and the journal exist before the transaction writes the row.
+6. A successful restore retires its journal when `EDEN_VISIBILITY_JOURNAL_RETIRE` is set.
+7. A restore refuses a journal whose tile row no longer exists, which covers title-ID reuse and a recreated
+   tile at the row level.
+
+The host check does not cover these points, and the console runs must cover them:
+
+- Database replacement: the journal stores the database path, not the file identity.
+- Forwarder recreation and a sweep that resets `visible`: the reconcile section covers the timer, not the
+  console run.
+- Autoload disabled: the apply-once adapter does not exist yet, so the drill runs the write and the restore only.
+- Recovery through the restore ELF after a killed daemon and after a disabled build.
+- Disk-full and SQLite contention on the console, not in a fixture.
+
+**Decision needed from the owner.** The restore takes a snapshot first, so a disk-full state blocks the
+restore. The tile then stays hidden. The spec does not say whether a restore may skip the snapshot when the
+disk is full.
+
+**Owner steps on the console (not run).**
+
+1. Set `EDEN_TILE_FILTER=write`, `EDEN_VISIBILITY_WRITE=1`, `EDEN_VISIBILITY_WRITE_USER` and
+   `EDEN_VISIBILITY_WRITE_TITLE` in `/data/eglantineps5/env.txt` for the test tile only.
+2. Set `EDEN_VISIBILITY_JOURNAL_RETIRE=1` in the same file.
+3. Start `/data/homebrew/PPSA98515/tile-filter.elf` by hand through Ariel `exec`. Wait for exit code `0`.
+4. Check that the test tile is hidden on the Home screen for the test user.
+5. Start `/data/homebrew/PPSA98515/tile-filter-restore.elf` by hand through Ariel `exec`. Wait for exit code `0`.
+6. Check that the test tile is visible again. Check that `visibility-write.journal.retired` exists.
+7. Start the restore ELF a second time. Check that it refuses with no journal and that the tile stays visible.
+8. Set `EDEN_TILE_FILTER=0` and `EDEN_VISIBILITY_WRITE=0` after the run, so the payload stays off by default.
+9. Pull `visibility-write.log` and `visibility-write.journal.retired` to the host with FTP. Keep both private.

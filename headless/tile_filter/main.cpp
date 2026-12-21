@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Resident tile filter payload entry point (spec #195, issue #203).
-#include "../env_file.h"
 #include "../visibility_scan.h"
 #include "../visibility_measure.h"
 #include "../visibility_write.h"
+#include "env_files.h"
 #include "inspect.h"
 #include "sheet_elf.h"
 #include "sheet_ps5.h"
@@ -13,23 +13,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
 
 namespace {
-
-// Applies the same env.txt places the app reads, in the same order, so the owner can set the
-// tile filter switches where the other switches live. Each switch below is read once, after this.
-void ApplyEnvFiles()
-{
-    for (const char* path : {"/data/eglantineps5/config/env.txt",
-                             "/data/homebrew/PPSA98515/env.txt", "/data/eglantineps5/env.txt"}) {
-        std::vector<Eden::EnvFile::Entry> entries;
-        if (!Eden::EnvFile::Read(path, entries))
-            continue;
-        for (const Eden::EnvFile::Entry& entry : entries)
-            setenv(entry.name.c_str(), entry.value.c_str(), 1);
-    }
-}
 
 Eden::TileFilter::SingleWriteOptions WriteOptionsFromEnv()
 {
@@ -97,7 +82,7 @@ int RunFetchMode(const char* elf_path)
 
 int main(int argc, char** argv)
 {
-    ApplyEnvFiles();
+    Eden::TileFilter::ApplyEnvFiles();
     // Read once at start. Unset, empty or 0 is off, which is the default.
     const char* const mode = std::getenv("EDEN_TILE_FILTER");
     if (mode == nullptr || mode[0] == '\0' || std::strcmp(mode, "0") == 0) {

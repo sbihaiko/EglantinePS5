@@ -2,6 +2,7 @@
 // SQLite adapter of the single-tile visibility write and its restore (spec #195, issue #208).
 #include "single_write.h"
 #include "switch.h"
+#include "../visibility_scan.h"
 #include "../visibility_write.h"
 #include "../visibility_measure.h"
 #include <sqlite3.h>
@@ -179,8 +180,9 @@ bool CopyDatabase(sqlite3* source, sqlite3* destination) {
 
 class SqliteStore final : public VW::Store {
 public:
-    SqliteStore(std::string database, std::string output_dir)
-        : database_(std::move(database)), output_dir_(std::move(output_dir)) {}
+    SqliteStore(std::string database, std::string output_dir, bool retire_journal)
+        : database_(std::move(database)), output_dir_(std::move(output_dir)),
+          retire_journal_(retire_journal) {}
 
     ~SqliteStore() override {
         if (db_ != nullptr)
@@ -262,12 +264,19 @@ public:
 
     void Rollback() override { ExecOk(db_, "ROLLBACK"); }
 
-    bool RetireJournal() override { return true; }
+    bool RetireJournal() override {
+        if (!retire_journal_)
+            return true;
+        const std::string journal = JournalPath(output_dir_);
+        return std::rename(journal.c_str(), (journal + ".retired").c_str()) == 0 &&
+               FsyncPath(output_dir_);
+    }
 
 private:
     sqlite3* db_ = nullptr;
     std::string database_;
     std::string output_dir_;
+    bool retire_journal_;
 };
 
 // Reads with no busy wait, so every lock held by another writer shows as a result code.
@@ -391,7 +400,7 @@ int RunSingleTileWrite(const SingleWriteOptions& options) {
     lines.push_back("TILE_FILTER write mode=single-tile database=" + options.database_path +
                     " table=" + target.table + " title_id=" + target.title_id +
                     " new_visible=" + std::to_string(VW::kHidden));
-    SqliteStore store(options.database_path, options.output_dir);
+    SqliteStore store(options.database_path, options.output_dir, false);
     if (!store.Open()) {
         lines.push_back("TILE_FILTER write result=open_failed");
         AppendLog(options.output_dir, lines);
@@ -416,7 +425,8 @@ int RunRestore(const std::string& output_dir) {
     lines.push_back("TILE_FILTER restore mode=single-tile database=" + journal.database +
                     " table=" + journal.target.table + " title_id=" + journal.target.title_id +
                     " old_visible=" + std::to_string(journal.old_visible));
-    SqliteStore store(journal.database, output_dir);
+    const bool retire_journal = Eden::VisibilityScan::SwitchEnabled(std::getenv(VW::kRetireSwitch));
+    SqliteStore store(journal.database, output_dir, retire_journal);
     if (!store.Open()) {
         lines.push_back("TILE_FILTER restore result=open_failed");
         AppendLog(output_dir, lines);

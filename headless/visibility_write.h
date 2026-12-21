@@ -18,6 +18,7 @@ inline constexpr const char* kTitleSwitch = "EDEN_VISIBILITY_WRITE_TITLE";
 inline constexpr const char* kKeyColumn = "titleId";
 inline constexpr const char* kVisibleColumn = "visible";
 inline constexpr const char* kJournalHeader = "eglantineps5-tile-filter-journal 1";
+inline constexpr const char* kRetireSwitch = "EDEN_VISIBILITY_JOURNAL_RETIRE";
 inline constexpr int kVisible = 1;
 inline constexpr int kHidden = 0;
 
@@ -210,7 +211,7 @@ inline Report SingleTileWrite(Store& store, const std::string& database, const T
     return report;
 }
 
-inline Report RestoreFromJournal(Store& store, const Journal& journal) {
+inline Report RestoreRows(Store& store, const Journal& journal) {
     Report report;
     std::vector<int> current;
     if (!store.ReadRows(journal.target, current) || current.size() != 1 ||
@@ -255,6 +256,15 @@ inline Report RestoreFromJournal(Store& store, const Journal& journal) {
     }
     report.read_back = after[0];
     report.result = after[0] == journal.old_visible ? Result::ok : Result::verify_failed;
+    return report;
+}
+
+// A restore that ends with the journaled old value retires its journal, so a later restore cannot
+// undo a change that the owner made after this one.
+inline Report RestoreFromJournal(Store& store, const Journal& journal) {
+    Report report = RestoreRows(store, journal);
+    if (report.result == Result::ok && !store.RetireJournal())
+        report.result = Result::retire_failed;
     return report;
 }
 
