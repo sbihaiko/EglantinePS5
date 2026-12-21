@@ -19,6 +19,7 @@ inline constexpr const char* kKeyColumn = "titleId";
 inline constexpr const char* kVisibleColumn = "visible";
 inline constexpr const char* kJournalHeader = "eglantineps5-tile-filter-journal 1";
 inline constexpr const char* kRetireSwitch = "EDEN_VISIBILITY_JOURNAL_RETIRE";
+inline constexpr const char* kIdentitySwitch = "EDEN_VISIBILITY_DB_IDENTITY";
 inline constexpr int kVisible = 1;
 inline constexpr int kHidden = 0;
 
@@ -36,6 +37,7 @@ struct Journal {
     Target target;
     int old_visible = kVisible;
     int new_visible = kHidden;
+    std::string identity;
 };
 
 enum class Result {
@@ -48,6 +50,7 @@ enum class Result {
     commit_failed,
     verify_failed,
     retire_failed,
+    database_replaced,
 };
 
 struct Report {
@@ -70,6 +73,7 @@ public:
     virtual bool Commit() = 0;
     virtual void Rollback() = 0;
     virtual bool RetireJournal() = 0;
+    // The file identity of the database; empty when the store does not report one.
     virtual std::string Identity() { return {}; }
 };
 
@@ -117,6 +121,7 @@ inline std::string SerializeJournal(const Journal& journal) {
     text += "title_id=" + journal.target.title_id + "\n";
     text += "old_visible=" + std::to_string(journal.old_visible) + "\n";
     text += "new_visible=" + std::to_string(journal.new_visible) + "\n";
+    if (!journal.identity.empty()) text += "identity=" + journal.identity + "\n";
     text += "end\n";
     return text;
 }
@@ -133,7 +138,9 @@ inline bool ParseJournal(std::string_view text, Journal& journal) {
     constexpr std::string_view kKeys[] = {"database", "snapshot", "suffix",
                                           "title_id", "old_visible", "new_visible"};
     constexpr std::size_t kFieldLines = sizeof(kKeys) / sizeof(kKeys[0]);
-    if (lines.size() != kFieldLines + 2 || lines.front() != kJournalHeader || lines.back() != "end")
+    const bool has_identity = lines.size() == kFieldLines + 3;
+    if ((lines.size() != kFieldLines + 2 && !has_identity) || lines.front() != kJournalHeader ||
+        lines.back() != "end")
         return false;
     std::string_view values[kFieldLines];
     for (std::size_t i = 0; i < kFieldLines; ++i) {
@@ -141,6 +148,14 @@ inline bool ParseJournal(std::string_view text, Journal& journal) {
         const std::string_view line = lines[i + 1];
         if (line.substr(0, prefix.size()) != prefix) return false;
         values[i] = line.substr(prefix.size());
+    }
+    std::string identity;
+    if (has_identity) {
+        const std::string_view line = lines[kFieldLines + 1];
+        constexpr std::string_view kIdentityKey = "identity=";
+        if (line.substr(0, kIdentityKey.size()) != kIdentityKey || line.size() == kIdentityKey.size())
+            return false;
+        identity = std::string(line.substr(kIdentityKey.size()));
     }
     if (values[0].empty() || values[1].empty()) return false;
     const auto binary = [](std::string_view value, int& out) {
@@ -154,6 +169,7 @@ inline bool ParseJournal(std::string_view text, Journal& journal) {
     if (ValidateTarget(values[2], values[3], journal.target) != TargetError::none) return false;
     journal.database = std::string(values[0]);
     journal.snapshot = std::string(values[1]);
+    journal.identity = identity;
     return true;
 }
 
@@ -178,6 +194,7 @@ inline Report SingleTileWrite(Store& store, const std::string& database, const T
     journal.target = target;
     journal.old_visible = report.old_visible;
     journal.new_visible = kHidden;
+    journal.identity = store.Identity();
     if (!store.WriteJournal(journal)) {
         report.result = Result::journal_failed;
         return report;
@@ -261,8 +278,14 @@ inline Report RestoreRows(Store& store, const Journal& journal) {
 }
 
 // A restore that ends with the journaled old value retires its journal, so a later restore cannot
-// undo a change that the owner made after this one.
+// undo a change that the owner made after this one. A journal that recorded a database identity
+// refuses a restore into a different database file.
 inline Report RestoreFromJournal(Store& store, const Journal& journal) {
+    if (!journal.identity.empty() && store.Identity() != journal.identity) {
+        Report report;
+        report.result = Result::database_replaced;
+        return report;
+    }
     Report report = RestoreRows(store, journal);
     if (report.result == Result::ok && !store.RetireJournal())
         report.result = Result::retire_failed;

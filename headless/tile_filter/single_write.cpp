@@ -124,6 +124,8 @@ const char* ResultName(VW::Result result) {
         return "verify_failed";
     case VW::Result::retire_failed:
         return "retire_failed";
+    case VW::Result::database_replaced:
+        return "database_replaced";
     }
     return "unknown";
 }
@@ -180,9 +182,9 @@ bool CopyDatabase(sqlite3* source, sqlite3* destination) {
 
 class SqliteStore final : public VW::Store {
 public:
-    SqliteStore(std::string database, std::string output_dir, bool retire_journal)
+    SqliteStore(std::string database, std::string output_dir, bool retire_journal, bool report_identity)
         : database_(std::move(database)), output_dir_(std::move(output_dir)),
-          retire_journal_(retire_journal) {}
+          retire_journal_(retire_journal), report_identity_(report_identity) {}
 
     ~SqliteStore() override {
         if (db_ != nullptr)
@@ -272,11 +274,19 @@ public:
                FsyncPath(output_dir_);
     }
 
+    std::string Identity() override {
+        if (!report_identity_) return {};
+        struct stat info {};
+        if (stat(database_.c_str(), &info) != 0) return "unavailable";
+        return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
+    }
+
 private:
     sqlite3* db_ = nullptr;
     std::string database_;
     std::string output_dir_;
     bool retire_journal_;
+    bool report_identity_;
 };
 
 // Reads with no busy wait, so every lock held by another writer shows as a result code.
@@ -400,7 +410,8 @@ int RunSingleTileWrite(const SingleWriteOptions& options) {
     lines.push_back("TILE_FILTER write mode=single-tile database=" + options.database_path +
                     " table=" + target.table + " title_id=" + target.title_id +
                     " new_visible=" + std::to_string(VW::kHidden));
-    SqliteStore store(options.database_path, options.output_dir, false);
+    SqliteStore store(options.database_path, options.output_dir, false,
+                      Eden::VisibilityScan::SwitchEnabled(std::getenv(VW::kIdentitySwitch)));
     if (!store.Open()) {
         lines.push_back("TILE_FILTER write result=open_failed");
         AppendLog(options.output_dir, lines);
@@ -426,7 +437,7 @@ int RunRestore(const std::string& output_dir) {
                     " table=" + journal.target.table + " title_id=" + journal.target.title_id +
                     " old_visible=" + std::to_string(journal.old_visible));
     const bool retire_journal = Eden::VisibilityScan::SwitchEnabled(std::getenv(VW::kRetireSwitch));
-    SqliteStore store(journal.database, output_dir, retire_journal);
+    SqliteStore store(journal.database, output_dir, retire_journal, true);
     if (!store.Open()) {
         lines.push_back("TILE_FILTER restore result=open_failed");
         AppendLog(output_dir, lines);

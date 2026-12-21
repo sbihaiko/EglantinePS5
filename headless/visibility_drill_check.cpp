@@ -256,6 +256,13 @@ void CheckOwnershipAndOrder() {
     Expect(store.retired && !store.journal_on_disk,
            "a successful restore retires the journal, so a later restore cannot undo a later change");
 
+    DrillStore ordered;
+    SingleTileWrite(ordered, "/db", TestTarget());
+    ordered.calls.clear();
+    RestoreFromJournal(ordered, ordered.journal);
+    Expect(Join(ordered.calls) == "read,snapshot,begin,update,commit,read,retire",
+           "the restore takes its snapshot before the transaction writes the row");
+
     DrillStore reused;
     SingleTileWrite(reused, "/db", TestTarget());
     reused.committed.erase(reused.committed.begin());
@@ -290,6 +297,17 @@ void CheckDatabaseReplacement() {
         const Report restored = RestoreFromJournal(store, store.journal);
         Expect(restored.result == Result::ok && Visible(store, kTestTile) == kVisible,
                "a journal without a recorded identity restores as before");
+    }
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        Journal parsed;
+        Expect(ParseJournal(SerializeJournal(store.journal), parsed) && parsed.identity == "dev-1:ino-1",
+               "a journal with a recorded identity parses back with the identity");
+        store.ReplaceDatabase();
+        const Report refused = RestoreFromJournal(store, parsed);
+        Expect(refused.result == Result::database_replaced && Visible(store, kTestTile) == kHidden,
+               "a parsed journal refuses the replaced database");
     }
 }
 

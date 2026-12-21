@@ -56,6 +56,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_MEASURE_DETACH` | yes | unset (off) | unset, empty or `0`: `measure` runs in the exec session; any other value: `measure` forks, the parent exits `0` at once, and the child runs in a new session with stdout and stderr in `visibility-measure.log`; the child logs `TILE_FILTER measure pid=<pid>` and a final `TILE_FILTER measure exit=<code>` line |
 | `EDEN_VISIBILITY_RECONCILE` | yes | unset (off) | unset, empty or `0`: the reconcile timer does nothing; any other value: the timer runs apply-once once per 60 seconds, with the bounds in the reconcile section (issue #214) |
 | `EDEN_VISIBILITY_JOURNAL_RETIRE` | yes | unset (off) | unset, empty or `0`: a successful restore leaves the journal in place; any other value: a successful restore renames `visibility-write.journal` to `visibility-write.journal.retired` (issue #215) |
+| `EDEN_VISIBILITY_DB_IDENTITY` | yes | unset (off) | unset, empty or `0`: the write records no database identity; any other value: the write records the device and inode of the database file in the journal, and a restore refuses a database file with another identity (issue #215) |
 
 The payload and the restore ELF apply the same `env.txt` files as the app, in the same order, before they
 read the switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -289,10 +290,14 @@ The host check covers:
 6. A successful restore retires its journal when `EDEN_VISIBILITY_JOURNAL_RETIRE` is set.
 7. A restore refuses a journal whose tile row no longer exists, which covers title-ID reuse and a recreated
    tile at the row level.
+8. A journal that recorded the database identity refuses a restore into a replaced database file. A
+   journal without an identity restores as before. The identity is recorded only when
+   `EDEN_VISIBILITY_DB_IDENTITY` is on at write time.
 
 The host check does not cover these points, and the console runs must cover them:
 
-- Database replacement: the journal stores the database path, not the file identity.
+- Database replacement on the console: the identity comes from the file system, so only a console run
+  shows the replaced file.
 - Forwarder recreation and a sweep that resets `visible`: the reconcile section covers the timer, not the
   console run.
 - Autoload disabled: the apply-once adapter does not exist yet, so the drill runs the write and the restore only.
@@ -307,7 +312,7 @@ disk is full.
 
 1. Set `EDEN_TILE_FILTER=write`, `EDEN_VISIBILITY_WRITE=1`, `EDEN_VISIBILITY_WRITE_USER` and
    `EDEN_VISIBILITY_WRITE_TITLE` in `/data/eglantineps5/env.txt` for the test tile only.
-2. Set `EDEN_VISIBILITY_JOURNAL_RETIRE=1` in the same file.
+2. Set `EDEN_VISIBILITY_JOURNAL_RETIRE=1` and `EDEN_VISIBILITY_DB_IDENTITY=1` in the same file.
 3. Start `/data/homebrew/PPSA98515/tile-filter.elf` by hand through Ariel `exec`. Wait for exit code `0`.
 4. Check that the test tile is hidden on the Home screen for the test user.
 5. Start `/data/homebrew/PPSA98515/tile-filter-restore.elf` by hand through Ariel `exec`. Wait for exit code `0`.
