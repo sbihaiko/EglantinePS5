@@ -207,3 +207,31 @@ needs no `env.txt` switch. Each write replaces the journal, so one restore undoe
 
 The writer measurement (issue #237) uses this write and restore. Its procedure and result slots are in
 `docs/spikes/0237-app-db-writers.md`.
+
+## Apply once for the full matrix (issue #211)
+
+**Current status.** The pure logic exists in `headless/visibility_apply.h`, and the host check
+`headless/visibility_apply_check.cpp` passes. The console adapter, the command line and the
+ownership ledger do not exist yet. No console session has run the batch.
+
+`apply-once` runs in this order. The console adapter will read `EDEN_VISIBILITY_APPLY` once at start, default off. No code reads that switch yet:
+
+1. It validates the matrix export and stops on the first rejected document.
+2. It caches the validated export. The batch never reads the network.
+3. It plans each managed user's rows. The protected app and unknown rows stay untouched.
+4. It stops while the sentinel file exists.
+5. It takes the write lock with a bounded timeout of 3 seconds.
+6. It observes every planned row. A conflict stops the batch before any write.
+7. It makes no snapshot and writes nothing when the matrix already holds.
+8. It checks free space for two copies of the database, plus a 1 MiB margin.
+9. It takes a snapshot, then writes the recovery record `eglantineps5-tile-filter-batch 1`.
+10. It runs one transaction. It revalidates the rows, changes each row by its old value, then commits.
+11. It verifies every row after the commit. A mismatch aborts the batch.
+12. It checks that the journal mode did not change.
+
+`restore <operation>` plans its changes from the recovery record. It sets back only the rows that
+the batch changed. A row that holds neither value is a conflict, and the restore writes nothing for it.
+A row hidden before the batch is not in the record, so it keeps its state.
+
+Open parts of #211: the SQLite adapter, the `apply-once`, `status`, `disable` and `restore`
+commands, the ownership ledger that sets `owned`, and the console run.

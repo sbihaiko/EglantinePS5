@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// apply-once for the full visibility matrix (spec #195, issue #211). Pure logic: the SQLite, lock and
+// file work sits behind the Store interface, so the host check runs without a console. The network
+// fetch happens before the batch takes the lock, because the batch receives only the cached matrix.
+#pragma once
+
+#include "visibility_matrix.h"
+#include "visibility_plan.h"
+#include "visibility_write.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace Eden::VisibilityApply {
+
+namespace VW = Eden::VisibilityWrite;
+
+inline constexpr const char* kBatchHeader = "eglantineps5-tile-filter-batch 1";
+inline constexpr int kLockTimeoutMs = 3000;
+inline constexpr std::uint64_t kFreeSpaceMarginBytes = 1024 * 1024;
+inline constexpr std::size_t kKeepSnapshots = 8;
+
+struct Desired {
+    std::string suffix;
+    std::string title_id;
+    int visible = VW::kVisible;
+};
+
+struct Observed {
+    std::string suffix;
+    std::string title_id;
+    int rows = 0;
+    int visible = -1;
+    bool owned = false;
+
+    bool operator==(const Observed&) const = default;
+};
+
+struct Change {
+    std::string suffix;
+    std::string title_id;
+    int from = VW::kVisible;
+    int to = VW::kHidden;
+};
+
+enum class Conflict { row_count, invalid_value, invalid_target };
+
+struct ConflictRow {
+    std::string suffix;
+    std::string title_id;
+    Conflict conflict = Conflict::row_count;
+};
+
+struct PlanResult {
+    std::vector<Change> changes;
+    std::vector<ConflictRow> conflicts;
+};
+
+enum class Result {
+    ok,
+    disabled,
+    stopped_by_sentinel,
+    lock_timeout,
+    observe_failed,
+    conflict,
+    no_space,
+    cache_failed,
+    snapshot_failed,
+    journal_failed,
+    transaction_failed,
+    revalidate_failed,
+    rows_changed_mismatch,
+    commit_failed,
+    verify_failed,
+    journal_mode_changed,
+};
+
+struct BatchJournal {
+    std::string database;
+    std::string snapshot;
+    std::string operation;
+    std::vector<Change> changes;
+};
+
+class Store {
+public:
+    virtual ~Store() = default;
+    virtual bool AcquireLock(int timeout_ms) = 0;
+    virtual void ReleaseLock() = 0;
+    virtual bool SentinelPresent() = 0;
+    virtual bool ReadSpace(std::uint64_t& free_bytes, std::uint64_t& database_bytes) = 0;
+    virtual bool JournalMode(std::string& mode) = 0;
+    virtual bool Observe(const std::string& suffix, const std::string& title_id, Observed& observed) = 0;
+    virtual bool WriteCache(const std::string& csv) = 0;
+    virtual bool Snapshot(std::string& snapshot_path) = 0;
+    virtual bool WriteJournal(const BatchJournal& journal) = 0;
+    virtual bool Begin() = 0;
+    virtual bool UpdateVisible(const Change& change, int& changed) = 0;
+    virtual bool Commit() = 0;
+    virtual void Rollback() = 0;
+};
+
+namespace detail {
+
+inline bool IsBinary(int value) { return value == VW::kHidden || value == VW::kVisible; }
+
+inline bool BinaryValue(std::string_view text, int& value) {
+    if (text == "0") value = VW::kHidden;
+    else if (text == "1") value = VW::kVisible;
+    else return false;
+    return true;
+}
+
+inline bool Field(std::string_view line, std::string_view key, std::string_view& value) {
+    if (line.substr(0, key.size()) != key) return false;
+    value = line.substr(key.size());
+    return !value.empty();
+}
+
+inline bool ParseChange(std::string_view text, Change& change) {
+    const std::size_t first = text.find('|');
+    if (first == std::string_view::npos) return false;
+    const std::size_t second = text.find('|', first + 1);
+    if (second == std::string_view::npos) return false;
+    const std::size_t third = text.find('|', second + 1);
+    if (third == std::string_view::npos || text.find('|', third + 1) != std::string_view::npos)
+        return false;
+    VW::Target target;
+    if (VW::ValidateTarget(text.substr(0, first), text.substr(first + 1, second - first - 1), target) !=
+        VW::TargetError::none)
+        return false;
+    if (!BinaryValue(text.substr(second + 1, third - second - 1), change.from) ||
+        !BinaryValue(text.substr(third + 1), change.to))
+        return false;
+    change.suffix = target.suffix;
+    change.title_id = target.title_id;
+    return true;
+}
+
+template <typename Row>
+std::vector<Observed> Identities(const std::vector<Row>& rows) {
+    std::vector<Observed> identities;
+    for (const Row& row : rows) {
+        Observed identity;
+        identity.suffix = row.suffix;
+        identity.title_id = row.title_id;
+        identities.push_back(identity);
+    }
+    return identities;
+}
+
+inline bool ObserveRows(Store& store, std::vector<Observed>& rows) {
+    for (Observed& row : rows) {
+        Observed seen;
+        if (!store.Observe(row.suffix, row.title_id, seen)) return false;
+        seen.suffix = row.suffix;
+        seen.title_id = row.title_id;
+        row = seen;
+    }
+    return true;
+}
+
+class LockGuard {
+public:
+    explicit LockGuard(Store& store) : store_(store) {}
+    ~LockGuard() { store_.ReleaseLock(); }
+    LockGuard(const LockGuard&) = delete;
+    LockGuard& operator=(const LockGuard&) = delete;
+
+private:
+    Store& store_;
+};
+
+} // namespace detail
+
+inline std::string SerializeBatch(const BatchJournal& journal) {
+    std::string text = std::string(kBatchHeader) + "\n";
+    text += "database=" + journal.database + "\n";
+    text += "snapshot=" + journal.snapshot + "\n";
+    text += "operation=" + journal.operation + "\n";
+    for (const Change& change : journal.changes)
+        text += "change=" + change.suffix + "|" + change.title_id + "|" +
+                std::to_string(change.from) + "|" + std::to_string(change.to) + "\n";
+    text += "end\n";
+    return text;
+}
+
+inline bool ParseBatch(std::string_view text, BatchJournal& journal) {
+    std::vector<std::string_view> lines;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) return false;
+        lines.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    if (lines.size() < 5 || lines.front() != kBatchHeader || lines.back() != "end") return false;
+    BatchJournal parsed;
+    std::string_view database, snapshot, operation;
+    if (!detail::Field(lines[1], "database=", database) ||
+        !detail::Field(lines[2], "snapshot=", snapshot) ||
+        !detail::Field(lines[3], "operation=", operation))
+        return false;
+    parsed.database = std::string(database);
+    parsed.snapshot = std::string(snapshot);
+    parsed.operation = std::string(operation);
+    for (std::size_t i = 4; i + 1 < lines.size(); ++i) {
+        std::string_view value;
+        Change change;
+        if (!detail::Field(lines[i], "change=", value) || !detail::ParseChange(value, change))
+            return false;
+        parsed.changes.push_back(change);
+    }
+    if (parsed.changes.empty()) return false;
+    journal = std::move(parsed);
+    return true;
+}
+
+inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::vector<Observed>& observed) {
+    PlanResult plan;
+    for (std::size_t i = 0; i < desired.size(); ++i) {
+        const Desired& want = desired[i];
+        const Observed& seen = observed[i];
+        VW::Target target;
+        if (VW::ValidateTarget(want.suffix, want.title_id, target) != VW::TargetError::none) {
+            plan.conflicts.push_back({want.suffix, want.title_id, Conflict::invalid_target});
+            continue;
+        }
+        if (seen.rows != 1) {
+            plan.conflicts.push_back({want.suffix, want.title_id, Conflict::row_count});
+            continue;
+        }
+        if (!detail::IsBinary(seen.visible)) {
+            plan.conflicts.push_back({want.suffix, want.title_id, Conflict::invalid_value});
+            continue;
+        }
+        if (want.visible == seen.visible) continue;
+        if (want.visible == VW::kHidden)
+            plan.changes.push_back({target.suffix, target.title_id, seen.visible, VW::kHidden});
+        else if (seen.owned)
+            plan.changes.push_back({target.suffix, target.title_id, VW::kHidden, VW::kVisible});
+    }
+    return plan;
+}
+
+inline PlanResult PlanRestore(const BatchJournal& journal, const std::vector<Observed>& observed) {
+    PlanResult plan;
+    for (std::size_t i = 0; i < journal.changes.size(); ++i) {
+        const Change& done = journal.changes[i];
+        const Observed& seen = observed[i];
+        if (seen.rows != 1) {
+            plan.conflicts.push_back({done.suffix, done.title_id, Conflict::row_count});
+            continue;
+        }
+        if (!detail::IsBinary(seen.visible)) {
+            plan.conflicts.push_back({done.suffix, done.title_id, Conflict::invalid_value});
+            continue;
+        }
+        if (seen.visible == done.from) continue;
+        if (seen.visible != done.to) {
+            plan.conflicts.push_back({done.suffix, done.title_id, Conflict::invalid_value});
+            continue;
+        }
+        plan.changes.push_back({done.suffix, done.title_id, done.to, done.from});
+    }
+    return plan;
+}
+
+inline bool HasFreeSpace(std::uint64_t free_bytes, std::uint64_t database_bytes) {
+    if (free_bytes < kFreeSpaceMarginBytes) return false;
+    return database_bytes <= (free_bytes - kFreeSpaceMarginBytes) / 2;
+}
+
+struct BatchInput {
+    std::string database;
+    std::string operation;
+    std::vector<Desired> desired;
+};
+
+struct BatchReport {
+    Result result = Result::observe_failed;
+    std::string operation;
+    std::string snapshot;
+    bool noop = false;
+    std::vector<Change> changes;
+    std::vector<ConflictRow> conflicts;
+};
+
+// Writes the changes in one transaction. The rows must match the planned rows before the write and
+// hold the planned values after the commit. Any other value aborts the batch.
+inline Result Transact(Store& store, const std::vector<Observed>& planned, const std::vector<Change>& changes) {
+    if (!store.Begin()) return Result::transaction_failed;
+    std::vector<Observed> seen = planned;
+    if (!detail::ObserveRows(store, seen) || seen != planned) {
+        store.Rollback();
+        return Result::revalidate_failed;
+    }
+    for (const Change& change : changes) {
+        int changed = 0;
+        if (!store.UpdateVisible(change, changed)) {
+            store.Rollback();
+            return Result::transaction_failed;
+        }
+        if (changed != 1) {
+            store.Rollback();
+            return Result::rows_changed_mismatch;
+        }
+    }
+    if (!store.Commit()) {
+        store.Rollback();
+        return Result::commit_failed;
+    }
+    std::vector<Observed> after = planned;
+    if (!detail::ObserveRows(store, after)) return Result::verify_failed;
+    for (std::size_t i = 0; i < planned.size(); ++i) {
+        int expected = planned[i].visible;
+        for (const Change& change : changes)
+            if (change.suffix == planned[i].suffix && change.title_id == planned[i].title_id)
+                expected = change.to;
+        if (after[i].rows != 1 || after[i].visible != expected) return Result::verify_failed;
+    }
+    return Result::ok;
+}
+
+inline BatchReport ApplyBatch(Store& store, const BatchInput& input) {
+    BatchReport report;
+    report.operation = input.operation;
+    if (store.SentinelPresent()) {
+        report.result = Result::stopped_by_sentinel;
+        return report;
+    }
+    if (!store.AcquireLock(kLockTimeoutMs)) {
+        report.result = Result::lock_timeout;
+        return report;
+    }
+    detail::LockGuard guard(store);
+    std::vector<Observed> observed = detail::Identities(input.desired);
+    if (!detail::ObserveRows(store, observed)) {
+        report.result = Result::observe_failed;
+        return report;
+    }
+    const PlanResult plan = PlanChanges(input.desired, observed);
+    if (!plan.conflicts.empty()) {
+        report.result = Result::conflict;
+        report.conflicts = plan.conflicts;
+        return report;
+    }
+    if (plan.changes.empty()) {
+        report.result = Result::ok;
+        report.noop = true;
+        return report;
+    }
+    std::string mode_before;
+    if (!store.JournalMode(mode_before)) {
+        report.result = Result::observe_failed;
+        return report;
+    }
+    std::uint64_t free_bytes = 0;
+    std::uint64_t database_bytes = 0;
+    if (!store.ReadSpace(free_bytes, database_bytes) || !HasFreeSpace(free_bytes, database_bytes)) {
+        report.result = Result::no_space;
+        return report;
+    }
+    if (!store.Snapshot(report.snapshot)) {
+        report.result = Result::snapshot_failed;
+        return report;
+    }
+    const BatchJournal journal{input.database, report.snapshot, input.operation, plan.changes};
+    if (!store.WriteJournal(journal)) {
+        report.result = Result::journal_failed;
+        return report;
+    }
+    report.result = Transact(store, observed, plan.changes);
+    if (report.result != Result::ok) return report;
+    report.changes = plan.changes;
+    std::string mode_after;
+    if (!store.JournalMode(mode_after)) report.result = Result::verify_failed;
+    else if (mode_after != mode_before) report.result = Result::journal_mode_changed;
+    return report;
+}
+
+inline BatchReport RestoreOperation(Store& store, const BatchJournal& journal) {
+    BatchReport report;
+    report.operation = journal.operation;
+    if (!store.AcquireLock(kLockTimeoutMs)) {
+        report.result = Result::lock_timeout;
+        return report;
+    }
+    detail::LockGuard guard(store);
+    std::vector<Observed> observed = detail::Identities(journal.changes);
+    if (!detail::ObserveRows(store, observed)) {
+        report.result = Result::observe_failed;
+        return report;
+    }
+    const PlanResult plan = PlanRestore(journal, observed);
+    if (!plan.conflicts.empty()) {
+        report.result = Result::conflict;
+        report.conflicts = plan.conflicts;
+        return report;
+    }
+    if (plan.changes.empty()) {
+        report.result = Result::ok;
+        report.noop = true;
+        return report;
+    }
+    if (!store.Snapshot(report.snapshot)) {
+        report.result = Result::snapshot_failed;
+        return report;
+    }
+    report.result = Transact(store, observed, plan.changes);
+    report.changes = plan.changes;
+    return report;
+}
+
+struct Entry {
+    std::string name;
+    std::int64_t epoch = 0;
+};
+
+// Names beyond the newest `keep` entries. Snapshots and logs share this bound.
+inline std::vector<std::string> ExpiredNames(std::vector<Entry> entries, std::size_t keep) {
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry& a, const Entry& b) { return a.epoch > b.epoch; });
+    std::vector<std::string> expired;
+    for (std::size_t i = keep; i < entries.size(); ++i) expired.push_back(entries[i].name);
+    return expired;
+}
+
+struct Status {
+    std::string active_user;
+    std::uint64_t desired_generation = 0;
+    std::uint64_t applied_generation = 0;
+    std::uint64_t cache_age_seconds = 0;
+    std::string last_error = "none";
+    bool restore_available = false;
+};
+
+inline std::string SerializeStatus(const Status& status) {
+    return "active_user=" + status.active_user + "\n" +
+           "desired_generation=" + std::to_string(status.desired_generation) + "\n" +
+           "applied_generation=" + std::to_string(status.applied_generation) + "\n" +
+           "cache_age_seconds=" + std::to_string(status.cache_age_seconds) + "\n" +
+           "last_error=" + status.last_error + "\n" +
+           "restore_available=" + (status.restore_available ? "yes" : "no") + "\n";
+}
+
+struct OnceReport {
+    bool cached = false;
+    VisibilityMatrix::Error error = VisibilityMatrix::Error::none;
+    std::uint64_t generation = 0;
+    BatchReport batch;
+};
+
+inline std::vector<Desired> DesiredFromPlans(const std::vector<VisibilityPlan::UserPlan>& plans) {
+    std::vector<Desired> desired;
+    for (const VisibilityPlan::UserPlan& plan : plans) {
+        if (plan.baseline) continue;
+        for (const VisibilityPlan::PlanRow& row : plan.rows) {
+            if (row.action == VisibilityPlan::Action::untouched || VisibilityPlan::IsProtected(row.title_id))
+                continue;
+            desired.push_back({plan.user_id, row.title_id,
+                               row.action == VisibilityPlan::Action::visible ? VW::kVisible : VW::kHidden});
+        }
+    }
+    return desired;
+}
+
+// Validates and caches the export, then plans and applies it in one batch. Nothing runs when the
+// switch is off or the export is rejected.
+inline OnceReport ApplyOnce(Store& store, std::string_view csv, const VisibilityMatrix::Matrix* active,
+                            const VisibilityPlan::Mapping& mapping,
+                            const std::vector<std::string>& console_users, const std::string& database,
+                            const std::string& operation, bool enabled) {
+    OnceReport report;
+    if (!enabled) {
+        report.batch.result = Result::disabled;
+        return report;
+    }
+    const VisibilityMatrix::Activation activation = VisibilityMatrix::Activate(csv, active);
+    if (!activation.ok) {
+        report.error = activation.error;
+        return report;
+    }
+    if (!store.WriteCache(std::string(csv))) {
+        report.batch.result = Result::cache_failed;
+        return report;
+    }
+    report.cached = true;
+    report.generation = activation.matrix.revision;
+    const std::vector<VisibilityPlan::UserPlan> plans =
+        VisibilityPlan::Plan(mapping, activation.matrix, console_users);
+    report.batch = ApplyBatch(store, BatchInput{database, operation, DesiredFromPlans(plans)});
+    return report;
+}
+
+} // namespace Eden::VisibilityApply

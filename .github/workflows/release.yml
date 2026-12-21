@@ -148,6 +148,8 @@ jobs:
           /tmp/eden-visibility-write-check
           clang++-18 -std=c++20 -Wall -Wextra -I headless headless/visibility_measure_check.cpp -o /tmp/eden-visibility-measure-check
           /tmp/eden-visibility-measure-check
+          clang++-18 -std=c++20 -Wall -Wextra -I headless headless/visibility_apply_check.cpp -o /tmp/eden-visibility-apply-check
+          /tmp/eden-visibility-apply-check
           python3 -B tools/check-ps5-sysmix-ready.py
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-sheet-fetch.py
