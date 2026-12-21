@@ -16,12 +16,13 @@ PoorDS4 ends in a virtual DualSense, which every app and game reads.
 |---|---|---|---|
 | Native | none (system) | Bluetooth or USB cable | — |
 | octet | `octet.elf` | USB dongle or cable | `sbihaiko/octet` (fork of `sub0x00001/octet`) |
-| AnyPad | `AnyPad-PS5-<version>.elf` | Bluetooth, the console's own chip | `sbihaiko/any-pad` (fork of `elmonomalvad0/any-pad`) |
+| AnyPad | `AnyPad-PS5-<version>.elf` | Bluetooth, the console's own chip (stopped, see below) | `sbihaiko/any-pad` (fork of `elmonomalvad0/any-pad`) |
 | PoorDS4 | `PoorDS4.elf` | Bluetooth (DualShock 4 only) | `ItsBlurf/PoorDS4` |
 
-All four start from `/mnt/usb0/ps5_autoloader/autoload.txt` after the
-jailbreak runs. A console restart needs the jailbreak again before any of them
-runs.
+octet and PoorDS4 start from `/mnt/usb0/ps5_autoloader/autoload.txt` after the
+jailbreak runs. The AnyPad line is commented out: while AnyPad runs, the
+native Bluetooth pads stop connecting (see AnyPad and the shared Bluetooth
+chip). A console restart needs the jailbreak again before any of them runs.
 
 ## Controller list
 
@@ -49,7 +50,8 @@ the pad on the console. octet and AnyPad both follow that change.
 
 - **octet pads:** plug the dongle into the USB hub. There is no pairing on the
   console.
-- **AnyPad pads:** open the AnyPad page (port 8095) and tap **Pair**. Then put
+- **AnyPad pads:** stopped on 19 December 2026; this applies when it runs
+  again. Open the AnyPad page (port 8095) and tap **Pair**. Then put
   the pad in pairing mode. AnyPad keeps the pairing in `/data/anypad/pads.db`
   (`keep_pairs=1`), so a paired pad reconnects by itself after AnyPad or the
   console restarts.
@@ -148,13 +150,55 @@ Log lines to look for:
 - `slot N: pad off by …` — octet switched a pad off from the pad.
 - `incoming connection from … not ours, left to the system` — a call that AnyPad left to the system.
 
+## AnyPad and the shared Bluetooth chip
+
+AnyPad is out of the autoload since 19 December 2026. While AnyPad runs, the
+console's own Bluetooth pads (DualSense, DualShock 4) stop connecting, and a
+console restart is the only fix.
+
+Test on firmware 11.20: AnyPad 0.9.20 ran 60 s with every write to the chip
+off (`hci_mask=0`, `hci_ssp=0`, `hci_scan=0`, `hci_le=0` in
+`/data/anypad/settings.txt`). Reading alone did the damage.
+
+- AnyPad keeps USB reads open on the chip's function 0. Each USB packet goes to
+  one reader only. In 60 s AnyPad read and dropped 3049 ACL packets of the
+  system's link (handle 4) and a Sony pad's connection request.
+- After AnyPad stopped, a DualShock 4 did not reconnect until a console restart.
+
+No setting or code change in AnyPad fixes the shared chip. A dedicated USB
+Bluetooth adapter is the next path.
+
+### The system's Bluetooth devices
+
+- `/dev/bt` takes management ioctls only: inquiry, connect and disconnect of
+  paired pads, PIN reply. It carries no raw HCI or ACL packets.
+- `/dev/bluetooth_hid` and `libSceBluetoothHid` work at the HID report level:
+  register a device, read and write reports. They do not pair or control a link.
+- The console has no Bluetooth socket family: `socket(AF_BLUETOOTH, ...)` gives
+  `EAFNOSUPPORT`.
+- `/dev/bt` and `/dev/hid` have mode `666`; `/dev/bluetooth_hid` and `/dev/mbus`
+  have mode `600`.
+- The kernel refuses `kern.proc.filedesc` ("not approved", PPRBUG-6864).
+  `kern.proc.vmmap` works but gives no library paths. A payload cannot list who
+  opens `/dev/bt`.
+
+### External Bluetooth adapter (next step)
+
+Other PS5 payloads drive an external dongle while the DualSense stays on the
+internal chip: HearBridge-PS5 (Realtek RTL8761BU or CSR8510), BlueV (CSR 4.0,
+`0a12:0001`; Realtek needs `rtl8761bu_fw.bin`) and BlueBird (RTL8761B, TP-Link
+UB500, or CSR 4.0).
+
+To buy: a TP-Link UB500 (RTL8761B) or a CSR 4.0 dongle. TP-Link keeps the UB500
+name across hardware revisions: check the revision on the box (v1 is RTL8761B).
+The AnyPad USB path must then open the dongle and leave the internal chip to the
+system.
+
 ## Known problems
 
 - **DualSense does not connect.** AnyPad and the system read the events of the
   same Bluetooth chip. AnyPad can read a DualSense call first, and then the
-  system never gets it. AnyPad then stands aside for 30 s. Once, the console
-  itself stayed stuck: the DualSense did not connect even on a USB cable with
-  AnyPad stopped. A console restart fixed it.
+  system never gets it. See AnyPad and the shared Bluetooth chip.
 - **Pad tied to the system.** A pad that the system already connected answers
   AnyPad's call with `0x0b`. From AnyPad 0.9.14 the search leaves such a pad
   alone until the next search.
