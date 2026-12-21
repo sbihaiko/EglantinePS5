@@ -40,7 +40,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 
 | Switch | Read once at start | Default | Values |
 |---|---|---|---|
-| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; any other value: exit 2 |
+| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; any other value: exit 2 |
 | `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
 | `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
@@ -50,6 +50,8 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_WRITE` | yes | unset (off) | unset, empty or `0`: the write mode does nothing; any other value: `write` sets `visible = 0` on one row |
 | `EDEN_VISIBILITY_WRITE_USER` | yes | unset | the table suffix `<suffix>` of `tbl_iconinfo_<suffix>` for the one test user |
 | `EDEN_VISIBILITY_WRITE_TITLE` | yes | unset | the forwarder title ID of the one tile, for example `PPSA99200` |
+| `EDEN_VISIBILITY_MEASURE` | yes | unset (off) | unset, empty or `0`: `measure` does nothing; any other value, with `EDEN_VISIBILITY_WRITE` on: `measure` runs the writer measurement (issue #237) |
+| `EDEN_VISIBILITY_MEASURE_CASE` | yes | unset | the case label of one measurement run, up to 32 letters, digits, `-` or `_` |
 
 The payload applies the same `env.txt` files as the app, in the same order, before it reads the
 switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -202,3 +204,6 @@ The restore ELF `tile-filter-restore.elf` reads `visibility-write.journal` and s
 back. It takes a snapshot first. It leaves the row alone when the row already holds the old value.
 It refuses when the row holds neither value. It reads the database path from the journal, so it
 needs no `env.txt` switch. Each write replaces the journal, so one restore undoes the last write only.
+
+The writer measurement (issue #237) uses this write and restore. Its procedure and result slots are in
+`docs/spikes/0237-app-db-writers.md`.
