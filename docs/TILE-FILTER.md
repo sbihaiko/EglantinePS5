@@ -281,7 +281,8 @@ the drill. The console drill below is an owner step and has not run.
 The host check covers:
 
 1. A process kill after each boundary: snapshot, journal, `BEGIN IMMEDIATE`, update and commit. Each kill
-   ends with the test tile visible after the restore, and unrelated rows unchanged.
+   ends with the test tile visible after the restore, and unrelated rows unchanged. A restore killed after
+   each of its boundaries (snapshot, `BEGIN IMMEDIATE`, update, commit and retire) recovers on a second restore.
 2. A failed snapshot (disk-full or missing backup), a failed journal write, SQLite contention on
    `BEGIN IMMEDIATE`, and a failed commit. Each leaves every row unchanged.
 3. A restore without a backup writes nothing and keeps the journal.
@@ -293,6 +294,10 @@ The host check covers:
 8. A journal that recorded the database identity refuses a restore into a replaced database file. A
    journal without an identity restores as before. The identity is recorded only when
    `EDEN_VISIBILITY_DB_IDENTITY` is on at write time.
+9. A test tile hidden before the write gets no snapshot, no journal and no update. A test tile that
+   holds neither value makes the restore refuse, with no update.
+
+These checks run against the current logic. They lock the existing behaviour and needed no code change.
 
 The host check does not cover these points, and the console runs must cover them:
 

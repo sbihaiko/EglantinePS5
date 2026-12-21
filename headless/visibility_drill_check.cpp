@@ -187,6 +187,42 @@ void CheckKillPoints() {
     }
 }
 
+void CheckRestoreKillPoints() {
+    const char* const points[] = {"snapshot", "begin", "update", "commit", "retire"};
+    for (const char* point : points) {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.die_after = point;
+        RestoreFromJournal(store, store.journal);
+        RecoverAfterKill(store);
+        const std::string label = std::string("a restore killed after ") + point +
+                                  " leaves the test tile visible after the second restore";
+        Expect(Visible(store, kTestTile) == kVisible && UnrelatedRowsSeeded(store), label.c_str());
+    }
+}
+
+void CheckPreexistingStates() {
+    {
+        DrillStore store;
+        store.committed[0].visible = kHidden;
+        const Report report = SingleTileWrite(store, "/db", TestTarget());
+        Expect(report.result == Result::ok && report.noop && Join(store.calls) == "read" &&
+                   !store.journal_on_disk && Visible(store, kTestTile) == kHidden,
+               "a test tile hidden before the write gets no snapshot, no journal and no update");
+    }
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.committed[0].visible = -1;
+        store.working = store.committed;
+        store.calls.clear();
+        const Report report = RestoreFromJournal(store, store.journal);
+        Expect(report.result == Result::precondition_failed && Join(store.calls) == "read" &&
+                   Visible(store, kTestTile) == -1,
+               "restore refuses a test tile that holds neither value and writes nothing");
+    }
+}
+
 void CheckFailureInjection() {
     {
         DrillStore store;
@@ -315,6 +351,8 @@ void CheckDatabaseReplacement() {
 
 int main() {
     CheckKillPoints();
+    CheckRestoreKillPoints();
+    CheckPreexistingStates();
     CheckFailureInjection();
     CheckOwnershipAndOrder();
     CheckDatabaseReplacement();
