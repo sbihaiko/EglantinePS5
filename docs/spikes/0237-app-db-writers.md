@@ -5,7 +5,7 @@ It finds whether a registration resets the `visible` value of a tile. It finds h
 behaves while the live writers run. The spike uses one test row. It restores that row at the end.
 
 **Current status.** The baseline case ran on the console on 2026-12-21 (firmware 11.20). The trigger cases
-are not measured yet. The section "Console run of 2026-12-21" below says why.
+ran on the console in a second pass. The section "Trigger cases of 2026-12-21" below holds the results.
 
 ## What the repository holds
 
@@ -147,3 +147,28 @@ Facts found on the way:
 
 How to measure the trigger cases: start the trigger from a channel other than Ariel `exec`, or give the mode
 a start delay so the trigger runs first. The registration case needs a tile that `app.db` does not hold.
+
+## Trigger cases of 2026-12-21
+
+This pass used the build with `EDEN_VISIBILITY_MEASURE_DELAY_S` and `EDEN_VISIBILITY_MEASURE_DETACH`. Each run set
+a delay of 20 s and detach on. The `exec` call returned at once, so Ariel stayed free for the trigger. The test
+row belonged to a throwaway forwarder tile, not to a real game. The triggers used FTP and port 7070 only. No
+ShadowMountPlus restart ran. The throwaway tile and `env.txt` were removed at the end.
+
+| Case label | Trigger done | `changes` | `resets_to_visible` | `writer_changes` | `read_busy` | `lock_busy` | Restored | Result |
+|---|---|---|---|---|---|---|---|---|
+| `recreated-tile` | folder renamed away and back over FTP | 0 | 0 | 1 | 0 | 0 | `visible=1`, `code=0` | ok |
+| `shadowmountplus-registration` | folder deleted and uploaded again | 0 | 0 | 1 | 0 | 0 | `visible=1`, `code=0` | ok |
+| `title-id-reuse` | folder deleted and uploaded again with another `contentId` | 0 | 0 | 1 | 0 | 0 | `visible=1`, `code=0` | ok |
+| `forwarder-sweep` | `forwarder.json` pointed to a missing ROM, then the app started over port 7070 | 0 | 0 | 5 | 1 | 1 | `visible=1`, `code=0` | ok |
+
+Findings:
+
+- A removed and recreated tile folder does not reset `visible`. ShadowMountPlus unmounts and mounts the folder again.
+  It logs `[CACHE] source removed`, then `[LINK] nullfs mounted`. It writes no `[REG] Installed NEW!` line, and `app.db` keeps the row.
+- The cases `shadowmountplus-registration` and `title-id-reuse` did not measure a new registration. A new registration
+  needs a title that `app.db` does not hold. The mode needs a row with `visible=1` before the window. The two
+  conditions exclude each other for one title. The registration reset stays open for this mode.
+- The forwarder sweep is the only trigger that changed the file stamps more than the mode's own write. It removed the
+  tile (`writer_changes=5`). It caused one busy read and one busy probe. A writer that retries on busy is enough.
+- The mode saw no `locked` result and no `other` result in any case.
