@@ -53,7 +53,7 @@ cmake -S "$eden" -B "$scratch/build" -G Ninja \
 python3 -B "$root/headless/check_slab_lifetime.py" "$scratch/source/src/core/hle/kernel/slab_helpers.h"
 cmake --build "$scratch/build" --target eden-romfs-check eden-devices-check eden-scalar-check eden-memory-check eden-ryujinx-check eden-mods-check eden-nup-check eden-shader-cache-check eden-settings-check eden-patch-library-check eden-update-check eden-update-files-check eden-profiles-check eden-save-sync-check eden-env-file-check eden-autostart-check eden-frame-gen-gate-check eden-poords4-bridge-check eden-audio-in-check eden-forwarder-tile-check eden-game-format-check eden-library-overrides-check eden-guest-clock-check -j "${EDEN_BUILD_JOBS:-$(nproc)}"
 cmake --build "$scratch/build" --target eden-visibility-matrix-check eden-visibility-plan-check -j "${EDEN_BUILD_JOBS:-$(nproc)}"
-cmake --build "$scratch/build" --target eden-startup-frame-trace-check -j "${EDEN_BUILD_JOBS:-$(nproc)}"
+cmake --build "$scratch/build" --target eden-startup-frame-trace-check eden-loading-fade-check -j "${EDEN_BUILD_JOBS:-$(nproc)}"
 python3 -B "$root/tools/check-pipeline-cache.py"
 python3 -B "$root/tools/check-macro-native.py"
 python3 -B "$root/tools/check-heap-growth.py"
