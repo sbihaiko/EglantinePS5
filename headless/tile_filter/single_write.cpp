@@ -121,6 +121,8 @@ const char* ResultName(VW::Result result) {
         return "commit_failed";
     case VW::Result::verify_failed:
         return "verify_failed";
+    case VW::Result::retire_failed:
+        return "retire_failed";
     }
     return "unknown";
 }
@@ -259,6 +261,8 @@ public:
     bool Commit() override { return ExecOk(db_, "COMMIT"); }
 
     void Rollback() override { ExecOk(db_, "ROLLBACK"); }
+
+    bool RetireJournal() override { return true; }
 
 private:
     sqlite3* db_ = nullptr;

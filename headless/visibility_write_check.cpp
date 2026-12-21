@@ -79,6 +79,10 @@ public:
         calls.push_back("rollback");
         pending_ = false;
     }
+    bool RetireJournal() override {
+        calls.push_back("retire");
+        return true;
+    }
 
 private:
     bool pending_ = false;

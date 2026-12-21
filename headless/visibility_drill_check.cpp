@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Host drill of the single-tile write and restore (visibility_write.h, spec #195, issue #215, Spike 6).
+// The store models app.db with fault injection: a transaction sees its own writes, a commit publishes
+// them, and a killed process loses its open transaction. No console is needed.
+#include "visibility_write.h"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace Eden::VisibilityWrite;
+
+namespace {
+
+int failures = 0;
+
+void Expect(bool condition, const char* label) {
+    std::printf("%s %s\n", condition ? "PASS" : "FAIL", label);
+    if (!condition) ++failures;
+}
+
+std::string Join(const std::vector<std::string>& items) {
+    std::string joined;
+    for (const std::string& item : items) {
+        if (!joined.empty()) joined += ",";
+        joined += item;
+    }
+    return joined;
+}
+
+constexpr const char* kTestTile = "PPSA99200";
+constexpr const char* kOtherTile = "PPSA99201";
+constexpr const char* kHiddenTile = "PPSA99202";
+
+struct Row {
+    std::string title_id;
+    int visible;
+};
+
+class DrillStore final : public Store {
+public:
+    std::vector<Row> committed{{kTestTile, kVisible}, {kOtherTile, kVisible}, {kHiddenTile, kHidden}};
+    std::vector<Row> working;
+    bool in_transaction = false;
+    bool journal_on_disk = false;
+    bool retired = false;
+    bool dead = false;
+    Journal journal;
+    std::string fail_at;
+    std::string die_after;
+    std::vector<std::string> calls;
+
+    bool Snapshot(std::string& snapshot_path) override {
+        snapshot_path = "/out/visibility-write-snapshot.db";
+        if (!Attempt("snapshot")) return false;
+        Finish("snapshot");
+        return true;
+    }
+
+    bool ReadRows(const Target& target, std::vector<int>& visible_values) override {
+        if (!Attempt("read")) return false;
+        const std::vector<Row>& view = in_transaction ? working : committed;
+        visible_values.clear();
+        for (const Row& row : view)
+            if (row.title_id == target.title_id) visible_values.push_back(row.visible);
+        return true;
+    }
+
+    bool WriteJournal(const Journal& written) override {
+        if (!Attempt("journal")) return false;
+        journal = written;
+        journal_on_disk = true;
+        Finish("journal");
+        return true;
+    }
+
+    bool Begin() override {
+        if (!Attempt("begin")) return false;
+        working = committed;
+        in_transaction = true;
+        Finish("begin");
+        return true;
+    }
+
+    bool UpdateVisible(const Target& target, int new_value, int expected_value, int& changed) override {
+        changed = 0;
+        if (!Attempt("update") || !in_transaction) return false;
+        for (Row& row : working) {
+            if (row.title_id == target.title_id && row.visible == expected_value) {
+                row.visible = new_value;
+                ++changed;
+            }
+        }
+        Finish("update");
+        return true;
+    }
+
+    bool Commit() override {
+        if (!Attempt("commit") || !in_transaction) return false;
+        committed = working;
+        in_transaction = false;
+        Finish("commit");
+        return true;
+    }
+
+    void Rollback() override {
+        calls.push_back("rollback");
+        working = committed;
+        in_transaction = false;
+    }
+
+    bool RetireJournal() override {
+        if (!Attempt("retire")) return false;
+        journal_on_disk = false;
+        retired = true;
+        Finish("retire");
+        return true;
+    }
+
+    void Restart() {
+        dead = false;
+        fail_at.clear();
+        die_after.clear();
+        working = committed;
+        in_transaction = false;
+        calls.push_back("restart");
+    }
+
+private:
+    bool Attempt(const char* step) {
+        calls.push_back(step);
+        return !dead && fail_at != step;
+    }
+
+    void Finish(const char* step) {
+        if (die_after != step) return;
+        dead = true;
+        working = committed;
+        in_transaction = false;
+    }
+};
+
+Target TestTarget() {
+    Target target;
+    ValidateTarget("1", kTestTile, target);
+    return target;
+}
+
+int Visible(const DrillStore& store, const char* title_id) {
+    for (const Row& row : store.committed)
+        if (row.title_id == title_id) return row.visible;
+    return -1;
+}
+
+bool UnrelatedRowsSeeded(const DrillStore& store) {
+    return store.committed.size() == 3 && Visible(store, kOtherTile) == kVisible &&
+           Visible(store, kHiddenTile) == kHidden;
+}
+
+// The restart after a killed process: the restore an operator runs from the journal on disk.
+void RecoverAfterKill(DrillStore& store) {
+    store.Restart();
+    if (store.journal_on_disk) RestoreFromJournal(store, store.journal);
+}
+
+void CheckKillPoints() {
+    const char* const points[] = {"snapshot", "journal", "begin", "update", "commit"};
+    for (const char* point : points) {
+        DrillStore store;
+        store.die_after = point;
+        SingleTileWrite(store, "/db", TestTarget());
+        RecoverAfterKill(store);
+        const std::string label = std::string("killed after ") + point +
+                                  " leaves the test tile visible and unrelated rows unchanged";
+        Expect(Visible(store, kTestTile) == kVisible && UnrelatedRowsSeeded(store), label.c_str());
+    }
+}
+
+void CheckFailureInjection() {
+    {
+        DrillStore store;
+        store.fail_at = "snapshot";
+        const Report report = SingleTileWrite(store, "/db", TestTarget());
+        Expect(report.result == Result::snapshot_failed && !store.journal_on_disk &&
+                   Join(store.calls) == "read,snapshot" && UnrelatedRowsSeeded(store) &&
+                   Visible(store, kTestTile) == kVisible,
+               "a failed snapshot, as with disk-full or a missing backup, writes nothing");
+    }
+    {
+        DrillStore store;
+        store.fail_at = "journal";
+        const Report report = SingleTileWrite(store, "/db", TestTarget());
+        Expect(report.result == Result::journal_failed &&
+                   Join(store.calls) == "read,snapshot,journal" && Visible(store, kTestTile) == kVisible,
+               "a failed journal write stops before the transaction opens");
+    }
+    {
+        DrillStore store;
+        store.fail_at = "begin";
+        const Report report = SingleTileWrite(store, "/db", TestTarget());
+        Expect(report.result == Result::transaction_failed &&
+                   Join(store.calls) == "read,snapshot,journal,begin" && UnrelatedRowsSeeded(store) &&
+                   Visible(store, kTestTile) == kVisible,
+               "SQLite contention on BEGIN IMMEDIATE leaves every row unchanged");
+    }
+    {
+        DrillStore store;
+        store.fail_at = "commit";
+        const Report report = SingleTileWrite(store, "/db", TestTarget());
+        Expect(report.result == Result::commit_failed && UnrelatedRowsSeeded(store) &&
+                   Visible(store, kTestTile) == kVisible && Join(store.calls).find("rollback") != std::string::npos,
+               "a failed commit rolls back and leaves every row unchanged");
+    }
+    {
+        DrillStore store;
+        SingleTileWrite(store, "/db", TestTarget());
+        store.fail_at = "snapshot";
+        const Report report = RestoreFromJournal(store, store.journal);
+        Expect(report.result == Result::snapshot_failed && Visible(store, kTestTile) == kHidden &&
+                   store.journal_on_disk,
+               "a restore without a backup writes nothing and keeps the journal");
+    }
+    {
+        Journal parsed;
+        const std::string truncated = std::string(kJournalHeader) + "\ndatabase=/db\nsnapshot=/s\n";
+        const std::string bad_value = std::string(kJournalHeader) +
+                                      "\ndatabase=/db\nsnapshot=/s\nsuffix=1\ntitle_id=PPSA99200\n"
+                                      "old_visible=2\nnew_visible=0\nend\n";
+        Expect(!ParseJournal(truncated, parsed) && !ParseJournal(bad_value, parsed),
+               "a corrupt or truncated journal is refused before any restore");
+    }
+}
+
+void CheckOwnershipAndOrder() {
+    DrillStore store;
+    const Report written = SingleTileWrite(store, "/db", TestTarget());
+    Expect(written.result == Result::ok && Visible(store, kTestTile) == kHidden && UnrelatedRowsSeeded(store),
+           "the write hides only the test tile");
+    Expect(Join(store.calls) == "read,snapshot,journal,begin,update,commit,read",
+           "the snapshot and the journal exist before the transaction writes the row");
+
+    const Report restored = RestoreFromJournal(store, store.journal);
+    Expect(restored.result == Result::ok && Visible(store, kTestTile) == kVisible && UnrelatedRowsSeeded(store),
+           "restore puts back only the test tile and leaves unrelated rows unchanged");
+    Expect(store.retired && !store.journal_on_disk,
+           "a successful restore retires the journal, so a later restore cannot undo a later change");
+
+    DrillStore reused;
+    SingleTileWrite(reused, "/db", TestTarget());
+    reused.committed.erase(reused.committed.begin());
+    reused.calls.clear();
+    const Report refused = RestoreFromJournal(reused, reused.journal);
+    Expect(refused.result == Result::precondition_failed && Join(reused.calls).find("update") == std::string::npos,
+           "restore refuses a journal whose tile row no longer exists, and writes nothing");
+}
+
+} // namespace
+
+int main() {
+    CheckKillPoints();
+    CheckFailureInjection();
+    CheckOwnershipAndOrder();
+    if (failures != 0) {
+        std::printf("FAIL %d drill check(s)\n", failures);
+        return 1;
+    }
+    std::printf("PASS visibility drill checks\n");
+    return 0;
+}

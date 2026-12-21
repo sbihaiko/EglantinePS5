@@ -46,6 +46,7 @@ enum class Result {
     rows_changed_mismatch,
     commit_failed,
     verify_failed,
+    retire_failed,
 };
 
 struct Report {
@@ -67,6 +68,7 @@ public:
                                int& changed) = 0;
     virtual bool Commit() = 0;
     virtual void Rollback() = 0;
+    virtual bool RetireJournal() = 0;
 };
 
 namespace detail {
