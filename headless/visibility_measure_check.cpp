@@ -27,6 +27,21 @@ void CheckCaseLabel() {
     Expect(!ValidCaseLabel(std::string(33, 'a')), "case label refuses 33 characters");
 }
 
+void CheckDelaySeconds() {
+    int seconds = -1;
+    Expect(ParseDelaySeconds("", seconds) && seconds == 0, "an empty delay is 0 seconds");
+    Expect(ParseDelaySeconds("0", seconds) && seconds == 0, "a delay of 0 seconds is accepted");
+    Expect(ParseDelaySeconds("1", seconds) && seconds == 1, "a delay of 1 second is accepted");
+    Expect(ParseDelaySeconds("600", seconds) && seconds == 600,
+           "a delay of 600 seconds is accepted");
+    Expect(!ParseDelaySeconds("601", seconds), "a delay above 600 seconds is refused");
+    Expect(!ParseDelaySeconds("99999999999999999999", seconds), "a delay that overflows is refused");
+    Expect(!ParseDelaySeconds("-1", seconds), "a negative delay is refused");
+    Expect(!ParseDelaySeconds("+5", seconds), "a signed delay is refused");
+    Expect(!ParseDelaySeconds("10s", seconds), "a delay with a unit is refused");
+    Expect(!ParseDelaySeconds("ten", seconds), "a delay that is not a number is refused");
+}
+
 void CheckLockCodes() {
     Tally tally;
     tally.OnLock(0, kCodeOk);
@@ -120,6 +135,7 @@ void CheckSummary() {
 
 int main() {
     CheckCaseLabel();
+    CheckDelaySeconds();
     CheckLockCodes();
     CheckReadsAndChanges();
     CheckRegistrationReset();

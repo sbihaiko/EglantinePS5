@@ -50,6 +50,8 @@ inline bool ValidCaseLabel(std::string_view label) {
     return true;
 }
 
+inline bool ParseDelaySeconds(std::string_view, int&) { return false; }
+
 class Tally {
 public:
     std::vector<std::string> OnRead(long long at_ms, Reading reading) {
