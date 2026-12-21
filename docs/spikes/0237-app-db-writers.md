@@ -5,7 +5,7 @@ It finds whether a registration resets the `visible` value of a tile. It finds h
 behaves while the live writers run. The spike uses one test row. It restores that row at the end.
 
 **Current status.** The measurement mode exists. Its host check runs in CI. No console session has run
-the mode. Every result slot below reads `not yet measured`. The console run belongs to the owner.
+the mode. Every result slot below reads `pending owner console run`. The console run belongs to the owner.
 
 ## What the repository holds
 
@@ -74,40 +74,40 @@ Fill one row for each case. Use the summary line from `visibility-measure.log`.
 
 | Case label | Trigger | Stamp change at (ms) | Trigger time | Writer named | Result |
 |---|---|---|---|---|---|
-| `baseline` | none | not yet measured | not applicable | not yet measured | not yet measured |
-| `shadowmountplus-registration` | ShadowMountPlus registration | not yet measured | not yet measured | not yet measured | not yet measured |
-| `forwarder-sweep` | EglantinePS5 forwarder sweep | not yet measured | not yet measured | not yet measured | not yet measured |
-| `recreated-tile` | recreated tile | not yet measured | not yet measured | not yet measured | not yet measured |
-| `title-id-reuse` | title ID reuse | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | none | pending owner console run | not applicable | pending owner console run | pending owner console run |
+| `shadowmountplus-registration` | ShadowMountPlus registration | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `forwarder-sweep` | EglantinePS5 forwarder sweep | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `recreated-tile` | recreated tile | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `title-id-reuse` | title ID reuse | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
 
 ### Registration reset of `visible`
 
 | Case label | `changes` | `resets_to_visible` | Reset seen at (ms) | Result |
 |---|---|---|---|---|
-| `baseline` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `shadowmountplus-registration` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `forwarder-sweep` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `recreated-tile` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `title-id-reuse` | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `shadowmountplus-registration` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `forwarder-sweep` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `recreated-tile` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `title-id-reuse` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
 
 ### SQLite locking behaviour
 
 | Case label | `read_busy` | `read_locked` | `read_other` | `lock_probes` | `lock_ok` | `lock_busy` | `lock_locked` | Result |
 |---|---|---|---|---|---|---|---|---|
-| `baseline` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
-| `shadowmountplus-registration` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
-| `forwarder-sweep` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
-| `recreated-tile` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
-| `title-id-reuse` | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `shadowmountplus-registration` | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `forwarder-sweep` | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `recreated-tile` | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `title-id-reuse` | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
 
 ### Restored row value
 
 | Case label | `restored visible` | `restored code` | Final `result` line | Result |
 |---|---|---|---|---|
-| `baseline` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `shadowmountplus-registration` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `forwarder-sweep` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `recreated-tile` | not yet measured | not yet measured | not yet measured | not yet measured |
-| `title-id-reuse` | not yet measured | not yet measured | not yet measured | not yet measured |
+| `baseline` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `shadowmountplus-registration` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `forwarder-sweep` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `recreated-tile` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
+| `title-id-reuse` | pending owner console run | pending owner console run | pending owner console run | pending owner console run |
 
 The restored row passes when `restored visible=1`, `restored code=0` and `result=ok`.
