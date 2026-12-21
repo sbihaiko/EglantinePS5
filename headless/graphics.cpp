@@ -19,6 +19,7 @@
 #include <time.h>
 #include "hud.h"
 #include "network/network.h"
+#include "loading_fade.h"
 #include "loading_scene_glsl.h"
 #include "loading_texture.h"
 #include "preferences.h"
@@ -415,8 +416,9 @@ private:
         if (!loading_program) {
             const std::string fragment = std::string("#version 330 core\n") + kLoadingSceneGlsl +
                 "uniform vec2 size; uniform float seconds; uniform uint state[24];\n"
-                "uniform sampler2D backdrop; uniform int has_backdrop; out vec4 color;\n"
-                "void main(){ color = vec4(loading_scene(gl_FragCoord.xy, size, seconds, state, backdrop, has_backdrop != 0), 1.0); }\n";
+                "uniform sampler2D backdrop; uniform int has_backdrop; uniform float fade_in; uniform float settle;\n"
+                "out vec4 color;\n"
+                "void main(){ color = vec4(loading_scene(gl_FragCoord.xy, size, seconds, state, backdrop, has_backdrop != 0, fade_in, settle), 1.0); }\n";
             const char* sources[]{
                 "#version 330 core\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
                 "gl_Position=vec4(p*2.0-1.0,0.0,1.0);}",
@@ -462,6 +464,10 @@ private:
         glViewport(0, 0, width, height);
         glUniform2f(glGetUniformLocation(loading_program, "size"), float(width), float(height));
         glUniform1f(glGetUniformLocation(loading_program, "seconds"), float(seconds));
+        glUniform1f(glGetUniformLocation(loading_program, "fade_in"),
+                    float(LoadingFade::FadeInSeconds(LoadingFade::Enabled())));
+        glUniform1f(glGetUniformLocation(loading_program, "settle"),
+                    float(LoadingFade::SettleOffsetAt(LoadingFade::Enabled(), seconds)));
         // What the start is doing (hud.h).
         const auto state = Loading::State();
         glUniform1uiv(glGetUniformLocation(loading_program, "state[0]"), state.size(), state.data());

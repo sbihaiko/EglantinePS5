@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string_view>
 #include "hud_gpu_time.h"
+#include "loading_fade.h"
 
 namespace Eden {
 // Counts contiguous presentation intervals; loading gaps are never reported as FPS.
@@ -225,6 +226,8 @@ inline HudSnapshot MakeLoadingSnapshot(double seconds) {
     snapshot.x = 1920;
     snapshot.y = 1080;
     snapshot.loading = 1 + static_cast<uint32_t>(std::max(0.0, seconds) * 1000.0);
+    snapshot.glyphs[25] = LoadingFade::FloatWord(LoadingFade::FadeInSeconds(LoadingFade::Enabled()));
+    snapshot.glyphs[26] = LoadingFade::FloatWord(LoadingFade::SettleOffsetAt(LoadingFade::Enabled(), seconds));
     return snapshot;
 }
 // When the next picture of the loading screen is due. With nothing else to do (idle) the GPU

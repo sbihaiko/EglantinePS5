@@ -30,7 +30,7 @@ SETTLE_SECONDS = 0.35
 
 # The card: horizontal bands, seven rows high, so a moved card shows at once.
 BAND_ROWS = 7
-PALETTE = [(230, 40, 60), (40, 200, 80), (40, 80, 220), (220, 200, 40), (200, 90, 200)]
+PALETTE = [(255, 255, 255), (0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255)]
 # The region of the card that holds no lettering and no bar.
 REGION_X = range(1500, 1800, 3)
 REGION_Y = range(300, 700)
@@ -218,8 +218,9 @@ with tempfile.TemporaryDirectory(prefix="eden-loading-fade-") as work_dir:
         sys.exit(f"reduced motion moved the card: mean error {calm_error:.2f} levels")
 
     # AC 2: with the switch on the card makes one settle movement, away from rest.
+    # Compare the switch-on card with the card at rest (same fade and time) at each row shift.
     shift_spec = settle_spec(0.2)
-    best_shift, best_error = None, None
+    errors = {}
     for shift in range(-8, 9):
         total, count = 0, 0
         for y in REGION_Y:
@@ -227,14 +228,14 @@ with tempfile.TemporaryDirectory(prefix="eden-loading-fade-") as work_dir:
                 for c in range(3):
                     total += abs(channel(card_on, x, y, c) - channel(card_calm, x, y + shift, c))
                     count += 1
-        error = total / count
-        if best_error is None or error < best_error:
-            best_shift, best_error = shift, error
-    if best_shift is None or abs(best_shift) < 1 or abs(abs(best_shift) - shift_spec) > 1.0:
+        errors[shift] = total / count
+    best_shift = min(errors, key=errors.get)
+    if abs(abs(best_shift) - shift_spec) > 1.0:
         sys.exit(f"settle movement is not the spec offset: best shift {best_shift} rows, "
                  f"expected about {shift_spec:.2f}")
-    if rest_error(card_on, on_fade) < 8:
-        sys.exit("the switch on did not move the card away from rest")
+    if errors[best_shift] * 2 > errors[0]:
+        sys.exit(f"the switch on did not move the card: error {errors[0]:.2f} unshifted, "
+                 f"{errors[best_shift]:.2f} at shift {best_shift}")
 
     # Source checks: the switch, the shader inputs and both backends' uniforms.
     scene_code = squash((HEADLESS / "loading_scene.glsl").read_text())

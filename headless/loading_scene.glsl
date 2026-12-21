@@ -5,10 +5,12 @@
 // and a main().
 //
 //   vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
-//                      sampler2D backdrop, bool has_backdrop)
+//                      sampler2D backdrop, bool has_backdrop, float fade_in, float settle)
 //
 // pixel has its origin at the bottom left; seconds counts from the start of loading. With 1000
-// added to it nothing on the screen moves (Settings > Accessibility, reduced motion).
+// added to it nothing on the screen moves (Settings > Accessibility, reduced motion). fade_in is
+// the seconds the screen takes to arrive from black; settle lifts the backdrop card by that many
+// pixels at the start and lets it settle to rest (loading_fade.h, EDEN_LOADING_FADE).
 // state comes from hud.h (Loading::State): the step the start is at (1 to 4, 0 before the first),
 // the progress in thousandths, the shaders built and their total, and the seconds the step has
 // lasted. state[5] is 1 for the one-line status (EDEN_LOADING_STATUS): the active step on a line
@@ -138,7 +140,7 @@ float pill(vec2 pixel, vec2 from, vec2 to, float radius)
 // backdrop holds the per-game card when has_backdrop is true (its row 0 is the top of the
 // picture); otherwise the shader draws its own backdrop.
 vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
-                   sampler2D backdrop, bool has_backdrop)
+                   sampler2D backdrop, bool has_backdrop, float fade_in, float settle)
 {
     bool calm = seconds >= 1000.0;
     if (calm)
@@ -156,7 +158,7 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
     // the top, lit faintly from the bar ----
     vec3 color;
     if (has_backdrop)
-        color = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;
+        color = texture(backdrop, vec2(uv.x, 1.0 - uv.y + settle / size.y)).rgb;
     else
     {
         color = mix(vec3(0.012, 0.015, 0.020), vec3(0.030, 0.038, 0.050), smoothstep(0.0, 1.0, uv.y));
@@ -309,7 +311,7 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
     }
 
     // Arrive out of the dark; a little noise keeps the gradients from banding.
-    color *= smoothstep(0.0, 0.5, seconds);
+    color *= smoothstep(0.0, fade_in, seconds);
     color += (hash21(pixel + fract(seconds) * 61.0) - 0.5) / 255.0 * 1.4;
     return clamp(color, 0.0, 1.0);
 }

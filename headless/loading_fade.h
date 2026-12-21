@@ -9,7 +9,9 @@
 #include "env_file.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 
 namespace Eden::LoadingFade {
 
@@ -19,6 +21,7 @@ inline constexpr double kFadeInSeconds = 0.8;
 inline constexpr double kSettlePixels = 12.0;
 inline constexpr double kSettleSeconds = 0.35;
 inline constexpr double kFadeOutSeconds = 0.4;
+inline constexpr double kCalmSeconds = 1000.0; // added to the loading time for reduced motion (loading_scene.glsl)
 
 inline bool SwitchEnabled(const char* value) {
     return EnvFile::Truthy(value);
@@ -42,6 +45,20 @@ inline double SettleOffset(bool enabled, bool calm, double seconds) {
     const double t = std::clamp(std::max(seconds, 0.0) / kSettleSeconds, 0.0, 1.0);
     const double remaining = 1.0 - t;
     return kSettlePixels * remaining * remaining * remaining;
+}
+
+/// SettleOffset for a loading time that carries kCalmSeconds when reduced motion is on.
+inline double SettleOffsetAt(bool enabled, double seconds) {
+    const bool calm = seconds >= kCalmSeconds;
+    return SettleOffset(enabled, calm, calm ? seconds - kCalmSeconds : seconds);
+}
+
+/// The bits of a float, for the Vulkan HUD's words: vulkan_hud.frag reads them back as floats.
+inline std::uint32_t FloatWord(double value) {
+    const float single = static_cast<float>(value);
+    std::uint32_t bits{};
+    std::memcpy(&bits, &single, sizeof bits);
+    return bits;
 }
 
 /// Opacity of the loading screen, `seconds_after_game` after the first game frame. It stays

@@ -31,6 +31,7 @@
 #include "stb_image_write.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "loading_card.h"
+#include "loading_fade.h"
 
 namespace {
 
@@ -59,6 +60,8 @@ struct Options {
     std::string font;
     std::string state = "2,450,0,0,0";
     float seconds = 6.0f;
+    bool fade = false;
+    bool calm = false;
 };
 
 Options ParseOptions(int argc, char** argv) {
@@ -89,10 +92,14 @@ Options ParseOptions(int argc, char** argv) {
             options.seconds = std::strtof(text.c_str(), &end);
             if (end == text.c_str() || *end != '\0')
                 Die("--seconds needs a number, got " + text);
+        } else if (arg == "--fade") {
+            options.fade = true;
+        } else if (arg == "--calm") {
+            options.calm = true;
         } else if (arg == "--help" || arg == "-h") {
             std::printf(
                 "usage: loading-harness [--shaders DIR] [--state STEP,PROGRESS,BUILT,TOTAL,ELAPSED]\n"
-                "                       [--seconds S] [--texture CARD.png] --out RENDER.png\n");
+                "                       [--seconds S] [--texture CARD.png] [--fade] [--calm] --out RENDER.png\n");
             std::exit(0);
         } else {
             Die("unknown argument " + arg);
@@ -234,9 +241,10 @@ int main(int argc, char** argv) {
         "#version 330 core\n" + Slurp(options.shaders + "/loading_text.glsl") +
         Slurp(options.shaders + "/loading_scene.glsl") +
         "uniform vec2 size; uniform float seconds; uniform uint state[24];\n"
-        "uniform sampler2D backdrop; uniform int has_backdrop; out vec4 color;\n"
+        "uniform sampler2D backdrop; uniform int has_backdrop; uniform float fade_in; "
+        "uniform float settle; out vec4 color;\n"
         "void main(){ color = vec4(loading_scene(gl_FragCoord.xy, size, seconds, state, "
-        "backdrop, has_backdrop != 0), 1.0); }\n";
+        "backdrop, has_backdrop != 0, fade_in, settle), 1.0); }\n";
 
     std::vector<unsigned char> texture_pixels;
     if (!options.texture.empty()) {
@@ -332,7 +340,12 @@ int main(int argc, char** argv) {
     glViewport(0, 0, kWidth, kHeight);
     glDisable(GL_BLEND);
     glUniform2f(glGetUniformLocation(program, "size"), float(kWidth), float(kHeight));
-    glUniform1f(glGetUniformLocation(program, "seconds"), options.seconds);
+    const float seconds = options.seconds + (options.calm ? float(Eden::LoadingFade::kCalmSeconds) : 0.0f);
+    glUniform1f(glGetUniformLocation(program, "seconds"), seconds);
+    glUniform1f(glGetUniformLocation(program, "fade_in"),
+                float(Eden::LoadingFade::FadeInSeconds(options.fade)));
+    glUniform1f(glGetUniformLocation(program, "settle"),
+                float(Eden::LoadingFade::SettleOffsetAt(options.fade, seconds)));
     glUniform1uiv(glGetUniformLocation(program, "state[0]"), state.size(), state.data());
     glUniform1i(glGetUniformLocation(program, "backdrop"), 0);
     glUniform1i(glGetUniformLocation(program, "has_backdrop"), card ? 1 : 0);

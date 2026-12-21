@@ -304,7 +304,7 @@ scene = (HEADLESS / "loading_scene.glsl").read_text()
 scene_code = squash(scene)
 if "sampler2D backdrop" not in scene_code or "bool has_backdrop" not in scene_code:
     sys.exit("loading_scene does not take a backdrop sampler and a flag")
-if "if (has_backdrop) color = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;" not in scene_code:
+if "if (has_backdrop) color = texture(backdrop, vec2(uv.x, 1.0 - uv.y + settle / size.y)).rgb;" not in scene_code:
     sys.exit("loading_scene does not sample the backdrop behind the progress drawing")
 
 # OpenGL backend: binds one 1920x1080 GL texture when the switch is on and a card is present.
@@ -312,7 +312,7 @@ graphics = (HEADLESS / "graphics.cpp").read_text()
 graphics_code = squash(graphics)
 for needed in (
     '#include "loading_texture.h"',
-    "loading_scene(gl_FragCoord.xy, size, seconds, state, backdrop, has_backdrop != 0)",
+    "loading_scene(gl_FragCoord.xy, size, seconds, state, backdrop, has_backdrop != 0, fade_in, settle)",
     "Eden::LoadingTexture::Enabled()",
     "Eden::LoadingTexture::Current()",
     "glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Eden::LoadingTexture::kWidth, Eden::LoadingTexture::kHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, card->rgba.data())",
@@ -328,7 +328,7 @@ frag = (HEADLESS / "vulkan_hud.frag").read_text()
 frag_code = squash(frag)
 if "layout(set = 0, binding = 0) uniform sampler2D backdrop;" not in frag_code:
     sys.exit("vulkan_hud.frag does not declare the backdrop sampler")
-if "loading_scene(vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), size, float(text.loading - 1u) * 0.001, state, backdrop, glyphs[24] != 0u)" not in frag_code:
+if "loading_scene(vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), size, float(text.loading - 1u) * 0.001, state, backdrop, glyphs[24] != 0u, fade_in, settle)" not in frag_code:
     sys.exit("vulkan_hud.frag does not pass the backdrop sampler and flag to loading_scene")
 adapt = (ROOT / "Eglantine" / "src" / "video_core" / "renderer_vulkan" / "present" /
          "window_adapt_pass.cpp").read_text()
