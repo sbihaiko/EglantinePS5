@@ -55,6 +55,13 @@ struct NativeGame {
     std::string title_id;
 };
 
+// An explicit "tile <key> <title ID>" catalog line: the game key maps to the tile with that title ID,
+// a forwarder tile or a native tile (issue #246).
+struct TileLink {
+    std::string game_key;
+    std::string title_id;
+};
+
 enum class Status { mapped, unknown, ambiguous, reused };
 
 struct GameRow {
@@ -79,9 +86,13 @@ struct Mapping {
 // Maps each game to one tile. A game and a tile map only when each has exactly one candidate on the
 // other side. A title ID on two tiles reuses it, and both tiles are rejected. A game with a native
 // title ID maps to it, unless a forwarder tile also matches the game, which makes the game ambiguous.
+// A tile link maps its game to its title ID first: it wins over the ROM path match and over a native
+// line of the same game, and it is never a reuse. A title ID named by two game keys, or a game key
+// with two tile links, is ambiguous on both sides.
 inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<CatalogGame>& games,
                        const std::vector<StorageRoot>& roots,
-                       const std::vector<NativeGame>& natives = {});
+                       const std::vector<NativeGame>& natives = {},
+                       const std::vector<TileLink>& links = {});
 
 struct ProtectedApp {
     std::string_view title_id;
@@ -161,6 +172,46 @@ inline bool ValidNativeTitleId(std::string_view id) {
     return (id.substr(0, 4) == "PPSA" || id.substr(0, 4) == "CUSA") && DigitsAfterPrefix(id);
 }
 
+// A tile link title ID: four uppercase letters and five digits.
+inline bool ValidTileLinkTitleId(std::string_view id) {
+    if (id.size() != 9) return false;
+    for (char c : id.substr(0, 4))
+        if (c < 'A' || c > 'Z') return false;
+    return DigitsAfterPrefix(id);
+}
+
+// The tile links split into the valid ones (one key, one title ID) and the ambiguous keys and title
+// IDs. A native line of another game on a linked title ID also names it.
+struct LinkIndex {
+    std::map<std::string, std::string> title_of_key;
+    std::map<std::string, std::string> key_of_title;
+    std::map<std::string, bool> ambiguous_keys;
+    std::map<std::string, bool> ambiguous_titles;
+};
+
+inline LinkIndex IndexLinks(const std::vector<TileLink>& links,
+                            const std::vector<NativeGame>& natives) {
+    std::map<std::string, int> key_uses;
+    std::map<std::string, int> title_uses;
+    for (const TileLink& link : links) {
+        ++key_uses[link.game_key];
+        ++title_uses[link.title_id];
+    }
+    for (const NativeGame& native : natives)
+        if (key_uses.count(native.game_key) == 0) ++title_uses[native.title_id];
+    LinkIndex index;
+    for (const TileLink& link : links) {
+        if (key_uses[link.game_key] == 1 && title_uses[link.title_id] == 1) {
+            index.title_of_key[link.game_key] = link.title_id;
+            index.key_of_title[link.title_id] = link.game_key;
+        } else {
+            index.ambiguous_keys[link.game_key] = true;
+            index.ambiguous_titles[link.title_id] = true;
+        }
+    }
+    return index;
+}
+
 inline bool ProtectedTitle(std::string_view title_id) {
     for (const ProtectedApp& app : kProtectedApps)
         if (app.title_id == title_id) return true;
@@ -213,7 +264,21 @@ inline bool IsProtected(std::string_view title_id) {
 
 inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<CatalogGame>& games,
                        const std::vector<StorageRoot>& roots,
-                       const std::vector<NativeGame>& natives) {
+                       const std::vector<NativeGame>& all_natives,
+                       const std::vector<TileLink>& links) {
+    const detail::LinkIndex link_index = detail::IndexLinks(links, all_natives);
+    const auto linked_key = [&](const std::string& key) {
+        return link_index.title_of_key.count(key) != 0 || link_index.ambiguous_keys.count(key) != 0;
+    };
+    const auto linked_title = [&](const std::string& title) {
+        return link_index.key_of_title.count(title) != 0 ||
+               link_index.ambiguous_titles.count(title) != 0;
+    };
+    // A tile link wins over a native line of the same game.
+    std::vector<NativeGame> natives;
+    for (const NativeGame& native : all_natives)
+        if (!linked_key(native.game_key)) natives.push_back(native);
+
     std::map<std::string, int> title_uses;
     for (const TileRecord& tile : tiles) ++title_uses[tile.title_id];
     for (const NativeGame& native : natives) ++title_uses[native.title_id];
@@ -225,7 +290,7 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
         tile_identity[i] = RomIdentity(tile.rom, roots);
         tile_valid[i] = title_uses[tile.title_id] == 1 && detail::ValidTitleId(tile.title_id) &&
                         tile.target == kEmulatorTarget && !tile.system_or_core.empty() &&
-                        !tile_identity[i].empty();
+                        !tile_identity[i].empty() && !linked_title(tile.title_id);
     }
 
     std::vector<std::string> game_identity(games.size());
@@ -233,7 +298,7 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
     for (std::size_t j = 0; j < games.size(); ++j) {
         game_identity[j] = RomIdentity(games[j].rom, roots);
         game_valid[j] = !games[j].game_key.empty() && !games[j].system_or_core.empty() &&
-                        !game_identity[j].empty();
+                        !game_identity[j].empty() && !linked_key(games[j].game_key);
     }
 
     std::vector<std::vector<std::size_t>> tile_games(tiles.size());
@@ -252,8 +317,20 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
 
     Mapping mapping;
     std::vector<bool> game_native(games.size(), false);
+    std::vector<bool> game_link_native(games.size(), false);
     for (std::size_t j = 0; j < games.size(); ++j) {
         const std::string& key = games[j].game_key;
+        if (linked_key(key)) {
+            GameRow row{key, Status::ambiguous, {}};
+            const auto link = link_index.title_of_key.find(key);
+            if (link != link_index.title_of_key.end() && title_uses[link->second] <= 1) {
+                row.status = Status::mapped;
+                row.title_id = link->second;
+                game_link_native[j] = title_uses[link->second] == 0;
+            }
+            mapping.games.push_back(std::move(row));
+            continue;
+        }
         const NativeGame* native = nullptr;
         int candidates = 0;
         for (const NativeGame& entry : natives) {
@@ -272,6 +349,8 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
                 row.status = Status::unknown;
             } else if (title_uses[native->title_id] > 1) {
                 row.status = Status::reused;
+            } else if (linked_title(native->title_id)) {
+                row.status = Status::ambiguous;
             } else if (game_valid[j] && !game_tiles[j].empty()) {
                 row.status = Status::ambiguous;
             } else {
@@ -288,8 +367,14 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
     }
     for (std::size_t i = 0; i < tiles.size(); ++i) {
         TileRow row{tiles[i].title_id, Status::unknown, {}, false, false};
+        const auto link = link_index.key_of_title.find(tiles[i].title_id);
         if (title_uses[tiles[i].title_id] > 1) {
             row.status = Status::reused;
+        } else if (link != link_index.key_of_title.end()) {
+            row.status = Status::mapped;
+            row.game_key = link->second;
+        } else if (link_index.ambiguous_titles.count(tiles[i].title_id) != 0) {
+            row.status = Status::ambiguous;
         } else if (tile_valid[i] && !tile_games[i].empty()) {
             const std::size_t j = tile_games[i].front();
             row.status = tile_games[i].size() == 1 && game_tiles[j].size() == 1 && !game_native[j]
@@ -300,7 +385,8 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
         mapping.tiles.push_back(std::move(row));
     }
     for (std::size_t j = 0; j < games.size(); ++j) {
-        if (!game_native[j] || mapping.games[j].status != Status::mapped) continue;
+        if (!(game_native[j] || game_link_native[j]) || mapping.games[j].status != Status::mapped)
+            continue;
         mapping.tiles.push_back(
             {mapping.games[j].title_id, Status::mapped, games[j].game_key, false, true});
     }

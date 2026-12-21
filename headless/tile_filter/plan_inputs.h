@@ -44,7 +44,8 @@ inline std::vector<VisibilityPlan::TileRecord> ScanForwarders(const std::string&
 }
 
 // Maps each game of the matrix to a forwarder tile. The catalog gives each game its ROM. Native
-// games join the mapping only when natives is set.
+// games join the mapping only when natives is set. A catalog tile line always maps its game to a
+// forwarder tile; a tile line that names no forwarder folder joins only when natives is set.
 inline VisibilityPlan::Mapping MapMatrix(const VisibilityScan::Catalog& catalog,
                                          const VisibilityMatrix::Matrix& matrix, bool natives,
                                          const std::string& forwarder_root) {
@@ -58,7 +59,15 @@ inline VisibilityPlan::Mapping MapMatrix(const VisibilityScan::Catalog& catalog,
     }
     const std::vector<VisibilityPlan::NativeGame> native_games =
         natives ? catalog.natives : std::vector<VisibilityPlan::NativeGame>{};
-    return VisibilityPlan::Resolve(ScanForwarders(forwarder_root), games, catalog.roots, native_games);
+    const std::vector<VisibilityPlan::TileRecord> tiles = ScanForwarders(forwarder_root);
+    std::vector<VisibilityPlan::TileLink> links;
+    for (const VisibilityPlan::TileLink& link : catalog.tiles) {
+        bool forwarder = false;
+        for (const VisibilityPlan::TileRecord& tile : tiles)
+            if (tile.title_id == link.title_id) forwarder = true;
+        if (forwarder || natives) links.push_back(link);
+    }
+    return VisibilityPlan::Resolve(tiles, games, catalog.roots, native_games, links);
 }
 
 } // namespace Eden::TileFilter

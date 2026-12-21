@@ -44,7 +44,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
 | `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
-| `EDEN_VISIBILITY_CATALOG` | yes | unset | local catalog file of the plan (roots, console users, games) |
+| `EDEN_VISIBILITY_CATALOG` | yes | unset | local catalog file of the plan (roots, console users, games, native and tile title IDs) |
 | `EDEN_VISIBILITY_CSV` | yes | unset | cached matrix export (CSV) that the plan reads |
 | `EDEN_VISIBILITY_NATIVE` | yes | unset (off) | unset, empty or `0`: native games are not planned; any other value: the `native` catalog lines map game keys to native title IDs |
 | `EDEN_VISIBILITY_WRITE` | yes | unset (off) | unset, empty or `0`: the write mode does nothing; any other value: `write` sets `visible = 0` on one row |
@@ -161,9 +161,10 @@ appear in `inspect.log` after `TILE_FILTER integrity_check=ok`, in `TILE_FILTER 
 The plan runs in this order:
 
 1. It reads the catalog from `EDEN_VISIBILITY_CATALOG`. A line is one of `root <alias> <path>`,
-   `user <id>`, `game <key> <system> <ROM path>` or `native <key> <title ID>`. A `#` line is a
-   comment. A `native` title ID is a `PPSA` (PS5) or `CUSA` (PS4) ID with five digits. With
-   `EDEN_VISIBILITY_ALLOWLIST` on, it may also be an ID of the fixed allowlist (see below).
+   `user <id>`, `game <key> <system> <ROM path>`, `native <key> <title ID>` or
+   `tile <key> <title ID>`. A `#` line is a comment. A `native` title ID is a `PPSA` (PS5) or
+   `CUSA` (PS4) ID with five digits. With `EDEN_VISIBILITY_ALLOWLIST` on, it may also be an ID of
+   the fixed allowlist (see below). A `tile` title ID has four uppercase letters and five digits.
 2. It reads and validates the matrix export from `EDEN_VISIBILITY_CSV`.
 3. It reads each folder under `/data/homebrew`. The title ID comes from `sce_sys/param.json`
    (`contentId`). The target, the `--rom` argument and `system_or_core` come from `forwarder.json`.
@@ -174,6 +175,11 @@ The plan runs in this order:
    With `EDEN_VISIBILITY_NATIVE` set, a game key with a `native` line maps to that title ID. A game
    with a native line and a forwarder tile is ambiguous. A game key with no catalog entry is
    reported as `status=unknown` and is not planned.
+   A `tile` line maps the game key to the tile with that title ID, a forwarder tile or a native
+   tile. It wins over the ROM path match and over a `native` line of the same game key, and it is
+   never a reuse. A title ID named by two game keys, or a game key with two `tile` lines, is
+   ambiguous, and the games and tiles stay untouched. A `tile` line that names no forwarder folder
+   joins the plan only with `EDEN_VISIBILITY_NATIVE` set.
 5. It plans each tile per user. A protected app stays visible. An unknown or ambiguous tile stays
    untouched. A user who is not in the matrix gets the unfiltered baseline, which hides nothing.
 
@@ -181,8 +187,9 @@ The protected list holds `PPSA98515`, the EglantinePS5 app, only. The system app
 tools, ShadowMountPlus and the other emulator apps have no title IDs in the repository yet. The
 owner must supply them before the list can cover them.
 
-A forwarder folder without a `system_or_core` value in `forwarder.json` stays unknown. The
-current forwarder writer does not write that value, so no tile maps until the writer adds it.
+A forwarder folder without a `system_or_core` value in `forwarder.json` does not map by ROM
+path. The current forwarder writer does not write that value, so a forwarder tile maps only
+through a `tile` line, for example `tile star-fox PPSA99204` (issue #246).
 Host tests: `headless/visibility_plan_check.cpp`.
 
 ## Fixed allowlist of other title IDs (issue #243)

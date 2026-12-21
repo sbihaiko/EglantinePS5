@@ -26,6 +26,7 @@ struct Catalog {
     std::vector<std::string> users;
     std::vector<VisibilityPlan::CatalogGame> games;
     std::vector<VisibilityPlan::NativeGame> natives;
+    std::vector<VisibilityPlan::TileLink> tiles;
 };
 
 namespace detail {
@@ -86,6 +87,18 @@ inline const char* StatusName(VisibilityPlan::Status status) {
     return "unknown";
 }
 
+// A "tile <key> <title ID>" catalog line (issue #246), the fifth directive of ParseCatalog. The title ID has four uppercase letters and five
+// digits. Returns false on a malformed line.
+inline bool ParseTileLine(std::string_view rest, Catalog& out) {
+    const std::size_t second = rest.find(' ');
+    if (second == std::string_view::npos) return false;
+    const std::string_view key = Trim(rest.substr(0, second));
+    const std::string_view title = Trim(rest.substr(second + 1));
+    if (key.empty() || !VisibilityPlan::detail::ValidTileLinkTitleId(title)) return false;
+    out.tiles.push_back({std::string{key}, std::string{title}});
+    return true;
+}
+
 } // namespace detail
 
 // One directive per line: "root <alias> <path>", "user <id>", "game <key> <system> <ROM path>" or
@@ -137,6 +150,8 @@ inline bool ParseCatalog(std::string_view text, Catalog& out, bool allowlist = f
             if (key.empty() || (!VisibilityPlan::detail::ValidNativeTitleId(title) && !listed))
                 return false;
             out.natives.push_back({std::string{key}, std::string{title}});
+        } else if (verb == "tile") {
+            if (!detail::ParseTileLine(rest, out)) return false;
         } else {
             return false;
         }
