@@ -154,6 +154,8 @@ jobs:
           /tmp/eden-visibility-reconcile-check
           clang++-18 -std=c++20 -Wall -Wextra -I headless headless/visibility_drill_check.cpp -o /tmp/eden-visibility-drill-check
           /tmp/eden-visibility-drill-check
+          clang++-18 -std=c++20 -Wall -Wextra -I headless headless/visibility_allowlist_check.cpp -o /tmp/eden-visibility-allowlist-check
+          /tmp/eden-visibility-allowlist-check
           python3 -B tools/check-ps5-sysmix-ready.py
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-sheet-fetch.py
