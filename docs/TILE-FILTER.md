@@ -54,6 +54,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_MEASURE_CASE` | yes | unset | the case label of one measurement run, up to 32 letters, digits, `-` or `_` |
 | `EDEN_VISIBILITY_MEASURE_DELAY_S` | yes | `0` | whole seconds from `0` to `600`, the wait before `measure` reads the row; unset or empty is `0`; any other value, or a value above `600`, refuses the run with exit 2 and logs `result=refused_delay` |
 | `EDEN_VISIBILITY_MEASURE_DETACH` | yes | unset (off) | unset, empty or `0`: `measure` runs in the exec session; any other value: `measure` forks, the parent exits `0` at once, and the child runs in a new session with stdout and stderr in `visibility-measure.log`; the child logs `TILE_FILTER measure pid=<pid>` and a final `TILE_FILTER measure exit=<code>` line |
+| `EDEN_VISIBILITY_RECONCILE` | yes | unset (off) | unset, empty or `0`: the reconcile timer does nothing; any other value: the timer runs apply-once once per 60 seconds, with the bounds in the reconcile section (issue #214) |
 
 The payload applies the same `env.txt` files as the app, in the same order, before it reads the
 switches: `/data/eglantineps5/config/env.txt`, `/data/homebrew/PPSA98515/env.txt`, then
@@ -237,3 +238,29 @@ A row hidden before the batch is not in the record, so it keeps its state.
 
 Open parts of #211: the SQLite adapter, the `apply-once`, `status`, `disable` and `restore`
 commands, the ownership ledger that sets `owned`, and the console run.
+
+## Reconcile on a timer (issue #214)
+
+**Current status.** The logic exists in `headless/visibility_reconcile.h`, and the host check
+`headless/visibility_reconcile_check.cpp` passes. The console adapter does not exist yet, so no code
+reads `EDEN_VISIBILITY_RECONCILE` and no console session has run the timer.
+
+The timer runs apply-once. It has no watch mode. Each tick does one apply-once, with a period of 60
+seconds. The tick is the only trigger. A registration reset, a forwarder sweep, a recreated tile or a
+title-ID reuse leaves a drift that the next tick observes. The filter then writes the matrix value
+back. Whether registration resets `visible` depends on the measurement in `docs/spikes/0237-app-db-writers.md`.
+
+Bounds:
+
+1. A drift is restored by the tick after it, within 63 seconds: the 60 second period and the 3 second
+   write lock timeout.
+2. A row written in three ticks in a row is held. The first hold lasts 300 seconds. The second hold
+   lasts 600 seconds. A held row is not written, and its drift stays until the hold ends.
+3. A row that reaches a third hold is a persistent conflict. The filter stops writing that row until
+   the payload restarts. The status record lists it as
+   `conflict=<suffix>|<title ID>|persistent_rewrite`.
+
+The hold bounds the number of writes to a row that a writer keeps resetting. A held row misses the
+63 second restore bound. Its restore waits for the hold to end.
+
+The retry state lives in memory. A payload restart clears the holds and the persistent conflicts.

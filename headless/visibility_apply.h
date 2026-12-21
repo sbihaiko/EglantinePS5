@@ -291,6 +291,14 @@ struct BatchReport {
     std::vector<ConflictRow> conflicts;
 };
 
+// Decides which planned rows a batch may write, and records what each batch changed.
+class Gate {
+public:
+    virtual ~Gate() = default;
+    virtual std::vector<Desired> Admit(const std::vector<Desired>& desired) = 0;
+    virtual void Record(const BatchReport& report) = 0;
+};
+
 // Writes the changes in one transaction. The rows must match the planned rows before the write and
 // hold the planned values after the commit. Any other value aborts the batch.
 inline Result Transact(Store& store, const std::vector<Observed>& planned, const std::vector<Change>& changes) {
@@ -441,13 +449,26 @@ struct Status {
     std::vector<ConflictRow> conflicts;
 };
 
+inline const char* ConflictName(Conflict conflict) {
+    switch (conflict) {
+    case Conflict::row_count: return "row_count";
+    case Conflict::invalid_value: return "invalid_value";
+    case Conflict::invalid_target: return "invalid_target";
+    case Conflict::persistent_rewrite: return "persistent_rewrite";
+    }
+    return "unknown";
+}
+
 inline std::string SerializeStatus(const Status& status) {
-    return "active_user=" + status.active_user + "\n" +
+    std::string text = "active_user=" + status.active_user + "\n" +
            "desired_generation=" + std::to_string(status.desired_generation) + "\n" +
            "applied_generation=" + std::to_string(status.applied_generation) + "\n" +
            "cache_age_seconds=" + std::to_string(status.cache_age_seconds) + "\n" +
            "last_error=" + status.last_error + "\n" +
            "restore_available=" + (status.restore_available ? "yes" : "no") + "\n";
+    for (const ConflictRow& row : status.conflicts)
+        text += "conflict=" + row.suffix + "|" + row.title_id + "|" + ConflictName(row.conflict) + "\n";
+    return text;
 }
 
 struct OnceReport {
@@ -476,7 +497,7 @@ inline std::vector<Desired> DesiredFromPlans(const std::vector<VisibilityPlan::U
 inline OnceReport ApplyOnce(Store& store, std::string_view csv, const VisibilityMatrix::Matrix* active,
                             const VisibilityPlan::Mapping& mapping,
                             const std::vector<std::string>& console_users, const std::string& database,
-                            const std::string& operation, bool enabled) {
+                            const std::string& operation, bool enabled, Gate* gate = nullptr) {
     OnceReport report;
     if (!enabled) {
         report.batch.result = Result::disabled;
@@ -495,7 +516,10 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
     report.generation = activation.matrix.revision;
     const std::vector<VisibilityPlan::UserPlan> plans =
         VisibilityPlan::Plan(mapping, activation.matrix, console_users);
-    report.batch = ApplyBatch(store, BatchInput{database, operation, DesiredFromPlans(plans)});
+    std::vector<Desired> desired = DesiredFromPlans(plans);
+    if (gate != nullptr) desired = gate->Admit(desired);
+    report.batch = ApplyBatch(store, BatchInput{database, operation, desired});
+    if (gate != nullptr) gate->Record(report.batch);
     return report;
 }
 
