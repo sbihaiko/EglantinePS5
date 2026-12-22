@@ -66,6 +66,10 @@ The log is `/data/storage-map.log`.
 3. It reads the same RetroArch and ES-DE files as `storage_map`.
 4. It changes only a path that does not exist, and only when the new path exists.
 
+It corrects home screen tiles in the same way. A tile's `forward.txt` can name its
+game on the drive, as the [NES tiles](NES-HOME-LINKS.md) do. The Atari tiles do not
+need this, because their ROMs are in RetroArch's own `content/` folder.
+
 It is a second check after `storage_map`. It does not need the drive's size. The log
 is `retro-links.log` in the RetroArch folder.
 
@@ -92,9 +96,8 @@ marker, or for a folder with at least one `.nsp` file. It then sets `game_files`
   console, or run the payloads again.
 - The drive must be connected at boot.
 - Two drives of about the same size cannot be told apart by `storage_map`.
-- Home screen tiles are not covered yet. RetroArch accepts an absolute path in a
-  tile's `forward.txt`, but no payload rewrites that file. The Atari tiles do not
-  need this, because their ROMs are in RetroArch's own `content/` folder.
+- Only `retro_links` corrects home screen tiles. It reads the `PPSA99nnn` folders in
+  `/data/homebrew`, and no others.
 
 ## Add a new file to the correction
 

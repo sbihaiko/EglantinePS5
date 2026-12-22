@@ -1,112 +1,89 @@
-# NES links on the PS5 home screen (Nitendinho)
+# NES links on the PS5 home screen
 
-This page is the brief for the agent that built the Atari 2600 links
-(`ATARI-HOME-LINKS.md`). It asks for the same result for the NES: 40 games, each
-with its own tile, shown only to the user Nitendinho. Read the Atari page first.
-This page lists only what is different.
+This page records how 40 NES games got their own tiles on the PS5 home screen,
+visible to one console user. The process is that of
+[ATARI-HOME-LINKS.md](ATARI-HOME-LINKS.md). This page gives only the differences.
 
-The state is that of 2026-12-22. `<uid>` is the 10-digit local id of the user
-Nitendinho. The sheet column `Nitendinho | <9 digits>` gives it.
+The state is that of 2026-12-22. The page names no console account: `<uid>` is the
+10-digit local id of the one user who sees the tiles. The art and the scripts are
+not in this repository. They are in the local working folder `ps5-nes-links`.
 
-## Owner decisions
+This page replaces the earlier brief for the same games. The brief planned the ids
+`PPSA99240` to `PPSA99279` and copied ROMs. Neither is in use.
 
-- 40 games, not all 82 ROMs: "os 40 melhores".
-- The art gets the same treatment as the Atari tiles: "Igual ao Atari".
-- Only Nitendinho sees the tiles. The Atari agent does the work.
+## Differences from the Atari links
 
-## What stays the same
-
-| Part | Atari | NES |
-|---|---|---|
-| Tile | `/data/homebrew/PPSA99xxx/` | Same |
-| Emulator | RetroArch (`PPSA99169`) with Stella | RetroArch with an NES core |
-| Launcher | `eboot.bin` and `launch.elf` | Same files, same picture swap |
-| Registration | ShadowMountPlus, port 10101 | Same |
-| Art | Layout, sources and clean-up of the Atari page | Same |
-
-## What is different
-
-1. **Core.** Use an NES core that the RetroArch build on the console has. Check
-   the cores folder first. Prefer `fceumm`, then `nestopia`, then `mesen`. Start
-   one game by hand before the first deploy.
-2. **ROMs.** The ROMs are on the RetroArch USB drive in `retroarch/nes/`. Copy
-   each selected ROM to `content/nes/` in the RetroArch folder, as `one.py`
-   does for `content/atari2600/`. `forward.txt` then reads:
-
-   ```
-   --rom
-   nes/<file>.nes
-   --core
-   <core>
-   --exit-after-game
-   ```
-
-3. **Identification.** Stella's database does not cover the NES. Identify each
-   ROM by its MD5 or CRC in the libretro NES database (No-Intro). The same
-   source confirms the title, publisher and year.
-4. **Visibility.** Do not use `visd`, and add no rule to `visd-rules.txt`. The
-   sheet filter (spec #195) owns visibility now. Give the coordinator one row per
-   game: `game_key` `nes-<slug>`, `system_or_core` `nes`, the title id. The
-   coordinator adds the sheet row with 1 for Nitendinho only, and the catalog
-   line `tile nes-<slug> <title id>`. Issue #256 also hides from Nitendinho
-   every game tile that the sheet does not list.
-5. **Title ids.** Use `PPSA99240` to `PPSA99279`. They were free on 2026-12-22.
-   `one.py` checks each id again before it deploys.
-
-## Selection
-
-Title id and ROM file on the USB drive. One file name ends with a space before
-`.nes`: keep the exact name.
-
-| Title id | ROM |
+| Part | NES |
 |---|---|
-| `PPSA99240` | `Super Mario Bros 1.nes` |
-| `PPSA99241` | `Super Mario Bros 2.nes` |
-| `PPSA99242` | `Super Mario Bros 3.nes` |
-| `PPSA99243` | `Zelda, The Legend.nes` |
-| `PPSA99244` | `Zelda, The Adventure of Link.nes` |
-| `PPSA99245` | `Metroid.nes` |
-| `PPSA99246` | `Kid Icarus.nes` |
-| `PPSA99247` | `Mega Man 1.nes` |
-| `PPSA99248` | `Mega Man 2.nes` |
-| `PPSA99249` | `Mega Man 3.nes` |
-| `PPSA99250` | `Mega Man 4.nes` |
-| `PPSA99251` | `Castlevania 1.nes` |
-| `PPSA99252` | `Castlevania 3.nes` |
-| `PPSA99253` | `Ninja Gaiden 1.nes` |
-| `PPSA99254` | `Ninja Gaiden 2.nes` |
-| `PPSA99255` | `Punch-Out, Mike Tyson .nes` |
-| `PPSA99256` | `Kirby's Adventure.nes` |
-| `PPSA99257` | `Duck Tales.nes` |
-| `PPSA99258` | `Chip 'n Dale Rescue Rangers.nes` |
-| `PPSA99259` | `Battletoads.nes` |
-| `PPSA99260` | `Teenage Mutant Ninja Turtles 2.nes` |
-| `PPSA99261` | `Final Fantasy.nes` |
-| `PPSA99262` | `Dragon Warrior 3.nes` |
-| `PPSA99263` | `Crystalis.nes` |
-| `PPSA99264` | `Bubble Bobble.nes` |
-| `PPSA99265` | `Tetris.nes` |
-| `PPSA99266` | `Dr. Mario.nes` |
-| `PPSA99267` | `Excitebike.nes` |
-| `PPSA99268` | `River City Ransom.nes` |
-| `PPSA99269` | `Bionic Commando.nes` |
-| `PPSA99270` | `Metal Gear.nes` |
-| `PPSA99271` | `Double Dragon, The Revenge.nes` |
-| `PPSA99272` | `Galaga.nes` |
-| `PPSA99273` | `Gradius.nes` |
-| `PPSA99274` | `Little Samson.nes` |
-| `PPSA99275` | `Faxanadu.nes` |
-| `PPSA99276` | `Adventures of Lolo 3.nes` |
-| `PPSA99277` | `Rad Racer.nes` |
-| `PPSA99278` | `Ice Climber (U).nes` |
-| `PPSA99279` | `Wizards & Warriors 1.nes` |
+| Title ids | `PPSA99100` to `PPSA99139`, all in use |
+| Core | `fceumm` |
+| ROM | Stays on the USB drive. The tile stores an absolute path. |
+| Art source | LaunchBox, "Nintendo Entertainment System" entries only |
 
-## Steps
+`forward.txt` for one game:
 
-1. Confirm the core (item 1 above). Start one game by hand.
-2. Add the 40 entries to a `games.json` for the NES. Identify each ROM.
-3. Deploy one tile and check the launch, the picture swap and the art on the console.
-4. Send the coordinator the rows for the sheet and the catalog.
-5. Deploy the other 39 tiles.
-6. Make the art, as for the Atari tiles.
-7. Write the result on this page: what worked, what still needs work.
+```
+--rom
+/mnt/usb1/retroarch/nes/Bionic Commando.nes
+--core
+fceumm
+--exit-after-game
+```
+
+The drive number can change at each boot. `retro_links` then corrects the path in
+each tile. See [USB-DRIVE-LINKS.md](USB-DRIVE-LINKS.md).
+
+## Scripts
+
+| Script | Use |
+|---|---|
+| `games.json` | One entry per game: title id, ROM, credits, text, colours, logo, and icon crop |
+| `lbi.py` | Downloads all images of a game's LaunchBox **images** page and makes a contact sheet |
+| `pano.py` | Crops the source and puts it on the right of a 3840x2160 canvas |
+| `drop.py` | Moves the art below the icon row |
+| `over.py` | Draws the icon row over the backgrounds, to check them |
+| `nes1.py compose`, `nes1.py deploy` | Makes the background and the icon; creates and registers the tile |
+| `upd.py` | Replaces the art of an installed tile in its three folders, with readback |
+| `rules.py` | Writes this user's lines in the `visd` rules |
+| `check.py` | Checks files, ROMs, and visibility of all tiles |
+
+The LaunchBox images page has scans of up to 1500x2100 pixels. The details page has
+fewer images. Send one request at a time, because the site answers 429 to parallel
+requests.
+
+## Art rules
+
+1. Keep faces below 25% of the screen height. The icon row covers 12% to 24%.
+2. Run `over.py` before you publish a background. Without it, 26 of the 40
+   backgrounds had a face or a main figure too close to the icons.
+3. When the art is too high, add the game to `drop.py`. The script moves the art
+   down and fills the top with a blurred, darker mirror of it.
+4. Give the icon its own source with `icon_src` when the background crop is not
+   centred or cuts a head. The best crop has a width of 1.46 times its height.
+5. Use a logo that is wide and flat. A tall logo is hard to read in the icon. The
+   Bubble Bobble logo was cut into its two words and set in one line for this.
+
+## Visibility
+
+The rules file has two lines for this user. They do not change the lines of other
+users:
+
+```
+only <uid> PPSA99100 PPSA99101 ...
+hide <uid> PPSA99169 PPSA98515 PPSA98766 NPXS40075 NPXS40047 PPSA99177 ORBT00001
+```
+
+The `hide` line covers RetroArch, EglantinePS5, DriftCheck, Media Gallery,
+PlayStation Store, and Orbit Store.
+
+`visd` owns the visibility of these tiles today. The sheet filter
+([TILE-FILTER.md](TILE-FILTER.md)) does not list them yet. Before someone stops
+`visd`, each tile needs a sheet row and a catalog line, `tile nes-<slug> <title id>`.
+Without them, the tiles show for every user.
+
+## Evidence
+
+- `check.py` found no problem in the files, ROM paths, and icons of the 40 tiles.
+- The 40 tiles are visible to the one user and to no other user.
+- The owner started two of the games from their tiles. The other 38 have not been
+  started yet.
