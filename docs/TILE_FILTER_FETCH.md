@@ -101,6 +101,28 @@ size. `validation` is `ok` for a parsed matrix, the CSV error name for `csv_inva
 `not_run` when the body was not checked. Values are printable ASCII without spaces,
 control characters or line breaks.
 
+A transport failure (any `network_lost`, TLS or CA error that libcurl reports) appends three
+more fields after `validation` (issue #249). Other lines do not have them.
+
+- `peer`: the address that libcurl opened a socket for, as `ip:port`, or `[ipv6]:port`.
+  The value is `-` when no socket was opened, for example after a resolver failure.
+- `os_errno`: `CURLINFO_OS_ERRNO`, the errno of the failed `connect()` (or of `socket()`).
+  The value `0` means that libcurl recorded no errno.
+- `curl_error`: the libcurl error buffer text, with spaces as `_`. When the buffer is empty,
+  the value is `curl_easy_strerror()` of the result code.
+
+Read a `detail=connect` line as follows:
+
+1. `peer=127.0.0.1:443` or `peer=0.0.0.0:443`: the resolver returned no real address. Check
+   the console DNS (a blocking DNS returns a sinkhole address).
+2. `peer` is a public address and `os_errno=61` (`ECONNREFUSED`): something on the path refuses
+   port 443.
+3. `os_errno=51` (`ENETUNREACH`) or `os_errno=65` (`EHOSTUNREACH`): no route from the payload
+   process.
+4. `os_errno=1` (`EPERM`) or `os_errno=13` (`EACCES`): the console refuses the socket for this
+   process.
+5. Port other than `443`: the `getaddrinfo` shim lost the service port.
+
 Distinct logged failures (`error=`):
 
 - `ca_missing`: CA file missing/unreadable or OpenSSL cannot load it (`SslCacertBadfile`).

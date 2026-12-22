@@ -79,6 +79,11 @@ struct TransportResponse {
     std::string body;
     bool too_large = false;
     std::string detail;
+    // Issue #249 transport diagnostics: the address curl opened a socket for ("ip:port"),
+    // CURLINFO_OS_ERRNO and the curl error buffer text. Logged on a transport failure only.
+    std::string peer;
+    long os_errno = 0;
+    std::string curl_error;
 };
 
 struct CaState {
@@ -188,8 +193,8 @@ class SheetClient {
         }
         const bool conditional = !if_none_match.empty() || !if_modified_since.empty();
 
-        auto fail = [&](Failure failure, int status, int retry_after_ms,
-                        std::string detail) -> FetchOutcome {
+        auto fail = [&](Failure failure, int status, int retry_after_ms, std::string detail,
+                        const TransportResponse* transport = nullptr) -> FetchOutcome {
             outcome.ok = false;
             outcome.failure = failure;
             outcome.status = status;
@@ -197,7 +202,7 @@ class SheetClient {
             outcome.redirects = redirects;
             outcome.detail = detail;
             Emit("failed", failure, status, attempt, retry_after_ms, detail, received_bytes,
-                 validation);
+                 validation, transport);
             return outcome;
         };
 
@@ -286,7 +291,7 @@ class SheetClient {
                     detail = "unknown";
                     break;
                 }
-                return fail(failure, response.status, 0, detail);
+                return fail(failure, response.status, 0, detail, &response);
             }
 
             const int status = response.status;
@@ -355,7 +360,8 @@ class SheetClient {
   private:
     void Emit(const char* event, Failure failure, int status, int attempt, int retry_after_ms,
               const std::string& detail, std::size_t bytes = 0,
-              const char* validation = "not_run") const {
+              const char* validation = "not_run",
+              const TransportResponse* transport = nullptr) const {
         if (!runtime_.log) {
             return;
         }
@@ -371,6 +377,13 @@ class SheetClient {
         record.detail = detail;
         record.bytes = bytes;
         record.validation = validation;
+        if (transport != nullptr) {
+            // Issue #249: a transport failure appends its diagnostics after validation.
+            record.transport_failed = true;
+            record.peer = transport->peer;
+            record.os_errno = transport->os_errno;
+            record.curl_error = transport->curl_error;
+        }
         runtime_.log(FormatLogLine(record));
     }
 

@@ -21,6 +21,11 @@ struct LogRecord {
     std::string detail;
     std::size_t bytes = 0;
     std::string validation = "not_run";
+    // Issue #249: set on a transport failure only. Appends peer, os_errno and curl_error.
+    bool transport_failed = false;
+    std::string peer;
+    long os_errno = 0;
+    std::string curl_error;
 };
 
 // One line field, printable ASCII only, bounded. Never splits a log line.
@@ -45,7 +50,8 @@ inline std::string SanitizeLogValue(std::string_view value, std::size_t max_leng
 
 // Log schema is append-only: never rename, remove or reorder a field.
 // Fixed order: ts, elf_sha256, ca_source, event, error, status, attempt, retry_after_ms,
-// detail, bytes, validation. Add any new field after validation.
+// detail, bytes, validation. Add any new field after validation. A transport failure
+// (issue #249) appends peer, os_errno and curl_error after validation.
 inline std::string FormatLogLine(const LogRecord& record) {
     std::string line = kLogPrefix;
     line += " ts=";
@@ -70,6 +76,14 @@ inline std::string FormatLogLine(const LogRecord& record) {
     line += std::to_string(record.bytes);
     line += " validation=";
     line += SanitizeLogValue(record.validation);
+    if (record.transport_failed) {
+        line += " peer=";
+        line += SanitizeLogValue(record.peer);
+        line += " os_errno=";
+        line += std::to_string(record.os_errno);
+        line += " curl_error=";
+        line += SanitizeLogValue(record.curl_error, 256);
+    }
     return line;
 }
 

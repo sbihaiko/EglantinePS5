@@ -3,7 +3,9 @@
 
 #include "../update_check/console_curl.h"
 
+#include <arpa/inet.h>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +15,8 @@
 #include <pthread.h>
 #include <string>
 #include <string_view>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #if defined(__PROSPERO__)
@@ -141,6 +145,45 @@ std::size_t OnHeader(char* data, std::size_t size, std::size_t count, void* user
     return bytes;
 }
 
+// Issue #249: the address of the last socket curl opened, and the errno of a failed socket().
+struct SocketTrace {
+    std::string peer;
+    int socket_errno = 0;
+};
+
+std::string FormatPeer(const struct sockaddr* address) {
+    char text[INET6_ADDRSTRLEN] = {};
+    if (address->sa_family == AF_INET) {
+        const auto* in = reinterpret_cast<const struct sockaddr_in*>(address);
+        if (inet_ntop(AF_INET, &in->sin_addr, text, sizeof(text)) == nullptr) {
+            return "af2_unprintable";
+        }
+        return std::string(text) + ":" + std::to_string(ntohs(in->sin_port));
+    }
+    if (address->sa_family == AF_INET6) {
+        const auto* in6 = reinterpret_cast<const struct sockaddr_in6*>(address);
+        if (inet_ntop(AF_INET6, &in6->sin6_addr, text, sizeof(text)) == nullptr) {
+            return "af28_unprintable";
+        }
+        return "[" + std::string(text) + "]:" + std::to_string(ntohs(in6->sin6_port));
+    }
+    return "af" + std::to_string(static_cast<int>(address->sa_family));
+}
+
+// Opens the socket exactly as libcurl does by default, and records the target address.
+curl_socket_t OnOpenSocket(void* user, curlsocktype purpose, struct curl_sockaddr* address) {
+    (void)purpose;
+    auto* trace = static_cast<SocketTrace*>(user);
+    if (trace != nullptr) {
+        trace->peer = FormatPeer(&address->addr);
+    }
+    const curl_socket_t socket_fd = socket(address->family, address->socktype, address->protocol);
+    if (socket_fd == CURL_SOCKET_BAD && trace != nullptr) {
+        trace->socket_errno = errno;
+    }
+    return socket_fd;
+}
+
 } // namespace
 
 SheetConfig SheetPs5Config(const std::string& spreadsheet_id, const std::string& gid,
@@ -237,12 +280,25 @@ TransportResponse SheetPs5Transport(const TransportRequest& request) {
     (void)curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, OnHeader);
     (void)curl_easy_setopt(easy, CURLOPT_HEADERDATA, &headers);
 
+    // Issue #249 diagnostics: target address, connect errno and curl's own error text.
+    SocketTrace socket_trace;
+    char error_text[CURL_ERROR_SIZE] = {};
+    (void)curl_easy_setopt(easy, CURLOPT_OPENSOCKETFUNCTION, OnOpenSocket);
+    (void)curl_easy_setopt(easy, CURLOPT_OPENSOCKETDATA, &socket_trace);
+    (void)curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, error_text);
+
     const CURLcode code = curl_easy_perform(easy);
     long status = 0;
     long verify_result = 0;
+    long os_errno = 0;
     (void)curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
     (void)curl_easy_getinfo(easy, CURLINFO_SSL_VERIFYRESULT, &verify_result);
+    (void)curl_easy_getinfo(easy, CURLINFO_OS_ERRNO, &os_errno);
     curl_easy_cleanup(easy);
+    response.peer = std::move(socket_trace.peer);
+    response.os_errno = os_errno != 0 ? os_errno : static_cast<long>(socket_trace.socket_errno);
+    response.curl_error = error_text[0] != '\0' ? std::string(error_text)
+                                                : std::string(curl_easy_strerror(code));
     curl_slist_free_all(request_headers);
 
     response.status = static_cast<int>(status);
