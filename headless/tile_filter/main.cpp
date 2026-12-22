@@ -24,6 +24,7 @@
 #include <time.h>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -93,6 +94,28 @@ Eden::TileFilter::ApplyOptions ApplyOptionsFromEnv()
     return options;
 }
 
+// Reads EDEN_VISIBILITY_UNLISTED_HIDDEN once (issue #256). Unset or empty lists no user. A listed user
+// needs EDEN_VISIBILITY_NATIVE, so that native sheet rows map, and EDEN_VISIBILITY_OWNERSHIP, so that a
+// later sheet row can show a hidden tile again. Any other value refuses the run.
+bool ReadUnlistedSwitch(const char* mode, std::vector<std::string>& users)
+{
+    if (!Eden::VisibilityPlan::ParseUnlistedUsers(
+            std::getenv(Eden::VisibilityPlan::kUnlistedSwitch), users)) {
+        std::fprintf(stderr, "tile-filter: %s refused: %s must list user IDs of 9 or 10 digits\n", mode,
+                     Eden::VisibilityPlan::kUnlistedSwitch);
+        return false;
+    }
+    if (!users.empty() &&
+        (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch)) ||
+         !Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kOwnershipSwitch)))) {
+        std::fprintf(stderr, "tile-filter: %s refused: %s needs %s=1 and %s=1\n", mode,
+                     Eden::VisibilityPlan::kUnlistedSwitch, Eden::TileFilter::kNativeSwitch,
+                     Eden::TileFilter::kOwnershipSwitch);
+        return false;
+    }
+    return true;
+}
+
 int RunApplyMode(const char* command)
 {
     if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch))) {
@@ -122,6 +145,8 @@ int RunApplyMode(const char* command)
         }
         return Eden::TileFilter::RunApplyRestore(options, operation);
     }
+    if (!ReadUnlistedSwitch("apply", options.unlisted_users))
+        return 1;
     Eden::VisibilityScan::Catalog catalog;
     if (!Eden::TileFilter::LoadCatalog(std::getenv(Eden::TileFilter::kCatalogSwitch), catalog)) {
         std::fprintf(stderr, "tile-filter: apply refused: catalog unreadable\n");
@@ -205,6 +230,8 @@ int RunSyncMode(const char* elf_path, bool watch, const std::function<void()>& o
     }
     Eden::TileFilter::SyncContext context;
     context.options = ApplyOptionsFromEnv();
+    if (!ReadUnlistedSwitch(name, context.options.unlisted_users))
+        return 1;
     if (context.options.cache_path.empty()) {
         std::fprintf(stderr, "tile-filter: %s refused: %s is unset\n", name,
                      Eden::TileFilter::kCacheSwitch);
@@ -356,6 +383,8 @@ int main(int argc, char** argv)
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
     options.visibility_allowlist =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kAllowlistSwitch));
+    if (!ReadUnlistedSwitch(Eden::TileFilter::kInspectMode, options.visibility_unlisted))
+        return 1;
     options.visibility_catalog = catalog != nullptr ? catalog : "";
     options.visibility_cache = cache != nullptr ? cache : "";
     const Eden::TileFilter::InspectResult result = Eden::TileFilter::Inspect(options);

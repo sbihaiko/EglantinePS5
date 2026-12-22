@@ -235,6 +235,10 @@ public:
         return WriteDurable(Join(output_dir_, kApplyOwnedFile), VA::SerializeOwned(owned_));
     }
 
+    bool ListTitles(const std::string& suffix, std::vector<std::string>& titles) override {
+        return ListTitleRows(db_, suffix, titles);
+    }
+
     // off, unread (the lock was not taken), missing, ok or corrupt.
     const char* OwnershipState() const { return ownership_ ? owned_state_ : "off"; }
 
@@ -293,7 +297,7 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     }
     const VA::OnceReport report =
         VA::ApplyOnce(store, csv, cached.ok ? &cached.matrix : nullptr, mapping, users,
-                      options.database_path, options.operation, true, gate);
+                      options.database_path, options.operation, true, gate, options.unlisted_users);
     if (report.error != VisibilityMatrix::Error::none) {
         lines.push_back(std::string("TILE_FILTER apply result=rejected error=") +
                         VisibilityMatrix::ErrorName(report.error));
@@ -304,7 +308,10 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
                     " revision=" + std::to_string(report.generation) +
                     " changes=" + std::to_string(report.batch.changes.size()) +
                     " noop=" + (report.batch.noop ? "yes" : "no") + " snapshot=" + report.batch.snapshot +
-                    " ownership=" + store.OwnershipState());
+                    " ownership=" + store.OwnershipState() +
+                    (options.unlisted_users.empty()
+                         ? std::string{}
+                         : " unlisted=" + std::to_string(report.unlisted_hidden)));
     for (const VA::ConflictRow& row : report.batch.conflicts)
         lines.push_back("TILE_FILTER apply conflict=" + row.suffix + "|" + row.title_id + "|" +
                         VA::ConflictName(row.conflict));

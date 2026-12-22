@@ -2,6 +2,7 @@
 // Read-only inspect mode of the tile filter payload (spec #195, issue #203, Spike 2).
 #pragma once
 #include <string>
+#include <vector>
 
 namespace Eden::TileFilter {
 
@@ -12,6 +13,8 @@ struct InspectOptions {
     bool visibility_native = false;
     // EDEN_VISIBILITY_ALLOWLIST (issue #243): the catalog accepts allowlisted native title IDs.
     bool visibility_allowlist = false;
+    // EDEN_VISIBILITY_UNLISTED_HIDDEN (issue #256): the plan lists these users' tables in the snapshot.
+    std::vector<std::string> visibility_unlisted;
     std::string visibility_catalog;
     std::string visibility_cache;
 };

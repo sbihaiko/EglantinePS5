@@ -147,7 +147,7 @@ std::string Elapsed(const std::chrono::steady_clock::time_point& start,
 }
 
 // Reads the catalog and the cached matrix export, then appends the plan lines. It reads files only.
-void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string>& lines)
+void AppendVisibilityPlan(const InspectOptions& options, sqlite3* snapshot, std::vector<std::string>& lines)
 {
     std::string catalog_text;
     VisibilityScan::Catalog catalog;
@@ -173,7 +173,14 @@ void AppendVisibilityPlan(const InspectOptions& options, std::vector<std::string
 
     const VisibilityPlan::Mapping mapping =
         MapMatrix(catalog, parsed.matrix, options.visibility_native, kForwarderRoot);
-    for (const std::string& line : VisibilityScan::Report(mapping, parsed.matrix, catalog.users))
+    VisibilityPlan::UnlistedTitles unlisted;
+    for (const std::string& user : options.visibility_unlisted) {
+        if (!ListTitleRows(snapshot, user, unlisted[user])) {
+            lines.push_back("TILE_FILTER plan unlisted=unreadable result=error user=" + user);
+            return;
+        }
+    }
+    for (const std::string& line : VisibilityScan::Report(mapping, parsed.matrix, catalog.users, unlisted))
         lines.push_back(line);
 }
 
@@ -318,7 +325,7 @@ InspectResult Inspect(const InspectOptions& options)
     result.integrity_ok = true;
     lines.push_back("TILE_FILTER integrity_check=ok");
     if (options.visibility_plan)
-        AppendVisibilityPlan(options, lines);
+        AppendVisibilityPlan(options, destination.handle, lines);
     if (sqlite3_close(destination.handle) != SQLITE_OK) {
         destination.handle = nullptr;
         result.error = "cannot close snapshot database cleanly";
