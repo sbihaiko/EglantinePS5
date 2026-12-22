@@ -141,6 +141,12 @@ decides a change:
 `stale_revision` and `revision_not_incremented` stay in the error list for log compatibility, but
 `Activate` no longer returns them.
 
+The payload has no staleness guard. A content hash has no order, so the payload cannot tell an
+older document from a newer one. In watch mode (issue #241), if the export source returns an older
+document after a newer one, the older export replaces the newer matrix, and the watch loop treats
+it as a new revision: it ends every hold and clears the reconcile strikes. The owner must keep the
+pinned tab as the single current document.
+
 Google Sheets exports the whole tab at one moment; the payload never applies rows from an
 incomplete download.
 

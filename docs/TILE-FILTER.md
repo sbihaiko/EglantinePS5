@@ -185,6 +185,11 @@ The plan runs in this order:
 5. It plans each tile per user. A protected app stays visible. An unknown or ambiguous tile stays
    untouched. A user who is not in the matrix gets the unfiltered baseline, which hides nothing.
 
+After step 2, the plan prints `TILE_FILTER plan cache=ok revision=<n> users=<count> games=<count>`.
+`<n>` is the content revision of the matrix, the same unsigned 64-bit hash as in the apply line
+(see "Apply once for the full matrix"). A missing export prints `TILE_FILTER plan cache=missing result=error`. A
+rejected export prints `TILE_FILTER plan cache=rejected result=error error=<error>`.
+
 The protected list holds `PPSA98515`, the EglantinePS5 app, only. The system apps, the recovery
 tools, ShadowMountPlus and the other emulator apps have no title IDs in the repository yet. The
 owner must supply them before the list can cover them.
@@ -295,7 +300,8 @@ The adapter reads these switches once at start. All of them are off by default.
 The line `TILE_FILTER apply result=<result> revision=<n> changes=<count> noop=<yes|no> snapshot=<path>`
 reports the matrix revision as `<n>`. The payload derives `<n>` from the document content (#247): it is
 the 64-bit FNV-1a hash of the canonical matrix identity (the user IDs, then each game key, system and
-cell row), printed as a decimal number. The `revision` column of the sheet does not set it. Column
+cell row), printed as an unsigned 64-bit decimal number (0 to 18446744073709551615, never 0). Do
+not compare two values by size: a newer document can give a smaller number. The `revision` column of the sheet does not set it. Column
 order, row order and user labels do not change it. Any cell, user or game change gives a new value.
 A changed document is applied whatever its `revision` column says. An unchanged document gives the
 same `<n>`, and its batch takes no snapshot and writes nothing when the rows already hold. See
@@ -422,6 +428,8 @@ planned.
 
 A new matrix revision ends every hold and clears the strikes of the ledger, including a persistent
 conflict. The revision counts only when apply-once accepts the export.
+A revision is a content hash, so a new revision means a different document, not a newer one. The
+watch mode has no staleness guard: see `docs/VISIBILITY-MATRIX.md`, section "Revision mechanism".
 
 Provisional decisions, not yet confirmed by the owner:
 
