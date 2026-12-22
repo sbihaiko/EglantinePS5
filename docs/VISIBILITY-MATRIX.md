@@ -17,7 +17,7 @@ matrix.
 | Metadata column | Value |
 |---|---|
 | `schema_version` | `1`. Any other value rejects the whole document. |
-| `revision` | A positive decimal integer with no leading zero. Every row carries the same value. |
+| `revision` | A positive decimal integer with no leading zero. Every row carries the same value. The value is informative: the payload derives the matrix revision from the content (see "Revision mechanism"). |
 | `game_key` | A stable game key: `[a-z0-9][a-z0-9._-]*`. It must be unique in the document. |
 | `system_or_core` | A system name or a core name: `[a-z0-9][a-z0-9._-]*`. |
 
@@ -115,30 +115,34 @@ The validator enforces these default limits on every response:
 
 A caller may pass smaller `Limits` values to `Parse` or `Activate`.
 
-## Revision mechanism for multi-cell edits
+## Revision mechanism
 
-`revision` is the publication figure of the whole document. It appears on every data row, and the
-validator requires one common value.
+The owner edits the sheet by hand and does not raise the `revision` column. The payload therefore
+derives the matrix revision from the document content (owner decision on #240, issue #247).
 
-1. Edit the cells for the change.
-2. Set the new `revision` value on every data row in the same edit. A sheet can fill the revision
-   column down after the first cell.
-3. Wait for the export to show the new revision, then let the payload fetch it. Google Sheets
-   exports the whole tab at one moment; the payload never applies rows from an incomplete
-   download.
+- `Matrix::sheet_revision` keeps the `revision` column. The validator still requires one common
+  positive value on every row, so a partial edit that mixes two values is rejected with
+  `revision_mismatch`. The value is informative only.
+- `Matrix::revision` is `ContentRevision(matrix)`: the 64-bit FNV-1a hash of the canonical matrix
+  identity. The identity is the sorted user IDs, then each game sorted by `game_key` with its
+  `system_or_core` and its cell row. A zero hash becomes 1.
+- Column order, row order and user display labels are not part of the identity, so they do not
+  change the revision. The `revision` column is not part of it either.
 
-`Activate(csv, active)` applies the document against the active matrix:
+`Activate(csv, active)` applies the document against the active matrix. It is the one place that
+decides a change:
 
-- A lower revision returns `stale_revision`. An older export never replaces a newer matrix.
-- The same revision with different cells returns `revision_not_incremented`. A cell edit without a
-  revision bump is rejected as a whole.
-- The same revision with the same cells is an idempotent poll: it returns `ok` with
-  `changed = false`. A display-name label change alone is the same matrix.
-- A higher revision returns `ok` with `changed = true` and the complete new matrix in one value.
-  The payload replaces the active matrix as a whole.
+- An invalid document returns its error and no matrix. The cache keeps the last valid document.
+- The same identity is an idempotent poll: it returns `ok` with `changed = false` and the same
+  revision.
+- Any other valid document returns `ok` with `changed = true` and the complete new matrix in one
+  value, whatever its `revision` column says. The payload replaces the active matrix as a whole.
 
-A revision bump publishes every edited cell together. A partial edit that mixes two revisions is
-rejected with `revision_mismatch`.
+`stale_revision` and `revision_not_incremented` stay in the error list for log compatibility, but
+`Activate` no longer returns them.
+
+Google Sheets exports the whole tab at one moment; the payload never applies rows from an
+incomplete download.
 
 ## Template sheet
 
@@ -146,7 +150,7 @@ rejected with `revision_mismatch`.
 three users in both header forms and six games keyed by `game_key` only. It contains no console
 path and no console title ID. To start a sheet, import the template into the pinned tab and
 replace the users and rows. Keep the metadata columns in the first four positions and keep the
-revision column equal on every row.
+revision column equal on every row. The column needs no bump after an edit.
 
 ## Runtime switch
 

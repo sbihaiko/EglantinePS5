@@ -292,6 +292,15 @@ The adapter reads these switches once at start. All of them are off by default.
 10. It verifies every row after the commit. A mismatch aborts the batch.
 11. It checks that the journal mode did not change.
 
+The line `TILE_FILTER apply result=<result> revision=<n> changes=<count> noop=<yes|no> snapshot=<path>`
+reports the matrix revision as `<n>`. The payload derives `<n>` from the document content (#247): it is
+the 64-bit FNV-1a hash of the canonical matrix identity (the user IDs, then each game key, system and
+cell row), printed as a decimal number. The `revision` column of the sheet does not set it. Column
+order, row order and user labels do not change it. Any cell, user or game change gives a new value.
+A changed document is applied whatever its `revision` column says. An unchanged document gives the
+same `<n>`, and its batch takes no snapshot and writes nothing when the rows already hold. See
+`docs/VISIBILITY-MATRIX.md`, section "Revision mechanism".
+
 `restore <operation>` plans its changes from the recovery record. It sets back only the rows that
 the batch changed. A row that holds neither value is a conflict, and the restore writes nothing for it.
 A row hidden before the batch is not in the record, so it keeps its state. A restore into a replaced
@@ -336,8 +345,9 @@ One sync step runs in this order:
 3. It classifies the answer with the poll rules of `headless/visibility_poll.h`: fresh, not modified,
    throttled or failed. A rejected document is a failed fetch.
 4. Fresh: it runs apply-once on the fetched document through the adapter. The adapter caches the
-   document after its own validation. A document the adapter refuses, for example an older revision,
-   leaves the cache unchanged.
+   document after its own validation. A document the adapter refuses, for example an invalid one,
+   leaves the cache unchanged. A valid document with changed content is always applied, even with
+   the same or a lower `revision` column (#247).
 5. Failed with a cache: it runs apply-once on the cached matrix through the adapter.
 6. Failed with no cache: it writes nothing and does no filtering.
 7. Not modified or throttled: it writes nothing and keeps the cached matrix.

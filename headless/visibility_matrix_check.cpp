@@ -70,7 +70,7 @@ void CheckBasicAccept() {
     assert(result.ok);
     assert(result.error == Error::none);
     assert(result.record == 0);
-    assert(result.matrix.revision == 1);
+    assert(result.matrix.sheet_revision == 1);
     assert(result.matrix.users.size() == 2);
     assert(result.matrix.users[0].id == "alice");
     assert(result.matrix.users[0].label.empty());
@@ -228,6 +228,7 @@ void CheckRevisionMechanism() {
     assert(changed.error == Error::none);
     assert(changed.changed);
     assert(changed.matrix.revision != initial.matrix.revision);
+    assert(changed.matrix.sheet_revision == 3);
     assert(Visible(changed.matrix, "genesis-sonic", "alice") == std::optional<bool>(false));
     assert(Visible(changed.matrix, "genesis-sonic", "bob") == std::optional<bool>(true));
 
@@ -240,8 +241,8 @@ void CheckRevisionMechanism() {
 
     // Column order, row order and a user label do not change the revision.
     const std::string reordered = Doc(
-        "user:bob,revision,user:alice (Alice New),game_key,schema_version,system_or_core",
-        {"1,3,0,atari-pitfall,1,atari2600", "1,3,0,genesis-sonic,1,genesis"});
+        "revision,game_key,schema_version,system_or_core,user:bob,user:alice (Alice New)",
+        {"3,atari-pitfall,1,atari2600,1,0", "3,genesis-sonic,1,genesis,1,0"});
     const Activation moved = Activate(reordered, &changed.matrix);
     assert(moved.ok);
     assert(!moved.changed);
@@ -630,7 +631,7 @@ void CheckRealisticExport() {
         std::fprintf(stderr, "realistic export: %s at record %zu: %s\n", ErrorName(result.error),
                      result.record, result.detail.c_str());
     assert(result.ok);
-    assert(result.matrix.revision == 1);
+    assert(result.matrix.sheet_revision == 1);
     assert(result.matrix.users.size() == 4);
     assert(result.matrix.users[0].id == "0278477916");
     assert(result.matrix.users[0].label == "Atari-1");

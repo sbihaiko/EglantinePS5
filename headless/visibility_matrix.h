@@ -74,15 +74,18 @@ struct Game {
 };
 
 struct Matrix {
+    // The matrix revision, derived from the content (#247): ContentRevision() of the identity
+    // below. Equal identity gives an equal revision; any identity change gives a new one.
     std::uint64_t revision = 0;
+    // The sheet's own `revision` column. It is validated and kept, but it is informative only.
+    std::uint64_t sheet_revision = 0;
     std::vector<User> users; // sorted by id
     std::vector<Game> games; // sorted by game_key
 
-    // Matrix identity: the revision, the user IDs, the game rows and every cell. Display-name
-    // labels are not part of it, so a renamed user keeps the same matrix. Column order and row
-    // order are canonicalised, so a column reorder produces the same matrix.
+    // Matrix identity: the user IDs, the game rows and every cell. Display-name labels and the
+    // revision column are not part of it, so a renamed user keeps the same matrix. Column order
+    // and row order are canonicalised, so a column reorder produces the same matrix.
     bool operator==(const Matrix& other) const {
-        if (revision != other.revision) return false;
         if (users.size() != other.users.size() || games.size() != other.games.size()) return false;
         for (std::size_t i = 0; i < users.size(); ++i)
             if (users[i].id != other.users[i].id) return false;
@@ -97,6 +100,31 @@ struct Matrix {
     }
     bool operator!=(const Matrix& other) const { return !(*this == other); }
 };
+
+// The content revision: 64-bit FNV-1a over the canonical identity (user IDs in order, then each
+// game key, system and cell row). Keys and IDs never hold a NUL byte, so NUL separates fields.
+// Zero is kept for "no matrix", so a zero hash becomes 1.
+inline std::uint64_t ContentRevision(const Matrix& matrix) {
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto mix = [&hash](std::string_view bytes) {
+        for (const char c : bytes) {
+            hash ^= static_cast<unsigned char>(c);
+            hash *= 1099511628211ull;
+        }
+        hash *= 1099511628211ull; // the NUL separator: XOR with 0, then multiply
+    };
+    mix("users");
+    for (const User& user : matrix.users) mix(user.id);
+    mix("games");
+    for (const Game& game : matrix.games) {
+        mix(game.game_key);
+        mix(game.system_or_core);
+        std::string cells;
+        for (const std::uint8_t cell : game.visible) cells.push_back(cell ? '1' : '0');
+        mix(cells);
+    }
+    return hash == 0 ? 1 : hash;
+}
 
 enum class Error {
     none,
@@ -532,7 +560,7 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
         return header_users[a].id < header_users[b].id;
     });
     Matrix matrix;
-    matrix.revision = revision;
+    matrix.sheet_revision = revision;
     matrix.users.reserve(header_users.size());
     std::vector<std::size_t> old_to_new(header_users.size());
     for (std::size_t new_index = 0; new_index < user_order.size(); ++new_index) {
@@ -550,6 +578,7 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
         return a.game_key < b.game_key;
     });
     matrix.games = std::move(games);
+    matrix.revision = ContentRevision(matrix);
 
     Result result;
     result.ok = true;
@@ -558,8 +587,9 @@ inline Result Parse(std::string_view csv, const Limits& limits = Limits{}) {
 }
 
 // Applies one export over the active matrix. A failed document returns no matrix. The revision
-// is the publication figure for multi-cell edits: a lower revision is stale, and a changed matrix
-// under the same revision was not deliberately published. A label-only change is the same matrix.
+// comes from the content (#247), so this is the one place that decides a change: the same
+// identity is an idempotent poll, and any other valid document is a change. The revision column
+// is informative, so stale_revision and revision_not_incremented are no longer returned.
 inline Activation Activate(std::string_view csv, const Matrix* active,
                            const Limits& limits = Limits{}) {
     Result parsed = Parse(csv, limits);
@@ -570,30 +600,8 @@ inline Activation Activate(std::string_view csv, const Matrix* active,
         activation.detail = std::move(parsed.detail);
         return activation;
     }
-    if (active != nullptr) {
-        if (parsed.matrix.revision < active->revision) {
-            activation.error = Error::stale_revision;
-            activation.detail = "revision is older than the active matrix";
-            return activation;
-        }
-        if (parsed.matrix.revision == active->revision) {
-            if (parsed.matrix != *active) {
-                activation.error = Error::revision_not_incremented;
-                activation.detail = "cells changed without a new revision";
-                return activation;
-            }
-            activation.ok = true;
-            activation.changed = false;
-            activation.matrix = std::move(parsed.matrix);
-            return activation;
-        }
-        activation.ok = true;
-        activation.changed = true;
-        activation.matrix = std::move(parsed.matrix);
-        return activation;
-    }
     activation.ok = true;
-    activation.changed = true;
+    activation.changed = active == nullptr || parsed.matrix != *active;
     activation.matrix = std::move(parsed.matrix);
     return activation;
 }
