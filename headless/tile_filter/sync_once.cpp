@@ -2,6 +2,7 @@
 #include "sync_once.h"
 #include "tile_files.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -74,6 +75,8 @@ SyncResult RunSyncOnce(const SyncContext& context, SyncState& state) {
 
     ApplyOptions options = context.options;
     options.operation = "apply-" + std::to_string(static_cast<long long>(now));
+    if (!context.operation_suffix.empty())
+        options.operation += "-" + context.operation_suffix;
     if (result.kind == VP::Kind::Fresh) {
         result.apply = SyncApply::fetched;
         result.apply_exit = context.map
@@ -108,8 +111,9 @@ SyncResult RunSyncOnce(const SyncContext& context, SyncState& state) {
     case VP::Kind::Throttled: {
         state.had_failure = true;
         const std::int64_t retry_after_ms = VP::RetryAfterMs(outcome.retry_after, now);
-        result.next_delay_ms =
-            retry_after_ms >= 0 ? retry_after_ms : VP::PollDelayMs(context.jitter_permille);
+        // Retry-After: 0 or a past date must not start the next fetch at once, so a throttled answer
+        // waits at least one poll period.
+        result.next_delay_ms = std::max(retry_after_ms, VP::PollDelayMs(context.jitter_permille));
         break;
     }
     case VP::Kind::Failed:

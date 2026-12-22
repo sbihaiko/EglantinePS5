@@ -34,6 +34,9 @@ struct SyncContext {
     int jitter_permille = 0;
     // The watch mode (issue #241) passes the reconcile ledger. sync passes none.
     VisibilityApply::Gate* gate = nullptr;
+    // The watch mode sets a new suffix for each batch, so the operation id becomes
+    // apply-<epoch>-<suffix> and two batches in the same second keep two ids. sync leaves it empty.
+    std::string operation_suffix;
 };
 
 // Kept between steps by the caller. A new state sends no validator and has no backoff.

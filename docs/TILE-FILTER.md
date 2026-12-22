@@ -345,8 +345,9 @@ One sync step runs in this order:
    apply=<skipped|fetched|cached> apply_exit=<code> failures=<count> next_delay_ms=<ms>`.
 
 The next fetch waits one poll period (60 seconds, with jitter) after a fresh or not-modified answer. A
-throttled answer waits for `Retry-After`, capped at one hour, or one poll period when the header is
-absent or invalid. Only a failed fetch advances the backoff: 1 second, doubled after each failure, up to
+throttled answer waits for `Retry-After`, capped at one hour, and at least one poll period, so
+`Retry-After: 0` or a past date never starts the next fetch at once (review of #241). It waits one poll
+period when the header is absent or invalid. Only a failed fetch advances the backoff: 1 second, doubled after each failure, up to
 5 minutes. `sync` runs one step and exits, so it only prints the delay. The watch mode (issue #241) calls
 `RunSyncOnce` on a timer with the same state.
 
@@ -389,7 +390,8 @@ The loop runs in this order:
    ticks=<count> conflicts=<count>` and exits `0`. `EDEN_TILE_FILTER=disable` creates the sentinel.
 3. When the next fetch is due, it runs one sync step (see "Sync from the sheet"). Each poll draws its
    own jitter. The next fetch waits the delay of that step: 60 seconds with jitter, the failed-fetch
-   backoff capped at 5 minutes, or `Retry-After` on a throttled answer, capped at one hour.
+   backoff capped at 5 minutes, or `Retry-After` on a throttled answer, capped at one hour and at least
+   one poll period.
 4. With reconcile on, when the next tick is due, it runs apply-once on the cached matrix through the
    reconcile ledger and prints `TILE_FILTER watch tick apply=cached apply_exit=<code>
    conflicts=<count>`. Without a valid cache, the tick writes nothing and prints
@@ -399,8 +401,9 @@ The loop runs in this order:
 6. It sleeps until the next fetch or tick, at most one second at a time, so the sentinel stops the loop
    within about one second.
 
-Each corrective write is one apply-once batch with its own operation id `apply-<epoch>`, its own record
-and its own journal. `restore` and `restore --all` undo it. The loop has no second write path.
+Each corrective write is one apply-once batch with its own operation id `apply-<epoch>-<pid>-<batch>`,
+its own record and its own journal. `<pid>` is the process id of the loop and `<batch>` counts the sync
+steps and ticks of the loop from 1, so two batches in the same second keep two ids (review of #241). `restore` and `restore --all` undo it. The loop has no second write path.
 
 A tile that registers after the first apply starts visible for every user (#237). The forwarder folders
 are scanned again for each apply-once, so the next tick plans the new tile and hides it for each user

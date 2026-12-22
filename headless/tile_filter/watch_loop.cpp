@@ -6,6 +6,7 @@
 #include "../visibility_reconcile.h"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -33,8 +34,15 @@ void Report(const std::string& output_dir, const std::string& line) {
     std::fclose(file);
 }
 
+// The suffix of the next operation id: the process id and the batch number of this loop. Two batches in
+// the same second, or two runs of the loop in the same second, keep two ids.
+std::string NextOperationSuffix(std::uint64_t& batch) {
+    return std::to_string(static_cast<long long>(getpid())) + "-" + std::to_string(++batch);
+}
+
 // One reconcile tick: apply-once on the cached matrix through the ledger. No cache means no write.
-int ReconcileTick(const SyncContext& sync, VR::Ledger& ledger, std::int64_t now_ms) {
+int ReconcileTick(const SyncContext& sync, VR::Ledger& ledger, std::int64_t now_ms,
+                  const std::string& operation_suffix) {
     std::string cached_text;
     VisibilityMatrix::Result cached{};
     if (ReadText(sync.options.cache_path, cached_text))
@@ -45,7 +53,8 @@ int ReconcileTick(const SyncContext& sync, VR::Ledger& ledger, std::int64_t now_
     }
     ApplyOptions options = sync.options;
     const std::int64_t now_unix = sync.now_unix ? sync.now_unix() : 0;
-    options.operation = "apply-" + std::to_string(static_cast<long long>(now_unix));
+    options.operation =
+        "apply-" + std::to_string(static_cast<long long>(now_unix)) + "-" + operation_suffix;
     ledger.SetNow(now_ms);
     const int exit_code =
         RunApplyOnceCsv(options, cached_text, sync.map(cached.matrix), sync.users, &ledger);
@@ -62,6 +71,7 @@ WatchResult RunWatch(const WatchContext& context) {
     const std::string& output_dir = context.sync.options.output_dir;
     VR::Ledger ledger;
     SyncState state;
+    std::uint64_t batch = 0;
     std::int64_t now = context.now_ms ? context.now_ms() : 0;
     std::int64_t next_sync_ms = now;
     std::int64_t next_tick_ms = VR::NextTickMs(now);
@@ -82,6 +92,7 @@ WatchResult RunWatch(const WatchContext& context) {
             sync.jitter_permille =
                 VP::JitterPermille(context.jitter_seed + static_cast<std::uint64_t>(result.syncs));
             sync.gate = context.reconcile ? &ledger : nullptr;
+            sync.operation_suffix = NextOperationSuffix(batch);
             ledger.SetNow(now);
             const SyncResult step = RunSyncOnce(sync, state);
             ++result.syncs;
@@ -91,7 +102,7 @@ WatchResult RunWatch(const WatchContext& context) {
                 next_tick_ms = VR::NextTickMs(now);
         }
         if (context.reconcile && now >= next_tick_ms) {
-            ReconcileTick(context.sync, ledger, now);
+            ReconcileTick(context.sync, ledger, now, NextOperationSuffix(batch));
             ++result.ticks;
             next_tick_ms = VR::NextTickMs(now);
         }
