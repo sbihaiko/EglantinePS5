@@ -400,13 +400,36 @@ void CheckApplyOnce() {
     FakeStore valid;
     const OnceReport applied =
         ApplyOnce(valid, csv, nullptr, mapping, {"1", "2"}, kDatabase, "op-100", true);
-    Expect(applied.cached && applied.generation == 1 && valid.cache == csv &&
+    Expect(applied.cached && applied.generation == VM::Parse(csv).matrix.revision && valid.cache == csv &&
                applied.batch.result == Result::ok && valid.row.visible == 0,
            "apply-once caches the validated matrix and hides the tile for the managed user");
     Expect(Join(valid.calls) ==
                "cache,sentinel,lock:3000,observe,mode,space,snapshot,journal,begin,observe,"
                "update,commit,observe,mode,unlock",
            "apply-once caches before the batch and skips the console user outside the matrix");
+
+    // #247: a changed document with the same revision column is accepted and applied.
+    const VM::Matrix active = VM::Parse(csv).matrix;
+    const std::string edited =
+        "schema_version,revision,game_key,system_or_core,user:1\n1,1,g1,genesis,1\n";
+    FakeStore hidden;
+    hidden.row = Seen(1, 0, true);
+    const OnceReport edit =
+        ApplyOnce(hidden, edited, &active, mapping, {"1"}, kDatabase, "op-101", true);
+    Expect(edit.error == VM::Error::none && edit.cached && hidden.cache == edited &&
+               edit.generation != applied.generation,
+           "a changed document with the same revision column is cached with a new revision");
+
+    // An unchanged document, with only the revision column raised, writes no row and no snapshot.
+    const std::string bumped =
+        "schema_version,revision,game_key,system_or_core,user:1\n1,7,g1,genesis,0\n";
+    FakeStore steady;
+    steady.row = Seen(1, 0, true);
+    const OnceReport same =
+        ApplyOnce(steady, bumped, &active, mapping, {"1"}, kDatabase, "op-102", true);
+    Expect(same.error == VM::Error::none && same.generation == applied.generation &&
+               same.batch.noop && same.batch.snapshot.empty(),
+           "an unchanged document keeps the revision and takes no snapshot");
 }
 
 } // namespace

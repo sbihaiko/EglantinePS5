@@ -203,69 +203,71 @@ void CheckRowShape() {
 }
 
 void CheckRevisionMechanism() {
-    const std::string rev_before =
-        Doc(kHeader, {"1,2,genesis-sonic,genesis,1,0"});
-    const std::string rev_after =
-        Doc(kHeader, {"1,3,genesis-sonic,genesis,0,1"});
-    const Result first = Parse(rev_before);
+    // The matrix revision comes from the document content (#247). The revision column is
+    // informative: the owner edits the sheet by hand and does not raise it.
+    const std::string original = Doc(kHeader, {
+        "1,3,genesis-sonic,genesis,1,0",
+        "1,3,atari-pitfall,atari2600,0,1",
+    });
+    const Result first = Parse(original);
     assert(first.ok);
 
     // A new document is applied as one matrix.
-    const Activation initial = Activate(rev_before, nullptr);
+    const Activation initial = Activate(original, nullptr);
     assert(initial.ok);
     assert(initial.changed);
     assert(initial.matrix == first.matrix);
 
-    // A higher revision with changed cells activates all of its cells together.
-    const Activation raised = Activate(rev_after, &initial.matrix);
-    assert(raised.ok);
-    assert(raised.changed);
-    assert(raised.matrix.revision == 3);
-    assert(Visible(raised.matrix, "genesis-sonic", "alice") == std::optional<bool>(false));
-    assert(Visible(raised.matrix, "genesis-sonic", "bob") == std::optional<bool>(true));
+    // A changed document with the same revision column is accepted, with a new revision.
+    const std::string edited = Doc(kHeader, {
+        "1,3,genesis-sonic,genesis,0,1",
+        "1,3,atari-pitfall,atari2600,0,1",
+    });
+    const Activation changed = Activate(edited, &initial.matrix);
+    assert(changed.ok);
+    assert(changed.error == Error::none);
+    assert(changed.changed);
+    assert(changed.matrix.revision != initial.matrix.revision);
+    assert(Visible(changed.matrix, "genesis-sonic", "alice") == std::optional<bool>(false));
+    assert(Visible(changed.matrix, "genesis-sonic", "bob") == std::optional<bool>(true));
 
-    // A stale revision is rejected as a whole, even when its cells differ.
-    const Activation stale = Activate(rev_before, &raised.matrix);
-    assert(!stale.ok);
-    assert(stale.error == Error::stale_revision);
-    assert(stale.matrix.users.empty());
-    assert(stale.matrix.games.empty());
-
-    // The same revision with identical cells is an idempotent poll: no change.
-    const Activation same = Activate(rev_after, &raised.matrix);
+    // An unchanged document is an idempotent poll: no change, the same revision.
+    const Activation same = Activate(edited, &changed.matrix);
     assert(same.ok);
     assert(!same.changed);
-    assert(same.matrix == raised.matrix);
+    assert(same.matrix == changed.matrix);
+    assert(same.matrix.revision == changed.matrix.revision);
 
-    // The same revision with changed cells is rejected: multi-cell edits must bump the revision.
-    const std::string sneaky = Doc(kHeader, {"1,3,genesis-sonic,genesis,1,1"});
-    const Activation unrevisioned = Activate(sneaky, &raised.matrix);
-    assert(!unrevisioned.ok);
-    assert(unrevisioned.error == Error::revision_not_incremented);
-    assert(unrevisioned.matrix.users.empty());
-    assert(unrevisioned.matrix.games.empty());
+    // Column order, row order and a user label do not change the revision.
+    const std::string reordered = Doc(
+        "user:bob,revision,user:alice (Alice New),game_key,schema_version,system_or_core",
+        {"1,3,0,atari-pitfall,1,atari2600", "1,3,0,genesis-sonic,1,genesis"});
+    const Activation moved = Activate(reordered, &changed.matrix);
+    assert(moved.ok);
+    assert(!moved.changed);
+    assert(moved.matrix == changed.matrix);
+    assert(moved.matrix.revision == changed.matrix.revision);
 
-    // A label rename alone is not a matrix change: it needs no revision bump and is no-op.
-    const std::string renamed = Doc(
-        "schema_version,revision,game_key,system_or_core,user:alice (Alice New),user:bob",
-        {"1,3,genesis-sonic,genesis,0,1"});
-    const Activation label_only = Activate(renamed, &raised.matrix);
-    assert(label_only.ok);
-    assert(!label_only.changed);
-    assert(label_only.matrix == raised.matrix);
+    // Only the revision column moved: the content is the same, so it is a no-op.
+    const std::string bumped = Doc(kHeader, {
+        "1,9,genesis-sonic,genesis,0,1",
+        "1,9,atari-pitfall,atari2600,0,1",
+    });
+    const Activation bump_only = Activate(bumped, &changed.matrix);
+    assert(bump_only.ok);
+    assert(!bump_only.changed);
+    assert(bump_only.matrix.revision == changed.matrix.revision);
 
-    // A higher revision with the same cells still advances the generation.
-    const std::string rev_four =
-        Doc(kHeader, {"1,4,genesis-sonic,genesis,0,1"});
-    const Activation advanced = Activate(rev_four, &raised.matrix);
-    assert(advanced.ok);
-    assert(advanced.changed);
-    assert(advanced.matrix.revision == 4);
+    // A lower revision column with changed cells is an edit too, and is accepted.
+    const Activation lower = Activate(original, &changed.matrix);
+    assert(lower.ok);
+    assert(lower.changed);
+    assert(lower.matrix.revision == initial.matrix.revision);
 
     // A malformed document never activates and returns no matrix.
     const std::string bad =
         Doc(kHeader, {"1,5,genesis-sonic,genesis,0,1", "1,5,atari,atari2600,2,1"});
-    const Activation rejected = Activate(bad, &advanced.matrix);
+    const Activation rejected = Activate(bad, &changed.matrix);
     assert(!rejected.ok);
     assert(rejected.error == Error::invalid_cell_value);
     assert(rejected.matrix.users.empty());

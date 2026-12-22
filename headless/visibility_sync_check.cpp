@@ -317,16 +317,15 @@ int main() {
     Expect(Visible("2", "PPSA00002") == 1, "revision 2: game-b stays visible for user 2");
     Expect(state.validators.etag == "\"rev-2\"", "revision 2: the new ETag is kept");
 
-    // An older revision is a valid document, but the adapter refuses it before any write.
+    // #247: the revision comes from the content. The older document differs from the cache, so
+    // it is an edit and is applied, whatever its revision column says.
     stub.next = Answer(200, kMatrixRevision1);
     stub.next.etag = "\"rev-1\"";
-    const int batches_before = Batches();
     result = TF::RunSyncOnce(context, state);
-    Expect(result.apply == TF::SyncApply::fetched && result.apply_exit != 0,
-           "stale revision: the adapter refuses the older document");
-    Expect(ReadText(kCache) == kMatrixRevision2, "stale revision: the cache is unchanged");
-    Expect(Batches() == batches_before, "stale revision: no batch is recorded");
-    Expect(state.validators.etag.empty(), "stale revision: the refused document's ETag is not kept");
+    Expect(result.apply == TF::SyncApply::fetched && result.apply_exit == 0,
+           "content revision: a changed document with a lower revision column is applied");
+    Expect(ReadText(kCache) == kMatrixRevision1, "content revision: the cache holds the edit");
+    Expect(state.validators.etag == "\"rev-1\"", "content revision: the applied document's ETag is kept");
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
