@@ -1,6 +1,6 @@
 # NES links on the PS5 home screen
 
-This page records how 40 NES games got their own tiles on the PS5 home screen,
+This page records how 43 NES games got their own tiles on the PS5 home screen,
 visible to one console user. The process is that of
 [ATARI-HOME-LINKS.md](ATARI-HOME-LINKS.md). This page gives only the differences.
 
@@ -15,7 +15,7 @@ This page replaces the earlier brief for the same games. The brief planned the i
 
 | Part | NES |
 |---|---|
-| Title ids | `PPSA99100` to `PPSA99139`, all in use |
+| Title ids | `PPSA99100` to `PPSA99142`, all in use |
 | Core | `fceumm` |
 | ROM | Stays on the USB drive. The tile stores an absolute path. |
 | Art source | LaunchBox, "Nintendo Entertainment System" entries only |
@@ -76,14 +76,24 @@ hide <uid> PPSA99169 PPSA98515 PPSA98766 NPXS40075 NPXS40047 PPSA99177 ORBT00001
 The `hide` line covers RetroArch, EglantinePS5, DriftCheck, Media Gallery,
 PlayStation Store, and Orbit Store.
 
-`visd` owns the visibility of these tiles today. The sheet filter
-([TILE-FILTER.md](TILE-FILTER.md)) does not list them yet. Before someone stops
-`visd`, each tile needs a sheet row and a catalog line, `tile nes-<slug> <title id>`.
-Without them, the tiles show for every user.
+The sheet filter ([TILE-FILTER.md](TILE-FILTER.md)) lists the tiles too. Each tile has
+a sheet row and a catalog line, `tile nes-<slug> <title id>`. The row has `1` for the
+one user and `0` for all others. The filter reads the catalog once at its start, so
+restart it after each change to the catalog.
+
+## Analog stick
+
+The left analog stick moves the character. The core file
+`config/FCEUmm/FCEUmm.cfg` in the RetroArch folder has this line for players 1 to 8:
+
+```
+input_player1_analog_dpad_mode = "1"
+```
 
 ## Evidence
 
-- `check.py` found no problem in the files, ROM paths, and icons of the 40 tiles.
-- The 40 tiles are visible to the one user and to no other user.
-- The owner started two of the games from their tiles. The other 38 have not been
+- `check.py` found no problem in the files, ROM paths, and icons of the 43 tiles.
+- The 43 tiles are visible to the one user and to no other user.
+- The owner started two of the games from their tiles. The other 41 have not been
   started yet.
+- The analog stick setting has not been tested in a game yet.
