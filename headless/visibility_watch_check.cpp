@@ -414,6 +414,75 @@ void CheckSentinelAtStart() {
     Expect(Visible("1", "PPSA00001") == 1, "sentinel: the database is unchanged");
 }
 
+// Review of #241: a 429 or 503 with Retry-After: 0, or with an HTTP date in the past, must not make
+// the loop fetch again at once. A throttled answer waits at least the normal poll delay.
+void CheckThrottleFloor() {
+    Expect(ResetFixture(), "throttle floor: fixture database is created");
+    Harness harness(false);
+    constexpr std::size_t kRequests = 6;
+    harness.stub.script = [](int request) {
+        if (static_cast<std::size_t>(request) >= kRequests) StopLoop();
+        if (request == 1) return Answer(200, kMatrixRevision1, "\"rev-1\"");
+        TF::TransportResponse throttled = Answer(request % 2 == 0 ? 429 : 503);
+        throttled.retry_after = request <= 3 ? "0" : "Thu, 01 Jan 1970 00:00:00 GMT";
+        return throttled;
+    };
+    const TF::WatchResult result = TF::RunWatch(harness.context);
+    const std::vector<std::int64_t>& at = harness.stub.request_ms;
+    Expect(result.stopped_by_sentinel && at.size() == kRequests,
+           "throttle floor: the loop stops after the scripted requests");
+    bool floor_ok = at.size() == kRequests;
+    for (std::size_t i = 3; i < at.size(); ++i)
+        if (at[i] - at[i - 1] < VP::PollDelayMs(-VP::kJitterPermille)) floor_ok = false;
+    Expect(floor_ok, "throttle floor: Retry-After 0 or a past date waits at least the poll delay");
+}
+
+// Review of #241: a sync step and a reconcile tick that write in the same wall-clock second keep
+// two operation IDs, so restore-all undoes every batch of the loop.
+void CheckOperationIdsUnique() {
+    Expect(ResetFixture(), "operation id: fixture database is created");
+    Harness harness(true);
+    // Every batch of this scenario runs in the same wall-clock second.
+    harness.context.sync.now_unix = []() -> std::int64_t { return kEpoch; };
+    harness.stub.script = [](int request) {
+        if (request == 1) return Answer(200, kMatrixRevision1, "\"rev-1\"");
+        if (request == 2) return Answer(200, kMatrixRevision2, "\"rev-2\"");
+        return Answer(304);
+    };
+    harness.clock.hook = [&harness](std::int64_t now_ms) {
+        if (now_ms >= 30000 && harness.tiles.records.size() == 2) {
+            Register("PPSA00003");
+            harness.tiles.records.push_back(
+                {"PPSA00003", "PPSA98515", "/mnt/usb0/eden/roms/C.pkg", "ps4"});
+        }
+        if (now_ms >= 130000) StopLoop();
+    };
+    const TF::WatchResult result = TF::RunWatch(harness.context);
+    Expect(result.stopped_by_sentinel, "operation id: the sentinel stops the loop");
+    Expect(Visible("1", "PPSA00001") == 0 && Visible("2", "PPSA00002") == 0 &&
+               Visible("1", "PPSA00003") == 0 && Visible("2", "PPSA00003") == 0,
+           "operation id: the loop hides the rows of both revisions and the new tile");
+    std::vector<std::string> operations;
+    const std::string index = ReadText(kDirectory + "/" + TF::kApplyIndexFile);
+    for (std::size_t start = 0; start < index.size();) {
+        const std::size_t end = index.find('\n', start);
+        operations.push_back(
+            index.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        start = end == std::string::npos ? index.size() : end + 1;
+    }
+    bool unique = operations.size() >= 2;
+    for (std::size_t i = 0; i < operations.size(); ++i)
+        for (std::size_t j = i + 1; j < operations.size(); ++j)
+            if (operations[i] == operations[j]) unique = false;
+    Expect(unique, "operation id: each batch of the loop has its own operation ID");
+    Expect(TF::RunRestoreAll(harness.context.sync.options) == 0, "operation id: restore-all exits 0");
+    bool restored = true;
+    for (const char* user : {"1", "2"})
+        for (const char* title : {"PPSA00001", "PPSA00002", "PPSA00003"})
+            if (Visible(user, title) != 1) restored = false;
+    Expect(restored, "operation id: restore-all undoes the rows of every batch");
+}
+
 } // namespace
 
 int main() {
@@ -422,5 +491,7 @@ int main() {
     CheckReconcile();
     CheckRevisionEndsHold();
     CheckSentinelAtStart();
+    CheckThrottleFloor();
+    CheckOperationIdsUnique();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
