@@ -68,5 +68,10 @@ inline constexpr const char* kSyncMode = "sync";
 inline constexpr const char* kAutoloadMode = "autoload";
 inline constexpr const char* kAutoloadCounterFile = "autoload-attempts.txt";
 inline constexpr const char* kAutoloadLogFile = "autoload.log";
+// EDEN_TILE_FILTER=watch (issue #241) repeats the sync step on the poll schedule until the sentinel
+// file exists. It runs only when EDEN_VISIBILITY_APPLY and EDEN_TILE_FILTER_FETCH are 1. The reconcile
+// tick runs only when EDEN_VISIBILITY_RECONCILE is 1, read once at start.
+inline constexpr const char* kWatchMode = "watch";
+inline constexpr const char* kReconcileSwitch = "EDEN_VISIBILITY_RECONCILE";
 
 } // namespace Eden::TileFilter

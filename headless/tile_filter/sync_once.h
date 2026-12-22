@@ -32,6 +32,8 @@ struct SyncContext {
     SyncMapFn map;
     SyncClockFn now_unix;
     int jitter_permille = 0;
+    // The watch mode (issue #241) passes the reconcile ledger. sync passes none.
+    VisibilityApply::Gate* gate = nullptr;
 };
 
 // Kept between steps by the caller. A new state sends no validator and has no backoff.

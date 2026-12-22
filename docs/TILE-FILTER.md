@@ -40,7 +40,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 
 | Switch | Read once at start | Default | Values |
 |---|---|---|---|
-| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; `sync`: one sheet fetch and one apply-once, only when `EDEN_VISIBILITY_APPLY` and `EDEN_TILE_FILTER_FETCH` are on (issue #240); `autoload`: apply-once behind the autoload gate, only when `EDEN_VISIBILITY_AUTOLOAD` and `EDEN_VISIBILITY_APPLY` are on (issue #216); the apply commands in the apply-once section; any other value: exit 2 |
+| `EDEN_TILE_FILTER` | yes | unset (off) | unset, empty or `0`: off; `inspect`: take the snapshot; `write`: the single-tile write, only when `EDEN_VISIBILITY_WRITE` is on; `measure`: the writer measurement, only when `EDEN_VISIBILITY_MEASURE` and `EDEN_VISIBILITY_WRITE` are on; `sync`: one sheet fetch and one apply-once, only when `EDEN_VISIBILITY_APPLY` and `EDEN_TILE_FILTER_FETCH` are on (issue #240); `watch`: the sync step repeated on the poll schedule until the sentinel file exists, with the same two switches (issue #241); `autoload`: apply-once behind the autoload gate, only when `EDEN_VISIBILITY_AUTOLOAD` and `EDEN_VISIBILITY_APPLY` are on (issue #216); the apply commands in the apply-once section; any other value: exit 2 |
 | `EDEN_TILE_FILTER_DB` | yes | `/system_data/priv/mms/app.db` | path of the live database |
 | `EDEN_TILE_FILTER_OUT` | yes | `/data/eglantineps5/tile-filter` | output directory |
 | `EDEN_VISIBILITY_PLAN` | yes | unset (off) | unset, empty or `0`: no plan; any other value: `inspect` appends the visibility plan to `inspect.log` |
@@ -54,7 +54,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_MEASURE_CASE` | yes | unset | the case label of one measurement run, up to 32 letters, digits, `-` or `_` |
 | `EDEN_VISIBILITY_MEASURE_DELAY_S` | yes | `0` | whole seconds from `0` to `600`, the wait before `measure` reads the row; unset or empty is `0`; any other value, or a value above `600`, refuses the run with exit 2 and logs `result=refused_delay` |
 | `EDEN_VISIBILITY_MEASURE_DETACH` | yes | unset (off) | unset, empty or `0`: `measure` runs in the exec session; any other value: `measure` forks, the parent exits `0` at once, and the child runs in a new session with stdout and stderr in `visibility-measure.log`; the child logs `TILE_FILTER measure pid=<pid>` and a final `TILE_FILTER measure exit=<code>` line |
-| `EDEN_VISIBILITY_RECONCILE` | yes | unset (off) | unset, empty or `0`: the reconcile timer does nothing; any other value: the timer runs apply-once once per 60 seconds, with the bounds in the reconcile section (issue #214) |
+| `EDEN_VISIBILITY_RECONCILE` | yes | unset (off) | unset, empty or `0`: the reconcile timer does nothing; any other value: in `watch` mode, the timer runs apply-once once per 60 seconds through the reconcile ledger, with the bounds in the reconcile section (issues #214 and #241); the other modes do not read it |
 | `EDEN_VISIBILITY_JOURNAL_RETIRE` | yes | unset (off) | unset, empty or `0`: a successful restore leaves the journal in place; any other value: a successful restore renames `visibility-write.journal` to `visibility-write.journal.retired` (issue #215) |
 | `EDEN_VISIBILITY_DB_IDENTITY` | yes | unset (off) | unset, empty or `0`: the write records no database identity; any other value: the write records the device and inode of the database file in the journal, and a restore refuses a database file with another identity (issue #215) |
 | `EDEN_VISIBILITY_ALLOWLIST` | yes | unset (off) | unset, empty or `0`: only `PPSA` and `CUSA` title IDs are valid; any other value: the single-tile write, `measure`, the catalog `native` lines of `inspect` and `apply-once` also accept the fixed allowlist `ORBT00001`, `NPXS40075` and `NPXS40047` (issue #243) |
@@ -347,8 +347,8 @@ One sync step runs in this order:
 The next fetch waits one poll period (60 seconds, with jitter) after a fresh or not-modified answer. A
 throttled answer waits for `Retry-After`, capped at one hour, or one poll period when the header is
 absent or invalid. Only a failed fetch advances the backoff: 1 second, doubled after each failure, up to
-5 minutes. `sync` runs one step and exits, so it only prints the delay. The watch mode (issue #241) will
-call `RunSyncOnce` on a timer with the same state.
+5 minutes. `sync` runs one step and exits, so it only prints the delay. The watch mode (issue #241) calls
+`RunSyncOnce` on a timer with the same state.
 
 Exit codes: the apply-once exit code when apply-once ran, `1` for a failed fetch with no cache, and `0`
 for a not-modified or throttled answer.
@@ -370,13 +370,71 @@ Provisional decisions, not yet confirmed by the owner:
 4. Check that the game is hidden for that user only. Record the `TILE_FILTER sync` line on issue #240.
 5. Set `EDEN_TILE_FILTER=0` after the run.
 
+## Watch mode (issue #241)
+
+**Current status.** The loop exists in `headless/tile_filter/watch_loop.cpp`, and the host check
+`headless/visibility_watch_check.cpp` passes in CI. It drives the loop with a fake clock, a stub sheet
+transport through the real `SheetClient`, and a fixture `app.db`. No console session has run `watch`.
+
+| Switch | Meaning |
+|---|---|
+| `EDEN_TILE_FILTER=watch` | Repeats the sync step until the sentinel file exists. Needs `EDEN_VISIBILITY_APPLY=1` and `EDEN_TILE_FILTER_FETCH=1`, and the same sheet, cache and catalog switches as `sync`. |
+| `EDEN_VISIBILITY_RECONCILE` | Set to `1` to run the reconcile tick. Without it, `watch` only repeats the sync step. |
+
+The loop runs in this order:
+
+1. It prints `TILE_FILTER watch start reconcile=<on|off>`.
+2. Before each step, it checks the sentinel file `apply-disabled` in the output directory. The sentinel
+   stops the loop. The loop prints `TILE_FILTER watch result=stopped_by_sentinel syncs=<count>
+   ticks=<count> conflicts=<count>` and exits `0`. `EDEN_TILE_FILTER=disable` creates the sentinel.
+3. When the next fetch is due, it runs one sync step (see "Sync from the sheet"). Each poll draws its
+   own jitter. The next fetch waits the delay of that step: 60 seconds with jitter, the failed-fetch
+   backoff capped at 5 minutes, or `Retry-After` on a throttled answer, capped at one hour.
+4. With reconcile on, when the next tick is due, it runs apply-once on the cached matrix through the
+   reconcile ledger and prints `TILE_FILTER watch tick apply=cached apply_exit=<code>
+   conflicts=<count>`. Without a valid cache, the tick writes nothing and prints
+   `TILE_FILTER watch tick apply=skipped reason=no_cache`.
+5. An apply-once of the sync step also goes through the ledger and counts as the tick, so the next
+   tick is due 60 seconds later.
+6. It sleeps until the next fetch or tick, at most one second at a time, so the sentinel stops the loop
+   within about one second.
+
+Each corrective write is one apply-once batch with its own operation id `apply-<epoch>`, its own record
+and its own journal. `restore` and `restore --all` undo it. The loop has no second write path.
+
+A tile that registers after the first apply starts visible for every user (#237). The forwarder folders
+are scanned again for each apply-once, so the next tick plans the new tile and hides it for each user
+that the matrix hides it from. A tile whose game the matrix does not list stays visible and is not
+planned.
+
+A new matrix revision ends every hold and clears the strikes of the ledger, including a persistent
+conflict. The revision counts only when apply-once accepts the export.
+
+Provisional decisions, not yet confirmed by the owner:
+
+- A failed fetch with a cache applies the cached matrix at each backoff step, as `sync` does.
+- The catalog is read once at start. A change to the catalog needs a restart of the loop.
+
+**Owner steps on the console (not run).**
+
+1. Set the switches of `sync`, `EDEN_TILE_FILTER=watch` and `EDEN_VISIBILITY_RECONCILE=1` in
+   `/data/eglantineps5/env.txt`.
+2. Start `/data/homebrew/PPSA98515/tile-filter.elf` through Ariel `exec`. Check the
+   `TILE_FILTER watch start reconcile=on` line.
+3. Register one new tile of a game that the matrix hides for one user. Wait 60 seconds. Check that the
+   tile is hidden for that user only.
+4. Set `visible = 1` by hand on one hidden row. Wait 60 seconds. Check that the row is hidden again.
+5. Run `EDEN_TILE_FILTER=disable`. Check the `TILE_FILTER watch result=stopped_by_sentinel` line in
+   `apply.log`. Record the lines on issue #241.
+6. Set `EDEN_TILE_FILTER=0` after the run.
+
 ## Reconcile on a timer (issue #214)
 
 **Current status.** The logic exists in `headless/visibility_reconcile.h`, and the host check
-`headless/visibility_reconcile_check.cpp` passes. The console adapter does not exist yet, so no code
-reads `EDEN_VISIBILITY_RECONCILE` and no console session has run the timer.
+`headless/visibility_reconcile_check.cpp` passes. The watch mode (issue #241) reads
+`EDEN_VISIBILITY_RECONCILE` and runs the timer. No console session has run the timer.
 
-The timer runs apply-once. It has no watch mode. Each tick does one apply-once, with a period of 60
+The timer runs apply-once inside the watch mode. Each tick does one apply-once, with a period of 60
 seconds. The tick is the only trigger. A registration reset, a forwarder sweep, a recreated tile or a
 title-ID reuse leaves a drift that the next tick observes. The filter then writes the matrix value
 back. Whether registration resets `visible` depends on the measurement in `docs/spikes/0237-app-db-writers.md`.
@@ -394,7 +452,8 @@ Bounds:
 The hold bounds the number of writes to a row that a writer keeps resetting. A held row misses the
 63 second restore bound. Its restore waits for the hold to end.
 
-The retry state lives in memory. A payload restart clears the holds and the persistent conflicts.
+The retry state lives in memory. A payload restart clears the holds and the persistent conflicts. A new
+matrix revision clears them too (issue #241).
 
 ## Failure drill (issue #215)
 

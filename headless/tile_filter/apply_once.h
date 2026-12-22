@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+namespace Eden::VisibilityApply {
+class Gate;
+} // namespace Eden::VisibilityApply
+
 namespace Eden::TileFilter {
 
 struct ApplyOptions {
@@ -22,9 +26,10 @@ struct ApplyOptions {
 int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
                  const std::vector<std::string>& users);
 // The same batch on an export already in memory, for the sync step (issue #240). options.matrix_path is
-// not read.
+// not read. The watch mode (issue #241) passes the reconcile ledger as gate; the default is no gate.
 int RunApplyOnceCsv(const ApplyOptions& options, const std::string& csv,
-                    const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users);
+                    const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users,
+                    VisibilityApply::Gate* gate = nullptr);
 int RunStatus(const ApplyOptions& options);
 int RunDisable(const ApplyOptions& options);
 int RunApplyRestore(const ApplyOptions& options, const std::string& operation);

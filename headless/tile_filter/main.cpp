@@ -13,6 +13,7 @@
 #include "single_write.h"
 #include "switch.h"
 #include "sync_once.h"
+#include "watch_loop.h"
 #include "../visibility_poll.h"
 #include <sys/stat.h>
 #include <cstdio>
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <time.h>
 #include <string>
 
 namespace {
@@ -146,10 +148,30 @@ int RunApplyMode(const char* command)
     return Eden::TileFilter::RunApplyOnce(options, mapping, catalog.users);
 }
 
-int RunSyncMode(const char* elf_path)
+std::int64_t MonotonicMs()
 {
+    struct timespec now {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<std::int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+
+void SleepMs(std::int64_t ms)
+{
+    struct timespec delay {};
+    delay.tv_sec = static_cast<time_t>(ms / 1000);
+    delay.tv_nsec = static_cast<long>((ms % 1000) * 1000000);
+    nanosleep(&delay, nullptr);
+}
+
+// sync runs one step and exits. watch (issue #241) repeats the step until the sentinel file exists.
+int RunSyncMode(const char* elf_path, bool watch)
+{
+    const char* const name = watch ? Eden::TileFilter::kWatchMode : Eden::TileFilter::kSyncMode;
+    // Read once at start, before any work.
+    const bool reconcile =
+        watch && Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kReconcileSwitch));
     if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch))) {
-        std::fprintf(stderr, "tile-filter: sync is off (set %s=1 to apply)\n",
+        std::fprintf(stderr, "tile-filter: %s is off (set %s=1 to apply)\n", name,
                      Eden::TileFilter::kApplySwitch);
         return 0;
     }
@@ -163,14 +185,15 @@ int RunSyncMode(const char* elf_path)
     const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
         sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
     if (!config.fetch_enabled) {
-        std::fprintf(stderr, "tile-filter: sync is off (set %s=1 to fetch)\n",
+        std::fprintf(stderr, "tile-filter: %s is off (set %s=1 to fetch)\n", name,
                      Eden::TileFilter::kFetchSwitch);
         return 0;
     }
     Eden::TileFilter::SyncContext context;
     context.options = ApplyOptionsFromEnv();
     if (context.options.cache_path.empty()) {
-        std::fprintf(stderr, "tile-filter: sync refused: %s is unset\n", Eden::TileFilter::kCacheSwitch);
+        std::fprintf(stderr, "tile-filter: %s refused: %s is unset\n", name,
+                     Eden::TileFilter::kCacheSwitch);
         return 1;
     }
     const char* const catalog_path = std::getenv(Eden::TileFilter::kCatalogSwitch);
@@ -178,7 +201,7 @@ int RunSyncMode(const char* elf_path)
     std::string catalog_text;
     if (catalog_path == nullptr || !Eden::TileFilter::ReadText(catalog_path, catalog_text) ||
         !Eden::VisibilityScan::ParseCatalog(catalog_text, catalog)) {
-        std::fprintf(stderr, "tile-filter: sync refused: catalog unreadable\n");
+        std::fprintf(stderr, "tile-filter: %s refused: catalog unreadable\n", name);
         return 1;
     }
     mkdir(context.options.output_dir.c_str(), 0777);
@@ -194,6 +217,15 @@ int RunSyncMode(const char* elf_path)
     context.now_unix = []() -> std::int64_t { return static_cast<std::int64_t>(std::time(nullptr)); };
     context.jitter_permille =
         Eden::VisibilityPoll::JitterPermille(static_cast<std::uint64_t>(std::time(nullptr)));
+    if (watch) {
+        Eden::TileFilter::WatchContext watch_context;
+        watch_context.sync = context;
+        watch_context.now_ms = MonotonicMs;
+        watch_context.sleep_ms = SleepMs;
+        watch_context.jitter_seed = static_cast<std::uint64_t>(std::time(nullptr));
+        watch_context.reconcile = reconcile;
+        return Eden::TileFilter::RunWatch(watch_context).exit_code;
+    }
     Eden::TileFilter::SyncState state;
     return Eden::TileFilter::RunSyncOnce(context, state).exit_code;
 }
@@ -258,7 +290,10 @@ int main(int argc, char** argv)
         return RunFetchMode(argc > 0 ? argv[0] : "");
     }
     if (std::strcmp(mode, Eden::TileFilter::kSyncMode) == 0) {
-        return RunSyncMode(argc > 0 ? argv[0] : "");
+        return RunSyncMode(argc > 0 ? argv[0] : "", false);
+    }
+    if (std::strcmp(mode, Eden::TileFilter::kWatchMode) == 0) {
+        return RunSyncMode(argc > 0 ? argv[0] : "", true);
     }
     if (std::strcmp(mode, Eden::TileFilter::kWriteMode) == 0) {
         return RunWriteMode();

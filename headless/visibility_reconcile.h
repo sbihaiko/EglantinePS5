@@ -39,6 +39,13 @@ class Ledger final : public VA::Gate {
 public:
     void SetNow(std::int64_t now_ms) { now_ms_ = now_ms; }
 
+    // A new matrix revision ends every hold and clears the strikes (issue #241).
+    void Activated(std::uint64_t revision) override {
+        if (has_revision_ && revision != revision_) rows_.clear();
+        revision_ = revision;
+        has_revision_ = true;
+    }
+
     std::vector<VA::Desired> Admit(const std::vector<VA::Desired>& desired) override {
         std::vector<VA::Desired> admitted;
         for (const VA::Desired& want : desired) {
@@ -101,6 +108,8 @@ private:
     }
 
     std::int64_t now_ms_ = 0;
+    std::uint64_t revision_ = 0;
+    bool has_revision_ = false;
     std::vector<Row> rows_;
 };
 

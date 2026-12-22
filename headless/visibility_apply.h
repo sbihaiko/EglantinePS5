@@ -310,6 +310,8 @@ public:
     virtual ~Gate() = default;
     virtual std::vector<Desired> Admit(const std::vector<Desired>& desired) = 0;
     virtual void Record(const BatchReport& report) = 0;
+    // Called with the revision of each accepted export, before Admit (issue #241).
+    virtual void Activated(std::uint64_t /*revision*/) {}
 };
 
 // Writes the changes in one transaction. The rows must match the planned rows before the write and
@@ -535,6 +537,7 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
     const std::vector<VisibilityPlan::UserPlan> plans =
         VisibilityPlan::Plan(mapping, activation.matrix, console_users);
     std::vector<Desired> desired = DesiredFromPlans(plans);
+    if (gate != nullptr) gate->Activated(activation.matrix.revision);
     if (gate != nullptr) desired = gate->Admit(desired);
     report.batch = ApplyBatch(store, BatchInput{database, operation, desired});
     if (gate != nullptr) gate->Record(report.batch);

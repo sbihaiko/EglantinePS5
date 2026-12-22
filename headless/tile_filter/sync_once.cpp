@@ -78,7 +78,7 @@ SyncResult RunSyncOnce(const SyncContext& context, SyncState& state) {
         result.apply = SyncApply::fetched;
         result.apply_exit = context.map
                                 ? RunApplyOnceCsv(options, outcome.body, context.map(outcome.matrix),
-                                                  context.users)
+                                                  context.users, context.gate)
                                 : 1;
         // The validators belong to the cached document only. A refused document keeps none.
         std::string now_cached;
@@ -91,7 +91,7 @@ SyncResult RunSyncOnce(const SyncContext& context, SyncState& state) {
         result.apply = SyncApply::cached;
         result.apply_exit = context.map
                                 ? RunApplyOnceCsv(options, cached_text, context.map(cached.matrix),
-                                                  context.users)
+                                                  context.users, context.gate)
                                 : 1;
         result.exit_code = result.apply_exit;
     } else if (result.kind == VP::Kind::Failed) {

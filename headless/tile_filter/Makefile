@@ -60,14 +60,14 @@ CONSOLE_CURL_RENAMES := --redefine-sym fcntl=__wrap_fcntl --redefine-sym __real_
 
 OBJECTS := $(WORK)main.o $(WORK)inspect.o $(WORK)sqlite3.o $(WORK)sheet_ps5.o \
 	$(WORK)curl_console.o $(WORK)self_update_sha256.o $(WORK)single_write.o $(WORK)apply_once.o \
-	$(WORK)sync_once.o
+	$(WORK)sync_once.o $(WORK)watch_loop.o
 RESTORE_OBJECTS := $(WORK)restore_main.o $(WORK)single_write.o $(WORK)sqlite3.o
 
 .PHONY: all clean
 
 all: $(OUTPUT) $(RESTORE_OUTPUT)
 
-$(WORK)main.o: main.cpp autoload.h ../visibility_autoload.h inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h apply_once.h sync_once.h sheet_fetch.h plan_inputs.h tile_files.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h ../visibility_measure.h ../visibility_poll.h
+$(WORK)main.o: main.cpp autoload.h ../visibility_autoload.h inspect.h sheet_elf.h sheet_ps5.h single_write.h switch.h apply_once.h sync_once.h watch_loop.h sheet_fetch.h plan_inputs.h tile_files.h ../env_file.h ../visibility_scan.h ../visibility_plan.h ../visibility_matrix.h ../visibility_write.h ../visibility_measure.h ../visibility_poll.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
@@ -80,6 +80,10 @@ $(WORK)apply_once.o: apply_once.cpp apply_once.h plan_inputs.h tile_files.h swit
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(WORK)sync_once.o: sync_once.cpp sync_once.h apply_once.h sheet_fetch.h sheet_log.h sheet_policy.h tile_files.h switch.h ../visibility_matrix.h ../visibility_plan.h ../visibility_poll.h
+	@mkdir -p -- $(@D)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(WORK)watch_loop.o: watch_loop.cpp watch_loop.h sync_once.h apply_once.h sheet_fetch.h sheet_log.h sheet_policy.h tile_files.h switch.h ../visibility_apply.h ../visibility_matrix.h ../visibility_plan.h ../visibility_poll.h ../visibility_reconcile.h
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 

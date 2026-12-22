@@ -231,7 +231,8 @@ private:
 
 // Runs the batch on the export in csv, or on the export file at options.matrix_path when csv is null.
 int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
-                const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users) {
+                const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users,
+                VA::Gate* gate) {
     std::vector<std::string> lines;
     lines.push_back("TILE_FILTER apply operation=" + options.operation +
                     " database=" + options.database_path);
@@ -260,7 +261,7 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     }
     const VA::OnceReport report =
         VA::ApplyOnce(store, csv, cached.ok ? &cached.matrix : nullptr, mapping, users,
-                      options.database_path, options.operation, true);
+                      options.database_path, options.operation, true, gate);
     if (report.error != VisibilityMatrix::Error::none) {
         lines.push_back(std::string("TILE_FILTER apply result=rejected error=") +
                         VisibilityMatrix::ErrorName(report.error));
@@ -282,12 +283,13 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
 
 int RunApplyOnce(const ApplyOptions& options, const VisibilityPlan::Mapping& mapping,
                  const std::vector<std::string>& users) {
-    return ApplyExport(options, nullptr, mapping, users);
+    return ApplyExport(options, nullptr, mapping, users, nullptr);
 }
 
 int RunApplyOnceCsv(const ApplyOptions& options, const std::string& csv,
-                    const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users) {
-    return ApplyExport(options, &csv, mapping, users);
+                    const VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users,
+                    VA::Gate* gate) {
+    return ApplyExport(options, &csv, mapping, users, gate);
 }
 
 int RunStatus(const ApplyOptions& options) {
