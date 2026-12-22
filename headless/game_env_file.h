@@ -20,7 +20,7 @@ namespace Eden::GameEnv {
 // Switches the app reads once per process: in a static or a file-scope initializer, or in main
 // before the first launch. A game's file cannot change them, so an entry for one is ignored.
 inline constexpr std::string_view kReadOnceAtStart[] = {
-    "EDEN_ENV_GAME_FILE", "EDEN_ENV_NOTICE", "EDEN_FRAMEGEN_REQUIRE_LOSSLESS",
+    "EDEN_AUDIO_WINDOW", "EDEN_ENV_GAME_FILE", "EDEN_ENV_NOTICE", "EDEN_FRAMEGEN_REQUIRE_LOSSLESS",
     "EDEN_FASTMEM_REPEAT_LOG", "EDEN_HOME_SHORTCUT", "EDEN_HOME_SHORTCUT_SWEEP",
     "EDEN_IGDB_FACTS", "EDEN_LOADING_CARD", "EDEN_LOADING_FADE", "EDEN_LOADING_TEXTURE",
     "EDEN_NATIVE_DRAW_CAPTURE", "EDEN_NATIVE_DRAW_DIAGNOSTICS",
