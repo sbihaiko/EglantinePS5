@@ -16,12 +16,35 @@ PoorDS4 ends in a virtual DualSense, which every app and game reads.
 |---|---|---|---|
 | Native | none (system) | Bluetooth or USB cable | — |
 | octet | `octet.elf` | USB dongle or cable | `sbihaiko/octet` (fork of `sub0x00001/octet`) |
-| AnyPad | `AnyPad-PS5-<version>.elf` | Bluetooth, the console's own chip | `sbihaiko/any-pad` (fork of `elmonomalvad0/any-pad`) |
+| AnyPad | `AnyPad-PS5-<version>.elf`, 0.9.21 or later | Bluetooth, TP-Link UB500 USB adapter | `sbihaiko/any-pad` (fork of `elmonomalvad0/any-pad`) |
 | PoorDS4 | `PoorDS4.elf` | Bluetooth (DualShock 4 only) | `ItsBlurf/PoorDS4` |
 
-All four start from `/mnt/usb0/ps5_autoloader/autoload.txt` after the
-jailbreak runs. A console restart needs the jailbreak again before any of them
-runs.
+octet, AnyPad and PoorDS4 start from `/mnt/usb0/ps5_autoloader/autoload.txt`
+after the jailbreak runs. A console restart needs the jailbreak again before
+any of them runs.
+
+## Bluetooth adapter for AnyPad
+
+AnyPad uses a TP-Link UB500 (`2357:0604`, Realtek RTL8761BU) in the main USB
+hub. AnyPad finds it by its USB id, so any port works. The DualSense and the
+DualShock 4 stay on the console's own Bluetooth chip.
+
+**Do not run AnyPad 0.9.20 or older.** Those versions read the console's own
+chip. The DualSense and the DualShock 4 then stop connecting until the console
+restarts.
+
+- **Firmware:** `rtl8761bu_fw.bin` and `rtl8761bu_config.bin` (from
+  linux-firmware, `rtl_bt`) must be in `/data/anypad/firmware/`. AnyPad loads
+  them into the adapter each time the adapter gets power.
+- **No adapter:** AnyPad shows the reason on its page and waits for **Retry**.
+- **New version:** copy the ELF to `/mnt/usb0/ps5_autoloader/` and change its
+  name in `autoload.txt`.
+- **Pairings:** a pad paired on the console's own chip must be paired once more
+  on the adapter.
+
+Tested on 21 December 2026 with AnyPad 0.9.21 to 0.9.23: the DualSense and the
+DualShock 4 reconnect while AnyPad runs. The start from the autoload after a
+console restart is not tested yet.
 
 ## Controller list
 
@@ -39,6 +62,7 @@ runs.
 | 8BitDo Pro 3 (receiver) | octet | DInput `2dc8:3109` | the user on the screen when it connects |
 | Xbox Wireless Controller | AnyPad | `045e:02e0`, Bluetooth `98:7A:14:6B:DB:C6` | the user on the screen when it connects |
 | 8BitDo SN30 Pro | AnyPad | Android mode `2dc8:6101`, Bluetooth `E4:17:D8:64:58:25` | the user on the screen when it connects |
+| 8BitDo 64 | AnyPad | D mode `2dc8:3019`, Bluetooth LE `E4:17:D8:97:43:3D` | the user on the screen when it connects |
 | DualShock 4 | PoorDS4 | — | the user who opens the game |
 
 octet signs in the named user of a pad (`Atari-1` and the others) when the pad
@@ -65,8 +89,11 @@ the pad on the console. octet and AnyPad both follow that change.
     | DualShock 4 | — | `054c:05c4` | `E4:17:D8:64:C3:BE` | the system connects it natively; AnyPad cannot pair it (status `0x0b`) |
 
     To switch it off, hold **Start** 3 s.
+  - **8BitDo 64:** set the switch to **D** and press **Start**. Then hold the
+    pair button on top 3 s until the LEDs blink fast. The **S** position
+    (Switch mode) is not tested.
 - **DualSense:** native. If it blinks and does not connect, also on a USB cable,
-  restart the console (see Known problems).
+  restart the console.
 
 ## SN30 Pro button map and sticks
 
@@ -110,6 +137,24 @@ Both files apply when the pad connects. To apply a change, restart AnyPad
 Do not switch the pad off for this: with `logout_on_pad_off=1` that signs out
 its user.
 
+## 8BitDo 64 button map
+
+AnyPad reads the 8BitDo 64 in D mode as a generic HID pad, with the default
+map. It needs no map file.
+
+| 8BitDo 64 control | Sends |
+|---|---|
+| Stick | left stick |
+| C buttons | right stick |
+| D-pad | D-pad |
+| A | cross |
+| B | circle |
+| L, R and the two Z buttons | L1, R1, L2 and R2 (which button sends which is not checked) |
+| Start | Options |
+| Two of the small top buttons | PS and Create |
+
+The pad has no **square** and no **triangle**.
+
 ## Switching a pad off and signing out
 
 A pad that leaves signs out the user who uses it at that moment, not the user
@@ -132,6 +177,7 @@ Stopping AnyPad or octet does not sign anybody out.
 | Item | Path |
 |---|---|
 | AnyPad settings | `/data/anypad/settings.txt` (`logout_on_pad_off=1`, `disconnect_on_logout`, `keep_pairs=1`) |
+| AnyPad adapter firmware | `/data/anypad/firmware/` |
 | AnyPad paired pads | `/data/anypad/pads.db` |
 | AnyPad button maps | `/data/anypad/maps/VVVV_PPPP.map` |
 | AnyPad log | `/data/anypad/anypad.log` |
@@ -146,15 +192,15 @@ Log lines to look for:
 - `slot N: device … now used by user …` — the console gave the pad to another user.
 - `slot N: pad left, logout user …` — AnyPad signed out the pad's current user.
 - `slot N: pad off by …` — octet switched a pad off from the pad.
-- `incoming connection from … not ours, left to the system` — a call that AnyPad left to the system.
+- `a Bluetooth adapter` — AnyPad found the UB500.
+- `rtl: firmware … loaded` — the adapter has its firmware.
+- `Bluetooth ready` — AnyPad can take pads.
 
 ## Known problems
 
-- **DualSense does not connect.** AnyPad and the system read the events of the
-  same Bluetooth chip. AnyPad can read a DualSense call first, and then the
-  system never gets it. AnyPad then stands aside for 30 s. Once, the console
-  itself stayed stuck: the DualSense did not connect even on a USB cable with
-  AnyPad stopped. A console restart fixed it.
+- **DualSense or DualShock 4 does not connect after AnyPad 0.9.20 or older
+  ran.** That version read the packets of the console's own Bluetooth chip.
+  Restart the console, and use 0.9.21 or later with the adapter.
 - **Pad tied to the system.** A pad that the system already connected answers
   AnyPad's call with `0x0b`. From AnyPad 0.9.14 the search leaves such a pad
   alone until the next search.
