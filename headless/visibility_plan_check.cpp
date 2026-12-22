@@ -669,6 +669,42 @@ void CheckUnlistedHidden() {
 
 } // namespace
 
+// Issue #255: with EDEN_VISIBILITY_PROTECTED_FOLLOW on, a mapped protected app follows the matrix.
+void CheckProtectedFollow() {
+    const Mapping mapping = Resolve({Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp")},
+                                    {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp")}, kRoots, {},
+                                    {TileLink{"emu-game", "PPSA98515"}});
+    const TileRow* tile = FindTile(mapping, "PPSA98515");
+    Expect(tile != nullptr && tile->protected_app && tile->status == Status::mapped,
+           "a tile link maps the protected app to its game key");
+    Expect(std::string(kProtectedFollowSwitch) == "EDEN_VISIBILITY_PROTECTED_FOLLOW",
+           "the follow switch has its documented name");
+
+    const std::vector<UserPlan> off = Plan(mapping, Fixture(), {});
+    const UserPlan* bob_off = FindUser(off, "bob");
+    Expect(bob_off && FindRow(*bob_off, "PPSA98515")->action == Action::visible &&
+               FindRow(*bob_off, "PPSA98515")->reason == "protected app",
+           "with the follow switch off the protected app stays visible");
+
+    const std::vector<UserPlan> on = Plan(mapping, Fixture(), {"carol"}, true);
+    const UserPlan* alice = FindUser(on, "alice");
+    const UserPlan* bob = FindUser(on, "bob");
+    const UserPlan* carol = FindUser(on, "carol");
+    Expect(bob && FindRow(*bob, "PPSA98515")->action == Action::hidden,
+           "with the follow switch on a user who does not see the game gets the protected app hidden");
+    Expect(alice && FindRow(*alice, "PPSA98515")->action == Action::hidden,
+           "with the follow switch on the matrix cell decides for every managed user");
+    Expect(carol && carol->baseline && FindRow(*carol, "PPSA98515")->action == Action::visible,
+           "an unknown user keeps the protected app in the baseline");
+
+    const Mapping unmapped = Resolve({}, {}, kRoots);
+    const std::vector<UserPlan> plain = Plan(unmapped, Fixture(), {}, true);
+    const UserPlan* bob_plain = FindUser(plain, "bob");
+    Expect(bob_plain && FindRow(*bob_plain, "PPSA98515")->action == Action::visible &&
+               FindRow(*bob_plain, "PPSA98515")->reason == "protected app",
+           "a protected app with no mapped game stays visible with the follow switch on");
+}
+
 int main() {
     CheckUnlistedSwitch();
     CheckUnlistedHidden();
@@ -698,6 +734,7 @@ int main() {
     CheckUserIdPadding();
     CheckForwarderParse();
     CheckReport();
+    CheckProtectedFollow();
     std::printf("visibility plan check: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

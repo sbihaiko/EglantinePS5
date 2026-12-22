@@ -597,6 +597,187 @@ void CheckUnlistedLaterRow() {
            "a failed table listing stops the batch before any write");
 }
 
+// Issue #255: a store with one row per user, for the protected app follow and the all-users guard.
+constexpr const char* kProtected = "PPSA98515";
+
+class UserStore final : public Store {
+public:
+    std::vector<Observed> rows;
+    OwnedRows owned_rows;
+    std::vector<std::string> observed_keys;
+
+    void Add(const std::string& suffix, int visible, bool owned = false) {
+        Observed row;
+        row.suffix = suffix;
+        row.title_id = kProtected;
+        row.rows = 1;
+        row.visible = visible;
+        rows.push_back(row);
+        if (owned) owned_rows.insert(OwnedKey(suffix, kProtected));
+    }
+    int Visible(const std::string& suffix) const {
+        for (const Observed& row : rows)
+            if (row.suffix == suffix) return row.visible;
+        return -1;
+    }
+
+    bool AcquireLock(int) override { return true; }
+    void ReleaseLock() override {}
+    bool SentinelPresent() override { return false; }
+    bool ReadSpace(std::uint64_t& free, std::uint64_t& database) override {
+        free = 10 * kMiB;
+        database = 1024;
+        return true;
+    }
+    bool JournalMode(std::string& mode) override {
+        mode = "delete";
+        return true;
+    }
+    bool Observe(const std::string& suffix, const std::string& title_id, Observed& observed) override {
+        observed_keys.push_back(OwnedKey(suffix, title_id));
+        observed = Observed{};
+        for (const Observed& row : rows)
+            if (row.suffix == suffix && row.title_id == title_id) observed = row;
+        observed.owned = IsOwned(owned_rows, suffix, title_id, observed.rows, observed.visible);
+        return true;
+    }
+    bool WriteCache(const std::string&) override { return true; }
+    bool Snapshot(std::string& path) override {
+        path = "/out/snapshot.db";
+        return true;
+    }
+    bool WriteJournal(const BatchJournal& written) override {
+        journal = written;
+        return true;
+    }
+    bool Begin() override {
+        pending_.clear();
+        return true;
+    }
+    bool UpdateVisible(const Change& change, int& changed) override {
+        changed = 0;
+        for (const Observed& row : rows)
+            if (row.suffix == change.suffix && row.title_id == change.title_id && row.visible == change.from)
+                changed = 1;
+        if (changed == 1) pending_.push_back(change);
+        return true;
+    }
+    bool Commit() override {
+        for (const Change& change : pending_)
+            for (Observed& row : rows)
+                if (row.suffix == change.suffix && row.title_id == change.title_id) row.visible = change.to;
+        pending_.clear();
+        return true;
+    }
+    void Rollback() override { pending_.clear(); }
+    bool UpdateOwned(const std::vector<Change>& changes, bool restore) override {
+        RecordOwned(owned_rows, changes, restore);
+        return true;
+    }
+
+    BatchJournal journal;
+
+private:
+    std::vector<Change> pending_;
+};
+
+VP::Mapping ProtectedMapping() {
+    VP::Mapping mapping;
+    mapping.tiles.push_back(VP::TileRow{kProtected, VP::Status::mapped, "eglantineps5", true, true});
+    return mapping;
+}
+
+std::string ProtectedMatrix(int revision, const char* cells) {
+    return "schema_version,revision,game_key,system_or_core,user:1,user:2,user:3\n1," +
+           std::to_string(revision) + ",eglantineps5,ps5," + cells + "\n";
+}
+
+void CheckProtectedFollowOff() {
+    VW::Target target;
+    Expect(VW::ValidateTarget("1", kProtected, target) == VW::TargetError::protected_title &&
+               VW::ValidateTarget("1", kProtected, target, true) == VW::TargetError::protected_title,
+           "the single-tile write still refuses the protected app");
+    Expect(VW::ValidateTarget("1", kProtected, target, true, true) == VW::TargetError::none,
+           "the batch may name the protected app only when it asks for it");
+
+    UserStore store;
+    store.Add("1", 1);
+    store.Add("2", 1);
+    store.Add("3", 1);
+    const OnceReport report = ApplyOnce(store, ProtectedMatrix(1, "1,0,0"), nullptr, ProtectedMapping(),
+                                        {"1", "2", "3"}, kDatabase, "op-1", true);
+    Expect(report.batch.result == Result::ok && report.batch.noop && store.Visible("2") == 1 &&
+               store.observed_keys.empty(),
+           "with the follow switch off the batch skips the protected app");
+    Expect(PlanChanges({Desired{"2", kProtected, VW::kHidden}}, {store.rows[1]}).conflicts.size() == 1,
+           "with the follow switch off the planner refuses the protected app");
+}
+
+void CheckProtectedFollowOn() {
+    UserStore store;
+    store.Add("1", 1);
+    store.Add("2", 1);
+    store.Add("3", 1);
+    const OnceReport hide = ApplyOnce(store, ProtectedMatrix(1, "1,0,0"), nullptr, ProtectedMapping(),
+                                      {"1", "2", "3"}, kDatabase, "op-1", true, nullptr, {}, true);
+    Expect(hide.batch.result == Result::ok && hide.batch.changes.size() == 2 && store.Visible("1") == 1 &&
+               store.Visible("2") == 0 && store.Visible("3") == 0,
+           "with the follow switch on the protected app is hidden where the cell is 0");
+    Expect(hide.batch.protected_refused.empty(), "a plan that keeps one user visible refuses nothing");
+    Expect(store.owned_rows.count(OwnedKey("2", kProtected)) == 1,
+           "a hidden protected row enters the ownership ledger");
+
+    const VM::Matrix active = VM::Parse(ProtectedMatrix(1, "1,0,0")).matrix;
+    const OnceReport show = ApplyOnce(store, ProtectedMatrix(2, "1,1,0"), &active, ProtectedMapping(),
+                                      {"1", "2", "3"}, kDatabase, "op-2", true, nullptr, {}, true);
+    Expect(show.batch.result == Result::ok && store.Visible("2") == 1 && store.Visible("3") == 0,
+           "an owned protected row shows again where the cell is 1");
+
+    BatchJournal parsed;
+    Expect(ParseBatch(SerializeBatch(store.journal), parsed) && parsed.changes.size() == 1 &&
+               parsed.changes[0].title_id == kProtected,
+           "a batch record that names the protected app parses for a restore");
+    OwnedRows owned;
+    Expect(ParseOwned("eglantineps5-tile-filter-owned 1\n1|PPSA98515\nend\n", owned, true) &&
+               owned.size() == 1,
+           "with the follow switch on the ownership ledger may hold the protected app");
+}
+
+void CheckProtectedAllUsersGuard() {
+    UserStore store;
+    store.Add("1", 1);
+    store.Add("2", 1);
+    store.Add("3", 1);
+    const OnceReport report = ApplyOnce(store, ProtectedMatrix(1, "0,0,0"), nullptr, ProtectedMapping(),
+                                        {"1", "2", "3"}, kDatabase, "op-1", true, nullptr, {}, true);
+    Expect(report.batch.result == Result::ok && report.batch.noop && store.Visible("1") == 1 &&
+               store.Visible("2") == 1 && store.Visible("3") == 1,
+           "a plan that hides the protected app for every user hides it for none");
+    Expect(report.batch.protected_refused.size() == 1 && report.batch.protected_refused[0] == kProtected,
+           "the batch names the refused protected app");
+
+    UserStore foreign;
+    foreign.Add("1", 0);
+    foreign.Add("2", 1);
+    foreign.Add("3", 1);
+    const OnceReport kept = ApplyOnce(foreign, ProtectedMatrix(1, "1,0,0"), nullptr, ProtectedMapping(),
+                                      {"1", "2", "3"}, kDatabase, "op-1", true, nullptr, {}, true);
+    Expect(kept.batch.noop && foreign.Visible("2") == 1 && kept.batch.protected_refused.size() == 1,
+           "a foreign hidden row that the batch cannot show does not count as visible");
+
+    UserStore baseline;
+    baseline.Add("1", 1);
+    baseline.Add("2", 1);
+    baseline.Add("9", 1);
+    const std::string two_users =
+        "schema_version,revision,game_key,system_or_core,user:1,user:2\n1,1,eglantineps5,ps5,0,0\n";
+    const OnceReport outside = ApplyOnce(baseline, two_users, nullptr, ProtectedMapping(), {"1", "2", "9"},
+                                         kDatabase, "op-1", true, nullptr, {}, true);
+    Expect(outside.batch.result == Result::ok && baseline.Visible("1") == 0 && baseline.Visible("2") == 0 &&
+               baseline.Visible("9") == 1 && outside.batch.protected_refused.empty(),
+           "a console user outside the batch who still sees the protected app lets the batch hide it");
+}
+
 } // namespace
 
 int main() {
@@ -619,5 +800,8 @@ int main() {
     CheckOwnershipForeignRow();
     CheckOwnershipRestore();
     CheckOwnershipWriteFailure();
+    CheckProtectedFollowOff();
+    CheckProtectedFollowOn();
+    CheckProtectedAllUsersGuard();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
