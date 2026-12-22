@@ -256,7 +256,7 @@ void TestCsv() {
     const VisibilityMatrix::Result good = VisibilityMatrix::Parse(kValidCsv);
     CHECK(good.ok);
     CHECK(good.matrix == ExpectedMatrix());
-    CHECK(good.matrix.revision == 1);
+    CHECK(good.matrix.sheet_revision == 1);
     CHECK(good.matrix.users.size() == 2);
     CHECK(good.matrix.users[0].id == "alice");
     CHECK(good.matrix.users[0].label == "Alice, A");
