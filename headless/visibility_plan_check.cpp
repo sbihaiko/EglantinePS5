@@ -590,9 +590,88 @@ void CheckTileLinkConsoleCase() {
            "the console case plans one change for the user who does not see star-fox");
 }
 
+// Issue #256: EDEN_VISIBILITY_UNLISTED_HIDDEN hides, for each listed user, every game tile of the user's
+// table that no sheet row maps.
+void CheckUnlistedSwitch() {
+    std::vector<std::string> users;
+    Expect(ParseUnlistedUsers(nullptr, users) && users.empty(), "an unset unlisted switch lists no user");
+    Expect(ParseUnlistedUsers("", users) && users.empty(), "an empty unlisted switch lists no user");
+    Expect(ParseUnlistedUsers("278477937, 0278477928", users) && users.size() == 2 &&
+               users[0] == "0278477937" && users[1] == "0278477928",
+           "the unlisted switch pads each 9-digit user ID to the table suffix");
+    Expect(!ParseUnlistedUsers("27847793", users) && users.empty(),
+           "an 8-digit user ID rejects the unlisted switch");
+    Expect(!ParseUnlistedUsers("0278477937,abc", users) && users.empty(),
+           "a user ID with a letter rejects the unlisted switch");
+    Expect(!ParseUnlistedUsers("0278477937,", users) && users.empty(),
+           "an empty entry rejects the unlisted switch");
+    Expect(std::string_view{kUnlistedSwitch} == "EDEN_VISIBILITY_UNLISTED_HIDDEN",
+           "the unlisted switch has its documented name");
+}
+
+void CheckUnlistedHidden() {
+    const Mapping mapping = Resolve(
+        {Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp"),
+         Tile("PPSA99203", "/mnt/usb0/eden/roms/Dup.nsp"),
+         Tile("PPSA99204", "/mnt/usb0/eden/roms/Dup.nsp"),
+         Tile("PPSA99205", "/mnt/usb0/eden/roms/NotInSheet.nsp")},
+        {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp"),
+         Game("dup-game", "/mnt/usb0/eden/roms/Dup.nsp")},
+        kRoots);
+    std::vector<UserPlan> plans = Plan(mapping, Fixture(), {"alice", "bob", "carol"});
+    UnlistedTitles titles;
+    titles["alice"] = {"PPSA99201", "PPSA11111", "CUSA22222", "NPXS40075", "NPXS20001", "ORBT00001",
+                       "PPSA98515", "PPSA99203", "PPSA99205", "PPSA33333", "PPSA33333"};
+    titles["carol"] = {"PPSA11111"};
+    HideUnlisted(plans, mapping, titles);
+
+    const UserPlan* alice = FindUser(plans, "alice");
+    const UserPlan* bob = FindUser(plans, "bob");
+    const UserPlan* carol = FindUser(plans, "carol");
+    const auto action = [](const UserPlan* plan, std::string_view title, Action want,
+                           std::string_view reason) {
+        const PlanRow* row = plan ? FindRow(*plan, title) : nullptr;
+        return row != nullptr && row->action == want && row->reason == reason;
+    };
+    Expect(action(alice, "PPSA11111", Action::hidden, "unlisted"),
+           "a listed user hides a PPSA game tile with no sheet row");
+    Expect(action(alice, "CUSA22222", Action::hidden, "unlisted"),
+           "a listed user hides a CUSA game tile with no sheet row");
+    Expect(action(alice, "PPSA99205", Action::hidden, "unlisted"),
+           "a listed user hides a forwarder tile that no sheet row maps");
+    Expect(action(alice, "PPSA99201", Action::visible, "user sees game"),
+           "a mapped tile follows the sheet for a listed user");
+    Expect(action(alice, "PPSA99203", Action::untouched, "ambiguous tile"),
+           "an ambiguous tile stays untouched for a listed user");
+    Expect(alice && FindRow(*alice, "NPXS40075") == nullptr && FindRow(*alice, "NPXS20001") == nullptr,
+           "a system title stays out of the plan of a listed user");
+    Expect(alice && FindRow(*alice, "ORBT00001") == nullptr,
+           "an allowlisted title stays out of the plan of a listed user");
+    Expect(action(alice, "PPSA98515", Action::visible, "protected app"),
+           "a protected app stays visible for a listed user");
+    Expect(alice && FindRow(*alice, "PPSA33333") == nullptr,
+           "a title with two rows in the user table stays untouched");
+    std::size_t rows = 0;
+    for (const PlanRow& row : alice ? alice->rows : std::vector<PlanRow>{})
+        if (row.title_id == "PPSA11111") ++rows;
+    Expect(rows == 1, "an unlisted title enters the plan once");
+    Expect(bob && FindRow(*bob, "PPSA11111") == nullptr && action(bob, "PPSA99205", Action::untouched, "unknown tile"),
+           "a user that is not listed keeps today's plan");
+    Expect(carol && carol->baseline && FindRow(*carol, "PPSA11111") == nullptr,
+           "a baseline user is never filtered by the unlisted switch");
+
+    const std::vector<std::string> lines = VS::Report(mapping, Fixture(), {}, titles);
+    Expect(HasLine(lines, "TILE_FILTER plan user=alice tile=PPSA11111 action=hidden reason=unlisted"),
+           "the plan log names the reason unlisted");
+    Expect(!HasLine(lines, "TILE_FILTER plan user=bob tile=PPSA11111 action=hidden reason=unlisted"),
+           "the plan log hides nothing unlisted for a user that is not listed");
+}
+
 } // namespace
 
 int main() {
+    CheckUnlistedSwitch();
+    CheckUnlistedHidden();
     CheckTileLinkCatalog();
     CheckTileLinkForwarder();
     CheckTileLinkWinsOverRom();
