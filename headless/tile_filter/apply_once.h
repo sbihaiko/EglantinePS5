@@ -24,6 +24,9 @@ struct ApplyOptions {
     bool ownership = false;
     // EDEN_VISIBILITY_UNLISTED_HIDDEN (issue #256): the canonical user IDs whose unmapped game tiles hide.
     std::vector<std::string> unlisted_users;
+    // EDEN_VISIBILITY_PROTECTED_FOLLOW (issue #255): the protected app follows the matrix behind the
+    // all-users guard.
+    bool protected_follow = false;
 };
 
 // Each command prints its TILE_FILTER lines and appends them to the apply log. Each returns 0 on success.

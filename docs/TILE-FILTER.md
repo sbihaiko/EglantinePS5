@@ -60,6 +60,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_ALLOWLIST` | yes | unset (off) | unset, empty or `0`: only `PPSA` and `CUSA` title IDs are valid; any other value: the single-tile write, `measure`, the catalog `native` lines of `inspect`, `apply-once`, `autoload`, `sync` and `watch` also accept the fixed allowlist `ORBT00001`, `NPXS40075` and `NPXS40047` (issue #243) |
 | `EDEN_VISIBILITY_OWNERSHIP` | yes | unset (off) | unset, empty or `0`: `apply-once`, `sync`, `watch` and `autoload` only hide, and no command reads or writes the ownership ledger; any other value: the batch reads and writes `apply-owned.txt`, and a matrix may show again a row that the filter hid (issue #251) |
 | `EDEN_VISIBILITY_UNLISTED_HIDDEN` | yes | unset (off) | unset or empty: no user; a comma-separated list of console user IDs of 9 or 10 digits, padded as in #245: for each listed user, `inspect`, `apply-once`, `sync`, `watch` and `autoload` hide every game tile that no sheet row maps (issue #256). A listed user needs `EDEN_VISIBILITY_NATIVE` and `EDEN_VISIBILITY_OWNERSHIP` on. Any other value refuses the run with exit 1 |
+| `EDEN_VISIBILITY_PROTECTED_FOLLOW` | yes | unset (off) | unset, empty or `0`: the plan keeps the protected app visible and the batch skips it; any other value: in `apply-once`, `sync`, `watch` and `autoload`, a protected app mapped to a matrix game follows the matrix behind the all-users guard (issue #255); the single-tile `write` still refuses it |
 | `EDEN_VISIBILITY_AUTOLOAD` | yes | unset (off) | unset, empty or `0`: `autoload` does nothing and exits `0`; any other value, with `EDEN_VISIBILITY_APPLY` on: `autoload` runs apply-once behind the start gate (issue #216) |
 | `EDEN_VISIBILITY_AUTOLOAD_WATCH` | yes | unset (off) | unset, empty or `0`: `autoload` runs one apply-once and exits; any other value: after the start gate admits the start, `autoload` runs `watch` with the switches of `env.txt`, and the counter resets on the first good apply (issue #252); the other modes do not read it |
 | `EDEN_VISIBILITY_AUTOLOAD_RETRIES` | yes | `3` | whole number from `1` to `10`: the number of failed starts in a row after which `autoload` stops starting; unset or empty is `3`; any other value refuses the run with exit 2 |
@@ -202,6 +203,29 @@ path. The current forwarder writer does not write that value, so a forwarder til
 through a `tile` line, for example `tile star-fox PPSA99204` (issue #246).
 Host tests: `headless/visibility_plan_check.cpp`.
 
+### Protected app follows the sheet (issue #255)
+
+`EDEN_VISIBILITY_PROTECTED_FOLLOW` is read once at start. Off (the default), the rules above hold.
+
+1. With the switch on, a protected app whose tile maps to a matrix game follows the matrix like any other
+   tile. Map `PPSA98515` with a catalog line, for example `tile eglantineps5 PPSA98515`.
+2. A protected app with no mapped game stays visible with the reason `protected app`.
+3. The batch hides the row where the cell is `0`. It shows the row again where the cell is `1` and the
+   ownership ledger holds the row (`EDEN_VISIBILITY_OWNERSHIP`, issue #251).
+4. The all-users guard: the batch never leaves a protected app hidden for every console user of the plan.
+   It counts the rows of the batch after the batch, and the rows of the other users as they are now. When
+   no user keeps the app visible, the batch drops every hide row of that app.
+5. The apply result line then ends with `protected_refused=<title IDs>`, or `protected_refused=none`.
+   This field comes after `unlisted=<count>` of issue #256 when both switches are set. With the switch
+   off, the line has no such field.
+6. The single-tile `write` and `measure` still refuse `PPSA98515` with `protected_title`.
+7. A batch record or an ownership ledger that names a protected app is valid only with the switch on.
+   Restore such an operation before you turn the switch off.
+8. `EDEN_VISIBILITY_UNLISTED_HIDDEN` (issue #256) never hides a protected app. With this switch on, a
+   protected app with a sheet row follows the sheet and is never `unlisted`.
+
+Host tests: `headless/visibility_plan_check.cpp` and `headless/visibility_apply_check.cpp`.
+
 ## Fixed allowlist of other title IDs (issue #243)
 
 **Current status.** The allowlist and its host check `headless/visibility_allowlist_check.cpp` exist.
@@ -287,6 +311,7 @@ The adapter reads these switches once at start. All of them are off by default.
 | `EDEN_TILE_FILTER_OPERATION` | The operation id that `restore` sets back. |
 | `EDEN_VISIBILITY_ALLOWLIST` | Set to `1` to let catalog `native` lines name the fixed allowlist (issue #243). |
 | `EDEN_VISIBILITY_OWNERSHIP` | Set to `1` to read and write the ownership ledger `apply-owned.txt` (issue #251). |
+| `EDEN_VISIBILITY_PROTECTED_FOLLOW` | Set to `1` to let a mapped protected app follow the matrix (issue #255). |
 
 `apply-once` runs in this order:
 

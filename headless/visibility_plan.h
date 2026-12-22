@@ -107,6 +107,12 @@ inline constexpr ProtectedApp kProtectedApps[] = {
 
 inline bool IsProtected(std::string_view title_id);
 
+// Issue #255: with this switch on, read once at start, a protected app whose tile maps to a matrix game
+// follows the matrix like any other tile. The batch still never hides it for every console user.
+inline constexpr const char* kProtectedFollowSwitch = "EDEN_VISIBILITY_PROTECTED_FOLLOW";
+// The plan reason of a protected app that keeps its tile visible whatever the matrix says.
+inline constexpr const char* kProtectedReason = "protected app";
+
 // Fixed allowlist (issue #243): title IDs outside PPSA and CUSA that the filter may hide. The list is a
 // constant, not a switch: the Orbit Store, the media gallery and the PlayStation Store. The write and the
 // catalog accept them only when EDEN_VISIBILITY_ALLOWLIST is on, read once at start. The protected list
@@ -135,9 +141,11 @@ struct UserPlan {
 };
 
 // One plan per managed user (every matrix user) and per unknown console user. An unknown user gets
-// the unfiltered baseline, which hides nothing.
+// the unfiltered baseline, which hides nothing. With protected_follow on, a mapped protected app follows
+// the matrix (issue #255).
 inline std::vector<UserPlan> Plan(const Mapping& mapping, const VisibilityMatrix::Matrix& matrix,
-                                  const std::vector<std::string>& console_users);
+                                  const std::vector<std::string>& console_users,
+                                  bool protected_follow = false);
 
 namespace detail {
 
@@ -220,8 +228,9 @@ inline bool ProtectedTitle(std::string_view title_id) {
 }
 
 inline PlanRow ManagedRow(const TileRow& tile, const VisibilityMatrix::Matrix& matrix,
-                          std::string_view user_id) {
-    if (tile.protected_app) return {tile.title_id, Action::visible, "protected app"};
+                          std::string_view user_id, bool protected_follow) {
+    if (tile.protected_app && !(protected_follow && tile.status == Status::mapped))
+        return {tile.title_id, Action::visible, kProtectedReason};
     switch (tile.status) {
     case Status::unknown: return {tile.title_id, Action::untouched, "unknown tile"};
     case Status::ambiguous: return {tile.title_id, Action::untouched, "ambiguous tile"};
@@ -405,12 +414,12 @@ inline Mapping Resolve(const std::vector<TileRecord>& tiles, const std::vector<C
 }
 
 inline std::vector<UserPlan> Plan(const Mapping& mapping, const VisibilityMatrix::Matrix& matrix,
-                                  const std::vector<std::string>& console_users) {
+                                  const std::vector<std::string>& console_users, bool protected_follow) {
     std::vector<UserPlan> plans;
     for (const VisibilityMatrix::User& user : matrix.users) {
         UserPlan plan{user.id, false, {}};
         for (const TileRow& tile : mapping.tiles)
-            plan.rows.push_back(detail::ManagedRow(tile, matrix, user.id));
+            plan.rows.push_back(detail::ManagedRow(tile, matrix, user.id, protected_follow));
         plans.push_back(std::move(plan));
     }
     for (const std::string& console_user : console_users) {

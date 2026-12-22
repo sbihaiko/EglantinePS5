@@ -597,7 +597,8 @@ void CheckUnlistedLaterRow() {
            "a failed table listing stops the batch before any write");
 }
 
-// Issue #255: a store with one row per user, for the protected app follow and the all-users guard.
+// Issue #255: a store with one row per user, for the protected app follow and the all-users guard. The
+// plan names each user by the canonical ID, so Add and Visible take the short ID of the matrix header.
 constexpr const char* kProtected = "PPSA98515";
 
 class UserStore final : public Store {
@@ -606,7 +607,8 @@ public:
     OwnedRows owned_rows;
     std::vector<std::string> observed_keys;
 
-    void Add(const std::string& suffix, int visible, bool owned = false) {
+    void Add(const std::string& user, int visible, bool owned = false) {
+        const std::string suffix = VM::CanonicalUserId(user);
         Observed row;
         row.suffix = suffix;
         row.title_id = kProtected;
@@ -615,7 +617,8 @@ public:
         rows.push_back(row);
         if (owned) owned_rows.insert(OwnedKey(suffix, kProtected));
     }
-    int Visible(const std::string& suffix) const {
+    int Visible(const std::string& user) const {
+        const std::string suffix = VM::CanonicalUserId(user);
         for (const Observed& row : rows)
             if (row.suffix == suffix) return row.visible;
         return -1;
@@ -674,6 +677,10 @@ public:
         RecordOwned(owned_rows, changes, restore);
         return true;
     }
+    bool ListTitles(const std::string&, std::vector<std::string>& listed) override {
+        listed = {kProtected};
+        return true;
+    }
 
     BatchJournal journal;
 
@@ -724,7 +731,7 @@ void CheckProtectedFollowOn() {
                store.Visible("2") == 0 && store.Visible("3") == 0,
            "with the follow switch on the protected app is hidden where the cell is 0");
     Expect(hide.batch.protected_refused.empty(), "a plan that keeps one user visible refuses nothing");
-    Expect(store.owned_rows.count(OwnedKey("2", kProtected)) == 1,
+    Expect(store.owned_rows.count(OwnedKey(VM::CanonicalUserId("2"), kProtected)) == 1,
            "a hidden protected row enters the ownership ledger");
 
     const VM::Matrix active = VM::Parse(ProtectedMatrix(1, "1,0,0")).matrix;
@@ -734,9 +741,11 @@ void CheckProtectedFollowOn() {
            "an owned protected row shows again where the cell is 1");
 
     BatchJournal parsed;
-    Expect(ParseBatch(SerializeBatch(store.journal), parsed) && parsed.changes.size() == 1 &&
+    Expect(ParseBatch(SerializeBatch(store.journal), parsed, true) && parsed.changes.size() == 1 &&
                parsed.changes[0].title_id == kProtected,
-           "a batch record that names the protected app parses for a restore");
+           "with the follow switch on a batch record that names the protected app parses for a restore");
+    Expect(!ParseBatch(SerializeBatch(store.journal), parsed),
+           "with the follow switch off a batch record that names the protected app is refused");
     OwnedRows owned;
     Expect(ParseOwned("eglantineps5-tile-filter-owned 1\n1|PPSA98515\nend\n", owned, true) &&
                owned.size() == 1,
@@ -778,6 +787,40 @@ void CheckProtectedAllUsersGuard() {
            "a console user outside the batch who still sees the protected app lets the batch hide it");
 }
 
+// Issues #255 and #256 together: a listed user never gets the protected app as "unlisted". With the
+// follow switch off the protected app stays untouched; on, its sheet row decides.
+void CheckProtectedFollowWithUnlisted() {
+    const std::vector<std::string> listed = {VM::CanonicalUserId("2"), VM::CanonicalUserId("3")};
+    UserStore off;
+    off.Add("1", 1);
+    off.Add("2", 1);
+    off.Add("3", 1);
+    const OnceReport kept = ApplyOnce(off, ProtectedMatrix(1, "1,0,0"), nullptr, ProtectedMapping(),
+                                      {"1", "2", "3"}, kDatabase, "op-1", true, nullptr, listed);
+    Expect(kept.batch.result == Result::ok && kept.batch.noop && kept.unlisted_hidden == 0 &&
+               off.Visible("2") == 1 && off.Visible("3") == 1,
+           "with the follow switch off the unlisted switch leaves the protected app untouched");
+
+    VP::Mapping unmapped;
+    UserStore bare;
+    bare.Add("1", 1);
+    bare.Add("2", 1);
+    const OnceReport none = ApplyOnce(bare, ProtectedMatrix(1, "1,0,0"), nullptr, unmapped, {"1", "2"},
+                                      kDatabase, "op-1", true, nullptr, listed, true);
+    Expect(none.batch.result == Result::ok && none.unlisted_hidden == 0 && bare.Visible("2") == 1,
+           "a protected app with no sheet row is never unlisted with the follow switch on");
+
+    UserStore on;
+    on.Add("1", 1);
+    on.Add("2", 1);
+    on.Add("3", 1);
+    const OnceReport follow = ApplyOnce(on, ProtectedMatrix(1, "1,0,0"), nullptr, ProtectedMapping(),
+                                        {"1", "2", "3"}, kDatabase, "op-1", true, nullptr, listed, true);
+    Expect(follow.batch.result == Result::ok && follow.unlisted_hidden == 0 && on.Visible("1") == 1 &&
+               on.Visible("2") == 0 && on.Visible("3") == 0,
+           "with both switches on the protected app follows its sheet row and is never unlisted");
+}
+
 } // namespace
 
 int main() {
@@ -803,5 +846,6 @@ int main() {
     CheckProtectedFollowOff();
     CheckProtectedFollowOn();
     CheckProtectedAllUsersGuard();
+    CheckProtectedFollowWithUnlisted();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

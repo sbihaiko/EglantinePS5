@@ -83,9 +83,10 @@ const char* ResultName(VA::Result result) {
 
 class ApplyStore final : public VA::Store {
 public:
-    ApplyStore(std::string database, std::string output_dir, std::string cache_path, bool ownership = false)
+    ApplyStore(std::string database, std::string output_dir, std::string cache_path, bool ownership = false,
+               bool protected_follow = false)
         : database_(std::move(database)), output_dir_(std::move(output_dir)),
-          cache_path_(std::move(cache_path)), ownership_(ownership) {}
+          cache_path_(std::move(cache_path)), ownership_(ownership), protected_follow_(protected_follow) {}
 
     ~ApplyStore() override {
         ReleaseLock();
@@ -157,9 +158,10 @@ public:
 
     // An invalid target is left to the planner, which reports it as a conflict. An allowlisted ID (issue
     // #243) comes only from a catalog parsed with EDEN_VISIBILITY_ALLOWLIST on, or from a batch record.
+    // The protected app (issue #255) reaches the store only with EDEN_VISIBILITY_PROTECTED_FOLLOW on.
     bool Observe(const std::string& suffix, const std::string& title_id, VA::Observed& observed) override {
         VW::Target target;
-        if (VW::ValidateTarget(suffix, title_id, target, true) != VW::TargetError::none)
+        if (VW::ValidateTarget(suffix, title_id, target, true, protected_follow_) != VW::TargetError::none)
             return true;
         const std::string sql = VW::SelectSql(target);
         sqlite3_stmt* statement = nullptr;
@@ -203,7 +205,8 @@ public:
 
     bool UpdateVisible(const VA::Change& change, int& changed) override {
         VW::Target target;
-        if (VW::ValidateTarget(change.suffix, change.title_id, target, true) != VW::TargetError::none)
+        if (VW::ValidateTarget(change.suffix, change.title_id, target, true, protected_follow_) !=
+            VW::TargetError::none)
             return false;
         const std::string sql = VW::UpdateSql(target);
         sqlite3_stmt* statement = nullptr;
@@ -252,18 +255,30 @@ private:
         if (!ReadText(Join(output_dir_, kApplyOwnedFile), text))
             owned_state_ = "missing";
         else
-            owned_state_ = VA::ParseOwned(text, owned_) ? "ok" : "corrupt";
+            owned_state_ = VA::ParseOwned(text, owned_, protected_follow_) ? "ok" : "corrupt";
     }
 
     std::string database_;
     std::string output_dir_;
     std::string cache_path_;
     bool ownership_ = false;
+    bool protected_follow_ = false;
     VA::OwnedRows owned_;
     const char* owned_state_ = "unread";
     sqlite3* db_ = nullptr;
     int lock_fd_ = -1;
 };
+
+// The field appended to the apply result line with EDEN_VISIBILITY_PROTECTED_FOLLOW on (issue #255):
+// the protected apps that the all-users guard kept visible, or none. Off, the line is unchanged.
+std::string ProtectedField(const ApplyOptions& options, const VA::BatchReport& report) {
+    if (!options.protected_follow)
+        return {};
+    std::string refused;
+    for (const std::string& title : report.protected_refused)
+        refused += (refused.empty() ? "" : ",") + title;
+    return " protected_refused=" + (refused.empty() ? std::string("none") : refused);
+}
 
 // Runs the batch on the export in csv, or on the export file at options.matrix_path when csv is null.
 int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
@@ -272,7 +287,8 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     std::vector<std::string> lines;
     lines.push_back("TILE_FILTER apply operation=" + options.operation +
                     " database=" + options.database_path);
-    ApplyStore store(options.database_path, options.output_dir, options.cache_path, options.ownership);
+    ApplyStore store(options.database_path, options.output_dir, options.cache_path, options.ownership,
+                     options.protected_follow);
     if (store.SentinelPresent()) {
         lines.push_back("TILE_FILTER apply result=stopped_by_sentinel");
         Report(options, lines);
@@ -297,7 +313,8 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     }
     const VA::OnceReport report =
         VA::ApplyOnce(store, csv, cached.ok ? &cached.matrix : nullptr, mapping, users,
-                      options.database_path, options.operation, true, gate, options.unlisted_users);
+                      options.database_path, options.operation, true, gate, options.unlisted_users,
+                      options.protected_follow);
     if (report.error != VisibilityMatrix::Error::none) {
         lines.push_back(std::string("TILE_FILTER apply result=rejected error=") +
                         VisibilityMatrix::ErrorName(report.error));
@@ -311,7 +328,8 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
                     " ownership=" + store.OwnershipState() +
                     (options.unlisted_users.empty()
                          ? std::string{}
-                         : " unlisted=" + std::to_string(report.unlisted_hidden)));
+                         : " unlisted=" + std::to_string(report.unlisted_hidden)) +
+                    ProtectedField(options, report.batch));
     for (const VA::ConflictRow& row : report.batch.conflicts)
         lines.push_back("TILE_FILTER apply conflict=" + row.suffix + "|" + row.title_id + "|" +
                         VA::ConflictName(row.conflict));
@@ -343,7 +361,7 @@ int RunStatus(const ApplyOptions& options) {
         return 0;
     }
     VA::BatchJournal journal;
-    if (!VA::ParseBatch(text, journal)) {
+    if (!VA::ParseBatch(text, journal, options.protected_follow)) {
         lines.push_back("TILE_FILTER status last_record=unreadable");
         Report(options, lines);
         return 1;
@@ -373,7 +391,7 @@ int RunApplyRestore(const ApplyOptions& options, const std::string& operation) {
     std::vector<std::string> lines;
     std::string text;
     VA::BatchJournal journal;
-    if (!ReadText(Join(options.output_dir, kApplyRecordFile), text) || !VA::ParseBatch(text, journal)) {
+    if (!ReadText(Join(options.output_dir, kApplyRecordFile), text) || !VA::ParseBatch(text, journal, options.protected_follow)) {
         lines.push_back("TILE_FILTER restore result=no_record");
         Report(options, lines);
         return 1;
@@ -386,7 +404,8 @@ int RunApplyRestore(const ApplyOptions& options, const std::string& operation) {
     }
     lines.push_back("TILE_FILTER restore operation=" + journal.operation +
                     " database=" + journal.database);
-    ApplyStore store(journal.database, options.output_dir, options.cache_path, options.ownership);
+    ApplyStore store(journal.database, options.output_dir, options.cache_path, options.ownership,
+                     options.protected_follow);
     if (!store.Open()) {
         lines.push_back("TILE_FILTER restore result=open_failed");
         Report(options, lines);
@@ -419,12 +438,13 @@ int RunRestoreAll(const ApplyOptions& options) {
         std::string text;
         VA::BatchJournal journal;
         if (!ReadText(options.output_dir + "/" + kApplyRecordPrefix + *operation + ".txt", text) ||
-            !VA::ParseBatch(text, journal)) {
+            !VA::ParseBatch(text, journal, options.protected_follow)) {
             lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=no_record");
             Report(options, lines);
             return 1;
         }
-        ApplyStore store(journal.database, options.output_dir, options.cache_path, options.ownership);
+        ApplyStore store(journal.database, options.output_dir, options.cache_path, options.ownership,
+                     options.protected_follow);
         if (!store.Open()) {
             lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=open_failed");
             Report(options, lines);

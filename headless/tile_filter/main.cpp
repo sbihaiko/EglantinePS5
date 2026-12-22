@@ -91,6 +91,8 @@ Eden::TileFilter::ApplyOptions ApplyOptionsFromEnv()
     options.matrix_path = matrix != nullptr ? matrix : "";
     options.ownership =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kOwnershipSwitch));
+    options.protected_follow =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kProtectedFollowSwitch));
     return options;
 }
 

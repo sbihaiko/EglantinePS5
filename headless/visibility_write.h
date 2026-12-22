@@ -91,9 +91,9 @@ inline bool IsBinary(int value) { return value == kHidden || value == kVisible; 
 
 // A title ID is PPSA or CUSA with five digits. With allowlist on (issue #243), an ID of
 // VisibilityPlan::kAllowlistedTitles is also valid. Every other ID is bad_title. A protected app is
-// always refused.
+// refused unless allow_protected is set; only the batch sets it (issue #255), never the single-tile write.
 inline TargetError ValidateTarget(std::string_view suffix, std::string_view title_id, Target& target,
-                                  bool allowlist = false) {
+                                  bool allowlist = false, bool allow_protected = false) {
     if (suffix.empty() || suffix.size() > 64) return TargetError::bad_suffix;
     for (char c : suffix)
         if (!detail::IsIdentifierChar(c)) return TargetError::bad_suffix;
@@ -104,7 +104,7 @@ inline TargetError ValidateTarget(std::string_view suffix, std::string_view titl
         for (std::size_t i = 4; i < title_id.size(); ++i)
             if (!detail::IsDigit(title_id[i])) return TargetError::bad_title;
     }
-    if (VisibilityPlan::IsProtected(title_id)) return TargetError::protected_title;
+    if (!allow_protected && VisibilityPlan::IsProtected(title_id)) return TargetError::protected_title;
     target.suffix = std::string(suffix);
     target.table = "tbl_iconinfo_" + target.suffix;
     target.title_id = std::string(title_id);

@@ -672,7 +672,9 @@ void CheckUnlistedHidden() {
 // Issue #255: with EDEN_VISIBILITY_PROTECTED_FOLLOW on, a mapped protected app follows the matrix.
 void CheckProtectedFollow() {
     const Mapping mapping = Resolve({Tile("PPSA99201", "/mnt/usb0/eden/roms/Zelda.nsp")},
-                                    {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp")}, kRoots, {},
+                                    {Game("zelda-botw", "/mnt/usb0/eden/roms/Zelda.nsp"),
+                                     Game("emu-game", "/mnt/usb0/eden/roms/Emu.nsp")},
+                                    kRoots, {},
                                     {TileLink{"emu-game", "PPSA98515"}});
     const TileRow* tile = FindTile(mapping, "PPSA98515");
     Expect(tile != nullptr && tile->protected_app && tile->status == Status::mapped,

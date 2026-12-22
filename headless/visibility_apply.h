@@ -142,7 +142,7 @@ inline bool Field(std::string_view line, std::string_view key, std::string_view&
     return !value.empty();
 }
 
-inline bool ParseChange(std::string_view text, Change& change) {
+inline bool ParseChange(std::string_view text, Change& change, bool allow_protected) {
     const std::size_t first = text.find('|');
     if (first == std::string_view::npos) return false;
     const std::size_t second = text.find('|', first + 1);
@@ -152,8 +152,9 @@ inline bool ParseChange(std::string_view text, Change& change) {
         return false;
     VW::Target target;
     // A batch record may hold an allowlisted ID (issue #243); a restore reads it whatever the switch says.
+    // The protected app is valid only with allow_protected (issue #255).
     if (VW::ValidateTarget(text.substr(0, first), text.substr(first + 1, second - first - 1), target,
-                           true) != VW::TargetError::none)
+                           true, allow_protected) != VW::TargetError::none)
         return false;
     if (!BinaryValue(text.substr(second + 1, third - second - 1), change.from) ||
         !BinaryValue(text.substr(third + 1), change.to))
@@ -212,7 +213,8 @@ inline std::string SerializeBatch(const BatchJournal& journal) {
     return text;
 }
 
-inline bool ParseBatch(std::string_view text, BatchJournal& journal) {
+// With allow_protected (EDEN_VISIBILITY_PROTECTED_FOLLOW, issue #255), a change may name the protected app.
+inline bool ParseBatch(std::string_view text, BatchJournal& journal, bool allow_protected = false) {
     std::vector<std::string_view> lines;
     std::size_t start = 0;
     while (start < text.size()) {
@@ -240,7 +242,7 @@ inline bool ParseBatch(std::string_view text, BatchJournal& journal) {
     for (std::size_t i = next; i + 1 < lines.size(); ++i) {
         std::string_view value;
         Change change;
-        if (!detail::Field(lines[i], "change=", value) || !detail::ParseChange(value, change))
+        if (!detail::Field(lines[i], "change=", value) || !detail::ParseChange(value, change, allow_protected))
             return false;
         parsed.changes.push_back(change);
     }
@@ -260,8 +262,9 @@ inline std::string SerializeOwned(const OwnedRows& rows) {
     return text;
 }
 
-// False for a torn or corrupt ledger; rows is then empty, so the batch only hides.
-inline bool ParseOwned(std::string_view text, OwnedRows& rows) {
+// False for a torn or corrupt ledger; rows is then empty, so the batch only hides. A ledger row of the
+// protected app is valid only with allow_protected (EDEN_VISIBILITY_PROTECTED_FOLLOW, issue #255).
+inline bool ParseOwned(std::string_view text, OwnedRows& rows, bool allow_protected = false) {
     rows.clear();
     OwnedRows parsed;
     std::vector<std::string_view> lines;
@@ -278,7 +281,7 @@ inline bool ParseOwned(std::string_view text, OwnedRows& rows) {
         const std::size_t bar = line.find('|');
         if (bar == std::string_view::npos || line.find('|', bar + 1) != std::string_view::npos) return false;
         VW::Target target;
-        if (VW::ValidateTarget(line.substr(0, bar), line.substr(bar + 1), target, true) !=
+        if (VW::ValidateTarget(line.substr(0, bar), line.substr(bar + 1), target, true, allow_protected) !=
             VW::TargetError::none)
             return false;
         parsed.insert(OwnedKey(target.suffix, target.title_id));
@@ -302,7 +305,9 @@ inline void RecordOwned(OwnedRows& rows, const std::vector<Change>& changes, boo
     }
 }
 
-inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::vector<Observed>& observed) {
+// With allow_protected (issue #255), a row of the protected app is planned like any other row.
+inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::vector<Observed>& observed,
+                              bool allow_protected = false) {
     PlanResult plan;
     for (std::size_t i = 0; i < desired.size(); ++i) {
         const Desired& want = desired[i];
@@ -310,7 +315,8 @@ inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::ve
         VW::Target target;
         // An allowlisted ID (issue #243) enters the plan only from a catalog parsed with
         // EDEN_VISIBILITY_ALLOWLIST on, so the batch accepts it here.
-        if (VW::ValidateTarget(want.suffix, want.title_id, target, true) != VW::TargetError::none) {
+        if (VW::ValidateTarget(want.suffix, want.title_id, target, true, allow_protected) !=
+            VW::TargetError::none) {
             plan.conflicts.push_back({want.suffix, want.title_id, Conflict::invalid_target});
             continue;
         }
@@ -372,6 +378,8 @@ struct BatchReport {
     bool noop = false;
     std::vector<Change> changes;
     std::vector<ConflictRow> conflicts;
+    // Issue #255: the protected apps whose hide rows the all-users guard dropped.
+    std::vector<std::string> protected_refused;
 };
 
 // Decides which planned rows a batch may write, and records what each batch changed.
@@ -420,7 +428,66 @@ inline Result Transact(Store& store, const std::vector<Observed>& planned, const
     return Result::ok;
 }
 
-inline BatchReport ApplyBatch(Store& store, const BatchInput& input) {
+namespace detail {
+
+// True when the user ends the batch with the row visible: a hide makes it hidden, and a show makes it
+// visible only for an owned row, as PlanChanges decides.
+inline bool EndsVisible(const Desired& want, const Observed& seen) {
+    if (seen.rows != 1 || !IsBinary(seen.visible)) return false;
+    if (want.visible == VW::kHidden) return false;
+    return seen.visible == VW::kVisible || seen.owned;
+}
+
+// The all-users guard (issue #255): a protected app that the batch would leave hidden for every user of
+// the plan keeps all its rows as they are. Its hide rows leave desired and observed, and its title ID
+// goes to refused. A user outside the batch counts with the row it holds now.
+inline bool GuardProtected(Store& store, const std::vector<std::string>& users,
+                           std::vector<Desired>& desired, std::vector<Observed>& observed,
+                           std::vector<std::string>& refused) {
+    std::vector<std::string> titles;
+    for (const Desired& want : desired)
+        if (want.visible == VW::kHidden && VisibilityPlan::IsProtected(want.title_id) &&
+            std::find(titles.begin(), titles.end(), want.title_id) == titles.end())
+            titles.push_back(want.title_id);
+    for (const std::string& title : titles) {
+        std::vector<std::string> everyone = users;
+        for (const Desired& want : desired)
+            if (want.title_id == title && std::find(everyone.begin(), everyone.end(), want.suffix) == everyone.end())
+                everyone.push_back(want.suffix);
+        bool visible = false;
+        for (const std::string& user : everyone) {
+            bool in_batch = false;
+            for (std::size_t i = 0; i < desired.size(); ++i) {
+                if (desired[i].title_id != title || desired[i].suffix != user) continue;
+                in_batch = true;
+                if (EndsVisible(desired[i], observed[i])) visible = true;
+            }
+            if (in_batch) continue;
+            Observed seen;
+            if (!store.Observe(user, title, seen)) return false;
+            if (seen.rows == 1 && seen.visible == VW::kVisible) visible = true;
+        }
+        if (visible) continue;
+        refused.push_back(title);
+        std::vector<Desired> kept_desired;
+        std::vector<Observed> kept_observed;
+        for (std::size_t i = 0; i < desired.size(); ++i) {
+            if (desired[i].title_id == title && desired[i].visible == VW::kHidden) continue;
+            kept_desired.push_back(desired[i]);
+            kept_observed.push_back(observed[i]);
+        }
+        desired = std::move(kept_desired);
+        observed = std::move(kept_observed);
+    }
+    return true;
+}
+
+} // namespace detail
+
+// With protected_follow on (EDEN_VISIBILITY_PROTECTED_FOLLOW, issue #255), the batch accepts the protected
+// app behind the all-users guard. users lists every console user of the plan.
+inline BatchReport ApplyBatch(Store& store, const BatchInput& input, bool protected_follow = false,
+                              const std::vector<std::string>& users = {}) {
     BatchReport report;
     report.operation = input.operation;
     if (store.SentinelPresent()) {
@@ -437,7 +504,13 @@ inline BatchReport ApplyBatch(Store& store, const BatchInput& input) {
         report.result = Result::observe_failed;
         return report;
     }
-    const PlanResult plan = PlanChanges(input.desired, observed);
+    std::vector<Desired> desired = input.desired;
+    if (protected_follow &&
+        !detail::GuardProtected(store, users, desired, observed, report.protected_refused)) {
+        report.result = Result::observe_failed;
+        return report;
+    }
+    const PlanResult plan = PlanChanges(desired, observed, protected_follow);
     if (!plan.conflicts.empty()) {
         report.result = Result::conflict;
         report.conflicts = plan.conflicts;
@@ -577,12 +650,17 @@ struct OnceReport {
     std::size_t unlisted_hidden = 0;
 };
 
-inline std::vector<Desired> DesiredFromPlans(const std::vector<VisibilityPlan::UserPlan>& plans) {
+// A protected app enters the batch only with protected_follow on and a row that follows the matrix
+// (issue #255).
+inline std::vector<Desired> DesiredFromPlans(const std::vector<VisibilityPlan::UserPlan>& plans,
+                                             bool protected_follow = false) {
     std::vector<Desired> desired;
     for (const VisibilityPlan::UserPlan& plan : plans) {
         if (plan.baseline) continue;
         for (const VisibilityPlan::PlanRow& row : plan.rows) {
-            if (row.action == VisibilityPlan::Action::untouched || VisibilityPlan::IsProtected(row.title_id))
+            if (row.action == VisibilityPlan::Action::untouched) continue;
+            if (VisibilityPlan::IsProtected(row.title_id) &&
+                (!protected_follow || row.reason == VisibilityPlan::kProtectedReason))
                 continue;
             desired.push_back({plan.user_id, row.title_id,
                                row.action == VisibilityPlan::Action::visible ? VW::kVisible : VW::kHidden});
@@ -597,7 +675,8 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
                             const VisibilityPlan::Mapping& mapping,
                             const std::vector<std::string>& console_users, const std::string& database,
                             const std::string& operation, bool enabled, Gate* gate = nullptr,
-                            const std::vector<std::string>& unlisted_users = {}) {
+                            const std::vector<std::string>& unlisted_users = {},
+                            bool protected_follow = false) {
     OnceReport report;
     if (!enabled) {
         report.batch.result = Result::disabled;
@@ -615,7 +694,7 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
     report.cached = true;
     report.generation = activation.matrix.revision;
     std::vector<VisibilityPlan::UserPlan> plans =
-        VisibilityPlan::Plan(mapping, activation.matrix, console_users);
+        VisibilityPlan::Plan(mapping, activation.matrix, console_users, protected_follow);
     if (!unlisted_users.empty()) {
         VisibilityPlan::UnlistedTitles titles;
         for (const std::string& user : unlisted_users) {
@@ -624,15 +703,19 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
                 return report;
             }
         }
+        // HideUnlisted never touches a protected app, so with protected_follow on a protected app keeps
+        // its sheet row and is never "unlisted" (issues #255 and #256).
         VisibilityPlan::HideUnlisted(plans, mapping, titles);
         for (const VisibilityPlan::UserPlan& plan : plans)
             for (const VisibilityPlan::PlanRow& row : plan.rows)
                 if (row.reason == VisibilityPlan::kUnlistedReason) ++report.unlisted_hidden;
     }
-    std::vector<Desired> desired = DesiredFromPlans(plans);
+    std::vector<Desired> desired = DesiredFromPlans(plans, protected_follow);
     if (gate != nullptr) gate->Activated(activation.matrix.revision);
     if (gate != nullptr) desired = gate->Admit(desired);
-    report.batch = ApplyBatch(store, BatchInput{database, operation, desired});
+    std::vector<std::string> users;
+    for (const VisibilityPlan::UserPlan& plan : plans) users.push_back(plan.user_id);
+    report.batch = ApplyBatch(store, BatchInput{database, operation, desired}, protected_follow, users);
     if (gate != nullptr) gate->Record(report.batch);
     return report;
 }
