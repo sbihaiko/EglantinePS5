@@ -11,6 +11,7 @@
 #include "audio_in_capture.h"
 #include "audio_out_init.h"
 #include "audio_stream_ready.h"
+#include "audio_window.h"
 
 extern "C" {
 std::int32_t sceKernelLoadStartModule(const char*, std::size_t, const void*, std::uint32_t, void*,
@@ -34,6 +35,12 @@ bool SysMixReadySwitch() {
 // EDEN_PS5_MIC is read once per process, before the first input stream opens.
 bool CaptureSwitch() {
     static const bool enabled = AudioIn::CaptureEnabled(std::getenv(AudioIn::kSwitch));
+    return enabled;
+}
+
+// EDEN_AUDIO_WINDOW is read once per process, before the first AudioOut worker starts.
+bool AudioWindowSwitch() {
+    static const bool enabled = AudioWindow::SwitchEnabled(std::getenv(AudioWindow::kSwitch));
     return enabled;
 }
 
@@ -202,13 +209,18 @@ AudioStream::AudioStream(Core::System& system, u32 channels, const std::string& 
     try {
         worker = std::jthread([this](std::stop_token stop) {
             std::array<s16, kAudioOutGrain * 2> block{};
+            const bool window_enabled = AudioWindowSwitch();
+            AudioWindow::Window window = AudioWindow::Open(AudioWindow::MonotonicNs());
+            const std::uint64_t late_gap_ns = AudioWindow::LateGapNs(kAudioOutGrain, kAudioOutRate);
             std::unique_lock lock(mutex);
             while (!stop.stop_requested()) {
                 if (!wake.wait(lock, stop, [this] { return !IsPaused(); })) break;
+                const bool queue_empty = GetQueueSize() == 0;
                 ProcessAudioOutAndRender(block, kAudioOutGrain);
                 // AudioOut paces complete 256-frame, 48 kHz stereo blocks.
                 in_flight = true;
                 lock.unlock();
+                const std::uint64_t call_ns = window_enabled ? AudioWindow::MonotonicNs() : 0;
                 const int result = sceAudioOutOutput(handle, block.data());
                 lock.lock();
                 in_flight = false;
@@ -220,8 +232,20 @@ AudioStream::AudioStream(Core::System& system, u32 channels, const std::string& 
                     break;
                 }
                 output_frames += kAudioOutGrain;
+                std::size_t nonzero = 0;
                 for (std::size_t frame = 0; frame < kAudioOutGrain; ++frame)
-                    nonzero_frames += block[frame * 2] != 0 || block[frame * 2 + 1] != 0;
+                    nonzero += block[frame * 2] != 0 || block[frame * 2 + 1] != 0;
+                nonzero_frames += nonzero;
+                if (window_enabled) {
+                    AudioWindow::Record(window, call_ns, queue_empty, kAudioOutGrain - nonzero,
+                                        late_gap_ns);
+                    if (AudioWindow::Due(window, call_ns)) {
+                        char line[256];
+                        AudioWindow::Format(line, sizeof(line), window, call_ns);
+                        std::fputs(line, stderr);
+                        window = AudioWindow::Next(window, call_ns);
+                    }
+                }
             }
         });
     } catch (...) {
