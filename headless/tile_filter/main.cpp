@@ -196,11 +196,8 @@ int RunSyncMode(const char* elf_path, bool watch)
                      Eden::TileFilter::kCacheSwitch);
         return 1;
     }
-    const char* const catalog_path = std::getenv(Eden::TileFilter::kCatalogSwitch);
     Eden::VisibilityScan::Catalog catalog;
-    std::string catalog_text;
-    if (catalog_path == nullptr || !Eden::TileFilter::ReadText(catalog_path, catalog_text) ||
-        !Eden::VisibilityScan::ParseCatalog(catalog_text, catalog)) {
+    if (!Eden::TileFilter::LoadCatalog(std::getenv(Eden::TileFilter::kCatalogSwitch), catalog)) {
         std::fprintf(stderr, "tile-filter: %s refused: catalog unreadable\n", name);
         return 1;
     }

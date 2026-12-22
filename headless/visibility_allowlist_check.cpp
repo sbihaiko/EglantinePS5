@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host check of the fixed title allowlist (spec #195, issue #243): the single-tile write, the catalog
 // and apply-once accept an allowlisted title ID outside PPSA and CUSA only when the switch is on. Every
-// other ID stays refused with bad_title, and a protected app stays visible. No console is needed.
+// other ID stays refused with bad_title, and a protected app stays visible. sync and watch load the
+// catalog with the same switch (issue #248). No console is needed.
+#include "tile_filter/plan_inputs.h"
 #include "visibility_apply.h"
 #include "visibility_matrix.h"
 #include "visibility_plan.h"
@@ -9,6 +11,7 @@
 #include "visibility_write.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -19,6 +22,7 @@ namespace VM = Eden::VisibilityMatrix;
 namespace VP = Eden::VisibilityPlan;
 namespace VS = Eden::VisibilityScan;
 namespace VW = Eden::VisibilityWrite;
+namespace TF = Eden::TileFilter;
 
 namespace {
 
@@ -133,6 +137,46 @@ void CheckCatalogAndPlan() {
     Expect(protected_visible, "the protected app stays visible whatever the matrix says");
 }
 
+// sync and watch (issue #248) load the catalog through LoadCatalog. With the switch on, an
+// allowlisted native line is read and its row is planned. With the switch off, the catalog stays refused.
+void CheckSyncCatalog() {
+    const std::string path = "allowlist-sync-catalog.txt";
+    std::FILE* file = std::fopen(path.c_str(), "wb");
+    const std::string text = "user alice\nuser bob\nnative orbit-store ORBT00001\n";
+    Expect(file != nullptr && std::fwrite(text.data(), 1, text.size(), file) == text.size() &&
+               std::fclose(file) == 0,
+           "the sync catalog fixture is written");
+
+    setenv(VP::kAllowlistSwitch, "1", 1);
+    VS::Catalog catalog;
+    const bool loaded = TF::LoadCatalog(path.c_str(), catalog);
+    Expect(loaded && catalog.natives.size() == 1,
+           "sync reads an allowlisted catalog line with the switch on");
+    const VM::Result matrix = VM::Parse(kMatrix);
+    const VP::Mapping mapping = TF::MapMatrix(catalog, matrix.matrix, true, "allowlist-sync-no-forwarders");
+    const std::vector<VP::UserPlan> plans = VP::Plan(mapping, matrix.matrix, catalog.users);
+    bool planned = false;
+    for (const VP::UserPlan& plan : plans)
+        for (const VP::PlanRow& row : plan.rows)
+            if (plan.user_id == "bob" && row.title_id == "ORBT00001" && row.action == VP::Action::hidden)
+                planned = true;
+    Expect(planned, "sync plans the allowlisted row with the switch on");
+
+    for (const char* off : {"0", ""}) {
+        setenv(VP::kAllowlistSwitch, off, 1);
+        VS::Catalog refused;
+        Expect(!TF::LoadCatalog(path.c_str(), refused),
+               "sync refuses an allowlisted catalog line with the switch off");
+    }
+    unsetenv(VP::kAllowlistSwitch);
+    VS::Catalog unset;
+    Expect(!TF::LoadCatalog(path.c_str(), unset),
+           "sync refuses an allowlisted catalog line with the switch unset");
+    VS::Catalog plain;
+    Expect(TF::LoadCatalog(nullptr, plain) == false, "sync refuses an unset catalog path");
+    std::remove(path.c_str());
+}
+
 void CheckApplyOnce() {
     const std::vector<VA::Desired> desired = {
         {"user1", "ORBT00001", VW::kHidden},
@@ -171,6 +215,7 @@ int main() {
     CheckSingleWrite();
     CheckJournal();
     CheckCatalogAndPlan();
+    CheckSyncCatalog();
     CheckApplyOnce();
     if (failures != 0) {
         std::printf("%d check(s) failed\n", failures);

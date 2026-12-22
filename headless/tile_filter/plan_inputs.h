@@ -11,6 +11,7 @@
 #include <dirent.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,6 +42,13 @@ inline std::vector<VisibilityPlan::TileRecord> ScanForwarders(const std::string&
         return a.title_id != b.title_id ? a.title_id < b.title_id : a.rom < b.rom;
     });
     return tiles;
+}
+
+// Reads and parses the catalog at path for sync and watch (issue #248). False when the path is unset,
+// unreadable or the catalog is rejected.
+inline bool LoadCatalog(const char* path, VisibilityScan::Catalog& out) {
+    std::string text;
+    return path != nullptr && ReadText(path, text) && VisibilityScan::ParseCatalog(text, out);
 }
 
 // Maps each game of the matrix to a forwarder tile. The catalog gives each game its ROM. Native
