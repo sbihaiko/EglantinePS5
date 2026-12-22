@@ -59,6 +59,11 @@ inline constexpr const char* kApplySentinelFile = "apply-disabled";
 inline constexpr const char* kApplyLockFile = "apply.lock";
 inline constexpr const char* kApplyLogFile = "apply.log";
 inline constexpr const char* kApplySnapshotPrefix = "apply-snapshot-";
+// The ownership ledger (issue #251) is read and written only when EDEN_VISIBILITY_OWNERSHIP is on, read
+// once at start. Off, the batch only hides, as before. On, a committed batch records each row it hid,
+// and a later matrix may show such a row again.
+inline constexpr const char* kOwnershipSwitch = "EDEN_VISIBILITY_OWNERSHIP";
+inline constexpr const char* kApplyOwnedFile = "apply-owned.txt";
 // EDEN_TILE_FILTER=sync (issue #240) fetches the sheet export once with the fetch switches above, then
 // runs apply-once on the fetched or the cached matrix. It runs only when EDEN_VISIBILITY_APPLY is 1.
 inline constexpr const char* kSyncMode = "sync";

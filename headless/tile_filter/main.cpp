@@ -87,6 +87,8 @@ Eden::TileFilter::ApplyOptions ApplyOptionsFromEnv()
                              : Eden::TileFilter::kDefaultOutputDir;
     options.cache_path = cache != nullptr ? cache : "";
     options.matrix_path = matrix != nullptr ? matrix : "";
+    options.ownership =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kOwnershipSwitch));
     return options;
 }
 

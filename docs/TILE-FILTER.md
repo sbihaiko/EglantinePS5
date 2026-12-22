@@ -58,6 +58,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_JOURNAL_RETIRE` | yes | unset (off) | unset, empty or `0`: a successful restore leaves the journal in place; any other value: a successful restore renames `visibility-write.journal` to `visibility-write.journal.retired` (issue #215) |
 | `EDEN_VISIBILITY_DB_IDENTITY` | yes | unset (off) | unset, empty or `0`: the write records no database identity; any other value: the write records the device and inode of the database file in the journal, and a restore refuses a database file with another identity (issue #215) |
 | `EDEN_VISIBILITY_ALLOWLIST` | yes | unset (off) | unset, empty or `0`: only `PPSA` and `CUSA` title IDs are valid; any other value: the single-tile write, `measure`, the catalog `native` lines of `inspect`, `apply-once`, `autoload`, `sync` and `watch` also accept the fixed allowlist `ORBT00001`, `NPXS40075` and `NPXS40047` (issue #243) |
+| `EDEN_VISIBILITY_OWNERSHIP` | yes | unset (off) | unset, empty or `0`: `apply-once`, `sync`, `watch` and `autoload` only hide, and no command reads or writes the ownership ledger; any other value: the batch reads and writes `apply-owned.txt`, and a matrix may show again a row that the filter hid (issue #251) |
 | `EDEN_VISIBILITY_AUTOLOAD` | yes | unset (off) | unset, empty or `0`: `autoload` does nothing and exits `0`; any other value, with `EDEN_VISIBILITY_APPLY` on: `autoload` runs apply-once behind the start gate (issue #216) |
 | `EDEN_VISIBILITY_AUTOLOAD_RETRIES` | yes | `3` | whole number from `1` to `10`: the number of failed starts in a row after which `autoload` stops starting; unset or empty is `3`; any other value refuses the run with exit 2 |
 
@@ -264,8 +265,9 @@ The writer measurement (issue #237) uses this write and restore. Its procedure a
 
 **Current status.** The pure logic exists in `headless/visibility_apply.h`, and the host check
 `headless/visibility_apply_check.cpp` passes. The console adapter exists in `headless/tile_filter/apply_once.cpp`.
-Its host check is `headless/visibility_apply_adapter_check.cpp`. The ownership ledger does not exist yet, so
-`owned` stays false and the batch only hides. No console session has run the batch.
+Its host check is `headless/visibility_apply_adapter_check.cpp`. The ownership ledger (issue #251) sets
+`owned` when `EDEN_VISIBILITY_OWNERSHIP` is on. With the switch off, `owned` stays false and the batch only
+hides. No console session has run the ledger.
 
 The adapter reads these switches once at start. All of them are off by default.
 
@@ -282,6 +284,7 @@ The adapter reads these switches once at start. All of them are off by default.
 | `EDEN_VISIBILITY_CSV` | The cache path. The validated matrix is written here. |
 | `EDEN_TILE_FILTER_OPERATION` | The operation id that `restore` sets back. |
 | `EDEN_VISIBILITY_ALLOWLIST` | Set to `1` to let catalog `native` lines name the fixed allowlist (issue #243). |
+| `EDEN_VISIBILITY_OWNERSHIP` | Set to `1` to read and write the ownership ledger `apply-owned.txt` (issue #251). |
 
 `apply-once` runs in this order:
 
@@ -295,9 +298,36 @@ The adapter reads these switches once at start. All of them are off by default.
 8. It takes a snapshot, then writes the recovery record `eglantineps5-tile-filter-batch 1`.
 9. It runs one transaction. It revalidates the rows, changes each row by its old value, then commits.
 10. It verifies every row after the commit. A mismatch aborts the batch.
-11. It checks that the journal mode did not change.
+11. With `EDEN_VISIBILITY_OWNERSHIP` on, it writes the ownership ledger before it returns.
+12. It checks that the journal mode did not change.
 
-The line `TILE_FILTER apply result=<result> revision=<n> changes=<count> noop=<yes|no> snapshot=<path>`
+### Ownership ledger (issue #251)
+
+The ledger `apply-owned.txt` in the output directory lists the rows that a committed batch of this filter
+changed from visible to hidden. The file starts with the line `eglantineps5-tile-filter-owned 1`. Then it
+holds one sorted `<suffix>|<title_id>` row per line, and it ends with the line `end`. The batch writes it
+with the same durability as the recovery record: a temporary file, `fsync`, a rename, then an `fsync` of
+the directory.
+
+- The batch reads the ledger after it takes the write lock.
+- `Observe` reports `owned=true` only for a row that the ledger holds and that is hidden now.
+- A matrix that shows an owned row makes the batch set it to `visible=1`. The recovery record journals the change like any other change.
+- After the commit and the verify, the batch adds each row it hid and drops each row it showed.
+- A row hidden by another writer is not in the ledger, so the batch never shows it (#215).
+- `restore <operation>` and `restore --all` drop every row of the restored record from the ledger. This includes a row that already held its old value.
+- A missing or corrupt ledger counts as empty, so the batch only hides. The next committed batch replaces a corrupt ledger with its own rows.
+- A failed ledger write after the commit gives `result=ledger_failed`. The rows stay committed, and the recovery record still covers them.
+- With the switch off, no command reads or writes the ledger. A restore with the switch off leaves the ledger as it is.
+
+`sync`, `watch`, its reconcile tick and `autoload` run apply-once, so they use the ledger when the switch
+is on. A row that the filter shows leaves the ledger. When another writer hides it again, the reconcile
+tick does not show it again.
+
+The apply, restore and restore-all lines end with the field `ownership=<state>`. The state is `off` with
+the switch off, `missing` when the file does not exist, `ok` when it parses, `corrupt` when it does not
+parse, and `unread` when the command stopped before the write lock.
+
+The line `TILE_FILTER apply result=<result> revision=<n> changes=<count> noop=<yes|no> snapshot=<path> ownership=<state>`
 reports the matrix revision as `<n>`. The payload derives `<n>` from the document content (#247): it is
 the 64-bit FNV-1a hash of the canonical matrix identity (the user IDs, then each game key, system and
 cell row), printed as an unsigned 64-bit decimal number (0 to 18446744073709551615, never 0). Do
@@ -323,9 +353,9 @@ Provisional decisions, not yet confirmed by the owner:
 - `restore` covers only the last recorded batch.
 - Snapshots are not pruned yet. Two batches in the same second share one snapshot file name.
 - The operation id is `apply-<epoch>`.
-- `restore --all` sets a row back to its recorded value. The batch records `from=1` for every row it hides, so a row first seen after a registration returns to `visible=1`. A row with `from=0` comes only from the ownership ledger, which does not exist yet.
+- `restore --all` sets a row back to its recorded value. The batch records `from=1` for every row it hides, so a row first seen after a registration returns to `visible=1`. A row with `from=0` comes only from a show of an owned row (issue #251).
 
-Open parts of #211: the ownership ledger that sets `owned`, and the console run.
+Open part of #211: the console run.
 
 ## Sync from the sheet (issue #240)
 

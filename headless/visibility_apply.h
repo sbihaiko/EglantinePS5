@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,6 +22,7 @@ namespace Eden::VisibilityApply {
 namespace VW = Eden::VisibilityWrite;
 
 inline constexpr const char* kBatchHeader = "eglantineps5-tile-filter-batch 1";
+inline constexpr const char* kOwnedHeader = "eglantineps5-tile-filter-owned 1";
 inline constexpr int kLockTimeoutMs = 3000;
 inline constexpr std::uint64_t kFreeSpaceMarginBytes = 1024 * 1024;
 inline constexpr std::size_t kKeepSnapshots = 8;
@@ -79,7 +81,13 @@ enum class Result {
     verify_failed,
     journal_mode_changed,
     database_replaced,
+    // Issue #251: the rows committed, but the ownership ledger write failed.
+    ledger_failed,
 };
+
+// The ownership ledger (issue #251): the "<suffix>|<title_id>" rows that a committed batch of this
+// filter changed from visible to hidden. A set keeps the rows sorted and unique.
+using OwnedRows = std::set<std::string>;
 
 struct BatchJournal {
     std::string database;
@@ -106,6 +114,9 @@ public:
     virtual bool Commit() = 0;
     virtual void Rollback() = 0;
     virtual std::string Identity() { return {}; }
+    // Called after a committed and verified batch (restore=false) or restore (restore=true), before it
+    // returns. A store without the ownership ledger keeps nothing (issue #251).
+    virtual bool UpdateOwned(const std::vector<Change>& /*changes*/, bool /*restore*/) { return true; }
 };
 
 namespace detail {
@@ -230,6 +241,59 @@ inline bool ParseBatch(std::string_view text, BatchJournal& journal) {
     if (parsed.changes.empty()) return false;
     journal = std::move(parsed);
     return true;
+}
+
+inline std::string OwnedKey(std::string_view suffix, std::string_view title_id) {
+    return std::string(suffix) + "|" + std::string(title_id);
+}
+
+inline std::string SerializeOwned(const OwnedRows& rows) {
+    std::string text = std::string(kOwnedHeader) + "\n";
+    for (const std::string& row : rows) text += row + "\n";
+    text += "end\n";
+    return text;
+}
+
+// False for a torn or corrupt ledger; rows is then empty, so the batch only hides.
+inline bool ParseOwned(std::string_view text, OwnedRows& rows) {
+    rows.clear();
+    OwnedRows parsed;
+    std::vector<std::string_view> lines;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) return false;
+        lines.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    if (lines.size() < 2 || lines.front() != kOwnedHeader || lines.back() != "end") return false;
+    for (std::size_t i = 1; i + 1 < lines.size(); ++i) {
+        const std::string_view line = lines[i];
+        const std::size_t bar = line.find('|');
+        if (bar == std::string_view::npos || line.find('|', bar + 1) != std::string_view::npos) return false;
+        VW::Target target;
+        if (VW::ValidateTarget(line.substr(0, bar), line.substr(bar + 1), target, true) !=
+            VW::TargetError::none)
+            return false;
+        parsed.insert(OwnedKey(target.suffix, target.title_id));
+    }
+    rows = std::move(parsed);
+    return true;
+}
+
+// A row is owned only when the ledger holds it and it is the one row, hidden now.
+inline bool IsOwned(const OwnedRows& rows, std::string_view suffix, std::string_view title_id,
+                    int row_count, int visible) {
+    return row_count == 1 && visible == VW::kHidden && rows.count(OwnedKey(suffix, title_id)) == 1;
+}
+
+// A batch adds each row it hid and drops each row it showed. A restore drops every row it names.
+inline void RecordOwned(OwnedRows& rows, const std::vector<Change>& changes, bool restore) {
+    for (const Change& change : changes) {
+        const std::string key = OwnedKey(change.suffix, change.title_id);
+        if (!restore && change.from == VW::kVisible && change.to == VW::kHidden) rows.insert(key);
+        else rows.erase(key);
+    }
 }
 
 inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::vector<Observed>& observed) {
@@ -402,6 +466,10 @@ inline BatchReport ApplyBatch(Store& store, const BatchInput& input) {
     report.result = Transact(store, observed, plan.changes);
     if (report.result != Result::ok) return report;
     report.changes = plan.changes;
+    if (!store.UpdateOwned(plan.changes, false)) {
+        report.result = Result::ledger_failed;
+        return report;
+    }
     std::string mode_after;
     if (!store.JournalMode(mode_after)) report.result = Result::verify_failed;
     else if (mode_after != mode_before) report.result = Result::journal_mode_changed;
@@ -431,8 +499,9 @@ inline BatchReport RestoreOperation(Store& store, const BatchJournal& journal) {
         report.conflicts = plan.conflicts;
         return report;
     }
+    // A row already back at its old value is no longer the filter's, so the restore drops it too.
     if (plan.changes.empty()) {
-        report.result = Result::ok;
+        report.result = store.UpdateOwned(journal.changes, true) ? Result::ok : Result::ledger_failed;
         report.noop = true;
         return report;
     }
@@ -442,6 +511,8 @@ inline BatchReport RestoreOperation(Store& store, const BatchJournal& journal) {
     }
     report.result = Transact(store, observed, plan.changes);
     report.changes = plan.changes;
+    if (report.result == Result::ok && !store.UpdateOwned(journal.changes, true))
+        report.result = Result::ledger_failed;
     return report;
 }
 

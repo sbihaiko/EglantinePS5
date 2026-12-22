@@ -76,15 +76,16 @@ const char* ResultName(VA::Result result) {
     case VA::Result::verify_failed: return "verify_failed";
     case VA::Result::journal_mode_changed: return "journal_mode_changed";
     case VA::Result::database_replaced: return "database_replaced";
+    case VA::Result::ledger_failed: return "ledger_failed";
     }
     return "unknown";
 }
 
 class ApplyStore final : public VA::Store {
 public:
-    ApplyStore(std::string database, std::string output_dir, std::string cache_path)
+    ApplyStore(std::string database, std::string output_dir, std::string cache_path, bool ownership = false)
         : database_(std::move(database)), output_dir_(std::move(output_dir)),
-          cache_path_(std::move(cache_path)) {}
+          cache_path_(std::move(cache_path)), ownership_(ownership) {}
 
     ~ApplyStore() override {
         ReleaseLock();
@@ -112,8 +113,10 @@ public:
             struct flock lock {};
             lock.l_type = F_WRLCK;
             lock.l_whence = SEEK_SET;
-            if (fcntl(lock_fd_, F_SETLK, &lock) == 0)
+            if (fcntl(lock_fd_, F_SETLK, &lock) == 0) {
+                LoadOwned();
                 return true;
+            }
             if ((errno != EAGAIN && errno != EACCES) || waited_ms >= timeout_ms)
                 break;
             sqlite3_sleep(kLockPollMs);
@@ -176,6 +179,8 @@ public:
             return false;
         observed.rows = static_cast<int>(values.size());
         observed.visible = values.size() == 1 ? values[0] : -1;
+        observed.owned = ownership_ && VA::IsOwned(owned_, target.suffix, target.title_id, observed.rows,
+                                                   observed.visible);
         return true;
     }
 
@@ -221,10 +226,37 @@ public:
 
     std::string Identity() override { return FileIdentity(database_); }
 
+    // Written with the same durability as the recovery record. A corrupt ledger was read as empty, so
+    // this write replaces it with the rows of this batch.
+    bool UpdateOwned(const std::vector<VA::Change>& changes, bool restore) override {
+        if (!ownership_)
+            return true;
+        VA::RecordOwned(owned_, changes, restore);
+        return WriteDurable(Join(output_dir_, kApplyOwnedFile), VA::SerializeOwned(owned_));
+    }
+
+    // off, unread (the lock was not taken), missing, ok or corrupt.
+    const char* OwnershipState() const { return ownership_ ? owned_state_ : "off"; }
+
 private:
+    // Read under the lock. A missing or corrupt ledger counts as empty.
+    void LoadOwned() {
+        owned_.clear();
+        if (!ownership_)
+            return;
+        std::string text;
+        if (!ReadText(Join(output_dir_, kApplyOwnedFile), text))
+            owned_state_ = "missing";
+        else
+            owned_state_ = VA::ParseOwned(text, owned_) ? "ok" : "corrupt";
+    }
+
     std::string database_;
     std::string output_dir_;
     std::string cache_path_;
+    bool ownership_ = false;
+    VA::OwnedRows owned_;
+    const char* owned_state_ = "unread";
     sqlite3* db_ = nullptr;
     int lock_fd_ = -1;
 };
@@ -236,7 +268,7 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     std::vector<std::string> lines;
     lines.push_back("TILE_FILTER apply operation=" + options.operation +
                     " database=" + options.database_path);
-    ApplyStore store(options.database_path, options.output_dir, options.cache_path);
+    ApplyStore store(options.database_path, options.output_dir, options.cache_path, options.ownership);
     if (store.SentinelPresent()) {
         lines.push_back("TILE_FILTER apply result=stopped_by_sentinel");
         Report(options, lines);
@@ -271,7 +303,8 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     lines.push_back(std::string("TILE_FILTER apply result=") + ResultName(report.batch.result) +
                     " revision=" + std::to_string(report.generation) +
                     " changes=" + std::to_string(report.batch.changes.size()) +
-                    " noop=" + (report.batch.noop ? "yes" : "no") + " snapshot=" + report.batch.snapshot);
+                    " noop=" + (report.batch.noop ? "yes" : "no") + " snapshot=" + report.batch.snapshot +
+                    " ownership=" + store.OwnershipState());
     for (const VA::ConflictRow& row : report.batch.conflicts)
         lines.push_back("TILE_FILTER apply conflict=" + row.suffix + "|" + row.title_id + "|" +
                         VA::ConflictName(row.conflict));
@@ -346,7 +379,7 @@ int RunApplyRestore(const ApplyOptions& options, const std::string& operation) {
     }
     lines.push_back("TILE_FILTER restore operation=" + journal.operation +
                     " database=" + journal.database);
-    ApplyStore store(journal.database, options.output_dir, options.cache_path);
+    ApplyStore store(journal.database, options.output_dir, options.cache_path, options.ownership);
     if (!store.Open()) {
         lines.push_back("TILE_FILTER restore result=open_failed");
         Report(options, lines);
@@ -355,7 +388,7 @@ int RunApplyRestore(const ApplyOptions& options, const std::string& operation) {
     const VA::BatchReport report = VA::RestoreOperation(store, journal);
     lines.push_back(std::string("TILE_FILTER restore result=") + ResultName(report.result) +
                     " changes=" + std::to_string(report.changes.size()) +
-                    " noop=" + (report.noop ? "yes" : "no"));
+                    " noop=" + (report.noop ? "yes" : "no") + " ownership=" + store.OwnershipState());
     for (const VA::ConflictRow& row : report.conflicts)
         lines.push_back("TILE_FILTER restore conflict=" + row.suffix + "|" + row.title_id + "|" +
                         VA::ConflictName(row.conflict));
@@ -384,7 +417,7 @@ int RunRestoreAll(const ApplyOptions& options) {
             Report(options, lines);
             return 1;
         }
-        ApplyStore store(journal.database, options.output_dir, options.cache_path);
+        ApplyStore store(journal.database, options.output_dir, options.cache_path, options.ownership);
         if (!store.Open()) {
             lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=open_failed");
             Report(options, lines);
@@ -392,7 +425,8 @@ int RunRestoreAll(const ApplyOptions& options) {
         }
         const VA::BatchReport report = VA::RestoreOperation(store, journal);
         lines.push_back("TILE_FILTER restore-all operation=" + *operation + " result=" +
-                        ResultName(report.result) + " changes=" + std::to_string(report.changes.size()));
+                        ResultName(report.result) + " changes=" + std::to_string(report.changes.size()) +
+                        " ownership=" + store.OwnershipState());
         for (const VA::ConflictRow& row : report.conflicts)
             lines.push_back("TILE_FILTER restore-all conflict=" + row.suffix + "|" + row.title_id + "|" +
                             VA::ConflictName(row.conflict));

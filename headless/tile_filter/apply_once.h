@@ -20,6 +20,8 @@ struct ApplyOptions {
     std::string cache_path;
     std::string matrix_path;
     std::string operation;
+    // EDEN_VISIBILITY_OWNERSHIP (issue #251): read and write the ownership ledger kApplyOwnedFile.
+    bool ownership = false;
 };
 
 // Each command prints its TILE_FILTER lines and appends them to the apply log. Each returns 0 on success.
