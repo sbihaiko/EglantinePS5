@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Autoload rollout of the tile filter payload (spec #195, issue #216).
+"""Autoload rollout of the tile filter payload (spec #195, issues #216 and #252).
 
 Edits local copies of the console's autoload.txt and env.txt. It never connects to the console:
 the owner pulls both files over FTP, runs this tool and pushes them back.
@@ -9,6 +9,9 @@ the owner pulls both files over FTP, runs this tool and pushes them back.
            EDEN_TILE_FILTER=autoload, EDEN_VISIBILITY_AUTOLOAD=1 and EDEN_VISIBILITY_APPLY=1.
   disable  removes the payload line from autoload.txt and writes EDEN_VISIBILITY_AUTOLOAD=0.
            EDEN_VISIBILITY_APPLY stays as it is.
+
+enable --watch also writes EDEN_VISIBILITY_AUTOLOAD_WATCH=1: the start runs watch mode instead of one
+apply-once. enable --no-watch writes EDEN_VISIBILITY_AUTOLOAD_WATCH=0. Without either, the switch stays.
 
 --check writes nothing and exits 1 when a file would change.
 """
@@ -26,9 +29,13 @@ ENABLE_SWITCHES = (
     ("EDEN_VISIBILITY_APPLY", "1"),
 )
 RETRIES_SWITCH = "EDEN_VISIBILITY_AUTOLOAD_RETRIES"
+WATCH_SWITCH = "EDEN_VISIBILITY_AUTOLOAD_WATCH"
 MAX_RETRIES = 10
 # apply-once needs these files. The tool reports each one that the env file does not set.
 INPUT_SWITCHES = ("EDEN_VISIBILITY_CATALOG", "EDEN_VISIBILITY_MATRIX_FILE", "EDEN_VISIBILITY_CSV")
+# watch mode fetches the sheet instead of reading the matrix file.
+WATCH_INPUT_SWITCHES = ("EDEN_VISIBILITY_CATALOG", "EDEN_VISIBILITY_CSV", "EDEN_TILE_FILTER_FETCH",
+                        "EDEN_TILE_FILTER_SHEET_ID", "EDEN_TILE_FILTER_GID")
 
 
 def split_lines(text):
@@ -92,14 +99,24 @@ def set_env(text, switches):
     return join_lines(lines, newline, trailing)
 
 
-def missing_inputs(text):
+def env_values(text):
     lines, _, _ = split_lines(text)
     values = {}
     for line in lines:
         name = env_name(line)
         if name is not None:
             values[name] = line.split("=", 1)[1]
-    return [name for name in INPUT_SWITCHES if not values.get(name)]
+    return values
+
+
+def watch_on(text):
+    return env_values(text).get(WATCH_SWITCH, "") not in ("", "0")
+
+
+def missing_inputs(text):
+    values = env_values(text)
+    names = WATCH_INPUT_SWITCHES if watch_on(text) else INPUT_SWITCHES
+    return [name for name in names if not values.get(name)]
 
 
 def read(path):
@@ -129,6 +146,8 @@ def plan(args):
         switches = list(ENABLE_SWITCHES)
         if args.retries is not None:
             switches.append((RETRIES_SWITCH, str(args.retries)))
+        if args.watch is not None:
+            switches.append((WATCH_SWITCH, "1" if args.watch else "0"))
         new_autoload = add_autoload_line(autoload_text, args.elf, args.before)
         new_env = set_env(env_text, switches)
     else:
@@ -147,6 +166,8 @@ def parse_args(argv):
                         help="insert the payload line before this entry when it exists")
     parser.add_argument("--retries", type=int, default=None,
                         help=f"write {RETRIES_SWITCH} (1 to {MAX_RETRIES})")
+    parser.add_argument("--watch", action=argparse.BooleanOptionalAction, default=None,
+                        help=f"write {WATCH_SWITCH}=1 (--no-watch writes 0)")
     parser.add_argument("--check", action="store_true", help="write nothing; exit 1 on a change")
     args = parser.parse_args(argv)
     if args.retries is not None and not 1 <= args.retries <= MAX_RETRIES:
@@ -170,7 +191,8 @@ def main(argv=None):
             write(path, new)
     if args.command == "enable":
         for name in missing_inputs(changes[1][2]):
-            print(f"warning: {args.env} does not set {name}; apply-once needs it", file=sys.stderr)
+            mode = "watch" if watch_on(changes[1][2]) else "apply-once"
+            print(f"warning: {args.env} does not set {name}; {mode} needs it", file=sys.stderr)
     return 1 if args.check and changed else 0
 
 

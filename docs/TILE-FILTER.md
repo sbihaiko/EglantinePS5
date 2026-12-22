@@ -60,6 +60,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_ALLOWLIST` | yes | unset (off) | unset, empty or `0`: only `PPSA` and `CUSA` title IDs are valid; any other value: the single-tile write, `measure`, the catalog `native` lines of `inspect`, `apply-once`, `autoload`, `sync` and `watch` also accept the fixed allowlist `ORBT00001`, `NPXS40075` and `NPXS40047` (issue #243) |
 | `EDEN_VISIBILITY_OWNERSHIP` | yes | unset (off) | unset, empty or `0`: `apply-once`, `sync`, `watch` and `autoload` only hide, and no command reads or writes the ownership ledger; any other value: the batch reads and writes `apply-owned.txt`, and a matrix may show again a row that the filter hid (issue #251) |
 | `EDEN_VISIBILITY_AUTOLOAD` | yes | unset (off) | unset, empty or `0`: `autoload` does nothing and exits `0`; any other value, with `EDEN_VISIBILITY_APPLY` on: `autoload` runs apply-once behind the start gate (issue #216) |
+| `EDEN_VISIBILITY_AUTOLOAD_WATCH` | yes | unset (off) | unset, empty or `0`: `autoload` runs one apply-once and exits; any other value: after the start gate admits the start, `autoload` runs `watch` with the switches of `env.txt`, and the counter resets on the first good apply (issue #252); the other modes do not read it |
 | `EDEN_VISIBILITY_AUTOLOAD_RETRIES` | yes | `3` | whole number from `1` to `10`: the number of failed starts in a row after which `autoload` stops starting; unset or empty is `3`; any other value refuses the run with exit 2 |
 
 The payload and the restore ELF apply the same `env.txt` files as the app, in the same order, before they
@@ -480,6 +481,9 @@ Provisional decisions, not yet confirmed by the owner:
    `apply.log`. Record the lines on issue #241.
 6. Set `EDEN_TILE_FILTER=0` after the run.
 
+To start the watch at boot, use the autoload start with `EDEN_VISIBILITY_AUTOLOAD_WATCH=1` (see
+"Autoload rollout").
+
 ## Reconcile on a timer (issue #214)
 
 **Current status.** The logic exists in `headless/visibility_reconcile.h`, and the host check
@@ -607,6 +611,29 @@ The start path runs in this order:
 6. It runs apply-once, as `EDEN_TILE_FILTER=apply-once` does.
 7. A run with exit `0` resets the counter to `0`. A failed run keeps the counter.
 
+### Watch start (issue #252)
+
+`EDEN_VISIBILITY_AUTOLOAD_WATCH` is read once at start. Off, which is the default, the start path above
+runs unchanged. On, steps 1 to 5 run unchanged, then the start runs `watch` instead of apply-once:
+
+1. It appends `TILE_FILTER autoload mode=watch` to `autoload.log` after the gate line.
+2. It runs `watch` with the switches of `env.txt`: `EDEN_TILE_FILTER_FETCH`, the sheet ID, the gid,
+   `EDEN_TILE_FILTER_SHEET_ENDPOINT`, `EDEN_VISIBILITY_CATALOG`, `EDEN_VISIBILITY_CSV`,
+   `EDEN_VISIBILITY_OWNERSHIP` and `EDEN_VISIBILITY_RECONCILE`.
+3. The first apply of the watch that exits `0`, a sync step or a reconcile tick, resets the counter to
+   `0`. A later apply does not write the counter again.
+4. A watch that ends before a good apply keeps the counter, so the retry bound still stops a failing
+   start. A `watch` that refuses its switches, for example with `EDEN_TILE_FILTER_FETCH` off, ends with
+   no apply and counts as a failed start.
+5. The sentinel `apply-disabled` prevents the start, and it stops a running watch within about one
+   second, as in `watch` mode. When the watch ends, the start appends the result line.
+
+A crash after the first good apply leaves the counter at `0`, so the next boot starts again.
+
+Assumption, not yet checked on the console: the autoloader passes the ELF path as `argv[0]`. `watch`
+hashes the running ELF through `argv[0]`. Without a readable path, the watch exits `1` before any fetch,
+and the start counts as failed.
+
 The counter and the log `autoload.log` sit in the output directory beside `apply-disabled`. The log has
 one `TILE_FILTER autoload gate=<gate> failed_starts=<n> retries=<n>` line per start. A start that runs
 adds one `TILE_FILTER autoload result=<ok|failed> exit=<code> counter=<reset|reset_failed|kept>` line.
@@ -627,6 +654,10 @@ It never connects to the console.
   `EDEN_VISIBILITY_APPLY=1`. `--retries <n>` also writes `EDEN_VISIBILITY_AUTOLOAD_RETRIES`. It warns
   for each of `EDEN_VISIBILITY_CATALOG`, `EDEN_VISIBILITY_MATRIX_FILE` and `EDEN_VISIBILITY_CSV` that
   the file does not set.
+- `enable --watch` also writes `EDEN_VISIBILITY_AUTOLOAD_WATCH=1`, and `enable --no-watch` writes `0`.
+  Without either option, the switch stays as it is. With the watch on, the tool warns for each of
+  `EDEN_VISIBILITY_CATALOG`, `EDEN_VISIBILITY_CSV`, `EDEN_TILE_FILTER_FETCH`,
+  `EDEN_TILE_FILTER_SHEET_ID` and `EDEN_TILE_FILTER_GID` that the file does not set.
 - `disable` removes the payload line and writes `EDEN_VISIBILITY_AUTOLOAD=0`. `EDEN_VISIBILITY_APPLY`
   stays as it is.
 - `--check` writes nothing and exits `1` when a file would change. A second `enable` changes nothing.
@@ -652,3 +683,6 @@ folder, as the other lines do. The tool therefore writes `tile-filter.elf`, and 
 8. Check that system apps, recovery tools, ShadowMountPlus and the emulator apps stay visible and
    launchable for each user.
 9. To roll back, run the tool with `disable`, push both files and restart.
+10. Watch start (issue #252): run the tool with `enable --watch`, push both files and restart. Check
+    `gate=start` and `mode=watch` in `autoload.log` and `TILE_FILTER watch start` in `apply.log`.
+    Edit the sheet. Check that the edit takes effect within two poll periods.

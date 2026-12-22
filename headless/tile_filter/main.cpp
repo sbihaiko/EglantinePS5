@@ -22,6 +22,7 @@
 #include <cstring>
 #include <ctime>
 #include <time.h>
+#include <functional>
 #include <string>
 
 namespace {
@@ -173,7 +174,8 @@ bool ReadSheetEndpointSwitch(const char* mode, Eden::TileFilter::SheetEndpoint& 
 }
 
 // sync runs one step and exits. watch (issue #241) repeats the step until the sentinel file exists.
-int RunSyncMode(const char* elf_path, bool watch)
+// The autoload watch start (issue #252) passes on_good_apply, which the watch calls after each good apply.
+int RunSyncMode(const char* elf_path, bool watch, const std::function<void()>& on_good_apply = {})
 {
     const char* const name = watch ? Eden::TileFilter::kWatchMode : Eden::TileFilter::kSyncMode;
     // Read once at start, before any work.
@@ -233,15 +235,20 @@ int RunSyncMode(const char* elf_path, bool watch)
         watch_context.sleep_ms = SleepMs;
         watch_context.jitter_seed = static_cast<std::uint64_t>(std::time(nullptr));
         watch_context.reconcile = reconcile;
+        watch_context.on_good_apply = on_good_apply;
         return Eden::TileFilter::RunWatch(watch_context).exit_code;
     }
     Eden::TileFilter::SyncState state;
     return Eden::TileFilter::RunSyncOnce(context, state).exit_code;
 }
 
-// The start path of the console autoloader (issue #216): apply-once behind the autoload gate.
-int RunAutoloadMode()
+// The start path of the console autoloader (issue #216): apply-once behind the autoload gate. With
+// EDEN_VISIBILITY_AUTOLOAD_WATCH on (issue #252), the start runs watch mode behind the same gate.
+int RunAutoloadMode(const char* elf_path)
 {
+    // Read once at start.
+    const bool watch =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityAutoload::kWatchSwitch));
     const bool enabled =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityAutoload::kSwitch)) &&
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch));
@@ -260,6 +267,11 @@ int RunAutoloadMode()
                                        ? output
                                        : Eden::TileFilter::kDefaultOutputDir;
     mkdir(output_dir.c_str(), 0777);
+    if (watch)
+        return Eden::TileFilter::RunAutoloadWatch(
+            output_dir, enabled, retries, [elf_path](const std::function<void()>& on_good_apply) {
+                return RunSyncMode(elf_path, true, on_good_apply);
+            });
     return Eden::TileFilter::RunAutoload(output_dir, enabled, retries, []() {
         return RunApplyMode(Eden::TileFilter::kApplyOnceMode);
     });
@@ -314,7 +326,7 @@ int main(int argc, char** argv)
         return RunMeasureMode();
     }
     if (std::strcmp(mode, Eden::TileFilter::kAutoloadMode) == 0) {
-        return RunAutoloadMode();
+        return RunAutoloadMode(argc > 0 ? argv[0] : "");
     }
     if (std::strcmp(mode, Eden::TileFilter::kApplyOnceMode) == 0 ||
         std::strcmp(mode, Eden::TileFilter::kStatusMode) == 0 ||

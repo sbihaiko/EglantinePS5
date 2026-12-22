@@ -100,9 +100,13 @@ WatchResult RunWatch(const WatchContext& context) {
             // An apply of the sync step counts as the tick, so one period has at most one tick.
             if (step.apply != SyncApply::skipped)
                 next_tick_ms = VR::NextTickMs(now);
+            if (step.apply != SyncApply::skipped && step.apply_exit == 0 && context.on_good_apply)
+                context.on_good_apply();
         }
         if (context.reconcile && now >= next_tick_ms) {
-            ReconcileTick(context.sync, ledger, now, NextOperationSuffix(batch));
+            if (ReconcileTick(context.sync, ledger, now, NextOperationSuffix(batch)) == 0 &&
+                context.on_good_apply)
+                context.on_good_apply();
             ++result.ticks;
             next_tick_ms = VR::NextTickMs(now);
         }
