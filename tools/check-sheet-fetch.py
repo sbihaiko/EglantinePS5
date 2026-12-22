@@ -1048,12 +1048,87 @@ void TestElfHash(const char* argv0) {
 
 } // namespace
 
+// Issue #249: EDEN_TILE_FILTER_SHEET_ENDPOINT picks the export or the gviz CSV endpoint.
+void TestSheetEndpoint() {
+    CHECK(std::string(kSheetEndpointSwitch) == "EDEN_TILE_FILTER_SHEET_ENDPOINT");
+    SheetEndpoint endpoint = SheetEndpoint::Gviz;
+    CHECK(ParseSheetEndpoint(nullptr, endpoint));
+    CHECK(endpoint == SheetEndpoint::Export);
+    endpoint = SheetEndpoint::Gviz;
+    CHECK(ParseSheetEndpoint("", endpoint));
+    CHECK(endpoint == SheetEndpoint::Export);
+    CHECK(ParseSheetEndpoint("gviz", endpoint));
+    CHECK(endpoint == SheetEndpoint::Gviz);
+    // Every other value is refused and leaves the output alone.
+    for (const char* bad : {"GVIZ", "gviz ", "export", "1", "0", "tq", "https://evil.example/"}) {
+        endpoint = SheetEndpoint::Gviz;
+        CHECK(!ParseSheetEndpoint(bad, endpoint));
+        CHECK(endpoint == SheetEndpoint::Gviz);
+    }
+
+    const std::string id = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-";
+    CHECK(BuildSheetUrl(SheetEndpoint::Export, id, "0") == BuildExportUrl(id, "0"));
+    CHECK(BuildSheetUrl(SheetEndpoint::Gviz, id, "0") ==
+          "https://docs.google.com/spreadsheets/d/" + id + "/gviz/tq?tqx=out:csv&gid=0");
+    CHECK(BuildGvizUrl(id, "123") ==
+          "https://docs.google.com/spreadsheets/d/" + id + "/gviz/tq?tqx=out:csv&gid=123");
+    CHECK(BuildGvizUrl("", "0").empty());
+    CHECK(BuildGvizUrl("bad/id", "0").empty());
+    CHECK(BuildGvizUrl("abc", "x").empty());
+    CHECK(BuildGvizUrl("abc", "").empty());
+    CHECK(BuildSheetUrl(SheetEndpoint::Gviz, "abc", "1234567890123456").empty());
+
+    // The same host allowlist: only https://docs.google.com with the pinned path and query.
+    CHECK(IsSheetUrl(BuildExportUrl("abc", "0")));
+    CHECK(IsSheetUrl(BuildGvizUrl("abc", "0")));
+    CHECK(IsGvizUrl(BuildGvizUrl("abc", "0")));
+    CHECK(!IsGvizUrl(BuildExportUrl("abc", "0")));
+    CHECK(!IsExportUrl(BuildGvizUrl("abc", "0")));
+    CHECK(IsGvizUrl("https://docs.google.com/spreadsheets/d/abc/gviz/tq?gid=0&tqx=out:csv"));
+    CHECK(!IsSheetUrl("http://docs.google.com/spreadsheets/d/abc/gviz/tq?tqx=out:csv&gid=0"));
+    CHECK(!IsSheetUrl("https://evil.example/spreadsheets/d/abc/gviz/tq?tqx=out:csv&gid=0"));
+    CHECK(!IsSheetUrl("https://docs.google.com:444/spreadsheets/d/abc/gviz/tq?tqx=out:csv&gid=0"));
+    CHECK(!IsSheetUrl("https://docs.google.com/spreadsheets/d/abc/gviz/tq?tqx=out:json&gid=0"));
+    CHECK(!IsSheetUrl("https://docs.google.com/spreadsheets/d/abc/gviz/tq?tqx=out:csv&gid=x"));
+    CHECK(!IsSheetUrl("https://docs.google.com/spreadsheets/d/abc/gviz/tq?tqx=out:csv"));
+    CHECK(!IsSheetUrl("https://docs.google.com/spreadsheets/d/abc/gviz/tqx?tqx=out:csv&gid=0"));
+    CHECK(!IsSheetUrl("https://docs.google.com/spreadsheets/d/a$c/gviz/tq?tqx=out:csv&gid=0"));
+}
+
+// Issue #249: gviz quotes every field. The parsed matrix equals the unquoted export.
+const char* kOwnerGvizCsv =
+    "\"schema_version\",\"revision\",\"game_key\",\"system_or_core\",\"Alice | alice\","
+    "\"Bob | bob\"\n"
+    "\"1\",\"1\",\"mario\",\"snes\",\"0\",\"1\"\n"
+    "\"1\",\"1\",\"zelda\",\"switch\",\"1\",\"0\"";
+
+void TestGvizQuotedCsv() {
+    const VisibilityMatrix::Result plain = VisibilityMatrix::Parse(kOwnerCsv);
+    const VisibilityMatrix::Result quoted = VisibilityMatrix::Parse(kOwnerGvizCsv);
+    CHECK(plain.ok());
+    CHECK(quoted.ok());
+    CHECK(quoted.matrix == plain.matrix);
+
+    Fixture f;
+    f.config.export_url = BuildSheetUrl(SheetEndpoint::Gviz, "abc", "0");
+    f.replies.push_back(f.ValidReply(kOwnerGvizCsv));
+    const FetchOutcome o = RunOnce(f);
+    CHECK(o.ok);
+    CHECK(o.failure == Failure::None);
+    CHECK(o.matrix == plain.matrix);
+    CHECK(f.requests.size() == 1);
+    CHECK(f.requests[0].url ==
+          "https://docs.google.com/spreadsheets/d/abc/gviz/tq?tqx=out:csv&gid=0");
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 1);
     TestSwitchAndConfig();
     TestUrlPolicy();
     TestCsv();
     TestOwnerShapedExport();
+    TestSheetEndpoint();
+    TestGvizQuotedCsv();
     TestFetchSuccessAndLimits();
     TestRedirects();
     TestFailures();
@@ -1226,6 +1301,25 @@ def main() -> int:
 
     main_cpp = (ROOT / "headless/tile_filter/main.cpp").read_text()
     assert "kFetchMode" in main_cpp and "RunFetchMode(" in main_cpp
+    # Issue #249: the endpoint switch is read next to the sheet id and gid, once per fetch
+    # path, and refused when it holds any value other than gviz.
+    for start, end in (("int RunSyncMode", "int RunAutoloadMode"), ("int RunFetchMode", "int main(")):
+        body = main_cpp[main_cpp.index(start) : main_cpp.index(end)]
+        assert body.count("ReadSheetEndpointSwitch(") == 1, f"{start} must read the endpoint switch once"
+        assert body.index("ReadSheetEndpointSwitch(") < body.index("SheetPs5Config("), start
+    assert main_cpp.count("std::getenv(Eden::TileFilter::kSheetEndpointSwitch)") == 1
+    assert "ParseSheetEndpoint(" in main_cpp
+    for rel in ("docs/TILE_FILTER_FETCH.md", "docs/TILE-FILTER.md"):
+        text = (ROOT / rel).read_text()
+        for needle in ("EDEN_TILE_FILTER_SHEET_ENDPOINT", "gviz/tq?tqx=out:csv"):
+            assert needle in text, f"{rel} must mention {needle!r}"
+
+    # Issue #249: a 0.0.0.0 answer, or no address written, is a failed lookup.
+    lookup = console_curl[console_curl.index("static int console_curl_lookup") :]
+    lookup = lookup[: lookup.index("\n}\n") + 3]
+    assert "address->s_addr = 0;" in lookup
+    assert lookup.index("address->s_addr = 0;") < lookup.index("sceNetResolverStartNtoa(")
+    assert "htonl(INADDR_ANY)" in lookup and "EAI_NONAME" in lookup
     fetch_mode = main_cpp[main_cpp.index("int RunFetchMode") : main_cpp.index("int main(")]
     for banned in ("Inspect", "kDefaultDatabase", "kDatabaseSwitch", "sqlite", "app.db"):
         assert banned not in fetch_mode, f"the fetch mode must not touch app.db ({banned})"
