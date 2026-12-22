@@ -13,6 +13,14 @@ namespace Eden::TileFilter {
 // Every new behavior of the tile filter fetch is off unless this switch is truthy.
 inline constexpr const char* kFetchSwitch = "EDEN_TILE_FILTER_FETCH";
 
+// Picks the sheet CSV endpoint (issue #249). Unset or empty is the export endpoint; "gviz" is
+// the gviz endpoint on the same host, which answers without a redirect. Any other value is
+// refused.
+inline constexpr const char* kSheetEndpointSwitch = "EDEN_TILE_FILTER_SHEET_ENDPOINT";
+inline constexpr const char* kSheetEndpointGviz = "gviz";
+
+enum class SheetEndpoint { Export, Gviz };
+
 inline constexpr const char* kLogPrefix = "TILE_FILTER_FETCH";
 inline constexpr const char* kUserAgent = "EglantinePS5-TileFilter/1";
 
@@ -52,7 +60,7 @@ inline bool Truthy(const char* value) {
 
 struct SheetConfig {
     bool fetch_enabled = false;
-    std::string export_url;
+    std::string export_url; // the export or the gviz URL (SheetEndpoint)
     std::string elf_sha256;
     std::string ca_source;
 };
@@ -114,6 +122,34 @@ inline std::string BuildExportUrl(std::string_view spreadsheet_id, std::string_v
     }
     return "https://docs.google.com/spreadsheets/d/" + std::string(spreadsheet_id) +
            "/export?format=csv&gid=" + std::string(gid);
+}
+
+// https://docs.google.com/spreadsheets/d/<id>/gviz/tq?tqx=out:csv&gid=<gid> (issue #249).
+inline std::string BuildGvizUrl(std::string_view spreadsheet_id, std::string_view gid) {
+    if (!ValidSpreadsheetId(spreadsheet_id) || !ValidGid(gid)) {
+        return {};
+    }
+    return "https://docs.google.com/spreadsheets/d/" + std::string(spreadsheet_id) +
+           "/gviz/tq?tqx=out:csv&gid=" + std::string(gid);
+}
+
+// Reads the endpoint switch value. Returns false, and leaves out alone, for a refused value.
+inline bool ParseSheetEndpoint(const char* value, SheetEndpoint& out) {
+    if (value == nullptr || value[0] == '\0') {
+        out = SheetEndpoint::Export;
+        return true;
+    }
+    if (std::string_view(value) == kSheetEndpointGviz) {
+        out = SheetEndpoint::Gviz;
+        return true;
+    }
+    return false;
+}
+
+inline std::string BuildSheetUrl(SheetEndpoint endpoint, std::string_view spreadsheet_id,
+                                 std::string_view gid) {
+    return endpoint == SheetEndpoint::Gviz ? BuildGvizUrl(spreadsheet_id, gid)
+                                           : BuildExportUrl(spreadsheet_id, gid);
 }
 
 struct ParsedUrl {
@@ -302,9 +338,10 @@ inline bool HasQueryKeyValue(const std::string& query, std::string_view key, std
     return false;
 }
 
-// Accepts only the pinned CSV export URL shape:
-// https://docs.google.com/spreadsheets/d/<id>/export?format=csv&gid=<gid>
-inline bool IsExportUrl(const std::string& url) {
+// Accepts https://docs.google.com/spreadsheets/d/<id><tail>?<query> when the query carries
+// key=value and a valid gid. Shared by the export and gviz shapes.
+inline bool IsPinnedSheetUrl(const std::string& url, std::string_view tail, std::string_view key,
+                             std::string_view value) {
     ParsedUrl parsed;
     if (!ParseUrl(url, parsed)) {
         return false;
@@ -319,11 +356,11 @@ inline bool IsExportUrl(const std::string& url) {
     }
     const std::size_t id_start = prefix.size();
     const std::size_t slash = parsed.path.find('/', id_start);
-    if (slash == std::string::npos || parsed.path.substr(slash) != "/export") {
+    if (slash == std::string::npos || parsed.path.substr(slash) != tail) {
         return false;
     }
     const std::string_view id(parsed.path.data() + id_start, slash - id_start);
-    if (!ValidSpreadsheetId(id) || !HasQueryParam(parsed.query, "format", "csv")) {
+    if (!ValidSpreadsheetId(id) || !HasQueryParam(parsed.query, key, value)) {
         return false;
     }
     std::string gid;
@@ -331,6 +368,23 @@ inline bool IsExportUrl(const std::string& url) {
         return false;
     }
     return true;
+}
+
+// Accepts only the pinned CSV export URL shape:
+// https://docs.google.com/spreadsheets/d/<id>/export?format=csv&gid=<gid>
+inline bool IsExportUrl(const std::string& url) {
+    return IsPinnedSheetUrl(url, "/export", "format", "csv");
+}
+
+// Accepts only the pinned gviz CSV URL shape (issue #249):
+// https://docs.google.com/spreadsheets/d/<id>/gviz/tq?tqx=out:csv&gid=<gid>
+inline bool IsGvizUrl(const std::string& url) {
+    return IsPinnedSheetUrl(url, "/gviz/tq", "tqx", "out:csv");
+}
+
+// The start URL of a fetch: one of the two pinned shapes, both on docs.google.com.
+inline bool IsSheetUrl(const std::string& url) {
+    return IsExportUrl(url) || IsGvizUrl(url);
 }
 
 // Resolves a redirect Location: absolute HTTPS Google URL or an absolute path on the same

@@ -161,9 +161,12 @@ static int console_curl_lookup(const char *name, struct in_addr *address)
     const int resolver = sceNetResolverCreate("console_curl_dns", pool, 0);
     if (resolver >= 0)
     {
-        /* 5 s per try, 2 retries. */
-        result =
-            sceNetResolverStartNtoa(resolver, name, address, 5000000, 2, 0) < 0 ? EAI_NONAME : 0;
+        /* 5 s per try, 2 retries. The console resolver can succeed and answer 0.0.0.0, or
+         * write no address (issue #249): both are a failed lookup, so curl reports a resolve
+         * failure and not a refused connect. INADDR_ANY is 0, so one test covers both. */
+        address->s_addr = 0;
+        const int answer = sceNetResolverStartNtoa(resolver, name, address, 5000000, 2, 0);
+        result = (answer < 0 || address->s_addr == htonl(INADDR_ANY)) ? EAI_NONAME : 0;
         (void)sceNetResolverDestroy(resolver);
     }
     (void)sceNetPoolDestroy(pool);

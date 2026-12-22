@@ -186,10 +186,10 @@ curl_socket_t OnOpenSocket(void* user, curlsocktype purpose, struct curl_sockadd
 
 } // namespace
 
-SheetConfig SheetPs5Config(const std::string& spreadsheet_id, const std::string& gid,
-                           const std::string& elf_sha256) {
+SheetConfig SheetPs5Config(SheetEndpoint endpoint, const std::string& spreadsheet_id,
+                           const std::string& gid, const std::string& elf_sha256) {
     SheetConfig config = ReadSheetConfig(std::getenv(kFetchSwitch));
-    config.export_url = BuildExportUrl(spreadsheet_id, gid);
+    config.export_url = BuildSheetUrl(endpoint, spreadsheet_id, gid);
     config.elf_sha256 = elf_sha256;
     const char* ca_file = console_curl_ca_file();
     if (ca_file != nullptr) {

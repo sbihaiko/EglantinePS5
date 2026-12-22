@@ -168,7 +168,7 @@ class SheetClient {
             Emit("failed", Failure::ClockInvalid, 0, attempt, 0, "clock_out_of_range");
             return outcome;
         }
-        if (!IsExportUrl(config_.export_url)) {
+        if (!IsSheetUrl(config_.export_url)) {
             outcome.failure = Failure::InvalidUrl;
             Emit("failed", Failure::InvalidUrl, 0, attempt, 0, "export_url");
             return outcome;

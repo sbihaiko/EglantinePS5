@@ -158,6 +158,18 @@ void SleepMs(std::int64_t ms)
     nanosleep(&delay, nullptr);
 }
 
+// Reads EDEN_TILE_FILTER_SHEET_ENDPOINT once (issue #249). Unset or empty is the export
+// endpoint, "gviz" is the gviz endpoint, and any other value is refused.
+bool ReadSheetEndpointSwitch(const char* mode, Eden::TileFilter::SheetEndpoint& endpoint)
+{
+    const char* const value = std::getenv(Eden::TileFilter::kSheetEndpointSwitch);
+    if (Eden::TileFilter::ParseSheetEndpoint(value, endpoint))
+        return true;
+    std::fprintf(stderr, "tile-filter: %s refused: %s must be unset or %s\n", mode,
+                 Eden::TileFilter::kSheetEndpointSwitch, Eden::TileFilter::kSheetEndpointGviz);
+    return false;
+}
+
 // sync runs one step and exits. watch (issue #241) repeats the step until the sentinel file exists.
 int RunSyncMode(const char* elf_path, bool watch)
 {
@@ -177,8 +189,11 @@ int RunSyncMode(const char* elf_path, bool watch)
     }
     const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);
     const char* const gid = std::getenv(Eden::TileFilter::kGidSwitch);
+    Eden::TileFilter::SheetEndpoint endpoint = Eden::TileFilter::SheetEndpoint::Export;
+    if (!ReadSheetEndpointSwitch(name, endpoint))
+        return 2;
     const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
-        sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
+        endpoint, sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
     if (!config.fetch_enabled) {
         std::fprintf(stderr, "tile-filter: %s is off (set %s=1 to fetch)\n", name,
                      Eden::TileFilter::kFetchSwitch);
@@ -257,8 +272,11 @@ int RunFetchMode(const char* elf_path)
     }
     const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);
     const char* const gid = std::getenv(Eden::TileFilter::kGidSwitch);
+    Eden::TileFilter::SheetEndpoint endpoint = Eden::TileFilter::SheetEndpoint::Export;
+    if (!ReadSheetEndpointSwitch(Eden::TileFilter::kFetchMode, endpoint))
+        return 2;
     const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
-        sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
+        endpoint, sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
     Eden::TileFilter::SheetClient client(config, Eden::TileFilter::SheetPs5Runtime(config));
     const Eden::TileFilter::FetchOutcome outcome = client.Fetch();
     std::printf("TILE_FILTER fetch result=%s failure=%s\n", outcome.ok ? "ok" : "failed",

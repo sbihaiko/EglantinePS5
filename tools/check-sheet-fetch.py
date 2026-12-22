@@ -1105,8 +1105,8 @@ const char* kOwnerGvizCsv =
 void TestGvizQuotedCsv() {
     const VisibilityMatrix::Result plain = VisibilityMatrix::Parse(kOwnerCsv);
     const VisibilityMatrix::Result quoted = VisibilityMatrix::Parse(kOwnerGvizCsv);
-    CHECK(plain.ok());
-    CHECK(quoted.ok());
+    CHECK(plain.ok);
+    CHECK(quoted.ok);
     CHECK(quoted.matrix == plain.matrix);
 
     Fixture f;

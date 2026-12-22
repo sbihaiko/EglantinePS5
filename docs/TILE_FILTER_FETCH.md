@@ -34,10 +34,26 @@ reads it once at start in `SheetPs5Config`; the copied `SheetConfig` holds the v
 Values `nullptr`, empty and `0` are off; any other value (`1`, `true`, `yes`, `on`) is on.
 The switch is turned on only for the console spike.
 
+| Switch | Meaning |
+|---|---|
+| `EDEN_TILE_FILTER_FETCH` | Set to `1` to allow the fetch. Unset, empty or `0` is off. |
+| `EDEN_TILE_FILTER_SHEET_ID`, `EDEN_TILE_FILTER_GID` | The sheet id and the tab gid of the pinned URL. |
+| `EDEN_TILE_FILTER_SHEET_ENDPOINT` | Unset or empty: the export URL. `gviz`: the gviz URL (issue #249). Any other value: `fetch`, `sync` and `watch` refuse and exit 2. |
+
+`fetch`, `sync` and `watch` read `EDEN_TILE_FILTER_SHEET_ENDPOINT` once at start, next to the
+sheet id and gid, in `main.cpp`. `autoload` does not fetch, so it does not read the switch.
+The gviz endpoint exists because the export answers `307` to a `*.googleusercontent.com` host,
+and the console resolver answered `0.0.0.0` for that host (issue #249). The gviz endpoint
+answers `200` with no redirect. Its CSV quotes every field, and `VisibilityMatrix::Parse`
+reads it to the same matrix as the export.
+
 ## URL and redirect policy
 
 - The initial URL must be the pinned export shape:
-  `https://docs.google.com/spreadsheets/d/<sheet-id>/export?format=csv&gid=<gid>`.
+  `https://docs.google.com/spreadsheets/d/<sheet-id>/export?format=csv&gid=<gid>`, or, with
+  `EDEN_TILE_FILTER_SHEET_ENDPOINT=gviz`, the pinned gviz shape:
+  `https://docs.google.com/spreadsheets/d/<sheet-id>/gviz/tq?tqx=out:csv&gid=<gid>`. Both
+  shapes use the same host allowlist, the same TLS rules and the same redirect policy.
   `<sheet-id>` is `[A-Za-z0-9_-]{1,128}`; `<gid>` is digits, at most 15 characters. The
   code never falls back to the first tab.
 - Redirects are checked by hand in `SheetClient`. Each `Location` must be an absolute
@@ -158,7 +174,7 @@ polls allocate no growing history.
 The resident ELF calls once at start:
 
 1. `Eden::TileFilter::ElfHashFile(path, hash)` for the ELF SHA-256.
-2. `Eden::TileFilter::SheetPs5Config(spreadsheet_id, gid, hash)` to read
+2. `Eden::TileFilter::SheetPs5Config(endpoint, spreadsheet_id, gid, hash)` to read
    `EDEN_TILE_FILTER_FETCH` and `console_curl_ca_file()`.
 3. `Eden::TileFilter::SheetPs5Runtime(config, log_sink)` and a `SheetPoller`.
 4. `poller.Poll(jitter)` on the poll schedule, sleeping for `next_delay_ms` outside the

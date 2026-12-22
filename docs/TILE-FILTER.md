@@ -337,6 +337,7 @@ Open parts of #211: the ownership ledger that sets `owned`, and the console run.
 | `EDEN_TILE_FILTER=sync` | Runs one sync step, then exits. Needs `EDEN_VISIBILITY_APPLY=1` and `EDEN_TILE_FILTER_FETCH=1`. |
 | `EDEN_TILE_FILTER_FETCH` | Set to `1` to allow the fetch. Without it, `sync` does nothing and exits `0`. |
 | `EDEN_TILE_FILTER_SHEET_ID`, `EDEN_TILE_FILTER_GID` | The sheet export, as for `fetch` (`docs/TILE_FILTER_FETCH.md`). |
+| `EDEN_TILE_FILTER_SHEET_ENDPOINT` | Unset or empty: the export URL. `gviz`: `https://docs.google.com/spreadsheets/d/<id>/gviz/tq?tqx=out:csv&gid=<gid>`, with no redirect (issue #249). Any other value: `sync` and `watch` refuse and exit `2`. |
 | `EDEN_VISIBILITY_CSV` | The cache path. `sync` refuses to run without it. |
 | `EDEN_VISIBILITY_CATALOG` | The catalog that maps the matrix games to the tiles. `sync` refuses to run without it. |
 
