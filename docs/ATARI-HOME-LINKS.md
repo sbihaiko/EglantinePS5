@@ -1,6 +1,6 @@
 # Atari 2600 links on the PS5 home screen
 
-This page records how 38 Atari 2600 games got their own tiles on the PS5 home
+This page records how 37 Atari 2600 games got their own tiles on the PS5 home
 screen. It covers the links, the art, the loading screen, and the hidden icons.
 It also lists the art that still needs work, and why.
 
@@ -21,8 +21,8 @@ working folder `ps5-atari-links`. Script names below refer to that folder.
 | Registration | ShadowMountPlus, HTTP API on port 10101 |
 | Visibility | `visd.elf`, a daemon that applies a rules file to the home screen database |
 
-Title ids in use: `PPSA99148` to `PPSA99167`, `PPSA99170` to `PPSA99176`,
-`PPSA99178` to `PPSA99187`, and `PPSA99189`. `PPSA99177` is the Orbit Store,
+Title ids in use: `PPSA99148` to `PPSA99157`, `PPSA99159` to `PPSA99167`,
+`PPSA99170` to `PPSA99176`, `PPSA99178` to `PPSA99187`, and `PPSA99189`. `PPSA99177` is the Orbit Store,
 not a game.
 
 ## Create a link
@@ -217,7 +217,7 @@ hide <uid> PPSA99169 PPSA98766 PPSA98515 NPXS40075 ...
 
 | Rule | Used for |
 |---|---|
-| `only` | The 38 games and Atari 50 (`PPSA99209`) |
+| `only` | The 37 games and Atari 50 (`PPSA99209`) |
 | `hide` | RetroArch, DriftCheck, EglantinePS5, Media Gallery, PlayStation Store, and Orbit Store |
 
 The daemon watches the database and corrects it a few seconds after a change. It
