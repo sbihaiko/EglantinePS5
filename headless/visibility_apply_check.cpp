@@ -64,6 +64,10 @@ public:
     int race_visible = 1;
 
     Observed row = Seen(1, 1, false);
+    // Issue #251: with ownership on, Observe reads owned from the ledger, and UpdateOwned keeps it.
+    bool ownership = false;
+    bool owned_ok = true;
+    OwnedRows owned_rows;
     std::vector<std::string> calls;
     BatchJournal journal;
     std::string cache;
@@ -88,10 +92,17 @@ public:
         mode = mode_reads_++ == 0 ? mode_before : mode_after;
         return true;
     }
-    bool Observe(const std::string&, const std::string&, Observed& observed) override {
+    bool Observe(const std::string& suffix, const std::string& title_id, Observed& observed) override {
         calls.push_back("observe");
         observed = row;
+        if (ownership) observed.owned = IsOwned(owned_rows, suffix, title_id, row.rows, row.visible);
         return true;
+    }
+    bool UpdateOwned(const std::vector<Change>& changes, bool restore) override {
+        if (!ownership) return true;
+        calls.push_back("owned");
+        if (owned_ok) RecordOwned(owned_rows, changes, restore);
+        return owned_ok;
     }
     bool WriteCache(const std::string& csv) override {
         calls.push_back("cache");
@@ -432,6 +443,110 @@ void CheckApplyOnce() {
            "an unchanged document keeps the revision and takes no snapshot");
 }
 
+// The matrix pads user 1 to the 10-digit table suffix (issue #245); a direct batch keeps "1".
+bool HoldsRow(const OwnedRows& rows) {
+    return rows.count(OwnedKey("1", kTitle)) == 1 || rows.count(OwnedKey("0000000001", kTitle)) == 1;
+}
+
+void CheckOwnedLedgerFile() {
+    OwnedRows rows;
+    rows.insert(OwnedKey("2", "PPSA99201"));
+    rows.insert(OwnedKey("1", kTitle));
+    const std::string text = SerializeOwned(rows);
+    Expect(text == "eglantineps5-tile-filter-owned 1\n1|PPSA99200\n2|PPSA99201\nend\n",
+           "the ownership ledger lists one sorted suffix|title_id row per line");
+    OwnedRows parsed;
+    Expect(ParseOwned(text, parsed) && parsed == rows, "the ownership ledger parses back to the same rows");
+    Expect(ParseOwned("eglantineps5-tile-filter-owned 1\nend\n", parsed) && parsed.empty(),
+           "an empty ownership ledger parses to no rows");
+
+    OwnedRows corrupt;
+    corrupt.insert(OwnedKey("1", kTitle));
+    Expect(!ParseOwned("garbage\n", corrupt) && corrupt.empty(),
+           "a corrupt ownership ledger is refused and counts as empty");
+    Expect(!ParseOwned(text.substr(0, text.size() - 4), corrupt) && corrupt.empty(),
+           "a torn ownership ledger without the end line is refused");
+    Expect(!ParseOwned("eglantineps5-tile-filter-owned 1\n1|PPSA98515\nend\n", corrupt),
+           "an ownership ledger that names the protected app is refused");
+    Expect(!ParseOwned("eglantineps5-tile-filter-owned 1\n1;x|PPSA99200\nend\n", corrupt),
+           "an ownership ledger with a bad suffix is refused");
+
+    Expect(IsOwned(rows, "1", kTitle, 1, 0), "a ledger row that is hidden now is owned");
+    Expect(!IsOwned(rows, "1", kTitle, 1, 1), "a ledger row that is visible now is not owned");
+    Expect(!IsOwned(rows, "1", "PPSA99202", 1, 0), "a hidden row outside the ledger is not owned");
+    Expect(!IsOwned(rows, "1", kTitle, 2, 0), "a duplicate row is not owned");
+}
+
+void CheckOwnershipHideThenShow() {
+    VP::Mapping mapping;
+    mapping.tiles.push_back(VP::TileRow{kTitle, VP::Status::mapped, "g1", false, false});
+    const std::string hide = "schema_version,revision,game_key,system_or_core,user:1\n1,1,g1,genesis,0\n";
+    const std::string show = "schema_version,revision,game_key,system_or_core,user:1\n1,2,g1,genesis,1\n";
+
+    FakeStore store;
+    store.ownership = true;
+    const OnceReport first = ApplyOnce(store, hide, nullptr, mapping, {"1"}, kDatabase, "op-1", true);
+    Expect(first.batch.result == Result::ok && store.row.visible == 0 && HoldsRow(store.owned_rows),
+           "a committed batch adds the row it hid to the ownership ledger");
+    Expect(Join(store.calls).find("commit,observe,owned,mode") != std::string::npos,
+           "the ledger is written after the verify and before the batch returns");
+
+    const VM::Matrix active = VM::Parse(hide).matrix;
+    store.calls.clear();
+    const OnceReport second = ApplyOnce(store, show, &active, mapping, {"1"}, kDatabase, "op-2", true);
+    Expect(second.batch.result == Result::ok && second.batch.changes.size() == 1 &&
+               second.batch.changes[0].from == 0 && second.batch.changes[0].to == 1 &&
+               store.row.visible == 1,
+           "a matrix that shows an owned row sets it visible again");
+    Expect(store.journal.operation == "op-2" && store.journal.changes.size() == 1 &&
+               store.journal.changes[0].to == 1,
+           "the show is journaled like any change");
+    Expect(!HoldsRow(store.owned_rows), "a shown row leaves the ownership ledger");
+}
+
+void CheckOwnershipForeignRow() {
+    FakeStore store;
+    store.ownership = true;
+    store.row = Seen(1, 0, false);
+    const BatchReport report = ApplyBatch(store, BatchInput{kDatabase, "op-1", {Want(1)}});
+    Expect(report.result == Result::ok && report.noop && store.row.visible == 0,
+           "a row hidden by another writer stays hidden when the matrix shows it");
+    Expect(store.owned_rows.empty(), "a foreign hidden row never enters the ownership ledger");
+
+    FakeStore off;
+    off.row = Seen(1, 0, false);
+    off.owned_rows.insert(OwnedKey("1", kTitle));
+    const BatchReport hide_only = ApplyBatch(off, BatchInput{kDatabase, "op-1", {Want(1)}});
+    Expect(hide_only.noop && off.row.visible == 0, "with ownership off the batch only hides");
+}
+
+void CheckOwnershipRestore() {
+    FakeStore store;
+    store.ownership = true;
+    ApplyBatch(store, BatchInput{kDatabase, "op-1", {Want(0)}});
+    Expect(HoldsRow(store.owned_rows), "the hidden row is owned before the restore");
+    const BatchJournal journal = store.journal;
+    const BatchReport report = RestoreOperation(store, journal);
+    Expect(report.result == Result::ok && store.row.visible == 1 && store.owned_rows.empty(),
+           "restore drops the row it sets back from the ownership ledger");
+
+    FakeStore noop;
+    noop.ownership = true;
+    noop.owned_rows.insert(OwnedKey("1", kTitle));
+    const BatchReport already = RestoreOperation(noop, journal);
+    Expect(already.result == Result::ok && already.noop && noop.owned_rows.empty(),
+           "a restore that finds the old value already in place also drops the row");
+}
+
+void CheckOwnershipWriteFailure() {
+    FakeStore store;
+    store.ownership = true;
+    store.owned_ok = false;
+    const BatchReport report = ApplyBatch(store, BatchInput{kDatabase, "op-1", {Want(0)}});
+    Expect(report.result == Result::ledger_failed && report.changes.size() == 1 && store.row.visible == 0,
+           "a failed ledger write reports ledger_failed after the committed change");
+}
+
 } // namespace
 
 int main() {
@@ -448,5 +563,10 @@ int main() {
     CheckFreeSpace();
     CheckStatus();
     CheckApplyOnce();
+    CheckOwnedLedgerFile();
+    CheckOwnershipHideThenShow();
+    CheckOwnershipForeignRow();
+    CheckOwnershipRestore();
+    CheckOwnershipWriteFailure();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

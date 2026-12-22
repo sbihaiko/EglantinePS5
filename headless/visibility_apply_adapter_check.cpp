@@ -78,6 +78,10 @@ void ResetFiles() {
                                     kDirectory + "/" + TF::kApplyIndexFile,
                                     RecordPath("apply-test"), RecordPath("apply-first"),
                                     RecordPath("apply-second"),
+                                    RecordPath("own-hide"), RecordPath("own-show"),
+                                    RecordPath("own-restore"), RecordPath("own-corrupt"),
+                                    kDirectory + "/" + TF::kApplyOwnedFile,
+                                    kDirectory + "/" + TF::kApplyLogFile,
                                     kDirectory + "/" + TF::kApplySentinelFile,
                                     kDirectory + "/" + TF::kApplyLockFile})
         std::remove(path.c_str());
@@ -129,8 +133,60 @@ Eden::VisibilityPlan::Mapping BuildMapping() {
                    {{"usb-games", "/mnt/usb0/eden/roms"}});
 }
 
-TF::ApplyOptions Options(const std::string& operation = kOperation) {
-    return TF::ApplyOptions{kDatabase, kDirectory, kCache, kMatrixFile, operation};
+TF::ApplyOptions Options(const std::string& operation = kOperation, bool ownership = false) {
+    return TF::ApplyOptions{kDatabase, kDirectory, kCache, kMatrixFile, operation, ownership};
+}
+
+std::string OwnedText() { return ReadText(kDirectory + "/" + TF::kApplyOwnedFile); }
+
+bool LogHas(const std::string& text) {
+    return ReadText(kDirectory + "/" + TF::kApplyLogFile).find(text) != std::string::npos;
+}
+
+// Issue #251: the ownership ledger, with EDEN_VISIBILITY_OWNERSHIP on.
+void CheckOwnership(const Eden::VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users) {
+    ResetFiles();
+    Expect(CreateFixture(), "ownership fixture database is created");
+    Expect(WriteText(kMatrixFile, kMatrixRevision1), "ownership matrix revision 1 is written");
+    Expect(TF::RunApplyOnce(Options("own-hide", true), mapping, users) == 0, "the hide batch exits 0");
+    Expect(Visible("1", "PPSA00001") == 0, "the hide batch hides game-a for user 1");
+    Expect(Visible("1", "PPSA00002") == 0, "a row hidden by another writer stays hidden");
+    Expect(OwnedText().find("0000000001|PPSA00001\n") != std::string::npos,
+           "the ledger holds the row the batch hid");
+    Expect(OwnedText().find("PPSA00002") == std::string::npos,
+           "the ledger does not hold the row another writer hid");
+    Expect(LogHas("ownership=missing"), "the first batch logs a missing ledger");
+
+    Expect(WriteText(kMatrixFile, kMatrixRevision2), "ownership matrix revision 2 is written");
+    Expect(TF::RunApplyOnce(Options("own-show", true), mapping, users) == 0, "the show batch exits 0");
+    Expect(Visible("1", "PPSA00001") == 1, "a second matrix shows the row the filter hid");
+    Expect(OwnedText().find("0000000001|PPSA00001") == std::string::npos,
+           "the shown row leaves the ledger");
+    Expect(LogHas("ownership=ok"), "the second batch logs a readable ledger");
+
+    Expect(WriteText(kMatrixFile, kMatrixRevision1), "ownership matrix revision 1 is written again");
+    Expect(TF::RunApplyOnce(Options("own-restore", true), mapping, users) == 0, "the third batch hides again");
+    Expect(OwnedText().find("0000000001|PPSA00001\n") != std::string::npos, "the ledger holds the row again");
+    Expect(TF::RunApplyRestore(Options("own-restore", true), "own-restore") == 0, "restore exits 0");
+    Expect(Visible("1", "PPSA00001") == 1, "restore sets the row back");
+    Expect(OwnedText().find("0000000001|PPSA00001") == std::string::npos, "restore drops the row from the ledger");
+
+    Expect(TF::RunApplyOnce(Options("own-corrupt", true), mapping, users) == 0, "a batch hides the row once more");
+    Expect(WriteText(kDirectory + "/" + TF::kApplyOwnedFile, "not a ledger\n"), "the ledger is corrupted");
+    Expect(WriteText(kMatrixFile, kMatrixRevision2), "ownership matrix revision 2 is written again");
+    Expect(TF::RunApplyOnce(Options("own-show", true), mapping, users) == 0,
+           "a batch with a corrupt ledger exits 0");
+    Expect(Visible("1", "PPSA00001") == 0, "a corrupt ledger counts as empty, so the batch only hides");
+    Expect(LogHas("ownership=corrupt"), "the batch logs the corrupt ledger");
+
+    ResetFiles();
+    Expect(CreateFixture(), "ownership-off fixture database is created");
+    Expect(WriteText(kMatrixFile, kMatrixRevision1), "ownership-off matrix revision 1 is written");
+    Expect(TF::RunApplyOnce(Options("own-hide"), mapping, users) == 0, "the hide batch exits 0 with ownership off");
+    Expect(OwnedText().empty(), "with ownership off no ledger is written");
+    Expect(WriteText(kMatrixFile, kMatrixRevision2), "ownership-off matrix revision 2 is written");
+    Expect(TF::RunApplyOnce(Options("own-show"), mapping, users) == 0, "the show batch exits 0 with ownership off");
+    Expect(Visible("1", "PPSA00001") == 0, "with ownership off the batch only hides");
 }
 
 } // namespace
@@ -187,6 +243,15 @@ int main() {
     Expect(Visible("2", "PPSA00001") == 1, "restore --all sets back the row the second batch changed");
     Expect(Visible("1", "PPSA00002") == 0, "restore --all leaves a row no batch changed");
     Expect(Visible("2", "PPSA00002") == 1, "restore --all leaves the other user's row no batch changed");
+
+    ResetFiles();
+    Expect(CreateFixture(), "restore-all ownership fixture database is created");
+    Expect(WriteText(kMatrixFile, kMatrixRevision1), "restore-all ownership matrix revision 1 is written");
+    Expect(TF::RunApplyOnce(Options("apply-first", true), mapping, users) == 0, "the owned batch hides a row");
+    Expect(TF::RunRestoreAll(Options(kOperation, true)) == 0, "restore --all exits 0 with ownership on");
+    Expect(OwnedText().find("PPSA00001") == std::string::npos, "restore --all drops the row from the ledger");
+
+    CheckOwnership(mapping, users);
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
