@@ -119,13 +119,8 @@ int RunApplyMode(const char* command)
         }
         return Eden::TileFilter::RunApplyRestore(options, operation);
     }
-    const char* const catalog_path = std::getenv(Eden::TileFilter::kCatalogSwitch);
     Eden::VisibilityScan::Catalog catalog;
-    std::string catalog_text;
-    if (catalog_path == nullptr || !Eden::TileFilter::ReadText(catalog_path, catalog_text) ||
-        !Eden::VisibilityScan::ParseCatalog(
-            catalog_text, catalog,
-            Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kAllowlistSwitch)))) {
+    if (!Eden::TileFilter::LoadCatalog(std::getenv(Eden::TileFilter::kCatalogSwitch), catalog)) {
         std::fprintf(stderr, "tile-filter: apply refused: catalog unreadable\n");
         return 1;
     }
