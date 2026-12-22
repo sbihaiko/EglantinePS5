@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests of tools/tile-filter-autoload.py (spec #195, issue #216). Local files only."""
+"""Tests of tools/tile-filter-autoload.py (spec #195, issues #216 and #252). Local files only."""
 
 import importlib.util
 import io
@@ -122,6 +122,41 @@ class ToolTest(unittest.TestCase):
         env = self.get(self.env)
         self.assertIn("EDEN_VISIBILITY_AUTOLOAD=0\n", env)
         self.assertIn("EDEN_VISIBILITY_APPLY=1\n", env)
+
+
+    def test_enable_watch_writes_switch_once(self):
+        self.put(self.autoload, AUTOLOAD)
+        self.put(self.env, ENV)
+        code, _, err = self.run_tool("enable", "--watch")
+        self.assertEqual(code, 0)
+        env = self.get(self.env)
+        self.assertIn("EDEN_TILE_FILTER=autoload\n", env)
+        self.assertIn("EDEN_VISIBILITY_AUTOLOAD_WATCH=1\n", env)
+        self.assertIn("EDEN_TILE_FILTER_FETCH", err)
+        self.assertNotIn("EDEN_VISIBILITY_MATRIX_FILE", err)
+        first = (self.get(self.autoload), env)
+        code, out, _ = self.run_tool("enable", "--watch", "--check")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("unchanged"), 2)
+        self.run_tool("enable", "--watch")
+        self.assertEqual((self.get(self.autoload), self.get(self.env)), first)
+        self.assertEqual(self.get(self.env).count("EDEN_VISIBILITY_AUTOLOAD_WATCH"), 1)
+
+    def test_enable_without_watch_leaves_watch_switch(self):
+        self.put(self.autoload, AUTOLOAD)
+        self.put(self.env, ENV)
+        self.run_tool("enable")
+        self.assertNotIn("EDEN_VISIBILITY_AUTOLOAD_WATCH", self.get(self.env))
+        self.run_tool("enable", "--watch")
+        self.run_tool("enable")
+        self.assertIn("EDEN_VISIBILITY_AUTOLOAD_WATCH=1\n", self.get(self.env))
+
+    def test_enable_no_watch_writes_zero(self):
+        self.put(self.autoload, AUTOLOAD)
+        self.put(self.env, ENV)
+        self.run_tool("enable", "--watch")
+        self.run_tool("enable", "--no-watch")
+        self.assertIn("EDEN_VISIBILITY_AUTOLOAD_WATCH=0\n", self.get(self.env))
 
 
 if __name__ == "__main__":

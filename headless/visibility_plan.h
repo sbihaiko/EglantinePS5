@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Eden::VisibilityPlan {
@@ -427,6 +428,67 @@ inline std::vector<UserPlan> Plan(const Mapping& mapping, const VisibilityMatrix
         plans.push_back(std::move(plan));
     }
     return plans;
+}
+
+// Issue #256: for each user ID of EDEN_VISIBILITY_UNLISTED_HIDDEN (read once at start, default unset), the
+// plan hides every game tile of the user's table that no sheet row maps. It replaces the allowlist of the
+// foreign visd daemon.
+inline constexpr const char* kUnlistedSwitch = "EDEN_VISIBILITY_UNLISTED_HIDDEN";
+inline constexpr const char* kUnlistedReason = "unlisted";
+
+// The title IDs of each listed user's table, keyed by the canonical user ID.
+using UnlistedTitles = std::map<std::string, std::vector<std::string>>;
+
+// A comma-separated list of console user IDs of 9 or 10 digits, padded as in #245. Unset or empty lists
+// no user. Any other entry rejects the whole value, and users is then empty.
+inline bool ParseUnlistedUsers(const char* value, std::vector<std::string>& users) {
+    users.clear();
+    if (value == nullptr || value[0] == '\0') return true;
+    std::vector<std::string> parsed;
+    std::string_view rest{value};
+    for (;;) {
+        const std::size_t comma = rest.find(',');
+        std::string_view entry = rest.substr(0, comma);
+        while (!entry.empty() && entry.front() == ' ') entry.remove_prefix(1);
+        while (!entry.empty() && entry.back() == ' ') entry.remove_suffix(1);
+        if (entry.size() != 9 && entry.size() != 10) return false;
+        for (char c : entry)
+            if (c < '0' || c > '9') return false;
+        parsed.push_back(VisibilityMatrix::CanonicalUserId(entry));
+        if (comma == std::string_view::npos) break;
+        rest = rest.substr(comma + 1);
+    }
+    users = std::move(parsed);
+    return true;
+}
+
+// For each managed plan with an entry in titles: a PPSA or CUSA title that no sheet row maps is hidden
+// with the reason "unlisted". A mapped, ambiguous or reused tile keeps its row. System titles, allowlisted
+// titles, protected apps and a title with more than one row in the table stay out. A baseline plan and a
+// user without an entry keep today's plan.
+inline void HideUnlisted(std::vector<UserPlan>& plans, const Mapping& mapping, const UnlistedTitles& titles) {
+    for (UserPlan& plan : plans) {
+        if (plan.baseline) continue;
+        const auto listed = titles.find(plan.user_id);
+        if (listed == titles.end()) continue;
+        std::map<std::string, int> uses;
+        for (const std::string& title : listed->second) ++uses[title];
+        for (const auto& [title, count] : uses) {
+            if (count != 1 || !detail::ValidNativeTitleId(title) || IsProtected(title) || IsAllowlisted(title))
+                continue;
+            const TileRow* tile = nullptr;
+            for (const TileRow& row : mapping.tiles)
+                if (row.title_id == title) tile = &row;
+            if (tile != nullptr && (tile->status != Status::unknown || tile->protected_app)) continue;
+            PlanRow* existing = nullptr;
+            for (PlanRow& row : plan.rows)
+                if (row.title_id == title) existing = &row;
+            if (existing != nullptr)
+                *existing = {title, Action::hidden, kUnlistedReason};
+            else
+                plan.rows.push_back({title, Action::hidden, kUnlistedReason});
+        }
+    }
 }
 
 } // namespace Eden::VisibilityPlan

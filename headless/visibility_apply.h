@@ -117,6 +117,12 @@ public:
     // Called after a committed and verified batch (restore=false) or restore (restore=true), before it
     // returns. A store without the ownership ledger keeps nothing (issue #251).
     virtual bool UpdateOwned(const std::vector<Change>& /*changes*/, bool /*restore*/) { return true; }
+    // Issue #256: the title ID of every row of the user's table, for EDEN_VISIBILITY_UNLISTED_HIDDEN. Read
+    // before the batch takes the lock; the batch still observes each planned row under the lock.
+    virtual bool ListTitles(const std::string& /*suffix*/, std::vector<std::string>& titles) {
+        titles.clear();
+        return true;
+    }
 };
 
 namespace detail {
@@ -567,6 +573,8 @@ struct OnceReport {
     VisibilityMatrix::Error error = VisibilityMatrix::Error::none;
     std::uint64_t generation = 0;
     BatchReport batch;
+    // Issue #256: the plan rows hidden with the reason "unlisted", over every listed user.
+    std::size_t unlisted_hidden = 0;
 };
 
 inline std::vector<Desired> DesiredFromPlans(const std::vector<VisibilityPlan::UserPlan>& plans) {
@@ -588,7 +596,8 @@ inline std::vector<Desired> DesiredFromPlans(const std::vector<VisibilityPlan::U
 inline OnceReport ApplyOnce(Store& store, std::string_view csv, const VisibilityMatrix::Matrix* active,
                             const VisibilityPlan::Mapping& mapping,
                             const std::vector<std::string>& console_users, const std::string& database,
-                            const std::string& operation, bool enabled, Gate* gate = nullptr) {
+                            const std::string& operation, bool enabled, Gate* gate = nullptr,
+                            const std::vector<std::string>& unlisted_users = {}) {
     OnceReport report;
     if (!enabled) {
         report.batch.result = Result::disabled;
@@ -605,8 +614,21 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
     }
     report.cached = true;
     report.generation = activation.matrix.revision;
-    const std::vector<VisibilityPlan::UserPlan> plans =
+    std::vector<VisibilityPlan::UserPlan> plans =
         VisibilityPlan::Plan(mapping, activation.matrix, console_users);
+    if (!unlisted_users.empty()) {
+        VisibilityPlan::UnlistedTitles titles;
+        for (const std::string& user : unlisted_users) {
+            if (!store.ListTitles(user, titles[user])) {
+                report.batch.result = Result::observe_failed;
+                return report;
+            }
+        }
+        VisibilityPlan::HideUnlisted(plans, mapping, titles);
+        for (const VisibilityPlan::UserPlan& plan : plans)
+            for (const VisibilityPlan::PlanRow& row : plan.rows)
+                if (row.reason == VisibilityPlan::kUnlistedReason) ++report.unlisted_hidden;
+    }
     std::vector<Desired> desired = DesiredFromPlans(plans);
     if (gate != nullptr) gate->Activated(activation.matrix.revision);
     if (gate != nullptr) desired = gate->Admit(desired);

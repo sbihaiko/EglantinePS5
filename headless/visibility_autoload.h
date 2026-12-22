@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 
 namespace Eden::VisibilityAutoload {
@@ -17,6 +18,9 @@ inline constexpr const char* kSwitch = "EDEN_VISIBILITY_AUTOLOAD";
 inline constexpr const char* kRetriesSwitch = "EDEN_VISIBILITY_AUTOLOAD_RETRIES";
 inline constexpr int kDefaultRetries = 3;
 inline constexpr int kMaxRetries = 10;
+// Issue #252: on, the start runs watch mode instead of one apply-once. Read once at start. Unset, empty or
+// 0 is off, which is the default.
+inline constexpr const char* kWatchSwitch = "EDEN_VISIBILITY_AUTOLOAD_WATCH";
 inline constexpr const char* kCounterHeader = "eglantineps5-tile-filter-autoload 1";
 inline constexpr const char* kCounterKey = "failed_starts=";
 
@@ -137,6 +141,25 @@ Outcome Guard(Store& store, bool enabled, int retries, Run&& run) {
     outcome.ran = true;
     outcome.exit_code = run();
     outcome.reset = outcome.exit_code == 0 && Finish(store, true);
+    return outcome;
+}
+
+// The watch start (issue #252). The watch does not end on success, so the counter resets on the first
+// good apply: run receives a callback that resets the counter once. A watch that ends with no good apply
+// keeps the count that Begin wrote, so the retry bound still stops a failing start.
+template <typename Run>
+Outcome GuardWatch(Store& store, bool enabled, int retries, Run&& run) {
+    Outcome outcome;
+    static_cast<Decision&>(outcome) = Begin(store, enabled, retries);
+    if (outcome.gate != Gate::start) return outcome;
+    outcome.ran = true;
+    bool attempted = false;
+    const std::function<void()> on_good_apply = [&store, &outcome, &attempted]() {
+        if (attempted) return;
+        attempted = true;
+        outcome.reset = Finish(store, true);
+    };
+    outcome.exit_code = run(on_good_apply);
     return outcome;
 }
 

@@ -27,6 +27,9 @@ struct WatchContext {
     std::uint64_t jitter_seed = 0;
     // EDEN_VISIBILITY_RECONCILE: run the reconcile tick and pass the ledger to every apply-once.
     bool reconcile = false;
+    // Issue #252: called after each apply that exits 0, a sync step or a reconcile tick. The autoload
+    // start resets its failed-start counter on the first call. Empty means no call.
+    std::function<void()> on_good_apply;
 };
 
 struct WatchResult {

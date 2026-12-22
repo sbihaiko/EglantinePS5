@@ -22,6 +22,8 @@ struct ApplyOptions {
     std::string operation;
     // EDEN_VISIBILITY_OWNERSHIP (issue #251): read and write the ownership ledger kApplyOwnedFile.
     bool ownership = false;
+    // EDEN_VISIBILITY_UNLISTED_HIDDEN (issue #256): the canonical user IDs whose unmapped game tiles hide.
+    std::vector<std::string> unlisted_users;
 };
 
 // Each command prints its TILE_FILTER lines and appends them to the apply log. Each returns 0 on success.

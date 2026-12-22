@@ -8,6 +8,9 @@ The state is that of 2026-12-22. The page names no console account: `<uid>` is t
 10-digit local id of the one user who sees the tiles. The art and the scripts are
 not in this repository. They are in the local working folder `ps5-nes-links`.
 
+This page replaces the earlier brief for the same games. The brief planned the ids
+`PPSA99240` to `PPSA99279` and copied ROMs. Neither is in use.
+
 ## Differences from the Atari links
 
 | Part | NES |
@@ -52,7 +55,7 @@ requests.
 
 1. Keep faces below 25% of the screen height. The icon row covers 12% to 24%.
 2. Run `over.py` before you publish a background. Without it, 26 of the 40
-   backgrounds had a face or a main figure under the icons.
+   backgrounds had a face or a main figure too close to the icons.
 3. When the art is too high, add the game to `drop.py`. The script moves the art
    down and fills the top with a blurred, darker mirror of it.
 4. Give the icon its own source with `icon_src` when the background crop is not
@@ -72,6 +75,11 @@ hide <uid> PPSA99169 PPSA98515 PPSA98766 NPXS40075 NPXS40047 PPSA99177 ORBT00001
 
 The `hide` line covers RetroArch, EglantinePS5, DriftCheck, Media Gallery,
 PlayStation Store, and Orbit Store.
+
+`visd` owns the visibility of these tiles today. The sheet filter
+([TILE-FILTER.md](TILE-FILTER.md)) does not list them yet. Before someone stops
+`visd`, each tile needs a sheet row and a catalog line, `tile nes-<slug> <title id>`.
+Without them, the tiles show for every user.
 
 ## Evidence
 

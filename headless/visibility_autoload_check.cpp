@@ -2,6 +2,7 @@
 // Host check of the autoload start gate (spec #195, issue #216): the bounded retry count, the
 // persisted failed-start counter that a success resets, and the disable sentinel that prevents the
 // start. The pure gate runs against a fake store; the file adapter runs against a scratch folder.
+// Issue #252 adds the watch start: the counter resets on the first good apply of the watch.
 #include "tile_filter/autoload.h"
 #include "tile_filter/switch.h"
 #include "visibility_autoload.h"
@@ -10,6 +11,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 
 namespace {
@@ -262,6 +264,125 @@ void CheckFileAdapter() {
     ResetDirectory();
 }
 
+// The watch start (issue #252). run gets the callback of the first good apply.
+using GoodApply = std::function<void()>;
+
+void CheckWatchSwitch() {
+    Expect(std::string(VL::kWatchSwitch) == "EDEN_VISIBILITY_AUTOLOAD_WATCH",
+           "watch: the switch is EDEN_VISIBILITY_AUTOLOAD_WATCH");
+}
+
+void CheckWatchGate() {
+    FakeStore off;
+    int ran = 0;
+    auto count = [&ran](const GoodApply&) {
+        ++ran;
+        return 0;
+    };
+    VL::Outcome outcome = VL::GuardWatch(off, false, 3, count);
+    Expect(outcome.gate == VL::Gate::off && ran == 0 && off.writes == 0,
+           "watch off: the watch does not run and no counter is written");
+
+    FakeStore sentinel;
+    sentinel.sentinel = true;
+    outcome = VL::GuardWatch(sentinel, true, 3, count);
+    Expect(outcome.gate == VL::Gate::sentinel && ran == 0 && sentinel.writes == 0,
+           "watch sentinel: the sentinel prevents the watch start");
+
+    FakeStore good;
+    good.exists = true;
+    good.text = VL::SerializeCounter(2);
+    int counter_during_run = -1;
+    int counter_before_apply = -1;
+    outcome = VL::GuardWatch(good, true, 3, [&](const GoodApply& on_good_apply) {
+        ++ran;
+        counter_before_apply = good.Counter();
+        on_good_apply();
+        on_good_apply();
+        counter_during_run = good.Counter();
+        return 0;
+    });
+    Expect(outcome.gate == VL::Gate::start && ran == 1, "watch good: the watch runs once");
+    Expect(counter_before_apply == 3, "watch good: the counter counts the start before the first apply");
+    Expect(counter_during_run == 0, "watch good: the first good apply resets the counter while the watch runs");
+    Expect(outcome.reset, "watch good: the outcome reports the reset");
+    Expect(good.writes == 2, "watch good: a second good apply does not write the counter again");
+
+    FakeStore failing;
+    for (int start = 1; start <= 3; ++start) {
+        outcome = VL::GuardWatch(failing, true, 3, [&ran](const GoodApply&) {
+            ++ran;
+            return 1;
+        });
+        Expect(outcome.gate == VL::Gate::start && failing.Counter() == start && !outcome.reset,
+               "watch failing: a watch whose first apply fails keeps the counter");
+    }
+    outcome = VL::GuardWatch(failing, true, 3, count);
+    Expect(outcome.gate == VL::Gate::retries_exhausted && ran == 4,
+           "watch failing: the retry bound stops a failing watch start");
+
+    FakeStore stopped;
+    outcome = VL::GuardWatch(stopped, true, 3, count);
+    Expect(outcome.gate == VL::Gate::start && outcome.exit_code == 0 && !outcome.reset &&
+               stopped.Counter() == 1,
+           "watch stopped: a watch that ends with no good apply keeps the counter");
+}
+
+void CheckWatchFileAdapter() {
+    ResetDirectory();
+    int ran = 0;
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 2,
+                                [&ran](const GoodApply& on_good_apply) {
+                                    ++ran;
+                                    on_good_apply();
+                                    return 0;
+                                }) == 0 &&
+               ran == 1,
+           "file watch: a good watch start exits 0");
+    int value = -1;
+    Expect(VL::ParseCounter(ReadFile(kDirectory + "/" + TF::kAutoloadCounterFile), value) && value == 0,
+           "file watch: the first good apply writes counter 0");
+    const std::string log = ReadFile(kDirectory + "/" + TF::kAutoloadLogFile);
+    Expect(log.find("TILE_FILTER autoload gate=start failed_starts=0 retries=2\n") != std::string::npos,
+           "file watch: the gate line is kept");
+    Expect(log.find("TILE_FILTER autoload mode=watch\n") != std::string::npos,
+           "file watch: the start appends one line that names the mode");
+    Expect(log.find("TILE_FILTER autoload result=ok exit=0 counter=reset") != std::string::npos,
+           "file watch: the result line is kept");
+
+    ResetDirectory();
+    for (int start = 0; start < 2; ++start)
+        TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&) {
+            ++ran;
+            return 1;
+        });
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&) {
+               ++ran;
+               return 0;
+           }) == 1 &&
+               ran == 3,
+           "file watch: the bound stops a watch whose first apply fails");
+    Expect(ReadFile(kDirectory + "/" + TF::kAutoloadLogFile).find("counter=kept") != std::string::npos,
+           "file watch: a failing watch logs the kept counter");
+
+    ResetDirectory();
+    TF::WriteDurable(kDirectory + "/" + TF::kApplySentinelFile, "disabled\n");
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&) {
+               ++ran;
+               return 0;
+           }) == 0 &&
+               ran == 3,
+           "file watch: the apply-disabled sentinel prevents the watch start");
+    Expect(ReadFile(kDirectory + "/" + TF::kAutoloadLogFile).find("mode=watch") == std::string::npos,
+           "file watch: a prevented start logs no mode line");
+
+    ResetDirectory();
+    TF::RunAutoload(kDirectory, true, 2, []() { return 0; });
+    Expect(ReadFile(kDirectory + "/" + TF::kAutoloadLogFile).find("mode=") == std::string::npos,
+           "file apply-once: the apply-once start logs no mode line");
+    ResetDirectory();
+}
+
 } // namespace
 
 int main() {
@@ -275,6 +396,9 @@ int main() {
     CheckCounterFaults();
     CheckGateNames();
     CheckFileAdapter();
+    CheckWatchSwitch();
+    CheckWatchGate();
+    CheckWatchFileAdapter();
     if (failures != 0) {
         std::printf("%d check(s) failed\n", failures);
         return EXIT_FAILURE;

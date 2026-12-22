@@ -22,7 +22,9 @@
 #include <cstring>
 #include <ctime>
 #include <time.h>
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -92,6 +94,28 @@ Eden::TileFilter::ApplyOptions ApplyOptionsFromEnv()
     return options;
 }
 
+// Reads EDEN_VISIBILITY_UNLISTED_HIDDEN once (issue #256). Unset or empty lists no user. A listed user
+// needs EDEN_VISIBILITY_NATIVE, so that native sheet rows map, and EDEN_VISIBILITY_OWNERSHIP, so that a
+// later sheet row can show a hidden tile again. Any other value refuses the run.
+bool ReadUnlistedSwitch(const char* mode, std::vector<std::string>& users)
+{
+    if (!Eden::VisibilityPlan::ParseUnlistedUsers(
+            std::getenv(Eden::VisibilityPlan::kUnlistedSwitch), users)) {
+        std::fprintf(stderr, "tile-filter: %s refused: %s must list user IDs of 9 or 10 digits\n", mode,
+                     Eden::VisibilityPlan::kUnlistedSwitch);
+        return false;
+    }
+    if (!users.empty() &&
+        (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch)) ||
+         !Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kOwnershipSwitch)))) {
+        std::fprintf(stderr, "tile-filter: %s refused: %s needs %s=1 and %s=1\n", mode,
+                     Eden::VisibilityPlan::kUnlistedSwitch, Eden::TileFilter::kNativeSwitch,
+                     Eden::TileFilter::kOwnershipSwitch);
+        return false;
+    }
+    return true;
+}
+
 int RunApplyMode(const char* command)
 {
     if (!Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch))) {
@@ -121,6 +145,8 @@ int RunApplyMode(const char* command)
         }
         return Eden::TileFilter::RunApplyRestore(options, operation);
     }
+    if (!ReadUnlistedSwitch("apply", options.unlisted_users))
+        return 1;
     Eden::VisibilityScan::Catalog catalog;
     if (!Eden::TileFilter::LoadCatalog(std::getenv(Eden::TileFilter::kCatalogSwitch), catalog)) {
         std::fprintf(stderr, "tile-filter: apply refused: catalog unreadable\n");
@@ -173,7 +199,8 @@ bool ReadSheetEndpointSwitch(const char* mode, Eden::TileFilter::SheetEndpoint& 
 }
 
 // sync runs one step and exits. watch (issue #241) repeats the step until the sentinel file exists.
-int RunSyncMode(const char* elf_path, bool watch)
+// The autoload watch start (issue #252) passes on_good_apply, which the watch calls after each good apply.
+int RunSyncMode(const char* elf_path, bool watch, const std::function<void()>& on_good_apply = {})
 {
     const char* const name = watch ? Eden::TileFilter::kWatchMode : Eden::TileFilter::kSyncMode;
     // Read once at start, before any work.
@@ -203,6 +230,8 @@ int RunSyncMode(const char* elf_path, bool watch)
     }
     Eden::TileFilter::SyncContext context;
     context.options = ApplyOptionsFromEnv();
+    if (!ReadUnlistedSwitch(name, context.options.unlisted_users))
+        return 1;
     if (context.options.cache_path.empty()) {
         std::fprintf(stderr, "tile-filter: %s refused: %s is unset\n", name,
                      Eden::TileFilter::kCacheSwitch);
@@ -233,15 +262,20 @@ int RunSyncMode(const char* elf_path, bool watch)
         watch_context.sleep_ms = SleepMs;
         watch_context.jitter_seed = static_cast<std::uint64_t>(std::time(nullptr));
         watch_context.reconcile = reconcile;
+        watch_context.on_good_apply = on_good_apply;
         return Eden::TileFilter::RunWatch(watch_context).exit_code;
     }
     Eden::TileFilter::SyncState state;
     return Eden::TileFilter::RunSyncOnce(context, state).exit_code;
 }
 
-// The start path of the console autoloader (issue #216): apply-once behind the autoload gate.
-int RunAutoloadMode()
+// The start path of the console autoloader (issue #216): apply-once behind the autoload gate. With
+// EDEN_VISIBILITY_AUTOLOAD_WATCH on (issue #252), the start runs watch mode behind the same gate.
+int RunAutoloadMode(const char* elf_path)
 {
+    // Read once at start.
+    const bool watch =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityAutoload::kWatchSwitch));
     const bool enabled =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityAutoload::kSwitch)) &&
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch));
@@ -260,6 +294,11 @@ int RunAutoloadMode()
                                        ? output
                                        : Eden::TileFilter::kDefaultOutputDir;
     mkdir(output_dir.c_str(), 0777);
+    if (watch)
+        return Eden::TileFilter::RunAutoloadWatch(
+            output_dir, enabled, retries, [elf_path](const std::function<void()>& on_good_apply) {
+                return RunSyncMode(elf_path, true, on_good_apply);
+            });
     return Eden::TileFilter::RunAutoload(output_dir, enabled, retries, []() {
         return RunApplyMode(Eden::TileFilter::kApplyOnceMode);
     });
@@ -314,7 +353,7 @@ int main(int argc, char** argv)
         return RunMeasureMode();
     }
     if (std::strcmp(mode, Eden::TileFilter::kAutoloadMode) == 0) {
-        return RunAutoloadMode();
+        return RunAutoloadMode(argc > 0 ? argv[0] : "");
     }
     if (std::strcmp(mode, Eden::TileFilter::kApplyOnceMode) == 0 ||
         std::strcmp(mode, Eden::TileFilter::kStatusMode) == 0 ||
@@ -344,6 +383,8 @@ int main(int argc, char** argv)
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
     options.visibility_allowlist =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kAllowlistSwitch));
+    if (!ReadUnlistedSwitch(Eden::TileFilter::kInspectMode, options.visibility_unlisted))
+        return 1;
     options.visibility_catalog = catalog != nullptr ? catalog : "";
     options.visibility_cache = cache != nullptr ? cache : "";
     const Eden::TileFilter::InspectResult result = Eden::TileFilter::Inspect(options);

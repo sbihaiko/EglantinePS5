@@ -173,10 +173,12 @@ inline VisibilityPlan::TileRecord ParseForwarder(std::string_view forwarder_json
 }
 
 // The lines that inspect prints for the plan. Lines hold no ROM path: only game keys, title IDs,
-// user IDs and the planned action of each tile.
+// user IDs and the planned action of each tile. The unlisted titles (issue #256) hide, for each listed
+// user, the game tiles that no sheet row maps; their rows carry the reason "unlisted".
 inline std::vector<std::string> Report(const VisibilityPlan::Mapping& mapping,
                                        const Eden::VisibilityMatrix::Matrix& matrix,
-                                       const std::vector<std::string>& console_users) {
+                                       const std::vector<std::string>& console_users,
+                                       const VisibilityPlan::UnlistedTitles& unlisted = {}) {
     std::vector<std::string> lines;
     for (const VisibilityPlan::GameRow& game : mapping.games)
         lines.push_back("TILE_FILTER plan game=" + game.game_key +
@@ -187,7 +189,9 @@ inline std::vector<std::string> Report(const VisibilityPlan::Mapping& mapping,
                         " status=" + detail::StatusName(tile.status) +
                         " game=" + std::string{detail::Dash(tile.game_key)} +
                         " protected=" + (tile.protected_app ? "yes" : "no"));
-    for (const VisibilityPlan::UserPlan& plan : VisibilityPlan::Plan(mapping, matrix, console_users)) {
+    std::vector<VisibilityPlan::UserPlan> plans = VisibilityPlan::Plan(mapping, matrix, console_users);
+    VisibilityPlan::HideUnlisted(plans, mapping, unlisted);
+    for (const VisibilityPlan::UserPlan& plan : plans) {
         lines.push_back("TILE_FILTER plan user=" + plan.user_id +
                         " baseline=" + (plan.baseline ? "yes" : "no"));
         std::size_t hidden = 0;

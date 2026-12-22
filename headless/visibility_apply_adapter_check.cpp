@@ -80,6 +80,7 @@ void ResetFiles() {
                                     RecordPath("apply-second"),
                                     RecordPath("own-hide"), RecordPath("own-show"),
                                     RecordPath("own-restore"), RecordPath("own-corrupt"),
+                                    RecordPath("unlisted-hide"),
                                     kDirectory + "/" + TF::kApplyOwnedFile,
                                     kDirectory + "/" + TF::kApplyLogFile,
                                     kDirectory + "/" + TF::kApplySentinelFile,
@@ -134,7 +135,7 @@ Eden::VisibilityPlan::Mapping BuildMapping() {
 }
 
 TF::ApplyOptions Options(const std::string& operation = kOperation, bool ownership = false) {
-    return TF::ApplyOptions{kDatabase, kDirectory, kCache, kMatrixFile, operation, ownership};
+    return TF::ApplyOptions{kDatabase, kDirectory, kCache, kMatrixFile, operation, ownership, {}};
 }
 
 std::string OwnedText() { return ReadText(kDirectory + "/" + TF::kApplyOwnedFile); }
@@ -187,6 +188,34 @@ void CheckOwnership(const Eden::VisibilityPlan::Mapping& mapping, const std::vec
     Expect(WriteText(kMatrixFile, kMatrixRevision2), "ownership-off matrix revision 2 is written");
     Expect(TF::RunApplyOnce(Options("own-show"), mapping, users) == 0, "the show batch exits 0 with ownership off");
     Expect(Visible("1", "PPSA00001") == 0, "with ownership off the batch only hides");
+}
+
+// Issue #256: EDEN_VISIBILITY_UNLISTED_HIDDEN lists user 1's table and hides the game tile no sheet row maps.
+void CheckUnlisted(const Eden::VisibilityPlan::Mapping& mapping, const std::vector<std::string>& users) {
+    ResetFiles();
+    Expect(CreateFixture(), "unlisted fixture database is created");
+    sqlite3* db = nullptr;
+    const bool opened =
+        sqlite3_open_v2(kDatabase.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    Expect(opened &&
+               ExecSql(db, "INSERT INTO tbl_iconinfo_0000000001 VALUES ('PPSA00003', 1), ('NPXS40075', 1), "
+                           "('PPSA98515', 1)") &&
+               ExecSql(db, "INSERT INTO tbl_iconinfo_0000000002 VALUES ('PPSA00003', 1)"),
+           "the unlisted fixture adds a game with no sheet row, a system title and the emulator");
+    sqlite3_close(db);
+    Expect(WriteText(kMatrixFile, kMatrixRevision1), "unlisted matrix revision 1 is written");
+    TF::ApplyOptions options = Options("unlisted-hide", true);
+    options.unlisted_users = {"0000000001"};
+    Expect(TF::RunApplyOnce(options, mapping, users) == 0, "the unlisted batch exits 0");
+    Expect(Visible("1", "PPSA00003") == 0, "a listed user hides a game tile with no sheet row");
+    Expect(Visible("2", "PPSA00003") == 1, "a user that is not listed keeps the game tile");
+    Expect(Visible("1", "NPXS40075") == 1, "a system title stays visible for a listed user");
+    Expect(Visible("1", "PPSA98515") == 1, "the protected emulator stays visible for a listed user");
+    Expect(Visible("1", "PPSA00001") == 0 && Visible("2", "PPSA00001") == 1,
+           "mapped tiles follow the sheet with the unlisted switch on");
+    Expect(OwnedText().find("0000000001|PPSA00003\n") != std::string::npos,
+           "the unlisted hide enters the ownership ledger");
+    Expect(LogHas(" unlisted=1\n"), "the apply line ends with the unlisted count");
 }
 
 } // namespace
@@ -252,6 +281,7 @@ int main() {
     Expect(OwnedText().find("PPSA00001") == std::string::npos, "restore --all drops the row from the ledger");
 
     CheckOwnership(mapping, users);
+    CheckUnlisted(mapping, users);
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

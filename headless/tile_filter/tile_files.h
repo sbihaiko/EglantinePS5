@@ -7,9 +7,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../visibility_write.h"
+
 #include <cstdio>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace Eden::TileFilter {
 
@@ -132,6 +135,31 @@ inline std::string FileIdentity(const std::string& path) {
     if (stat(path.c_str(), &info) != 0)
         return "unavailable";
     return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
+}
+
+// Issue #256: the titleId of every row of the user's table tbl_iconinfo_<suffix>, read only. A bad
+// suffix, a missing table or a read error returns false.
+inline bool ListTitleRows(sqlite3* db, const std::string& suffix, std::vector<std::string>& titles) {
+    titles.clear();
+    VisibilityWrite::Target target;
+    // The placeholder title only validates the suffix and names the table.
+    if (VisibilityWrite::ValidateTarget(suffix, "PPSA00000", target) != VisibilityWrite::TargetError::none)
+        return false;
+    const std::string sql =
+        std::string("SELECT ") + VisibilityWrite::kKeyColumn + " FROM " + target.table;
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
+        sqlite3_finalize(statement);
+        return false;
+    }
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+        const unsigned char* text = sqlite3_column_text(statement, 0);
+        if (text != nullptr)
+            titles.emplace_back(reinterpret_cast<const char*>(text));
+    }
+    sqlite3_finalize(statement);
+    return rc == SQLITE_DONE;
 }
 
 } // namespace Eden::TileFilter

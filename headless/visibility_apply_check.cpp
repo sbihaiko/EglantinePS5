@@ -98,6 +98,14 @@ public:
         if (ownership) observed.owned = IsOwned(owned_rows, suffix, title_id, row.rows, row.visible);
         return true;
     }
+    // Issue #256: the title rows of each user table, for EDEN_VISIBILITY_UNLISTED_HIDDEN.
+    std::vector<std::string> titles;
+    bool list_ok = true;
+    bool ListTitles(const std::string& suffix, std::vector<std::string>& listed) override {
+        calls.push_back("list:" + suffix);
+        listed = titles;
+        return list_ok;
+    }
     bool UpdateOwned(const std::vector<Change>& changes, bool restore) override {
         if (!ownership) return true;
         calls.push_back("owned");
@@ -547,9 +555,52 @@ void CheckOwnershipWriteFailure() {
            "a failed ledger write reports ledger_failed after the committed change");
 }
 
+// Issue #256: a listed user hides a game tile with no sheet row; the hide enters the ownership ledger,
+// so a later sheet row that shows the game shows it again.
+void CheckUnlistedLaterRow() {
+    const std::string first = "schema_version,revision,game_key,system_or_core,user:1\n1,1,g0,genesis,1\n";
+    const std::string later =
+        "schema_version,revision,game_key,system_or_core,user:1\n1,2,g0,genesis,1\n1,2,g1,genesis,1\n";
+    VP::Mapping unmapped;
+    FakeStore store;
+    store.ownership = true;
+    store.titles = {kTitle, "NPXS40075"};
+    const OnceReport hide = ApplyOnce(store, first, nullptr, unmapped, {"1"}, kDatabase, "op-1", true,
+                                      nullptr, {"0000000001"});
+    Expect(hide.batch.result == Result::ok && store.row.visible == 0 && HoldsRow(store.owned_rows) &&
+               hide.unlisted_hidden == 1,
+           "a listed user hides a game tile with no sheet row and owns the hide");
+    Expect(Join(store.calls).find("cache,list:0000000001,sentinel") != std::string::npos,
+           "the user table is listed before the batch takes the lock");
+
+    VP::Mapping mapped;
+    mapped.tiles.push_back(VP::TileRow{kTitle, VP::Status::mapped, "g1", false, false});
+    const VM::Matrix active = VM::Parse(first).matrix;
+    const OnceReport show = ApplyOnce(store, later, &active, mapped, {"1"}, kDatabase, "op-2", true,
+                                      nullptr, {"0000000001"});
+    Expect(show.batch.result == Result::ok && store.row.visible == 1 && !HoldsRow(store.owned_rows) &&
+               show.unlisted_hidden == 0,
+           "a later sheet row that shows the game shows the owned row again");
+
+    FakeStore unlisted;
+    unlisted.titles = {kTitle};
+    const OnceReport plain = ApplyOnce(unlisted, first, nullptr, unmapped, {"1"}, kDatabase, "op-3", true);
+    Expect(plain.batch.result == Result::ok && plain.batch.noop && unlisted.row.visible == 1 &&
+               Join(unlisted.calls).find("list:") == std::string::npos,
+           "without listed users the batch lists no table and hides nothing new");
+
+    FakeStore broken;
+    broken.list_ok = false;
+    const OnceReport failed = ApplyOnce(broken, first, nullptr, unmapped, {"1"}, kDatabase, "op-4", true,
+                                        nullptr, {"0000000001"});
+    Expect(failed.batch.result == Result::observe_failed && broken.row.visible == 1,
+           "a failed table listing stops the batch before any write");
+}
+
 } // namespace
 
 int main() {
+    CheckUnlistedLaterRow();
     CheckBatchJournal();
     CheckConflictPlanner();
     CheckRestorePlanner();
