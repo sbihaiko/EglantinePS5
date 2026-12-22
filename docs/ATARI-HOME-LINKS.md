@@ -11,13 +11,6 @@ the console address.
 The scripts and sources are not in this repository. They are in the local
 working folder `ps5-atari-links`. Script names below refer to that folder.
 
-> **Reminder: 13 backgrounds are still provisional.** Improve them when the Gemini
-> image limit resets: Asteroids, Berzerk, Boxing, Decathlon, Defender, Donkey Kong,
-> Elevator Action, Mario Bros., Montezuma's Revenge, Moon Patrol, Pitfall II,
-> Robot Tank, and Video Pinball. See [Art that still needs work](#art-that-still-needs-work)
-> for the defects and the steps. Remove each game from this list when its new art is
-> on the console.
-
 ## Overview
 
 | Part | What does it |
@@ -232,6 +225,7 @@ has these limits, because the database belongs to the system:
 
 - It only changes `visible` from 1 to 0. It never shows an icon or deletes a row.
 - It saves a checked copy of the database before its first write.
+- It accepts PS4 titles (`CUSA`) in `hide` rules only. An `only` rule refuses them.
 - It accepts `PPSA` titles, plus a fixed list of other icons in `hide` rules:
   Media Gallery (`NPXS40075`), PlayStation Store (`NPXS40047`), and the two
   Orbit Store icons (`PPSA99177` and `ORBT00001`). An `only` rule cannot name
@@ -249,37 +243,25 @@ The daemon has not been tested after rest mode.
 
 ## Art that still needs work
 
-Thirteen backgrounds are provisional. The image model reached its daily limit
-before their panoramas were made. Until then they use the box scan on the right
-and a blurred copy of it on the left. They work, but they show these defects:
+No background is provisional. The last ones were replaced on 2026-12-22.
+
+The image model refused Mario Bros. because of third-party content. That
+background is a retouch of the box scan, made by `mario.py`: it removes the label
+and the grey box edge, and adds the pipe and the floor on the left.
+The model also refused E.T. `etsky.py` paints its sky on the left.
+
+These finished backgrounds can still improve, with low priority:
 
 | Game | What is wrong |
 |---|---|
-| Boxing | The black cartridge band covers the lower right corner |
-| Decathlon | Cut box title, box text, a round sticker, and a handwritten signature |
-| Defender | The coloured sticker band, the Atari logo, and the copyright line |
-| Mario Bros. | The "Exciting two-player action" label and the box edge |
-| Donkey Kong | Remains of the box title at the top |
-| Video Pinball | The cartridge code and the box edge at the right |
-| Berzerk | A faint Atari logo in the shade |
-| Pitfall II | The figure is small, with empty space around it |
-| Elevator Action | The scene ends at the scan's edge; the left side is only a blur |
-| Asteroids, Montezuma's Revenge, Moon Patrol, Robot Tank | The left side is only a blur |
-
-Four finished backgrounds can also improve, with lower priority:
-
-| Game | What is wrong |
-|---|---|
-| Mr. Postman | The only clean scan is about 500 pixels wide, so the 4K image is soft |
+| Pitfall II | The only scan of the figure is small, so it still shows some blotches |
 | Mouse Trap | The mirrored cheese shows a symmetrical pattern |
-| Maze Craze | The dark shade covers part of the robber |
-| Super Breakout | The rainbow band runs behind the title |
 
 ### Next steps
 
-1. Generate the 13 panoramas when the image model's limit resets.
-2. Compare each panorama with the original scan. Check that no element is
-   missing and that the proportions are right.
+1. Improve the background in the table.
+2. Compare the result with the original scan. Check that no element is missing
+   and that the proportions are right.
 3. Run `one.py compose <game>` and look at the result at full size.
 4. Publish with `apply3.py <title id> <game>` and `icon.py <game>`.
 5. Confirm the picture swap on the console, for RetroArch and for Atari 50.
