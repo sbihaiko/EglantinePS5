@@ -787,6 +787,57 @@ void TestLogging() {
     CHECK(FormatLogLine(empty).find(" detail=- bytes=0 validation=not_run") != std::string::npos);
 }
 
+void TestTransportDiagnostics() {
+    // Issue #249: a transport failure appends peer, os_errno and curl_error after validation.
+    {
+        Fixture f;
+        TransportResponse r;
+        r.code = TransportCode::CouldNotConnect;
+        r.peer = "203.0.113.7:443";
+        r.os_errno = 61;
+        r.curl_error = "Failed to connect to docs.google.com port 443: Connection refused";
+        f.replies.push_back(r);
+        const FetchOutcome o = RunOnce(f);
+        CHECK(o.failure == Failure::NetworkLost);
+        CHECK(f.logs.size() == 1);
+        CheckLogShape(f.logs[0], f.config.elf_sha256, f.config.ca_source);
+        const std::string tail =
+            " detail=connect bytes=0 validation=not_run peer=203.0.113.7:443 os_errno=61"
+            " curl_error=Failed_to_connect_to_docs.google.com_port_443:_Connection_refused";
+        CHECK(f.logs[0].size() >= tail.size());
+        CHECK(f.logs[0].compare(f.logs[0].size() - tail.size(), tail.size(), tail) == 0);
+    }
+    {
+        Fixture f;
+        TransportResponse r;
+        r.code = TransportCode::CouldNotResolveHost;
+        f.replies.push_back(r);
+        (void)RunOnce(f);
+        CHECK(f.logs.size() == 1);
+        const std::string tail = " validation=not_run peer=- os_errno=0 curl_error=-";
+        CHECK(f.logs[0].compare(f.logs[0].size() - tail.size(), tail.size(), tail) == 0);
+    }
+    {
+        Fixture f;
+        f.replies.push_back(f.ValidReply());
+        const FetchOutcome o = RunOnce(f);
+        CHECK(o.ok);
+        CHECK(f.logs.size() == 1);
+        CHECK(f.logs[0].find(" peer=") == std::string::npos);
+        CHECK(f.logs[0].find(" os_errno=") == std::string::npos);
+        CHECK(f.logs[0].find(" curl_error=") == std::string::npos);
+    }
+    {
+        Fixture f;
+        TransportResponse r;
+        r.status = 404;
+        f.replies.push_back(r);
+        (void)RunOnce(f);
+        CHECK(f.logs.size() == 1);
+        CHECK(f.logs[0].find(" peer=") == std::string::npos);
+    }
+}
+
 void TestRetryAndJitter() {
     CHECK(ParseRetryAfterMs("7") == 7000);
     CHECK(ParseRetryAfterMs(" 12 ") == 12000);
@@ -1007,6 +1058,7 @@ int main(int argc, char** argv) {
     TestRedirects();
     TestFailures();
     TestLogging();
+    TestTransportDiagnostics();
     TestRetryAndJitter();
     TestPollerRecoveryAndLeaks();
     TestElfHash(argv[0]);
@@ -1100,6 +1152,9 @@ def main() -> int:
         "CURLOPT_WRITEFUNCTION",
         "CURLOPT_HEADERFUNCTION",
         "std::getenv(kFetchSwitch)",
+        "CURLOPT_OPENSOCKETFUNCTION",
+        "CURLOPT_ERRORBUFFER",
+        "CURLINFO_OS_ERRNO",
     ):
         assert needle in ps5, f"sheet_ps5.cpp must contain {needle!r}"
     assert re.search(r"CURLOPT_SSL_VERIFYPEER\s*,\s*1L", ps5)
