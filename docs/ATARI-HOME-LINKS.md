@@ -11,6 +11,13 @@ the console address.
 The scripts and sources are not in this repository. They are in the local
 working folder `ps5-atari-links`. Script names below refer to that folder.
 
+> **Reminder: 13 backgrounds are still provisional.** Improve them when the Gemini
+> image limit resets: Asteroids, Berzerk, Boxing, Decathlon, Defender, Donkey Kong,
+> Elevator Action, Mario Bros., Montezuma's Revenge, Moon Patrol, Pitfall II,
+> Robot Tank, and Video Pinball. See [Art that still needs work](#art-that-still-needs-work)
+> for the defects and the steps. Remove each game from this list when its new art is
+> on the console.
+
 ## Overview
 
 | Part | What does it |
@@ -83,7 +90,7 @@ room for it. Coordinates are for 3840x2160.
 | Game title | Centre at x 935, y 445 | Behind the icon row. The title appears when the icons leave at launch. |
 | Credits and text | x 240 to 1640, y 620 to 1370 | Free area between the icons and the game name |
 | Dark shade | Left side, fades out to the right | Keeps the white text readable |
-| Art | Right side | No interface there except the clock |
+| Art | Right side, main face below y 580 | The icon row crosses the whole screen at y 330 to 560 |
 
 The text has at most three lines. `one.py compose <game>` stops when it does not
 fit. The script also prints the brightness behind the text and the console's
