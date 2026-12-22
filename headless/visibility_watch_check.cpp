@@ -82,13 +82,16 @@ bool ExecSql(const std::string& sql) {
     return sqlite3_close(db) == SQLITE_OK && ok;
 }
 
+// The matrix pads the user IDs 1 and 2 to the 10-digit table suffix (issue #245).
+std::string Table(const std::string& user) { return Eden::VisibilityMatrix::CanonicalUserId(user); }
+
 int Visible(const std::string& suffix, const std::string& title_id) {
     sqlite3* db = nullptr;
     if (sqlite3_open_v2(kDatabase.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         sqlite3_close(db);
         return -1;
     }
-    const std::string sql = "SELECT visible FROM tbl_iconinfo_" + suffix + " WHERE titleId = ?1";
+    const std::string sql = "SELECT visible FROM tbl_iconinfo_" + Table(suffix) + " WHERE titleId = ?1";
     sqlite3_stmt* statement = nullptr;
     int value = -1;
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) == SQLITE_OK) {
@@ -101,14 +104,14 @@ int Visible(const std::string& suffix, const std::string& title_id) {
 }
 
 bool SetVisible(const std::string& suffix, const std::string& title_id, int value) {
-    return ExecSql("UPDATE tbl_iconinfo_" + suffix + " SET visible = " + std::to_string(value) +
+    return ExecSql("UPDATE tbl_iconinfo_" + Table(suffix) + " SET visible = " + std::to_string(value) +
                    " WHERE titleId = '" + title_id + "'");
 }
 
 // A registration adds the row visible for every user, as #237 measured.
 bool Register(const std::string& title_id) {
-    return ExecSql("INSERT INTO tbl_iconinfo_1 VALUES ('" + title_id + "', 1)") &&
-           ExecSql("INSERT INTO tbl_iconinfo_2 VALUES ('" + title_id + "', 1)");
+    return ExecSql("INSERT INTO tbl_iconinfo_" + Table("1") + " VALUES ('" + title_id + "', 1)") &&
+           ExecSql("INSERT INTO tbl_iconinfo_" + Table("2") + " VALUES ('" + title_id + "', 1)");
 }
 
 // Removes the files of the previous scenario and creates a fixture with two registered tiles.
@@ -120,8 +123,10 @@ bool ResetFixture() {
                                     kDirectory + "/" + TF::kApplySentinelFile,
                                     kDirectory + "/" + TF::kApplyLockFile})
         std::remove(path.c_str());
-    return ExecSql("CREATE TABLE tbl_iconinfo_1 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
-           ExecSql("CREATE TABLE tbl_iconinfo_2 (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
+    return ExecSql("CREATE TABLE tbl_iconinfo_" + Table("1") +
+                   " (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
+           ExecSql("CREATE TABLE tbl_iconinfo_" + Table("2") +
+                   " (titleId TEXT PRIMARY KEY, visible INTEGER)") &&
            Register("PPSA00001") && Register("PPSA00002");
 }
 
