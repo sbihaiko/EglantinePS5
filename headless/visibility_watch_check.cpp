@@ -2,7 +2,8 @@
 // Host check of the watch mode (spec #195, issue #241): the loop repeats the sync step of #240 on the
 // poll schedule and runs a reconcile tick through apply-once with the visibility_reconcile.h ledger.
 // A fake clock drives the loop, the sheet client runs on a stub transport, and the database is a
-// fixture app.db. Runs in CI only.
+// fixture app.db. Runs in CI only. Issue #252 adds the callback of a good apply, which the autoload
+// start uses to reset its failed-start counter.
 #include "tile_filter/watch_loop.h"
 #include "visibility_matrix.h"
 #include "visibility_plan.h"
@@ -483,6 +484,27 @@ void CheckOperationIdsUnique() {
     Expect(restored, "operation id: restore-all undoes the rows of every batch");
 }
 
+// Issue #252: the loop calls on_good_apply after an apply that exits 0, and not before. A fetch that fails
+// with no cache applies nothing, so the callback waits for the first good apply.
+void CheckGoodApplyCallback() {
+    Expect(ResetFixture(), "good apply: fixture database is created");
+    Harness harness(false);
+    int calls = 0;
+    std::size_t requests_at_first_call = 0;
+    harness.context.on_good_apply = [&harness, &calls, &requests_at_first_call]() {
+        if (calls++ == 0) requests_at_first_call = harness.stub.request_ms.size();
+    };
+    harness.stub.script = [](int request) {
+        if (request >= 3) StopLoop();
+        if (request == 1) return NetworkLost();
+        return Answer(200, kMatrixRevision1, "\"rev-1\"");
+    };
+    const TF::WatchResult result = TF::RunWatch(harness.context);
+    Expect(result.stopped_by_sentinel, "good apply: the sentinel stops the loop");
+    Expect(calls >= 1, "good apply: the loop reports a good apply");
+    Expect(requests_at_first_call == 2, "good apply: a failed fetch with no cache is not a good apply");
+}
+
 } // namespace
 
 int main() {
@@ -493,5 +515,6 @@ int main() {
     CheckSentinelAtStart();
     CheckThrottleFloor();
     CheckOperationIdsUnique();
+    CheckGoodApplyCallback();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
