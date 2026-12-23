@@ -17,7 +17,13 @@ Port of the sparse-region teardown and dirty-tile publish part of upstream Lichi
 
 Teardown, map and unmap run as before. No tile publishes, and no request takes the world-map staging path.
 
+## Tests
+
+- "nx2:gpu retires a mapped world writer" covers the teardown publish (issue #283).
+- "nx2:gpu 216 preserves a temporary world-map writer" covers the staging map and the tile unmap publish (issue #284). Both run with the switch set.
+
 ## Limits
 
 - This port makes no speed claim. Issue #267 decides whether to keep the switch.
 - `IsWorldMapStaging` is part of this port because the test "nx2:gpu retires a mapped world writer" needs it. It is gated by the same switch.
+- Issue #284 adds no behavior. It reuses `EDEN_NX2_PORT_WORLD_RETIRE`, and its code arrived with issue #283.
