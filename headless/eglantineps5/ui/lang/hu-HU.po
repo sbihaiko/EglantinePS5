@@ -2417,3 +2417,55 @@ msgstr "LAPOZÓFÁJL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Egy kevés memóriával futó játék annak egy részét a konzol tárhelyére írhatja: naponta legfeljebb 8 GiB-ot, ami koptatja a flash-tárat. Kikapcsolva a memóriából kifogyó játék leáll."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Bármelyik"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Elérhető"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Formátum: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Típus: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Még nincs letöltési forrás beállítva."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Nincs találat. Módosítsd a keresést vagy egy szűrőt."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Keresés"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Keresés név vagy címazonosító szerint"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Keresés: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Beállítások > Letöltések"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Forrás: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Állapot: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Frissítés"

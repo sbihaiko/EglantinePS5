@@ -2417,3 +2417,55 @@ msgstr "ODKLÁDACÍ SOUBOR"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Hra, které dochází paměť, může její část zapsat na úložiště konzole: až 8 GiB denně, což opotřebovává paměť flash. Když je vypnuto, hra, které dojde paměť, skončí."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Libovolné"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Dostupné"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Formát: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Druh: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Zdroj stahování zatím není nastaven."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Žádný titul neodpovídá. Změňte hledání nebo filtr."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Hledat"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Hledat podle názvu nebo ID titulu"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Hledání: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Nastavení > Stahování"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Zdroj: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Stav: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Aktualizace"

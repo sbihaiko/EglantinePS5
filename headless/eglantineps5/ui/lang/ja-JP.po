@@ -2417,3 +2417,55 @@ msgstr "スワップファイル"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "メモリが不足したゲームは、その一部を本体のストレージに書き込むことがあります（1日最大8 GiB、フラッシュメモリが消耗します）。オフにすると、メモリが足りなくなったゲームは終了します。"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "すべて"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "利用可能"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "形式: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "種類: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "ダウンロード元がまだ設定されていません。"
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "一致するタイトルがありません。検索またはフィルターを変更してください。"
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "検索"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "名前またはタイトルIDで検索"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "検索: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "設定 > ダウンロード"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "ダウンロード元: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "状態: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "アップデート"

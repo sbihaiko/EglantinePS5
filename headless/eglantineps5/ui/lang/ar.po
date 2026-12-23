@@ -2417,3 +2417,55 @@ msgstr "ملف التبديل"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "قد تكتب لعبة تنقصها الذاكرة جزءًا منها على وحدة تخزين الجهاز: حتى 8 GiB يوميًا، مما يُبلي ذاكرة الفلاش. عند الإيقاف، تنتهي اللعبة التي تنفد ذاكرتها."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "الكل"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "متوفر"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "الصيغة: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "النوع: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "لم يُعدّ أي مصدر تنزيل بعد."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "لا يطابق أي عنوان. غيّر البحث أو أحد المرشحات."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "بحث"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "ابحث بالاسم أو بمعرّف العنوان"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "البحث: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "الإعدادات > التنزيلات"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "المصدر: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "الحالة: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "تحديث"

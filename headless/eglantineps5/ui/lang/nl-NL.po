@@ -2417,3 +2417,55 @@ msgstr "WISSELBESTAND"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Een spel met te weinig geheugen kan een deel ervan naar de opslag van de console schrijven: tot 8 GiB per dag, wat het flashgeheugen slijt. Uit: een spel dat geen geheugen meer heeft, stopt."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Alle"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Beschikbaar"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Formaat: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Soort: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Er is nog geen downloadbron ingesteld."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Geen titel past. Wijzig de zoekopdracht of een filter."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Zoeken"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Zoeken op naam of titel-ID"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Zoeken: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Instellingen > Downloads"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Bron: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Status: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Update"

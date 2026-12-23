@@ -2417,3 +2417,55 @@ msgstr "FIȘIER DE SWAP"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Un joc cu memorie insuficientă poate scrie o parte din ea în stocarea consolei: până la 8 GiB pe zi, ceea ce uzează memoria flash. Dezactivat, un joc care rămâne fără memorie se închide."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Toate"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Disponibil"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Format: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Tip: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Nu este configurată nicio sursă de descărcare încă."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Niciun titlu nu corespunde. Schimbă căutarea sau un filtru."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Caută"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Caută după nume sau ID de titlu"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Căutare: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Setări > Descărcări"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Sursă: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Stare: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Actualizare"
