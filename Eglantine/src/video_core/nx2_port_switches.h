@@ -374,6 +374,8 @@ inline std::atomic<bool> g_dma_identity_remap{false};
 /// EDEN_NX2_PORT_DMA_PARTIAL_FLUSH: a partial pitch-to-block DMA copy flushes its destination
 /// before the swizzle, and the pitch write span scales by the base bytes per pixel.
 inline std::atomic<bool> g_dma_partial_flush{false};
+/// EDEN_NX2_PORT_DMA_ROW_PADDING: async DMA buffer downloads keep the guest row padding.
+inline std::atomic<bool> g_dma_row_padding{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -521,6 +523,7 @@ inline void ReadSwitch() {
     g_cur_del.store(Parse("EDEN_NX2_PORT_CUR_DEL"), std::memory_order_relaxed);
     g_dma_identity_remap.store(Parse("EDEN_NX2_PORT_DMA_IDENTITY_REMAP"), std::memory_order_relaxed);
     g_dma_partial_flush.store(Parse("EDEN_NX2_PORT_DMA_PARTIAL_FLUSH"), std::memory_order_relaxed);
+    g_dma_row_padding.store(Parse("EDEN_NX2_PORT_DMA_ROW_PADDING"), std::memory_order_relaxed);
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
     g_mem_runs.store(Parse("EDEN_NX2_PORT_MEM_RUNS"), std::memory_order_relaxed);
@@ -1129,6 +1132,11 @@ inline void ReadSwitch() {
 /// before the swizzle, and the pitch write span scales by the base bytes per pixel.
 [[nodiscard]] inline bool DmaPartialFlush() noexcept {
     return g_dma_partial_flush.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DMA_ROW_PADDING: async DMA buffer downloads keep the guest row padding.
+[[nodiscard]] inline bool DmaRowPadding() noexcept {
+    return g_dma_row_padding.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
