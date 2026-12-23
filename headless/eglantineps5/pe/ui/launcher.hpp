@@ -11,6 +11,7 @@
 #include "pe/ui/qr_code.hpp"
 #include "pe/ui/store_filter.hpp"
 #include "pe/ui/store_switch.hpp"
+#include "pe/ui/store_title.hpp"
 #include "pe/ui/store_titles.hpp"
 #include "pe/ui/widgets.hpp"
 
@@ -76,6 +77,7 @@ class Launcher
         language,
         about,
         downloads,
+        store_title, // a Store title's page: its cover, facts, and the one-press download (store.cpp)
     };
     enum class Modal : std::uint8_t
     {
@@ -192,6 +194,12 @@ class Launcher
     // Triangle: the system keyboard for the search, its answer taken when it closes (store.cpp).
     void open_store_search();
     void update_store_search();
+    // The title page of the Store (store.cpp), behind EDEN_STORE_TITLE and EDEN_STORE_DOWNLOAD.
+    void open_store_title();
+    const Game *store_game(const std::string &key) const;
+    void press_store_title(Key key);
+    void download_store_title();
+    void draw_store_title(Canvas &c);
     void refresh_selected_game();
     void press_game(Key key);
     void draw_game(Canvas &c, float open);
@@ -439,6 +447,7 @@ class Launcher
     bool store_no_source_ = false;         // no download source is set up
     std::atomic<bool> store_search_stop_{false};
     std::future<std::optional<std::string>> store_search_; // the system keyboard, while it is open
+    std::string store_title_key_;          // the title the title page shows (its Game::key)
     float intro_ = 0.0f;
     bool first_start_ = true;
 

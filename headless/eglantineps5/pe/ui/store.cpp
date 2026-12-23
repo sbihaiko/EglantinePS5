@@ -80,6 +80,15 @@ std::vector<store::SourceGame> SourceCopies(const std::vector<Game> &games)
     return copies;
 }
 
+// The download sources' names in the order Settings lists them: the default source is the first of them with the title.
+std::vector<std::string> SettingsOrder(const Sources &sources)
+{
+    std::vector<std::string> names;
+    for (const SourceInfo &source : sources.list)
+        names.push_back(source.name);
+    return names;
+}
+
 } // namespace
 
 void Launcher::enter_store()
@@ -142,6 +151,11 @@ void Launcher::press_store(Key key)
             prefs_ = services_.preferences();
             section_.snap(1.0f);
             open_sources();
+            return;
+        }
+        if (store_title() && !store_shown_.empty())
+        {
+            open_store_title();
             return;
         }
         cue(Cue::error);
@@ -359,6 +373,99 @@ void Launcher::draw_store(Canvas &c)
             text(c, tr("Update available"), x + kTile * 0.5f, baseline(y + kTile + 44.0f, 30.0f, th().size_small),
                  th().size_small, th().warning, Align::center);
     }
+}
+
+void Launcher::open_store_title()
+{
+    store_title_key_ = store_titles_[store_shown_[static_cast<std::size_t>(store_focus_)]].key;
+    open(Screen::store_title, true);
+}
+
+const Game *Launcher::store_game(const std::string &key) const
+{
+    for (const Game &game : games_)
+        if (game.key == key && !game.sources.empty())
+            return &game;
+    return nullptr;
+}
+
+void Launcher::press_store_title(Key key)
+{
+    switch (key)
+    {
+    case Key::circle:
+        open(Screen::store, false);
+        return;
+    case Key::cross:
+        if (store_download())
+            download_store_title();
+        return;
+    default:
+        return;
+    }
+}
+
+void Launcher::download_store_title()
+{
+    const Game *game = store_game(store_title_key_);
+    if (game == nullptr)
+        return;
+    if (!game->remote)
+    {
+        say(tr("Already on the console."), true);
+        cue(Cue::error);
+        return;
+    }
+    if (download_of(game->key) != nullptr)
+    {
+        say(tr("Already in the downloads."), true);
+        cue(Cue::error);
+        return;
+    }
+    const int source = store::DefaultSourceIndex(SettingsOrder(sources_), game->sources);
+    if (source < 0)
+    {
+        say(tr("The source no longer has this game."), true);
+        cue(Cue::error);
+        return;
+    }
+    download_from(*game, source, false);
+}
+
+void Launcher::draw_store_title(Canvas &c)
+{
+    const Game *game = store_game(store_title_key_);
+    if (game == nullptr)
+    {
+        draw_frame(c, tr("Store"), tr("Select a game to begin"));
+        return;
+    }
+    const int source = store::DefaultSourceIndex(SettingsOrder(sources_), game->sources);
+    const std::string default_source =
+        source < 0 ? std::string{tr("None")} : game->sources[static_cast<std::size_t>(source)];
+    const std::string name = game->name;
+    draw_frame(c, name.c_str(), fill(tr("Default source: {0}"), {default_source}).c_str());
+
+    cover(c, game->cover, Rect{108.0f, 240.0f, 400.0f, 400.0f}, 16.0f);
+
+    std::string names;
+    for (const std::string &source_name : game->sources)
+        names += (names.empty() ? "" : ", ") + source_name;
+    const auto fact = [&c](const char *label, const std::string &value, float top)
+    {
+        text(c, label, 560.0f, baseline(top, 30.0f, th().size_small), th().size_small, th().copy, Align::left);
+        text(c, value, 560.0f, baseline(top + 40.0f, 40.0f, th().size_text), th().size_text, th().text, Align::left);
+    };
+    fact(tr("SIZE"), game->size, 300.0f);
+    fact(tr("SOURCES"), names, 420.0f);
+    fact(tr("UPDATES AND DLC"), game->addons.empty() ? std::string{tr("None")} : game->addons, 540.0f);
+
+    static constexpr Hint kHints[] = {{Pad::cross, TR("Download")}, {Pad::circle, TR("Back")}};
+    static constexpr Hint kBack[] = {{Pad::circle, TR("Back")}};
+    if (store_download())
+        draw_footer(c, kHints, 2);
+    else
+        draw_footer(c, kBack, 1);
 }
 
 } // namespace pe::ui

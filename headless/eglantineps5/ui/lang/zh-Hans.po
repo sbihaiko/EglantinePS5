@@ -105,6 +105,14 @@ msgstr "无需离开游戏库即可调整基本设置。"
 msgid "All credit for the Eglantine emulator goes to its developers and contributors."
 msgstr "Eglantine 模拟器的全部功劳归于其开发者和贡献者。"
 
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "已在下载中。"
+
+#: pe/ui/store.cpp
+msgid "Already on the console."
+msgstr "主机上已有。"
+
 #: settings_store.h
 msgid "AMD FSR"
 msgstr "AMD FSR"
@@ -438,6 +446,10 @@ msgstr "默认文件夹"
 #: pe/ui/browse.cpp
 msgid "Default folder saved. Reopen EglantinePS5 to use it."
 msgstr "默认文件夹已保存。重新打开 EglantinePS5 后生效。"
+
+#: pe/ui/store.cpp
+msgid "Default source: {0}"
+msgstr "默认来源：{0}"
 
 #: pe/ui/library.cpp
 msgid "Delete"
@@ -2147,6 +2159,10 @@ msgstr "更新已就绪"
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Update {0}"
 msgstr "更新 {0}"
+
+#: pe/ui/store.cpp
+msgid "UPDATES AND DLC"
+msgstr "更新和 DLC"
 
 #: pe/ui/browse.cpp
 msgid "UPDATES, DLC"

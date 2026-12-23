@@ -142,6 +142,14 @@ msgstr ""
 msgid "All credit for the Eglantine emulator goes to its developers and contributors."
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Already on the console."
+msgstr ""
+
 #: settings_store.h
 msgid "AMD FSR"
 msgstr ""
@@ -209,7 +217,7 @@ msgid "Available"
 msgstr ""
 
 #. Button hint: go back one screen.
-#: pe/ui/browse.cpp, pe/ui/game_options.cpp, pe/ui/library.cpp, pe/ui/multiplayer.cpp, pe/ui/pairing.cpp, pe/ui/profiles.cpp, pe/ui/remote.cpp, pe/ui/save_sync.cpp, pe/ui/settings.cpp, pe/ui/update.cpp
+#: pe/ui/browse.cpp, pe/ui/game_options.cpp, pe/ui/library.cpp, pe/ui/multiplayer.cpp, pe/ui/pairing.cpp, pe/ui/profiles.cpp, pe/ui/remote.cpp, pe/ui/save_sync.cpp, pe/ui/settings.cpp, pe/ui/store.cpp, pe/ui/update.cpp
 msgid "Back"
 msgstr ""
 
@@ -528,6 +536,10 @@ msgstr ""
 msgid "Default folder saved. Reopen EglantinePS5 to use it."
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Default source: {0}"
+msgstr ""
+
 #: pe/ui/library.cpp
 msgid "Delete"
 msgstr ""
@@ -582,7 +594,7 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
-#: pe/ui/library.cpp, pe/ui/remote.cpp
+#: pe/ui/library.cpp, pe/ui/remote.cpp, pe/ui/store.cpp
 msgid "Download"
 msgstr ""
 
@@ -1464,7 +1476,7 @@ msgid "Nobody approved the code in time."
 msgstr ""
 
 #. No add-ons (updates or DLC).
-#: pe/ui/library.cpp, pe/ui/settings.cpp
+#: pe/ui/library.cpp, pe/ui/settings.cpp, pe/ui/store.cpp
 msgid "None"
 msgstr ""
 
@@ -2178,7 +2190,7 @@ msgstr ""
 msgid "Sign in to {0} as the user this profile's save data belongs to."
 msgstr ""
 
-#: pe/ui/library.cpp
+#: pe/ui/library.cpp, pe/ui/store.cpp
 msgid "SIZE"
 msgstr ""
 
@@ -2232,7 +2244,7 @@ msgstr ""
 msgid "Source: {0}"
 msgstr ""
 
-#: pe/ui/library.cpp, pe/ui/settings.cpp
+#: pe/ui/library.cpp, pe/ui/settings.cpp, pe/ui/store.cpp
 msgid "SOURCES"
 msgstr ""
 
@@ -2439,7 +2451,7 @@ msgstr ""
 msgid "The server runs RomM {0}; the save sync needs RomM {1} or newer. Update the server: until then no save data is synced with it."
 msgstr ""
 
-#: pe/ui/remote.cpp
+#: pe/ui/remote.cpp, pe/ui/store.cpp
 msgid "The source no longer has this game."
 msgstr ""
 
@@ -2604,6 +2616,10 @@ msgstr ""
 #. A game update; {0} is its version, for example 1.2.0.
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Update {0}"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "UPDATES AND DLC"
 msgstr ""
 
 #: pe/ui/browse.cpp
