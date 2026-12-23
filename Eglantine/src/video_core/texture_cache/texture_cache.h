@@ -4648,6 +4648,16 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
             return NULL_IMAGE_ID;
         }
     }
+    if (VideoCore::PortSwitches::DmaDepthStencilReject() && !is_upload) {
+        if constexpr (requires { image.CanPackDepthStencil(); }) {
+            if ((VideoCore::Surface::GetFormatType(image.info.format) ==
+                     VideoCore::Surface::SurfaceType::DepthStencil ||
+                 !operand.identity_remap) &&
+                !image.CanPackDepthStencil()) {
+                return NULL_IMAGE_ID;
+            }
+        }
+    }
     if (!is_upload && !image.info.dma_downloaded) {
         // Force a full sync.
         image.info.dma_downloaded = true;
