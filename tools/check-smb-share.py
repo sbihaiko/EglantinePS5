@@ -224,6 +224,10 @@ def main():
         return fail("docs/SMB-SHARE.md gives /data/eglantineps5/sources.json, "
                     "but the app reads config/remote/sources.json")
 
+    if "[remote] smb.read smb://192.168.1.20/games/smb-test.nsp: offset=0 bytes=4096" not in doc:
+        return fail("docs/SMB-SHARE.md does not give the smb.read success line as smb_read.cpp "
+                    "writes it, with a colon after the address")
+
     workflow = WORKFLOW.read_text()
     for command in ("python3 -B tools/check-smb-share.py",
                     "python3 -B tools/test_start_samba_share.py"):

@@ -101,7 +101,7 @@ adapter offers when `EDEN_CATALOG_SMB_READ=1`. The example catalog is in
    [remote] smb.list smb://192.168.1.20/games: 1 entries
    [remote] SMB Share: smb.list smb://192.168.1.20/games: 1 entries
    [remote] SMB Share: smb.list smb://192.168.1.20/games: smb-test.nsp (4096 bytes)
-   [remote] smb.read smb://192.168.1.20/games/smb-test.nsp offset=0 bytes=4096
+   [remote] smb.read smb://192.168.1.20/games/smb-test.nsp: offset=0 bytes=4096
    [remote] SMB Share: smb.read smb://192.168.1.20/games/smb-test.nsp offset=0
    [remote] SMB Share: smb.read smb://192.168.1.20/games/smb-test.nsp: ok
    ```
