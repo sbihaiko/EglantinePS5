@@ -623,6 +623,23 @@ public:
             if (row.suffix == suffix) return row.visible;
         return -1;
     }
+    // Issue #301: count rows of one title, with the given number of rows and visible value.
+    void AddTitle(const std::string& suffix, const std::string& title, int count, int visible) {
+        for (int i = 0; i < count; ++i) {
+            Observed row;
+            row.suffix = suffix;
+            row.title_id = title;
+            row.rows = 1;
+            row.visible = visible;
+            rows.push_back(row);
+        }
+    }
+    std::vector<int> Values(const std::string& suffix, const std::string& title) const {
+        std::vector<int> values;
+        for (const Observed& row : rows)
+            if (row.suffix == suffix && row.title_id == title) values.push_back(row.visible);
+        return values;
+    }
 
     bool AcquireLock(int) override { return true; }
     void ReleaseLock() override {}
@@ -639,8 +656,14 @@ public:
     bool Observe(const std::string& suffix, const std::string& title_id, Observed& observed) override {
         observed_keys.push_back(OwnedKey(suffix, title_id));
         observed = Observed{};
+        int matches = 0;
         for (const Observed& row : rows)
-            if (row.suffix == suffix && row.title_id == title_id) observed = row;
+            if (row.suffix == suffix && row.title_id == title_id) {
+                observed = row;
+                ++matches;
+            }
+        observed.rows = matches;
+        if (matches != 1) observed.visible = -1;
         observed.owned = IsOwned(owned_rows, suffix, title_id, observed.rows, observed.visible);
         return true;
     }
@@ -821,6 +844,96 @@ void CheckProtectedFollowWithUnlisted() {
            "with both switches on the protected app follows its sheet row and is never unlisted");
 }
 
+// Issue #301: a title with no row, or with two rows, is skipped per title and never blocks the batch.
+constexpr const char* kMissingTitle = "PPSA22728";
+constexpr const char* kInstalledTitle = "CUSA05486";
+constexpr const char* kDuplicateTitle = "PPSA13197";
+
+Observed Titled(const std::string& suffix, const char* title, int rows, int visible) {
+    Observed observed;
+    observed.suffix = suffix;
+    observed.title_id = title;
+    observed.rows = rows;
+    observed.visible = visible;
+    return observed;
+}
+
+void CheckSkipRowCountPlanner() {
+    const PlanResult mixed =
+        PlanChanges({{"1", kMissingTitle, 0}, {"1", kInstalledTitle, 0}},
+                    {Titled("1", kMissingTitle, 0, -1), Titled("1", kInstalledTitle, 1, 1)}, false, true);
+    Expect(mixed.changes.size() == 1 && mixed.changes[0].title_id == kInstalledTitle &&
+               mixed.changes[0].from == 1 && mixed.changes[0].to == 0,
+           "a title with no row is skipped and the title with one row still changes");
+    Expect(mixed.skipped.size() == 1 && mixed.skipped[0].title_id == kMissingTitle &&
+               mixed.skipped[0].reason == "no_row" && mixed.conflicts.empty(),
+           "the skipped title names its reason and the batch has no conflict");
+
+    const PlanResult duplicate =
+        PlanChanges({{"1", kDuplicateTitle, 0}, {"1", kInstalledTitle, 0}},
+                    {Titled("1", kDuplicateTitle, 2, 1), Titled("1", kInstalledTitle, 1, 1)}, false, true);
+    Expect(duplicate.changes.size() == 1 && duplicate.changes[0].title_id == kInstalledTitle &&
+               duplicate.skipped.size() == 1 && duplicate.skipped[0].title_id == kDuplicateTitle &&
+               duplicate.skipped[0].reason == "multiple_rows" && duplicate.conflicts.empty(),
+           "a title with two rows is skipped and the other rows still change");
+
+    const PlanResult off =
+        PlanChanges({{"1", kMissingTitle, 0}, {"1", kInstalledTitle, 0}},
+                    {Titled("1", kMissingTitle, 0, -1), Titled("1", kInstalledTitle, 1, 1)});
+    Expect(off.changes.empty() && off.skipped.empty() && off.conflicts.size() == 1 &&
+               off.conflicts[0].conflict == Conflict::row_count,
+           "with the switch off a title with no row still refuses the whole batch");
+}
+
+void CheckSkipRowCountApply() {
+    UserStore store;
+    store.AddTitle("1", kMissingTitle, 0, 0);
+    store.AddTitle("2", kMissingTitle, 0, 0);
+    store.AddTitle("1", kInstalledTitle, 1, 1);
+    store.AddTitle("2", kInstalledTitle, 1, 1);
+    store.AddTitle("1", kDuplicateTitle, 2, 1);
+    store.AddTitle("2", kDuplicateTitle, 2, 1);
+    const std::vector<Desired> desired = {{"1", kMissingTitle, 1}, {"2", kMissingTitle, 1},
+                                          {"1", kInstalledTitle, 0}, {"2", kInstalledTitle, 0},
+                                          {"1", kDuplicateTitle, 0}, {"2", kDuplicateTitle, 0}};
+    const BatchReport report = ApplyBatch(store, BatchInput{kDatabase, "op-skip", desired}, false, {}, true);
+    Expect(report.result == Result::ok && !report.noop && report.changes.size() == 2,
+           "a batch with a missing and a duplicate title applies the installed rows");
+    Expect(store.Values("1", kInstalledTitle) == std::vector<int>{0} &&
+               store.Values("2", kInstalledTitle) == std::vector<int>{0},
+           "the installed title follows the catalog for every user");
+    Expect(store.Values("1", kDuplicateTitle) == std::vector<int>{1, 1} &&
+               store.Values("2", kDuplicateTitle) == std::vector<int>{1, 1} &&
+               store.Values("1", kMissingTitle).empty(),
+           "a skipped title never changes any row");
+    Expect(report.skipped.size() == 2 && report.skipped[0].title_id == kMissingTitle &&
+               report.skipped[1].title_id == kDuplicateTitle,
+           "the report names each skipped title once with its reason");
+
+    UserStore refused;
+    refused.AddTitle("1", kMissingTitle, 0, 0);
+    refused.AddTitle("1", kInstalledTitle, 1, 1);
+    const BatchReport conflict =
+        ApplyBatch(refused, BatchInput{kDatabase, "op-off", {{"1", kMissingTitle, 1}, {"1", kInstalledTitle, 0}}});
+    Expect(conflict.result == Result::conflict && conflict.changes.empty() &&
+               refused.Values("1", kInstalledTitle) == std::vector<int>{1},
+           "with the switch off a missing row refuses the batch and writes nothing");
+
+    UserStore none;
+    none.AddTitle("1", kMissingTitle, 0, 0);
+    const BatchReport nothing =
+        ApplyBatch(none, BatchInput{kDatabase, "op-none", {{"1", kMissingTitle, 1}}}, false, {}, true);
+    Expect(nothing.result == Result::no_row_applied && nothing.changes.empty(),
+           "a batch that skips every title changes nothing and is not a good apply");
+
+    UserStore confirmed;
+    confirmed.AddTitle("1", kInstalledTitle, 1, 0);
+    const BatchReport same =
+        ApplyBatch(confirmed, BatchInput{kDatabase, "op-same", {{"1", kInstalledTitle, 0}}}, false, {}, true);
+    Expect(same.result == Result::ok && same.noop && same.changes.empty(),
+           "a row that already follows the catalog is a good apply with no change");
+}
+
 } // namespace
 
 int main() {
@@ -847,5 +960,7 @@ int main() {
     CheckProtectedFollowOn();
     CheckProtectedAllUsersGuard();
     CheckProtectedFollowWithUnlisted();
+    CheckSkipRowCountPlanner();
+    CheckSkipRowCountApply();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
