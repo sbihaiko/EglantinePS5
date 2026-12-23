@@ -30,6 +30,7 @@
 #include "core/perf_stats.h"
 #include "video_core/renderer_base.h"
 #include "video_core/gpu_split.h"
+#include "frame_intervals.h"
 
 // Match the SDK native application's shim: Mesa's C TLS is initialized by
 // compiler-rt; it has no additional C++ per-thread initializer.
@@ -764,6 +765,8 @@ void GraphicsWindow::OnFrameDisplayed() {
             ++interval_hist[interval_ms < 12.5 ? 4 : interval_ms < 20.0 ? 0 : interval_ms < 36.0 ? 1 :
                             interval_ms < 52.0 ? 2 : 3];
 #endif
+            if (Eden::FrameIntervals::Enabled())
+                frame_sample_intervals_ms.push_back((now - frame_sample_last) * 1000.0);
             frame_sample_last = now;
             if (now - frame_sample_start >= 5.0) {
                 // The game's frames; the ones a slower display did not show are counted apart.
@@ -773,6 +776,13 @@ void GraphicsWindow::OnFrameDisplayed() {
                     frame_sample_count / (now - frame_sample_start),
                     frame_sample_worst * 1000.0, frame_total, Display::skipped_frames.load(),
                     Display::game_millihertz.load() / 1000.0);
+                if (Eden::FrameIntervals::Enabled()) {
+                    const auto frame_hist = Eden::FrameIntervals::Summarize(frame_sample_intervals_ms);
+                    std::printf("EDEN_FRAME_HIST frames=%u over50=%u p50_ms=%.3f p99_ms=%.3f max_ms=%.3f\n",
+                        frame_hist.frames, frame_hist.over50, frame_hist.p50_ms, frame_hist.p99_ms,
+                        frame_hist.max_ms);
+                    frame_sample_intervals_ms.clear();
+                }
 #ifdef EDEN_DEV_PROFILE
                 std::printf("EDEN_VULKAN_INTERVALS v1=%u v2=%u v3=%u v4plus=%u half=%u\n", interval_hist[0],
                             interval_hist[1], interval_hist[2], interval_hist[3], interval_hist[4]);

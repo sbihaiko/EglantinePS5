@@ -4,6 +4,7 @@
 #include <atomic>
 #include <future>
 #include <functional>
+#include <vector>
 #include "core/frontend/emu_window.h"
 
 namespace VideoCore { class RendererBase; }
@@ -30,6 +31,7 @@ private:
     bool first_frame_reported{};
     double frame_sample_start{-1}, frame_sample_last{}, frame_sample_worst{};
     unsigned frame_sample_count{}, frame_total{};
+    std::vector<double> frame_sample_intervals_ms;
     EGLDisplay display{EGL_NO_DISPLAY};
     EGLConfig config{};
     EGLContext root{EGL_NO_CONTEXT};
