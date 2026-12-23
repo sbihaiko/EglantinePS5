@@ -285,6 +285,16 @@ struct Download
     std::uint64_t total = 0; // 0 when not known
     std::uint64_t rate = 0;  // bytes a second while it downloads; 0 when not known yet
     std::string error;       // why it failed (English, technical)
+    bool paused = false;     // queued and paused by the player (state is queued)
+    bool other_source = false; // another source has the title (a failed item can retry from it)
+};
+
+struct FinishedDownload
+{
+    std::string key;
+    std::string name;
+    std::string source;
+    std::uint64_t size = 0;
 };
 
 struct Recent
@@ -673,6 +683,40 @@ class Services
     }
     // The queue, in order.
     virtual std::vector<Download> downloads()
+    {
+        return {};
+    }
+    // Whether the queue lives on the Downloads screen (EDEN_DOWNLOADS_SCREEN).
+    virtual bool downloads_screen()
+    {
+        return false;
+    }
+    // The Downloads screen's actions, by a title's key (Download::key). False when the item cannot.
+    virtual bool pause_download(const std::string &)
+    {
+        return false;
+    }
+    virtual bool resume_download(const std::string &)
+    {
+        return false;
+    }
+    // Moves a waiting item to a position in the queue (its index in downloads()).
+    virtual bool move_download(const std::string &, int)
+    {
+        return false;
+    }
+    // Tries a failed item again from its own source.
+    virtual bool retry_download(const std::string &)
+    {
+        return false;
+    }
+    // Tries a failed item again from another source that has its title.
+    virtual bool retry_from_other_source(const std::string &)
+    {
+        return false;
+    }
+    // The last finished items, oldest first.
+    virtual std::vector<FinishedDownload> finished_downloads()
     {
         return {};
     }

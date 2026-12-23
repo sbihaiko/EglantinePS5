@@ -19,6 +19,7 @@
 #include "forwarder_tile.h"
 #include "library_overrides.h"
 #include "pe/core/strings.hpp"
+#include "pe/ui/downloads_rules.hpp"
 #include "radio_input.h"
 #include "remote/backends.h"
 #include "remote/catalog.h"
@@ -1961,6 +1962,19 @@ bool EdenServices::cancel_download(const std::string& key) {
     return false;
 }
 
+namespace {
+
+// Whether a title has a source other than the given one.
+bool OtherSourceOf(const std::vector<Eden::Remote::Title>& titles, const std::string& key, const std::string& source) {
+    std::vector<std::string> sources;
+    for (const Eden::Remote::Title& title : titles)
+        if (title.key == key)
+            for (const Eden::Remote::Game& game : title.games) sources.push_back(game.source);
+    return pe::ui::downloads_rules::HasOtherSource(sources, source);
+}
+
+} // namespace
+
 std::vector<pe::ui::Download> EdenServices::downloads() {
     std::vector<pe::ui::Download> list;
     if (!Eden::FilesystemAccess()) return list;
@@ -1968,6 +1982,7 @@ std::vector<pe::ui::Download> EdenServices::downloads() {
     const std::vector<Eden::Remote::Download> queue = Eden::Remote::Downloads();
     if (queue.empty()) return list;
     const std::map<std::string, std::string> names = SourceNames();
+    const std::vector<Eden::Remote::Title> titles = Titles();
     for (const Eden::Remote::Download& entry : queue) {
         pe::ui::Download download;
         static_assert(static_cast<int>(pe::ui::DownloadState::verifying) == static_cast<int>(Eden::Remote::State::verifying) &&
@@ -1976,6 +1991,7 @@ std::vector<pe::ui::Download> EdenServices::downloads() {
         download.state = entry.state == Eden::Remote::State::paused
                              ? pe::ui::DownloadState::queued
                              : static_cast<pe::ui::DownloadState>(entry.state); // the same order
+        download.paused = entry.state == Eden::Remote::State::paused;
         download.done = entry.done;
         download.total = entry.total;
         download.rate = entry.rate;
@@ -1991,7 +2007,66 @@ std::vector<pe::ui::Download> EdenServices::downloads() {
         }
         // Its title: the game as the Library lists it.
         download.key = TitleKeyOf(entry.source, entry.id);
+        download.other_source = OtherSourceOf(titles, download.key, entry.source);
         list.push_back(std::move(download));
+    }
+    return list;
+}
+
+bool EdenServices::downloads_screen() { return Eden::Remote::DownloadsScreenEnabled(); }
+
+bool EdenServices::QueueEntryOf(const std::string& key, Eden::Remote::Download* entry) {
+    if (!Eden::FilesystemAccess()) return false;
+    for (const Eden::Remote::Download& queued : Eden::Remote::Downloads())
+        if (TitleKeyOf(queued.source, queued.id) == key) {
+            *entry = queued;
+            return true;
+        }
+    return false;
+}
+
+bool EdenServices::pause_download(const std::string& key) {
+    Eden::Remote::Download entry;
+    return QueueEntryOf(key, &entry) && Eden::Remote::Pause(entry.source, entry.id);
+}
+
+bool EdenServices::resume_download(const std::string& key) {
+    Eden::Remote::Download entry;
+    return QueueEntryOf(key, &entry) && Eden::Remote::Resume(entry.source, entry.id);
+}
+
+bool EdenServices::move_download(const std::string& key, int position) {
+    Eden::Remote::Download entry;
+    return position >= 0 && QueueEntryOf(key, &entry) &&
+           Eden::Remote::Move(entry.source, entry.id, static_cast<std::size_t>(position));
+}
+
+bool EdenServices::retry_download(const std::string& key) {
+    Eden::Remote::Download entry;
+    return QueueEntryOf(key, &entry) && Eden::Remote::Enqueue(entry.source, entry.id, false);
+}
+
+bool EdenServices::retry_from_other_source(const std::string& key) {
+    Eden::Remote::Download entry;
+    if (!QueueEntryOf(key, &entry)) return false;
+    for (const Eden::Remote::Title& title : Titles())
+        if (title.key == key)
+            for (const Eden::Remote::Game& game : title.games)
+                if (game.source != entry.source) return Eden::Remote::ChangeSource(entry.source, entry.id, game.source);
+    return false;
+}
+
+std::vector<pe::ui::FinishedDownload> EdenServices::finished_downloads() {
+    std::vector<pe::ui::FinishedDownload> list;
+    if (!Eden::FilesystemAccess()) return list;
+    const std::map<std::string, std::string> names = SourceNames();
+    for (const Eden::Remote::FinishedItem& item : Eden::Remote::Finished()) {
+        pe::ui::FinishedDownload finished;
+        finished.key = TitleKeyOf(item.source, item.id);
+        finished.name = item.name;
+        finished.size = item.size;
+        finished.source = names.contains(item.source) ? names.at(item.source) : item.source;
+        list.push_back(std::move(finished));
     }
     return list;
 }

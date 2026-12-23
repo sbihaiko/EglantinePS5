@@ -114,6 +114,10 @@ void Launcher::press_home(Key key)
         if ((focus == 0 || focus == 4) && continue_ready)
             open_library_at_last();
         return;
+    case Key::options:
+        if (services_.downloads_screen())
+            open_downloads();
+        return;
     case Key::cross:
         press_ = 1.0f;
         if (focus == 0 && continue_ready)
@@ -375,12 +379,19 @@ void Launcher::draw_home(Canvas &c)
     list.rounded_rect({120.0f, 952.0f, 1680.0f, 1.0f}, 0.0f, th().text.with_alpha(0.10f));
     static constexpr Hint kHints[] = {
         {Pad::cross, TR("Select")}, {Pad::triangle, TR("Details")}, {Pad::dpad, TR("Navigate")}};
+    static constexpr Hint kHintsWithDownloads[] = {{Pad::cross, TR("Select")},
+                                                   {Pad::triangle, TR("Details")},
+                                                   {Pad::dpad, TR("Navigate")},
+                                                   {Pad::options, TR("Downloads")}};
     std::string status = home_.system_status;
     if (services_.room_status().phase == Eden::Multiplayer::Phase::Connected)
         status += std::string{"  /  "} + tr("Multiplayer") + ": " + tr("Connected");
     const float status_width = text_shrink(c, status, 1800.0f, 989.0f, th().size_small,
                                           th().caption, 1120.0f, Align::right);
-    draw_hints(c, kHints, 3, 120.0f, 982.0f, th().muted, 1680.0f - status_width - 48.0f);
+    if (services_.downloads_screen())
+        draw_hints(c, kHintsWithDownloads, 4, 120.0f, 982.0f, th().muted, 1680.0f - status_width - 48.0f);
+    else
+        draw_hints(c, kHints, 3, 120.0f, 982.0f, th().muted, 1680.0f - status_width - 48.0f);
     end_band();
 }
 

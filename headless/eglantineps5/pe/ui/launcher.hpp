@@ -5,6 +5,7 @@
 #pragma once
 
 #include "pe/audio/sounds.hpp"
+#include "pe/ui/downloads_rules.hpp"
 #include "pe/ui/performance_switches.hpp"
 #include "pe/ui/qr_code.hpp"
 #include "pe/ui/widgets.hpp"
@@ -69,6 +70,7 @@ class Launcher
         files,
         language,
         about,
+        downloads,
     };
     enum class Modal : std::uint8_t
     {
@@ -250,6 +252,15 @@ class Launcher
     void queue_remote(const Game &game);
     void choose_source(const Game &game, bool play);
     void download_from(const Game &game, int source, bool play);
+    // The queue rows Settings > Downloads shows: none when the queue lives on the Downloads screen.
+    std::size_t source_queue_size() const;
+    // The Downloads screen: its tabs, the queue rows of the current tab, and the queue as read again.
+    void open_downloads();
+    void press_downloads(Key key);
+    void draw_downloads(Canvas &c);
+    std::vector<std::size_t> downloads_shown() const;
+    void refresh_downloads(const std::string &key);
+    void move_waiting_download(int delta);
     void press_choice(Key key);
     void draw_choice(Canvas &c, float open);
     void press_download(Key key);
@@ -473,6 +484,9 @@ class Launcher
     // the download sources
     Sources sources_;
     std::vector<Download> downloads_;
+    std::vector<FinishedDownload> finished_;
+    downloads_rules::Tab downloads_tab_ = downloads_rules::Tab::active;
+    ListView downloads_rows_;
     std::uint64_t sources_generation_ = 0; // the sources' games as the Library's list has them
     bool lists_asked_ = false;             // the player asked for the game lists: the menu says when they are in
     float sources_wait_ = 0.0f;

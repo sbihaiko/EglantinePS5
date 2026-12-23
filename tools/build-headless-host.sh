@@ -104,6 +104,9 @@ bash tools/check-headless-devices.sh
 # The swap store's writer thread (EDEN_SWAP_WRITER): the data write then the index write, and the
 # block given back only after both. Its own check: no part of Eden is built or linked for it.
 ${CXX:-c++} -std=c++20 -O1 -pthread -I "$root/src" -o "$root/.local/swap-writer-check" "$root/tools/check-swap-writer.cpp"
+# The Downloads screen's rules (pe/ui/downloads_rules.hpp): plain values, built without the launcher.
+${CXX:-c++} -std=c++20 -I "$root/headless" -o "$root/.local/launcher-downloads-check" "$root/tools/check-launcher-downloads.cpp"
+"$root/.local/launcher-downloads-check"
 "$root/.local/swap-writer-check"
 # The descriptor table (headless/nfs/fd_paths.h): a record made from inside the table's own insert
 # (the first allocation starts the heap, which opens a file) must not lock it twice (#47).

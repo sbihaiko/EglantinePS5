@@ -88,6 +88,10 @@ msgstr ""
 msgid "ACCESSIBILITY"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr ""
+
 #: pe/ui/profiles.cpp, pe/ui/remote.cpp
 msgid "Add"
 msgstr ""
@@ -111,7 +115,15 @@ msgid "Add-ons: {0}  /  Language: {1}"
 msgstr ""
 
 #: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr ""
+
+#: pe/ui/remote.cpp
 msgid "Added to the downloads. Settings, Downloads shows the queue."
+msgstr ""
+
+#: pe/ui/game_options.cpp, pe/ui/library.cpp
+msgid "Added to the home screen."
 msgstr ""
 
 #: pe/ui/profiles.cpp
@@ -407,6 +419,14 @@ msgstr ""
 msgid "Could not change save-sync.json."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr ""
+
+#: pe/ui/game_options.cpp, pe/ui/library.cpp
+msgid "Could not change the home screen shortcut. Please try again."
+msgstr ""
+
 #: pe/ui/library.cpp
 msgid "Could not create the folder. Check that the game files folder can be written."
 msgstr ""
@@ -454,6 +474,10 @@ msgstr ""
 #. The DualSense button labelled CREATE: keep the label if the language's players do.
 #: pe/ui/game_options.cpp
 msgid "Create"
+msgstr ""
+
+#: pe/ui/library.cpp
+msgid "Create shortcut"
 msgstr ""
 
 #. Button hint: make the folder a game's mods go in.
@@ -574,6 +598,22 @@ msgstr ""
 msgid "Download in the background"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr ""
+
 #. {0} is a size such as 36.4 MB.
 #: pe/ui/update.cpp
 msgid "Download size: {0}"
@@ -591,7 +631,7 @@ msgstr ""
 msgid "Downloading {0}"
 msgstr ""
 
-#: pe/ui/remote.cpp, pe/ui/settings.cpp
+#: pe/ui/home.cpp, pe/ui/remote.cpp, pe/ui/settings.cpp
 msgid "Downloads"
 msgstr ""
 
@@ -725,6 +765,10 @@ msgstr ""
 msgid "Exported to {0}."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr ""
+
 #. A switch: the emulated processor's floating-point math is less exact and faster. CPU stays.
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "Faster CPU emulation"
@@ -771,6 +815,10 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "Fine-tune your experience"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Finished"
 msgstr ""
 
 #: pe/ui/browse.cpp
@@ -949,6 +997,10 @@ msgstr ""
 #. A switch: solid dark panels, brighter text.
 #: pe/ui/settings.cpp
 msgid "High contrast"
+msgstr ""
+
+#: pe/ui/game_options.cpp
+msgid "Home screen shortcut"
 msgstr ""
 
 #: pe/ui/settings.cpp
@@ -1428,6 +1480,10 @@ msgstr ""
 msgid "Not set up"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr ""
+
 #. Short status at the right of the Save data row.
 #: pe/ui/library.cpp
 msgid "Nothing to import"
@@ -1568,6 +1624,18 @@ msgstr ""
 #. What a mod is made of: a change to the game's program (not a game update).
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Patch"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Paused"
 msgstr ""
 
 #. A settings category: options that make games run faster, at some cost in accuracy.
@@ -1803,6 +1871,14 @@ msgstr ""
 msgid "Remove"
 msgstr ""
 
+#: pe/ui/library.cpp
+msgid "Remove shortcut"
+msgstr ""
+
+#: pe/ui/game_options.cpp, pe/ui/library.cpp
+msgid "Removed from the home screen."
+msgstr ""
+
 #: pe/ui/profiles.cpp
 msgid "Rename"
 msgstr ""
@@ -1815,6 +1891,10 @@ msgstr ""
 msgid "RENDERER"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr ""
+
 #: pe/ui/game_options.cpp
 msgid "Reset"
 msgstr ""
@@ -1825,6 +1905,18 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "RESOLUTION"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
 msgstr ""
 
 #: pe/ui/game_options.cpp
@@ -2104,6 +2196,10 @@ msgstr ""
 msgid "Spanish (Latin America)"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr ""
+
 #. A DualSense button.
 #: pe/ui/game_options.cpp
 msgid "Square"
@@ -2147,6 +2243,14 @@ msgstr ""
 msgid "SWAP FILE"
 msgstr ""
 
+#: pe/ui/library.cpp
+msgid "Switch 1"
+msgstr ""
+
+#: pe/ui/library.cpp
+msgid "Switch 2"
+msgstr ""
+
 #: pe/ui/settings.cpp
 msgid "SYNC"
 msgstr ""
@@ -2162,6 +2266,10 @@ msgstr ""
 #. A category of a game's settings: how the emulated console itself behaves.
 #: pe/ui/game_options.cpp, pe/ui/library.cpp
 msgid "System"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
 msgstr ""
 
 #: eden_services.cpp
@@ -2325,6 +2433,10 @@ msgstr ""
 msgid "This room uses a different protocol version."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr ""
+
 #. ryujinx/, save-import/ and roms/ are folder names (unchanged); {0} is the game's ID.
 #: eden_services.cpp
 msgid "To import, copy a Ryujinx folder to ryujinx/ or a save to save-import/{0}/, next to roms/."
@@ -2362,6 +2474,10 @@ msgstr ""
 
 #: pe/ui/remote.cpp
 msgid "Trying again."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
 msgstr ""
 
 #. Button hint: switch the highlighted mod on or off.

@@ -89,6 +89,13 @@ public:
     bool download(const pe::ui::Game& game, int source, bool first) override;
     bool cancel_download(const std::string& file) override;
     std::vector<pe::ui::Download> downloads() override;
+    bool downloads_screen() override;
+    bool pause_download(const std::string& key) override;
+    bool resume_download(const std::string& key) override;
+    bool move_download(const std::string& key, int position) override;
+    bool retry_download(const std::string& key) override;
+    bool retry_from_other_source(const std::string& key) override;
+    std::vector<pe::ui::FinishedDownload> finished_downloads() override;
     bool delete_game(const pe::ui::Game& game, std::string* message) override;
     bool source_editing() override;
     std::vector<pe::ui::SourceTypeEntry> source_types() override;
@@ -145,6 +152,7 @@ private:
     // The key of the title a source's game is in, without copying the titles.
     std::string TitleKeyOf(const std::string& source, const std::string& id);
     void RefreshTitles(); // with titles_lock_ held
+    bool QueueEntryOf(const std::string& key, Eden::Remote::Download* entry);
     std::mutex titles_lock_;
     std::vector<Eden::Remote::Title> titles_;
     std::uint64_t titles_generation_ = 0;

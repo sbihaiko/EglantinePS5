@@ -5,6 +5,7 @@
 // Copyright (C) 2026 BlackBearReloaded
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "pe/ui/downloads_rules.hpp"
 #include "pe/ui/launcher.hpp"
 
 #include <algorithm>
@@ -40,27 +41,6 @@ constexpr float kPollSeconds = 0.25f;
 // How long a message stands where Settings > Downloads shows its buttons: with one source there is
 // no row to move to, which is what takes a message away in the other dialogs.
 constexpr float kMessageSeconds = 4.0f;
-
-std::string bytes_label(std::uint64_t bytes)
-{
-    char text[32];
-    if (bytes >= (1ull << 30))
-        std::snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(bytes) / 1073741824.0);
-    else
-        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / 1048576.0);
-    return text;
-}
-
-// A download's speed.
-std::string rate_label(std::uint64_t bytes_per_second)
-{
-    char text[32];
-    if (bytes_per_second >= (1ull << 20))
-        std::snprintf(text, sizeof(text), "%.1f MB/s", static_cast<double>(bytes_per_second) / 1048576.0);
-    else
-        std::snprintf(text, sizeof(text), "%.0f KB/s", static_cast<double>(bytes_per_second) / 1024.0);
-    return text;
-}
 
 float share(const Download &download)
 {
@@ -188,7 +168,10 @@ void Launcher::poll_sources(float dt)
     if (sources_wait_ >= kPollSeconds)
     {
         sources_wait_ = 0.0f;
-        downloads_ = services_.downloads();
+        if (screen_ == Screen::downloads)
+            refresh_downloads({});
+        else
+            downloads_ = services_.downloads();
         sources_ = services_.sources();
         // A source's games, a cover or a downloaded game changed: the Library reads its list again.
         if (sources_.generation != sources_generation_)
@@ -256,7 +239,8 @@ void Launcher::download_from(const Game &game, int source, bool play)
     downloads_ = services_.downloads();
     if (!play)
     {
-        say(tr("Added to the downloads. Settings, Downloads shows the queue."));
+        say(services_.downloads_screen() ? tr("Added to the downloads. Downloads shows the queue.") :
+                                           tr("Added to the downloads. Settings, Downloads shows the queue."));
         cue(Cue::select);
         return;
     }
@@ -488,9 +472,9 @@ void Launcher::draw_download(Canvas &c, float open)
     }
     else if (download != nullptr && download->total > 0)
     {
-        std::string line = bytes_label(download->done) + "  /  " + bytes_label(download->total);
+        std::string line = downloads_rules::BytesLabel(download->done) + "  /  " + downloads_rules::BytesLabel(download->total);
         if (running && !checking && download->rate > 0)
-            line += "  ·  " + rate_label(download->rate);
+            line += "  ·  " + downloads_rules::RateLabel(download->rate);
         if (running && !checking && download->rate > 0 && download->total > download->done)
         {
             const int whole = std::max(1, static_cast<int>(std::ceil(static_cast<double>(download->total - download->done) /
@@ -527,11 +511,16 @@ void Launcher::draw_download(Canvas &c, float open)
 
 // ---------------------------------------------------------------- Settings > Downloads
 
+std::size_t Launcher::source_queue_size() const
+{
+    return services_.downloads_screen() ? 0 : downloads_.size();
+}
+
 int Launcher::source_row_count() const
 {
     // The sources, the add row when sources can be edited, then the downloads.
     const int add = services_.source_editing() ? 1 : 0;
-    return static_cast<int>(sources_.list.size()) + add + static_cast<int>(downloads_.size());
+    return static_cast<int>(sources_.list.size()) + add + static_cast<int>(source_queue_size());
 }
 
 void Launcher::open_sources()
@@ -644,7 +633,7 @@ void Launcher::press_sources(Key key)
         return;
     }
     const int first_queue = sources + (editing ? 1 : 0);
-    if (row - first_queue >= static_cast<int>(downloads_.size()) || row < first_queue)
+    if (row - first_queue >= static_cast<int>(source_queue_size()) || row < first_queue)
         return;
     const Download download = downloads_[static_cast<std::size_t>(row - first_queue)];
     if (key == Key::square)
@@ -1192,7 +1181,7 @@ void Launcher::draw_sources(Canvas &c, float open)
         }
         // The queue is read again in other places too: a row it no longer has stays empty until the
         // rows follow it.
-        if (row - first_queue >= static_cast<int>(downloads_.size()) || row < first_queue)
+        if (row - first_queue >= static_cast<int>(source_queue_size()) || row < first_queue)
         {
             list.pop_opacity();
             continue;
@@ -1206,9 +1195,9 @@ void Launcher::draw_sources(Canvas &c, float open)
             detail = fill(tr("Queued, from {0}"), {download.source});
             break;
         case DownloadState::downloading:
-            detail = bytes_label(download.done) + " / " + bytes_label(download.total);
+            detail = downloads_rules::BytesLabel(download.done) + " / " + downloads_rules::BytesLabel(download.total);
             if (download.rate > 0)
-                detail += "  ·  " + rate_label(download.rate);
+                detail += "  ·  " + downloads_rules::RateLabel(download.rate);
             tone = th().accent_pale;
             break;
         case DownloadState::verifying:
@@ -1277,7 +1266,7 @@ void Launcher::draw_sources(Canvas &c, float open)
     else
     {
         const int at = source_rows_.selected - first_queue;
-        const bool failed = at >= 0 && at < static_cast<int>(downloads_.size()) &&
+        const bool failed = at >= 0 && at < static_cast<int>(source_queue_size()) &&
                             downloads_[static_cast<std::size_t>(at)].state == DownloadState::failed;
         static constexpr Hint kFailed[] = {
             {Pad::cross, TR("Try again")}, {Pad::square, TR("Cancel download")}, {Pad::circle, TR("Back")}};
@@ -1403,6 +1392,341 @@ void Launcher::draw_prepare(Canvas &c, float open)
     draw_hints(c, kHintsRunning, 1, kPanel.x + 52.0f, kPanel.y + kPanel.h - 54.0f, th().copy, kPanel.w - 104.0f);
     list.pop_transform();
     list.pop_opacity();
+}
+
+// ---------------------------------------------------------------- Downloads screen
+
+namespace
+{
+
+constexpr Rect kDownloadsList{108.0f, 188.0f, 820.0f, 720.0f};
+constexpr Rect kDownloadsWindow{138.0f, 292.0f, 760.0f, 518.0f};
+constexpr Rect kDownloadsDetail{960.0f, 188.0f, 744.0f, 720.0f};
+constexpr float kDownloadsTabsY = 226.0f;
+constexpr float kDownloadsPitch = 88.0f;
+constexpr float kDownloadsRowHeight = 78.0f;
+constexpr int kDownloadsRowsShown = 5;
+constexpr int kDownloadsTabCount = 3;
+
+const char *tab_name(downloads_rules::Tab tab)
+{
+    switch (tab)
+    {
+    case downloads_rules::Tab::active:
+        return tr("Active");
+    case downloads_rules::Tab::finished:
+        return tr("Finished");
+    case downloads_rules::Tab::failed:
+        return tr("Failed");
+    }
+    return "";
+}
+
+std::string download_status(const Download &download)
+{
+    switch (download.state)
+    {
+    case DownloadState::queued:
+        return download.paused ? std::string{tr("Paused")} : std::string{tr("Queued")};
+    case DownloadState::downloading:
+        return percent_of(download);
+    case DownloadState::verifying:
+        return fill(tr("Checking {0}"), {percent_of(download)});
+    case DownloadState::failed:
+        return std::string{tr("Failed")};
+    }
+    return {};
+}
+
+std::string eta_label(const Download &download)
+{
+    const std::uint64_t seconds = downloads_rules::EtaSeconds(download.done, download.total, download.rate);
+    if (seconds == 0)
+        return std::string{tr("Time left not known")};
+    return seconds < 90 ? fill(tr("About {0} s left"), {std::to_string(seconds)}) :
+                          fill(tr("About {0} min left"), {std::to_string((seconds + 59) / 60)});
+}
+
+} // namespace
+
+std::vector<std::size_t> Launcher::downloads_shown() const
+{
+    std::vector<std::size_t> shown;
+    if (downloads_tab_ == downloads_rules::Tab::finished)
+    {
+        for (std::size_t i = 0; i < finished_.size(); ++i)
+            shown.push_back(i);
+        return shown;
+    }
+    for (std::size_t i = 0; i < downloads_.size(); ++i)
+        if (downloads_rules::TabOf(downloads_[i].state == DownloadState::failed, false) == downloads_tab_)
+            shown.push_back(i);
+    return shown;
+}
+
+void Launcher::refresh_downloads(const std::string &key)
+{
+    downloads_ = services_.downloads();
+    finished_ = services_.finished_downloads();
+    const std::vector<std::size_t> shown = downloads_shown();
+    const int count = static_cast<int>(shown.size());
+    int row = downloads_rows_.selected;
+    if (!key.empty() && downloads_tab_ != downloads_rules::Tab::finished)
+        for (std::size_t i = 0; i < shown.size(); ++i)
+            if (downloads_[shown[i]].key == key)
+                row = static_cast<int>(i);
+    if (!key.empty() || count != downloads_rows_.count)
+        downloads_rows_.reset(count, std::clamp(row, 0, std::max(0, count - 1)));
+}
+
+void Launcher::open_downloads()
+{
+    downloads_tab_ = downloads_rules::Tab::active;
+    downloads_rows_.visible = kDownloadsRowsShown;
+    downloads_rows_.pitch = kDownloadsPitch;
+    refresh_downloads({});
+    downloads_rows_.reset(static_cast<int>(downloads_shown().size()), 0);
+    open(Screen::downloads, true);
+}
+
+void Launcher::move_waiting_download(int delta)
+{
+    const std::vector<std::size_t> shown = downloads_shown();
+    if (shown.empty())
+        return;
+    const std::size_t index = shown[static_cast<std::size_t>(downloads_rows_.selected)];
+    std::vector<bool> waiting(downloads_.size());
+    for (std::size_t i = 0; i < downloads_.size(); ++i)
+        waiting[i] = downloads_[i].state == DownloadState::queued;
+    const int target = downloads_rules::MoveTarget(waiting, static_cast<int>(index), delta);
+    if (target < 0)
+    {
+        cue(Cue::error);
+        return;
+    }
+    const std::string key = downloads_[index].key;
+    const bool moved = services_.move_download(key, target);
+    refresh_downloads(key);
+    say(!moved ? tr("Could not change the download. Please try again.") :
+                 delta < 0 ? tr("Download moved up.") : tr("Download moved down."),
+        !moved);
+    cue(moved ? Cue::focus : Cue::error);
+}
+
+void Launcher::press_downloads(Key key)
+{
+    const std::vector<std::size_t> shown = downloads_shown();
+    const int count = static_cast<int>(shown.size());
+    switch (key)
+    {
+    case Key::circle:
+        open(Screen::home, false);
+        return;
+    case Key::left:
+    case Key::right:
+    {
+        const int step = key == Key::right ? 1 : kDownloadsTabCount - 1;
+        downloads_tab_ = static_cast<downloads_rules::Tab>((static_cast<int>(downloads_tab_) + step) % kDownloadsTabCount);
+        downloads_rows_.reset(static_cast<int>(downloads_shown().size()), 0);
+        cue(Cue::focus);
+        return;
+    }
+    case Key::up:
+    case Key::down:
+        if (downloads_rows_.move(key == Key::down ? 1 : -1))
+            cue(Cue::focus);
+        return;
+    case Key::l1:
+    case Key::r1:
+        if (downloads_tab_ == downloads_rules::Tab::active)
+            move_waiting_download(key == Key::l1 ? -1 : 1);
+        return;
+    case Key::cross:
+    case Key::square:
+    case Key::triangle:
+        break;
+    default:
+        return;
+    }
+    if (count == 0 || downloads_tab_ == downloads_rules::Tab::finished)
+        return;
+    const Download download = downloads_[shown[static_cast<std::size_t>(downloads_rows_.selected)]];
+    if (key == Key::square)
+    {
+        const bool cancelled = services_.cancel_download(download.key);
+        refresh_downloads({});
+        say(cancelled ? tr("Download cancelled.") : tr("Could not cancel the download."), !cancelled);
+        cue(cancelled ? Cue::back : Cue::error);
+        return;
+    }
+    if (downloads_tab_ == downloads_rules::Tab::active)
+    {
+        if (key != Key::cross)
+            return;
+        const bool resume = download.paused;
+        const bool changed = resume ? services_.resume_download(download.key) : services_.pause_download(download.key);
+        refresh_downloads(download.key);
+        say(!changed ? tr("Could not change the download. Please try again.") :
+                       resume ? tr("Download resumed.") : tr("Download paused."),
+            !changed);
+        cue(changed ? Cue::toggle : Cue::error);
+        return;
+    }
+    if (key == Key::cross)
+    {
+        const bool again = services_.retry_download(download.key);
+        refresh_downloads(download.key);
+        say(again ? tr("Trying again.") : tr("Could not change the download. Please try again."), !again);
+        cue(again ? Cue::select : Cue::error);
+        return;
+    }
+    if (key == Key::triangle)
+    {
+        if (!download.other_source)
+        {
+            cue(Cue::error);
+            return;
+        }
+        const bool moved = services_.retry_from_other_source(download.key);
+        refresh_downloads(download.key);
+        say(moved ? tr("Trying from another source.") : tr("Could not change the download. Please try again."), !moved);
+        cue(moved ? Cue::select : Cue::error);
+    }
+}
+
+void Launcher::draw_downloads(Canvas &c)
+{
+    gfx::DrawList &list = c.list;
+    const std::vector<std::size_t> shown = downloads_shown();
+    const int count = static_cast<int>(shown.size());
+    const bool finished_tab = downloads_tab_ == downloads_rules::Tab::finished;
+    const int selected = std::clamp(downloads_rows_.selected, 0, std::max(0, count - 1));
+    draw_frame(c, tr("Downloads"), tr("Pause, resume and order the games that download"));
+
+    glass(c, kDownloadsList, 26.0f, th().panel.with_alpha(0.80f), th().panel_edge.with_alpha(0.55f));
+    for (int i = 0; i < kDownloadsTabCount; ++i)
+    {
+        const auto tab = static_cast<downloads_rules::Tab>(i);
+        const bool current = tab == downloads_tab_;
+        const float x = kDownloadsWindow.x + static_cast<float>(i) * 250.0f;
+        text(c, tab_name(tab), x, baseline(kDownloadsTabsY, 34.0f, th().size_text), th().size_text,
+             current ? th().title : th().meta, Align::left);
+        if (current)
+            list.rounded_rect({x, kDownloadsTabsY + 14.0f, 110.0f, 3.0f}, 1.5f, th().accent);
+    }
+    list.rounded_rect({kDownloadsWindow.x, kDownloadsTabsY + 24.0f, kDownloadsWindow.w, 1.0f}, 0.0f,
+                      th().divider.with_alpha(0.9f));
+
+    list.push_clip({kDownloadsWindow.x - 24.0f, kDownloadsWindow.y - 6.0f, kDownloadsWindow.w + 48.0f,
+                    kDownloadsWindow.h + 12.0f});
+    const auto row_rect = [&](int row) -> Rect
+    {
+        return {kDownloadsWindow.x, kDownloadsWindow.y + static_cast<float>(row) * kDownloadsPitch - downloads_rows_.scroll(),
+                kDownloadsWindow.w, kDownloadsRowHeight};
+    };
+    if (count == 0)
+        text(c, tr("Nothing here yet."), kDownloadsWindow.x + kDownloadsWindow.w * 0.5f,
+             baseline(kDownloadsWindow.y + 180.0f, 34.0f, th().size_text), th().size_text, th().meta, Align::center);
+    for (int row = downloads_rows_.first_row(); row <= downloads_rows_.last_row() && row < count; ++row)
+    {
+        list.push_opacity(downloads_rows_.row_alpha(row, kDownloadsRowHeight));
+        plate_rest(c, list_plate(), row_rect(row));
+        list.pop_opacity();
+    }
+    if (count > 0)
+        plate_focus(c, list_plate(),
+                    {kDownloadsWindow.x, kDownloadsWindow.y + downloads_rows_.cursor() - downloads_rows_.scroll(),
+                     kDownloadsWindow.w, kDownloadsRowHeight},
+                    1.0f);
+    for (int row = downloads_rows_.first_row(); row <= downloads_rows_.last_row() && row < count; ++row)
+    {
+        const Rect r = row_rect(row);
+        const std::size_t index = shown[static_cast<std::size_t>(row)];
+        list.push_opacity(downloads_rows_.row_alpha(row, kDownloadsRowHeight));
+        if (finished_tab)
+        {
+            const FinishedDownload &done = finished_[index];
+            text_fit(c, done.name, r.x + 24.0f, baseline(r.y + 10.0f, 36.0f, th().size_text), th().size_text,
+                     th().value, r.w - 48.0f);
+            text_fit(c, done.source + "  ·  " + downloads_rules::BytesLabel(done.size), r.x + 24.0f,
+                     baseline(r.y + 46.0f, 26.0f, th().size_small), th().size_small, th().meta, r.w - 48.0f);
+        }
+        else
+        {
+            const Download &download = downloads_[index];
+            const bool failed = download.state == DownloadState::failed;
+            text_fit(c, download.name, r.x + 24.0f, baseline(r.y + 10.0f, 36.0f, th().size_text), th().size_text,
+                     th().value, r.w - 48.0f);
+            const std::string detail = failed ? download.error : fill(tr("Queued, from {0}"), {download.source});
+            text_fit(c, download_status(download) + "  ·  " + (failed ? detail : download.source),
+                     r.x + 24.0f, baseline(r.y + 46.0f, 26.0f, th().size_small), th().size_small,
+                     failed ? th().warning : th().meta, r.w - 48.0f);
+        }
+        list.pop_opacity();
+    }
+    list.pop_clip();
+
+    glass(c, kDownloadsDetail, 26.0f, th().panel.with_alpha(0.80f), th().panel_edge.with_alpha(0.55f));
+    if (count > 0)
+    {
+        const std::size_t index = shown[static_cast<std::size_t>(selected)];
+        const float x = kDownloadsDetail.x + 40.0f;
+        const float w = kDownloadsDetail.w - 80.0f;
+        const float top = kDownloadsDetail.y + 60.0f;
+        if (finished_tab)
+        {
+            const FinishedDownload &done = finished_[index];
+            text_shrink(c, done.name, x, baseline(top, 60.0f, th().size_heading), th().size_heading, th().title, w);
+            text_fit(c, done.source, x, baseline(top + 80.0f, 36.0f, th().size_text), th().size_text, th().value, w);
+            text_fit(c, downloads_rules::BytesLabel(done.size), x, baseline(top + 120.0f, 30.0f, th().size_small),
+                     th().size_small, th().meta, w);
+        }
+        else
+        {
+            const Download &download = downloads_[index];
+            const bool failed = download.state == DownloadState::failed;
+            const bool moving =
+                download.state == DownloadState::downloading || download.state == DownloadState::verifying;
+            text_shrink(c, download.name, x, baseline(top, 60.0f, th().size_heading), th().size_heading, th().title, w);
+            text_fit(c, download_status(download), x, baseline(top + 80.0f, 36.0f, th().size_text), th().size_text,
+                     failed ? th().warning : th().accent_pale, w);
+            if (moving)
+                progress_bar(list, {x, top + 130.0f, w, 14.0f}, share(download), th().accent);
+            if (failed)
+                notice(c, download.error, x, baseline(top + 180.0f, 26.0f, th().size_small), th().size_small,
+                       th().warning, w, true);
+            if (download.state == DownloadState::downloading)
+            {
+                text_fit(c, downloads_rules::BytesLabel(download.done) + " / " + downloads_rules::BytesLabel(download.total),
+                         x, baseline(top + 180.0f, 30.0f, th().size_small), th().size_small, th().meta, w);
+                text_fit(c, download.rate > 0 ? downloads_rules::RateLabel(download.rate) : std::string{tr("Speed not known")},
+                         x, baseline(top + 220.0f, 30.0f, th().size_small), th().size_small, th().meta, w);
+                text_fit(c, eta_label(download), x, baseline(top + 260.0f, 30.0f, th().size_small), th().size_small,
+                         th().meta, w);
+            }
+            text_fit(c, fill(tr("From {0}"), {download.source}), x, baseline(top + 320.0f, 30.0f, th().size_small),
+                     th().size_small, th().copy, w);
+        }
+    }
+
+    std::vector<Hint> hints{{Pad::updown, TR("Select")}, {Pad::leftright, TR("Tabs")}};
+    if (count > 0 && downloads_tab_ == downloads_rules::Tab::active)
+    {
+        const Download &download = downloads_[shown[static_cast<std::size_t>(selected)]];
+        hints.push_back({Pad::cross, download.paused ? TR("Resume") : TR("Pause")});
+        hints.push_back({Pad::l1, TR("Reorder"), Pad::r1});
+        hints.push_back({Pad::square, TR("Cancel")});
+    }
+    else if (count > 0 && downloads_tab_ == downloads_rules::Tab::failed)
+    {
+        const Download &download = downloads_[shown[static_cast<std::size_t>(selected)]];
+        hints.push_back({Pad::cross, TR("Retry")});
+        if (download.other_source)
+            hints.push_back({Pad::triangle, TR("Retry from another source")});
+        hints.push_back({Pad::square, TR("Cancel")});
+    }
+    hints.push_back({Pad::circle, TR("Back")});
+    draw_footer(c, hints.data(), static_cast<int>(hints.size()));
 }
 
 } // namespace pe::ui

@@ -281,6 +281,8 @@ void Launcher::press(Key key)
         if (key == Key::circle)
             open(Screen::home, false);
         return;
+    case Screen::downloads:
+        return press_downloads(key);
     }
 }
 
@@ -444,6 +446,8 @@ void Launcher::draw_screen(Canvas &c, Screen screen)
         return draw_language(c);
     case Screen::about:
         return draw_about(c);
+    case Screen::downloads:
+        return draw_downloads(c);
     }
 }
 

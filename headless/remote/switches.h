@@ -28,6 +28,8 @@ bool QueueSpaceCheckEnabled();
 bool QueueSourceRemovedEnabled();
 // EDEN_SOURCE_EDITING: adding, editing, removing, testing and ordering sources in Settings > Downloads.
 bool SourceEditingEnabled();
+// EDEN_DOWNLOADS_SCREEN: the queue lives on the Downloads screen (tabs, pause, reorder), not in Settings > Downloads.
+bool DownloadsScreenEnabled();
 // EDEN_CATALOG_LUA_ADAPTER: registers the lua catalog adapter at start.
 bool CatalogLuaAdapterEnabled();
 // EDEN_CATALOG_HTTP_ADAPTER: registers the http catalog adapter at start.
