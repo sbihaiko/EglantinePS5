@@ -2417,3 +2417,111 @@ msgstr "TỆP HOÁN ĐỔI"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Trò chơi thiếu bộ nhớ có thể ghi một phần vào bộ nhớ lưu trữ của máy: tối đa 8 GiB mỗi ngày, làm hao mòn bộ nhớ flash. Khi tắt, trò chơi hết bộ nhớ sẽ kết thúc."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Đang hoạt động"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Đã thêm vào mục tải xuống. Mục Tải xuống hiển thị hàng đợi."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Không thể thay đổi lượt tải. Vui lòng thử lại."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Đã chuyển lượt tải xuống dưới."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Đã chuyển lượt tải lên trên."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Đã tạm dừng lượt tải."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Đã tiếp tục lượt tải."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Thất bại"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Đã xong"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Chưa có gì ở đây."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Tạm dừng"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Tạm dừng, tiếp tục và sắp xếp các game đang tải"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Đã tạm dừng"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Sắp xếp lại"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Tiếp tục"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Thử lại từ nguồn khác"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Thử lại"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Chưa rõ tốc độ"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Thẻ"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Chưa rõ thời gian còn lại"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Đang thử từ nguồn khác."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Dung lượng"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Không rõ"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Nguồn"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Nguồn mặc định"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Bản cập nhật và DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Đã có trong mục tải xuống."

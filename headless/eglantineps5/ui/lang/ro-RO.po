@@ -2417,3 +2417,111 @@ msgstr "FIȘIER DE SWAP"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Un joc cu memorie insuficientă poate scrie o parte din ea în stocarea consolei: până la 8 GiB pe zi, ceea ce uzează memoria flash. Dezactivat, un joc care rămâne fără memorie se închide."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Active"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Adăugat la descărcări. Descărcări afișează coada."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Descărcarea nu a putut fi modificată. Încearcă din nou."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Descărcare mutată în jos."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Descărcare mutată în sus."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Descărcare pusă în pauză."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Descărcare reluată."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Eșuate"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Terminate"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Nimic aici încă."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Pauză"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pune pe pauză, reia și ordonează jocurile care se descarcă"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "În pauză"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Reordonează"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Reia"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Reîncearcă dintr-o altă sursă"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Reîncearcă"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Viteză necunoscută"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "File"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Timp rămas necunoscut"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Se încearcă dintr-o altă sursă."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Dimensiune"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Necunoscut"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Surse"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Sursă implicită"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Actualizări și DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Este deja în descărcări."

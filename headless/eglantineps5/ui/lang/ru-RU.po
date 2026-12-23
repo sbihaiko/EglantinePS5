@@ -2417,3 +2417,111 @@ msgstr "ФАЙЛ ПОДКАЧКИ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Игра, которой не хватает памяти, может записать её часть в хранилище консоли: до 8 ГиБ в день, что изнашивает флеш-память. Если выключено, игра, которой не хватит памяти, завершится."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Активные"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Добавлено в загрузки. В разделе «Загрузки» показана очередь."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Не удалось изменить загрузку. Попробуйте снова."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Загрузка перемещена вниз."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Загрузка перемещена вверх."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Загрузка приостановлена."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Загрузка возобновлена."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Ошибки"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Готовые"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Пока здесь пусто."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Пауза"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Приостановка, возобновление и порядок загрузки игр"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Приостановлено"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Изменить порядок"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Продолжить"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Повторить из другого источника"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Повторить"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Скорость неизвестна"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Вкладки"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Оставшееся время неизвестно"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Попытка из другого источника."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Размер"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Неизвестно"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Источники"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Источник по умолчанию"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Обновления и DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Уже в загрузках."

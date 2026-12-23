@@ -2417,3 +2417,111 @@ msgstr "ФАЙЛ ПІДКАЧКИ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Гра, якій бракує пам'яті, може записати її частину до сховища консолі: до 8 ГіБ на день, що зношує флеш-пам'ять. Якщо вимкнено, гра, якій забракне пам'яті, завершиться."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Активні"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Додано до завантажень. У розділі «Завантаження» показано чергу."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Не вдалося змінити завантаження. Спробуйте ще раз."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Завантаження переміщено вниз."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Завантаження переміщено вгору."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Завантаження призупинено."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Завантаження відновлено."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Із помилкою"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Завершені"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Тут поки порожньо."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Пауза"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Призупинити, відновити та впорядкувати ігри, що завантажуються"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Призупинено"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Змінити порядок"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Відновити"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Повторити з іншого джерела"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Повторити"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Швидкість невідома"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Вкладки"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Час, що залишився, невідомий"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Спроба з іншого джерела."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Розмір"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Невідомо"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Джерела"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Джерело за замовчуванням"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Оновлення та DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Уже є в завантаженнях."

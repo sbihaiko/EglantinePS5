@@ -2417,3 +2417,111 @@ msgstr "ΑΡΧΕΙΟ ΕΝΑΛΛΑΓΗΣ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Ένα παιχνίδι με έλλειψη μνήμης μπορεί να γράψει μέρος της στον χώρο αποθήκευσης της κονσόλας: έως 8 GiB την ημέρα, κάτι που φθείρει τη μνήμη flash. Όταν είναι ανενεργό, ένα παιχνίδι που μένει χωρίς μνήμη τερματίζεται."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Ενεργά"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Προστέθηκε στις λήψεις. Οι λήψεις εμφανίζουν τη λίστα αναμονής."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Δεν ήταν δυνατή η αλλαγή της λήψης. Δοκιμάστε ξανά."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Η λήψη μετακινήθηκε προς τα κάτω."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Η λήψη μετακινήθηκε προς τα πάνω."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Η λήψη τέθηκε σε παύση."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Η λήψη συνεχίστηκε."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Απέτυχε"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Ολοκληρώθηκε"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Δεν υπάρχει τίποτα ακόμη."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Παύση"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Παύση, συνέχιση και ταξινόμηση των παιχνιδιών που κατεβαίνουν"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Σε παύση"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Αλλαγή σειράς"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Συνέχιση"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Νέα προσπάθεια από άλλη πηγή"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Νέα προσπάθεια"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Η ταχύτητα είναι άγνωστη"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Καρτέλες"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Ο χρόνος που απομένει είναι άγνωστος"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Δοκιμή από άλλη πηγή."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Μέγεθος"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Άγνωστο"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Πηγές"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Προεπιλεγμένη πηγή"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Ενημερώσεις και DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Είναι ήδη στις λήψεις."
