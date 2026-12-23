@@ -111,7 +111,9 @@ MaxwellDMA::LaunchWrites MaxwellDMA::WritesOfLaunch(std::span<const u32, Registe
         } else if (!src_pitch) {
             // Lines the pitch apart (CopyBlockLinearToPitch, or the cache's ImageToBuffer).
             const u64 pitch = static_cast<u64>(std::abs(s64{pitch_out}));
-            writes.destination = {out, (std::max)(pitch, u64{length} * element_bytes) * lines};
+            const u64 bytes_per_pixel =
+                VideoCore::PortSwitches::DmaPartialFlush() ? base_bpp : element_bytes;
+            writes.destination = {out, (std::max)(pitch, u64{length} * bytes_per_pixel) * lines};
         } else if (lines != 0 && length != 0) {
             // Lines from the first to the last, whichever way the pitch goes.
             const s64 last = s64{lines - 1} * pitch_out;
@@ -425,17 +427,28 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
     GPUVAddr src_addr = regs.offset_in;
     GPUVAddr dst_addr = regs.offset_out;
     const bool dst_native = NativeTilingAt(dst_addr, dst_size);
+    const bool covers_full_surface = x_offset == 0 && dst_params.origin.y == 0 &&
+                                     x_elements >= width && regs.line_count >= height && depth <= 1;
     {
         Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
             tmp_read_buffer(memory_manager, src_addr, src_size, &read_buffer);
-        Tegra::Memory::GpuGuestMemoryScoped<u8,
-                                            Tegra::Memory::GuestMemoryFlags::UnsafeReadCachedWrite>
-            tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
+        if (covers_full_surface || !VideoCore::PortSwitches::DmaPartialFlush()) {
+            Tegra::Memory::GpuGuestMemoryScoped<
+                u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadCachedWrite>
+                tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
 
-        //  If the input is linear and the output is tiled, swizzle the input and copy it over.
-        SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
-                       x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
-                       block_depth, regs.pitch_in, dst_native);
+            //  If the input is linear and the output is tiled, swizzle the input and copy it over.
+            SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
+                           x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
+                           block_depth, regs.pitch_in, dst_native);
+        } else {
+            Tegra::Memory::GpuGuestMemoryScoped<
+                u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+                tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
+            SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
+                           x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
+                           block_depth, regs.pitch_in, dst_native);
+        }
     }
     if (dst_native) {
         memory_manager.FlushCaching();
