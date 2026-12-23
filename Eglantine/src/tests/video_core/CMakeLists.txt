@@ -57,6 +57,7 @@ add_executable(video_core_tests
     native_layout_override.cpp
     nx2_arena_tick.cpp
     nx2_deferred_render.cpp
+    nx2_display_refresh_rate.cpp
     nx2_draw_state_stats.cpp
     nx2_front_macro_dispatch.cpp
     nx2_inline_upload.cpp
