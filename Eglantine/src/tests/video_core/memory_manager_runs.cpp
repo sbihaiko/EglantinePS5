@@ -4,23 +4,29 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
 
 namespace {
 
-class NullRasterizer final : public VideoCore::RasterizerInterface {
+class NullRasterizer : public VideoCore::RasterizerInterface {
 public:
     void Draw(bool, u32) override {}
     void DrawTexture() override {}
@@ -357,4 +363,246 @@ TEST_CASE("Device unmaps wait for deferred page count changes", "[memory_manager
     device_memory.EndDeferredCachedUpdates();
     unmapper.join();
     REQUIRE(unmapped);
+}
+
+namespace {
+
+class RecordingRasterizer final : public NullRasterizer {
+public:
+    struct Call {
+        DAddr addr;
+        u64 size;
+        u8 first_byte_observed{};
+    };
+
+    explicit RecordingRasterizer(Tegra::MaxwellDeviceMemoryManager& device_memory_)
+        : device_memory{device_memory_} {}
+
+    void FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType) override {
+        flushes.push_back(Call{addr, size, SampleByte(addr)});
+    }
+    bool MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType) override {
+        dirty_checks.push_back(Call{addr, size, SampleByte(addr)});
+        return dirty_target != 0 && addr <= dirty_target && dirty_target < addr + size;
+    }
+    void PrepareRegionWrite(DAddr addr, u64 size, VideoCommon::CacheType) override {
+        prepares.push_back(Call{addr, size, SampleByte(addr)});
+    }
+    void InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType) override {
+        invalidations.push_back(Call{addr, size, SampleByte(addr)});
+    }
+
+    void ClearCalls() {
+        flushes.clear();
+        prepares.clear();
+        invalidations.clear();
+        dirty_checks.clear();
+    }
+
+    DAddr dirty_target{};
+    std::vector<Call> flushes;
+    std::vector<Call> prepares;
+    std::vector<Call> invalidations;
+    std::vector<Call> dirty_checks;
+
+private:
+    u8 SampleByte(DAddr addr) {
+        u8 value{};
+        device_memory.ReadKept(addr, &value, sizeof(value));
+        return value;
+    }
+
+    Tegra::MaxwellDeviceMemoryManager& device_memory;
+};
+
+struct CallRange {
+    DAddr addr;
+    u64 size;
+};
+
+void RequireCalls(const std::vector<RecordingRasterizer::Call>& calls,
+                  const std::vector<CallRange>& expected) {
+    REQUIRE(calls.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        REQUIRE(calls[i].addr == expected[i].addr);
+        REQUIRE(calls[i].size == expected[i].size);
+    }
+}
+
+void RunCoalescingScenario(bool coalesced) {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    RecordingRasterizer rasterizer{device_memory};
+    constexpr u64 big_page_bits = 16;
+    constexpr u64 small_page = 0x1000;
+    constexpr u64 big_page = 1ULL << big_page_bits;
+    Tegra::MemoryManager memory{system, device_memory, 40, 1ULL << 34, big_page_bits};
+    memory.BindRasterizer(&rasterizer);
+
+    // Back 256 KiB of device memory with distinct bytes via kept writes.
+    constexpr DAddr dev_base = 0x1000'0000;
+    constexpr size_t backing_size = 4 * big_page;
+    device_memory.KeepWrites(dev_base, backing_size);
+    std::vector<u8> init_page(small_page);
+    for (size_t off = 0; off < backing_size; off += small_page) {
+        std::memset(init_page.data(), static_cast<u8>((off / small_page) + 1), small_page);
+        REQUIRE(device_memory.WriteKept(dev_base + off, init_page.data(), small_page));
+    }
+
+    // One 64 KiB big page, then four 4 KiB short pages on the next device bytes.
+    // Switch on: one 80 KiB run. Switch off: one call per page.
+    constexpr GPUVAddr va_contig = 0x2000'0000;
+    constexpr u64 contig_size = big_page + 4 * small_page;
+    memory.Map(va_contig, dev_base, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(va_contig + big_page, dev_base + big_page, 4 * small_page, Tegra::PTEKind::PITCH,
+               false);
+
+    const std::vector<CallRange> contig_runs =
+        coalesced ? std::vector<CallRange>{{dev_base, contig_size}}
+                  : std::vector<CallRange>{{dev_base, big_page},
+                                           {dev_base + big_page, small_page},
+                                           {dev_base + big_page + 1 * small_page, small_page},
+                                           {dev_base + big_page + 2 * small_page, small_page},
+                                           {dev_base + big_page + 3 * small_page, small_page}};
+    const std::vector<CallRange> contig_dirty_checks =
+        coalesced ? std::vector<CallRange>{{dev_base, contig_size}}
+                  : std::vector<CallRange>{{dev_base, big_page},
+                                           {dev_base + big_page, small_page},
+                                           {dev_base + big_page + 1 * small_page, small_page},
+                                           {dev_base + big_page + 2 * small_page, small_page}};
+
+    rasterizer.ClearCalls();
+    memory.FlushRegion(va_contig, contig_size, VideoCommon::CacheType::TextureCache);
+    RequireCalls(rasterizer.flushes, contig_runs);
+
+    rasterizer.ClearCalls();
+    memory.InvalidateRegion(va_contig, contig_size, VideoCommon::CacheType::All);
+    RequireCalls(rasterizer.invalidations, contig_runs);
+
+    rasterizer.ClearCalls();
+    rasterizer.dirty_target = dev_base + big_page + 2 * small_page;
+    REQUIRE(memory.IsMemoryDirty(va_contig, contig_size, VideoCommon::CacheType::BufferCache));
+    RequireCalls(rasterizer.dirty_checks, contig_dirty_checks);
+
+    std::vector<u8> read_out(contig_size, 0);
+    rasterizer.ClearCalls();
+    memory.ReadBlock(va_contig, read_out.data(), read_out.size(), VideoCommon::CacheType::All);
+    RequireCalls(rasterizer.flushes, contig_runs);
+    REQUIRE(read_out[0] == 1);
+    REQUIRE(read_out[big_page] == static_cast<u8>((big_page / small_page) + 1));
+
+    std::vector<u8> write_in(contig_size, 0xA5);
+    rasterizer.ClearCalls();
+    memory.WriteBlock(va_contig, write_in.data(), write_in.size(), VideoCommon::CacheType::All);
+    RequireCalls(rasterizer.prepares, contig_runs);
+    RequireCalls(rasterizer.invalidations, contig_runs);
+    REQUIRE(rasterizer.prepares[0].first_byte_observed == 1); // Before the guest DRAM write.
+    REQUIRE(rasterizer.invalidations[0].first_byte_observed == 0xA5); // After the write.
+
+    // Page 0 and page 1 are contiguous; page 2 is an unmapped hole. Page 3 starts where page 1
+    // ends, but the hole separates them. Pages 4 and 5 map the same device bytes.
+    constexpr GPUVAddr va_split = 0x3000'0000;
+    memory.Map(va_split + 0 * small_page, dev_base + 0 * small_page, 2 * small_page,
+               Tegra::PTEKind::PITCH, false);
+    memory.Map(va_split + 3 * small_page, dev_base + 2 * small_page, small_page,
+               Tegra::PTEKind::PITCH, false);
+    memory.Map(va_split + 4 * small_page, dev_base + 5 * small_page, small_page,
+               Tegra::PTEKind::PITCH, false);
+    memory.Map(va_split + 5 * small_page, dev_base + 5 * small_page, small_page,
+               Tegra::PTEKind::PITCH, false);
+
+    const std::vector<CallRange> split_runs =
+        coalesced ? std::vector<CallRange>{{dev_base, 2 * small_page},
+                                           {dev_base + 2 * small_page, small_page},
+                                           {dev_base + 5 * small_page, small_page},
+                                           {dev_base + 5 * small_page, small_page}}
+                  : std::vector<CallRange>{{dev_base, small_page},
+                                           {dev_base + 1 * small_page, small_page},
+                                           {dev_base + 2 * small_page, small_page},
+                                           {dev_base + 5 * small_page, small_page},
+                                           {dev_base + 5 * small_page, small_page}};
+
+    rasterizer.ClearCalls();
+    memory.FlushRegion(va_split, 6 * small_page, VideoCommon::CacheType::TextureCache);
+    RequireCalls(rasterizer.flushes, split_runs);
+
+    rasterizer.ClearCalls();
+    memory.InvalidateRegion(va_split, 6 * small_page, VideoCommon::CacheType::BufferCache);
+    RequireCalls(rasterizer.invalidations, split_runs);
+
+    // The read zeroes the hole and returns the exact bytes of every other page.
+    std::memset(init_page.data(), 0x5C, small_page);
+    REQUIRE(device_memory.WriteKept(dev_base + 5 * small_page, init_page.data(), small_page));
+    std::vector<u8> split_read(6 * small_page, 0xFF);
+    rasterizer.ClearCalls();
+    memory.ReadBlock(va_split, split_read.data(), split_read.size(), VideoCommon::CacheType::All);
+    RequireCalls(rasterizer.flushes, split_runs);
+    REQUIRE(split_read[0] == 0xA5);
+    REQUIRE(split_read[2 * small_page] == 0);
+    REQUIRE(split_read[3 * small_page - 1] == 0);
+    REQUIRE(split_read[4 * small_page] == 0x5C);
+    REQUIRE(split_read[5 * small_page] == 0x5C);
+
+    std::vector<u8> split_write(6 * small_page, 0);
+    std::memset(split_write.data() + 0 * small_page, 0x11, 2 * small_page);
+    std::memset(split_write.data() + 2 * small_page, 0x22, small_page);
+    std::memset(split_write.data() + 3 * small_page, 0x33, small_page);
+    std::memset(split_write.data() + 4 * small_page, 0x44, small_page);
+    std::memset(split_write.data() + 5 * small_page, 0x55, small_page);
+    rasterizer.ClearCalls();
+    memory.WriteBlock(va_split, split_write.data(), split_write.size(),
+                      VideoCommon::CacheType::All);
+    RequireCalls(rasterizer.prepares, split_runs);
+    RequireCalls(rasterizer.invalidations, split_runs);
+    const auto read_kept_byte = [&](DAddr addr) {
+        u8 value = 0;
+        REQUIRE(device_memory.ReadKept(addr, &value, sizeof(value)));
+        return value;
+    };
+    REQUIRE(read_kept_byte(dev_base + 0 * small_page) == 0x11);
+    REQUIRE(read_kept_byte(dev_base + 1 * small_page) == 0x11);
+    REQUIRE(read_kept_byte(dev_base + 2 * small_page) == 0x33);
+    REQUIRE(read_kept_byte(dev_base + 5 * small_page) == 0x55); // The later alias wins.
+
+    // An unsafe write skips both PrepareRegionWrite and InvalidateRegion in either mode.
+    std::vector<u8> unsafe_write(2 * small_page, 0x6A);
+    rasterizer.ClearCalls();
+    memory.WriteBlockUnsafe(va_split, unsafe_write.data(), unsafe_write.size());
+    REQUIRE(rasterizer.prepares.empty());
+    REQUIRE(rasterizer.invalidations.empty());
+    REQUIRE(read_kept_byte(dev_base + 0 * small_page) == 0x6A);
+    REQUIRE(read_kept_byte(dev_base + 1 * small_page) == 0x6A);
+}
+
+} // namespace
+
+TEST_CASE("MemoryManager coalesces contiguous device runs across Flush, Invalidate, Read, Write",
+          "[memory_manager]") {
+    const std::optional<std::string> previous = [] {
+        const char* const value = std::getenv("EDEN_NX2_PORT_MEM_RUNS");
+        return value != nullptr ? std::optional<std::string>{value} : std::nullopt;
+    }();
+    SCOPE_EXIT {
+        if (previous) {
+            setenv("EDEN_NX2_PORT_MEM_RUNS", previous->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_MEM_RUNS");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+
+    SECTION("With the switch off, each mapped page makes its own call") {
+        unsetenv("EDEN_NX2_PORT_MEM_RUNS");
+        VideoCore::PortSwitches::ReadSwitch();
+        REQUIRE_FALSE(VideoCore::PortSwitches::MemRuns());
+        RunCoalescingScenario(false);
+    }
+    SECTION("With the switch on, each contiguous device run makes one call") {
+        setenv("EDEN_NX2_PORT_MEM_RUNS", "1", 1);
+        VideoCore::PortSwitches::ReadSwitch();
+        REQUIRE(VideoCore::PortSwitches::MemRuns());
+        RunCoalescingScenario(true);
+    }
 }

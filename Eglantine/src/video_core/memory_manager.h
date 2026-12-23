@@ -305,6 +305,11 @@ private:
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, bool is_big_page, FuncMapped&& func_mapped, FuncReserved&& func_reserved, FuncUnmapped&& func_unmapped) const;
 
+    /// Calls func(device_addr, size) once per contiguous run of mapped device memory; returns true
+    /// from func to stop.
+    template <typename Func>
+    void ForEachMappedDeviceRun(GPUVAddr gpu_src_addr, std::size_t size, Func&& func) const;
+
     /// Immutable copy of the device-contiguous runs and the kind map that readers query without
     /// a lock; each thread swaps its copy when map_serial changes.
     struct MappingSnapshot {
