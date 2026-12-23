@@ -520,6 +520,7 @@ inline void ReadSwitch() {
     g_gpu_changed.store(Parse("EDEN_NX2_PORT_GPU_CHANGED"), std::memory_order_relaxed);
     g_cur_del.store(Parse("EDEN_NX2_PORT_CUR_DEL"), std::memory_order_relaxed);
     g_dma_identity_remap.store(Parse("EDEN_NX2_PORT_DMA_IDENTITY_REMAP"), std::memory_order_relaxed);
+    g_dma_partial_flush.store(Parse("EDEN_NX2_PORT_DMA_PARTIAL_FLUSH"), std::memory_order_relaxed);
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
     g_mem_runs.store(Parse("EDEN_NX2_PORT_MEM_RUNS"), std::memory_order_relaxed);
@@ -1122,6 +1123,12 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_DMA_IDENTITY_REMAP: identity-remap DMA image copies use their element bytes per pixel.
 [[nodiscard]] inline bool DmaIdentityRemap() noexcept {
     return g_dma_identity_remap.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DMA_PARTIAL_FLUSH: a partial pitch-to-block DMA copy flushes its destination
+/// before the swizzle, and the pitch write span scales by the base bytes per pixel.
+[[nodiscard]] inline bool DmaPartialFlush() noexcept {
+    return g_dma_partial_flush.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
