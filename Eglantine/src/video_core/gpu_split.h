@@ -815,6 +815,10 @@ public:
     }
     /// The back's direct guest writes, by path, as CheckRenderRead names them.
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
+    /// True when StampWrite performs work on the current thread.
+    [[nodiscard]] bool StampsWrites() const noexcept {
+        return on_back_thread && render_unlend;
+    }
     /// StampWrite calls on this thread, read by the write pre-pass test.
     [[nodiscard]] static u64 StampWriteCalls() noexcept {
         return stamp_write_calls;
