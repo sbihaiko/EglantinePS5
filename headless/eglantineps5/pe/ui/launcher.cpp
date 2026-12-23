@@ -273,6 +273,8 @@ void Launcher::press(Key key)
         return press_home(key);
     case Screen::library:
         return press_library(key);
+    case Screen::store:
+        return press_store(key);
     case Screen::settings:
         return press_settings(key);
     case Screen::files:
@@ -438,6 +440,8 @@ void Launcher::draw_screen(Canvas &c, Screen screen)
         return draw_home(c);
     case Screen::library:
         return draw_library(c);
+    case Screen::store:
+        return draw_store(c);
     case Screen::settings:
         return draw_settings(c);
     case Screen::files:

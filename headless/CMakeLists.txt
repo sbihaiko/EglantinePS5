@@ -622,6 +622,8 @@ endif()
                 "${launcher_dir}/pe/ui/launcher.cpp"
                 "${launcher_dir}/pe/ui/library.cpp"
                 "${launcher_dir}/pe/ui/settings.cpp"
+                "${launcher_dir}/pe/ui/store.cpp"
+                "${launcher_dir}/pe/ui/store_titles.cpp"
                 "${launcher_dir}/pe/ui/textures.cpp"
                 "${launcher_dir}/pe/ui/theme.cpp"
                 "${launcher_dir}/pe/ui/widgets.cpp")

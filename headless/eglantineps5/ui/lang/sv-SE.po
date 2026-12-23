@@ -754,6 +754,10 @@ msgstr "Mål för bildgenerering"
 msgid "Frame gen type"
 msgstr "Typ av bildgenerering"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Installerad"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Hoppa över spelets kantutjämning"
@@ -1897,6 +1901,10 @@ msgstr "STATUS"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Bakgrunden står still och skärmarna glider inte, här och på laddningsskärmen."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Butik"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

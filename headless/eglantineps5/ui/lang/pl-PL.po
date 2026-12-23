@@ -754,6 +754,10 @@ msgstr "Docelowa liczba klatek"
 msgid "Frame gen type"
 msgstr "Typ generowania klatek"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Zainstalowano"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Pomiń wygładzanie krawędzi gry"
@@ -1897,6 +1901,10 @@ msgstr "STAN"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Zatrzymuje ruch tła i przesuwanie ekranów, tutaj i na ekranie ładowania."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Sklep"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

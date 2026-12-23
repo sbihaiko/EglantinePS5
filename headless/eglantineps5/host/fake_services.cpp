@@ -180,6 +180,18 @@ FakeServices::FakeServices(const std::string &covers_directory)
             if (!write_cover(game.cover, sample, index))
                 game.cover.clear();
         }
+        // The first two installed games are on the sources too: the Store labels them.
+        if (index == 0)
+        {
+            game.sources = {"Home", "Office"};
+            game.key = "name:" + game.file;
+            game.update_offered = true;
+        }
+        else if (index == 1)
+        {
+            game.sources = {"Office"};
+            game.key = "name:" + game.file;
+        }
         games_.push_back(game);
         ++index;
     }

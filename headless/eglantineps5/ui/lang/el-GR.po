@@ -754,6 +754,10 @@ msgstr "Στόχος παραγωγής καρέ"
 msgid "Frame gen type"
 msgstr "Τύπος παραγωγής καρέ"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Εγκατεστημένο"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Παράλειψη εξομάλυνσης του παιχνιδιού"
@@ -1897,6 +1901,10 @@ msgstr "ΚΑΤΑΣΤΑΣΗ"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Σταματά τη μετατόπιση του φόντου και την ολίσθηση των οθονών, εδώ και στην οθόνη φόρτωσης."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Κατάστημα"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

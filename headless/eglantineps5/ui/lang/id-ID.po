@@ -754,6 +754,10 @@ msgstr "Target pembuatan frame"
 msgid "Frame gen type"
 msgstr "Jenis pembuatan frame"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Terpasang"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Lewati anti-aliasing game"
@@ -1897,6 +1901,10 @@ msgstr "STATUS"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Menghentikan gerakan latar belakang dan pergeseran layar, di sini dan di layar pemuatan."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Toko"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"
