@@ -490,7 +490,8 @@ struct TextureCacheTestAccess {
     template <class C>
     static void SetCanPackDepthStencil(C& cache, ImageId id, bool can_pack) {
         cache.slot_images[id].can_pack_depth_stencil = can_pack;
-
+    }
+    template <class C>
     static void SetDmaBlockLayout(C& cache, bool enabled) {
         cache.dma_block_layout = enabled;
     }
@@ -2739,6 +2740,7 @@ TEST_CASE(
     }
 
     VideoCore::PortSwitches::g_dma_depth_stencil_reject.store(false, std::memory_order_relaxed);
+}
 
 TEST_CASE("TextureCache DmaImageId requires compatible effective GOB block layout including mips",
           "[video_core][texture_cache][dma_block_layout]") {
