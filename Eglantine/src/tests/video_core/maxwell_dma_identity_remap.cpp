@@ -9,6 +9,8 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/nx2_port_switches.h"
 
+using Tegra::Engines::MaxwellDMA;
+
 namespace {
 constexpr std::size_t LaunchDma = 0x300 / sizeof(u32);
 constexpr std::size_t OffsetOut = 0x408 / sizeof(u32);
