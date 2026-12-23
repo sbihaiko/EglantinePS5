@@ -4480,7 +4480,8 @@ void Image::DownloadMemory(VkBuffer buffer, size_t offset,
 }
 
 void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> offsets_span,
-                            std::span<const VideoCommon::BufferImageCopy> copies) {
+                            std::span<const VideoCommon::BufferImageCopy> copies,
+                            std::optional<bool> stencil_low_override) {
     boost::container::small_vector<VideoCommon::BufferImageCopy, 16> host_copies;
     if (HostMipLevels() < static_cast<u32>(info.resources.levels)) {
         VideoCommon::AppendHostMipEntries(
@@ -4747,7 +4748,8 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
         });
         if (packed_format != VK_FORMAT_UNDEFINED) {
             const bool float_depth = packed_format == VK_FORMAT_D32_SFLOAT_S8_UINT;
-            const bool stencil_low = info.format == PixelFormat::S8_UINT_D24_UNORM;
+            const bool stencil_low = stencil_low_override.value_or(
+                info.format == PixelFormat::S8_UINT_D24_UNORM);
             auto& pack = runtime->depth_stencil_pack_pass;
             if (!pack) {
                 pack.emplace(runtime->device, *scheduler, runtime->descriptor_pool,

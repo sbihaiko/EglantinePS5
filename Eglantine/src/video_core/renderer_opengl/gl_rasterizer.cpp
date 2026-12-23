@@ -1535,6 +1535,9 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
     if (VideoCore::PortSwitches::DmaIdentityRemap() && !image_operand.identity_remap) {
         return false;
     }
+    if (image_operand.remap != Tegra::DMA::RemapKind::Identity) {
+        return false;
+    }
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
     const auto image_id =
         texture_cache.DmaImageId(image_operand, copy_info, buffer_operand, IS_IMAGE_UPLOAD);

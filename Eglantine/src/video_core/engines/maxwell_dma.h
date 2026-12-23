@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -64,11 +65,20 @@ struct Parameters {
 };
 static_assert(sizeof(Parameters) == 24);
 
+enum class RemapKind : u8 {
+    Identity,
+    /// Destination bytes (W, X, Y, Z): D24_UNORM_S8_UINT to S8_UINT_D24_UNORM.
+    RotateRight1,
+    /// Destination bytes (Y, Z, W, X): S8_UINT_D24_UNORM to D24_UNORM_S8_UINT.
+    RotateLeft1,
+};
+
 struct ImageOperand {
     u32 bytes_per_pixel;
     Parameters params;
     GPUVAddr address;
     bool identity_remap{true}; // false: the launch remaps components to another layout
+    RemapKind remap{RemapKind::Identity};
 };
 
 struct BufferOperand {
@@ -279,6 +289,13 @@ public:
     /// What a launch with register file `registers` writes (the split GPU thread's front keeps a
     /// copy of the registers to place the copies the back makes).
     [[nodiscard]] static LaunchWrites WritesOfLaunch(std::span<const u32, RegisterCount> registers);
+
+    /// The byte rotation that `remap` describes on a 4-byte element, if it is one.
+    [[nodiscard]] static std::optional<DMA::RemapKind> RotationOf(const RemapConst& remap) noexcept;
+
+    /// Rotates each 4-byte element of `height` rows of `width_pixels` elements, `pitch` bytes apart.
+    static void ApplyRotationRows(std::span<u8> dst, u32 width_pixels, u32 height, u32 pitch,
+                                  DMA::RemapKind kind) noexcept;
 
     explicit MaxwellDMA(MemoryManager& memory_manager_);
     ~MaxwellDMA() override;
