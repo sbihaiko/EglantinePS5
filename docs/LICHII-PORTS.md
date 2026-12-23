@@ -99,3 +99,15 @@ Bananza Ingot Isle gate, FPS per run:
   replay, because its switch was not read.
 - `EDEN_NX2_FAST_DRAW_VERIFY=1` sends every draw down the full path, so it disables both features;
   verify them with their own variables only.
+
+## DMA image copies validated before the download flag (spec #290, upstream e485163bb3)
+
+`TextureCache::DmaImageId` arms `dma_downloaded` only after the block layout and the copy geometry
+pass (`IsDmaBlockLayoutCompatible`, `IsDmaImageCopyValid` in `texture_cache/util.cpp`). With the
+switch off, the flag arms first, as before.
+
+- Switch: `EDEN_NX2_DMA_VALIDATE_ARM=1` turns it on. It is off by default and read once, when the
+  texture cache starts.
+- The port leaves out the upstream remap rules, because this repository's `ImageOperand` has no
+  remap field.
+- No speed gain is claimed. The keep or drop decision belongs to #267, on the baseline from #262.

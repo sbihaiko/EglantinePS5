@@ -474,6 +474,20 @@ struct TextureCacheTestAccess {
         image.flags &= ~ImageFlagBits::CpuModified;
         cache.MarkModification(image);
     }
+    template <class C>
+    static void SetDmaValidateBeforeArm(C& cache, bool enabled) {
+        cache.dma_validate_before_arm = enabled;
+    }
+    template <class C>
+    static ImageId CallDmaImageId(C& cache, const Tegra::DMA::ImageOperand& operand,
+                                  const Tegra::DMA::ImageCopy& copy_info,
+                                  const Tegra::DMA::BufferOperand& buffer_operand, bool is_upload) {
+        return cache.DmaImageId(operand, copy_info, buffer_operand, is_upload);
+    }
+    template <class C>
+    static bool IsDmaDownloaded(C& cache, ImageId id) {
+        return cache.slot_images[id].info.dma_downloaded;
+    }
     /// The images registered over [addr, addr + size).
     template <class C>
     static size_t ImagesIn(C& cache, DAddr addr, size_t size) {
@@ -2529,4 +2543,63 @@ TEST_CASE("Kept GPU depth images do not spend the collector candidate limit",
         CHECK(Access::ImagesIn(cache, 0x10000 + index * Stride, Stride) == 0);
     }
     CHECK(f.runtime.downloads == 0);
+}
+
+TEST_CASE("TextureCache DmaImageId validates before arming dma_downloaded",
+          "[video_core][texture_cache][dma_validate_arm]") {
+    Fixture f;
+    Access::SetDmaValidateBeforeArm(*f.cache, true);
+    auto info = MakeInfo();
+    info.type = VideoCommon::ImageType::e2D;
+    info.format = VideoCore::Surface::PixelFormat::D24_UNORM_S8_UINT;
+    info.size = {64, 64, 1};
+    info.block = {0, 2, 0};
+    info.resources = {1, 1};
+    info.native_tiling = false;
+    const auto id = Access::Insert(*f.cache, info, 0x100000, 0x10000);
+    REQUIRE(id != VideoCommon::NULL_IMAGE_ID);
+    Access::WriteGpu(*f.cache, id, std::vector<u8>(64 * 64 * 4, 0x11));
+    REQUIRE_FALSE(Access::IsDmaDownloaded(*f.cache, id));
+
+    Tegra::DMA::ImageOperand op{};
+    op.address = 0x100000;
+    op.bytes_per_pixel = 4;
+    op.params.block_size.height.Assign(2);
+    op.params.width = 64;
+    op.params.height = 64;
+    op.params.depth = 1;
+    op.params.origin.x.Assign(0);
+    op.params.origin.y.Assign(0);
+
+    Tegra::DMA::ImageCopy copy_info{};
+    copy_info.length_x = 64;
+    copy_info.length_y = 64;
+
+    Tegra::DMA::BufferOperand buf{};
+    buf.address = 0x108000;
+    buf.pitch = 64 * 4;
+    buf.width = 64;
+    buf.height = 64;
+
+    // An upload never arms dma_downloaded.
+    CHECK(Access::CallDmaImageId(*f.cache, op, copy_info, buf, true) == id);
+    CHECK_FALSE(Access::IsDmaDownloaded(*f.cache, id));
+
+    // An unaligned byte-unit download is rejected and leaves dma_downloaded unset.
+    auto bad_dl = op;
+    bad_dl.bytes_per_pixel = 1;
+    bad_dl.params.width = 64 * 4;
+    bad_dl.params.origin.x.Assign(2);
+    auto bad_copy = copy_info;
+    bad_copy.length_x = 64 * 4;
+    CHECK(Access::CallDmaImageId(*f.cache, bad_dl, bad_copy, buf, false) ==
+          VideoCommon::NULL_IMAGE_ID);
+    CHECK_FALSE(Access::IsDmaDownloaded(*f.cache, id));
+
+    // The first valid download arms dma_downloaded and returns null for the CPU fallback;
+    // the second call returns the image id.
+    CHECK(Access::CallDmaImageId(*f.cache, op, copy_info, buf, false) ==
+          VideoCommon::NULL_IMAGE_ID);
+    CHECK(Access::IsDmaDownloaded(*f.cache, id));
+    CHECK(Access::CallDmaImageId(*f.cache, op, copy_info, buf, false) == id);
 }
