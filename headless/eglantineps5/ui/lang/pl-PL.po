@@ -2501,3 +2501,27 @@ msgstr "Dodano do pobierania. Pobieranie pokazuje kolejkę."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktywne"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Rozmiar"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Nieznane"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Źródła"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Domyślne źródło"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Aktualizacje i DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Jest już w pobieraniu."

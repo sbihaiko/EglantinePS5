@@ -2501,3 +2501,27 @@ msgstr "Adicionado às transferências. Transferências mostra a fila."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Ativos"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Tamanho"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Desconhecido"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Fontes"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Fonte predefinida"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Atualizações e DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Já está nas transferências."

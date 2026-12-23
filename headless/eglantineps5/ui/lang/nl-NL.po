@@ -2501,3 +2501,27 @@ msgstr "Toegevoegd aan de downloads. Downloads toont de wachtrij."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Actief"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Grootte"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Onbekend"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Bronnen"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Standaardbron"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Updates en DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Staat al in de downloads."

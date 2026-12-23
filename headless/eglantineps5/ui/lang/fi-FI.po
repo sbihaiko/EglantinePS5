@@ -2501,3 +2501,27 @@ msgstr "Lisätty latauksiin. Lataukset näyttää jonon."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktiiviset"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Koko"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Tuntematon"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Lähteet"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Oletuslähde"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Päivitykset ja DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "On jo latauksissa."

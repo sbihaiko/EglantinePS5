@@ -2501,3 +2501,27 @@ msgstr "Zu den Downloads hinzugefügt. Downloads zeigt die Warteschlange."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktiv"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Größe"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Unbekannt"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Quellen"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Standardquelle"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Updates und DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Ist bereits in den Downloads."

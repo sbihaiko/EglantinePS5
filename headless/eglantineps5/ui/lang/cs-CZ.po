@@ -2501,3 +2501,27 @@ msgstr "Přidáno ke stahování. Stahování zobrazuje frontu."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktivní"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Velikost"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Neznámé"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Zdroje"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Výchozí zdroj"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Aktualizace a DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Už je ve stahování."

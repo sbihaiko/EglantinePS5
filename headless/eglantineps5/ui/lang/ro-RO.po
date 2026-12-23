@@ -2501,3 +2501,27 @@ msgstr "Adăugat la descărcări. Descărcări arată coada."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Active"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Dimensiune"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Necunoscut"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Surse"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Sursă implicită"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Actualizări și DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Este deja în descărcări."

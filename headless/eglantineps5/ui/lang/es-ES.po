@@ -2501,3 +2501,27 @@ msgstr "Añadido a las descargas. Descargas muestra la cola."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Activos"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Tamaño"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Desconocido"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Fuentes"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Fuente predeterminada"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Actualizaciones y DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Ya está en las descargas."

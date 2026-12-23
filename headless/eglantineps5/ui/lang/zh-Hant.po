@@ -2501,3 +2501,27 @@ msgstr "已加入下載。「下載」中顯示佇列。"
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "進行中"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "大小"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "未知"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "來源"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "預設來源"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "更新與 DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "已在下載中。"
