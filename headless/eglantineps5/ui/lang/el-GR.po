@@ -2417,3 +2417,87 @@ msgstr "ΑΡΧΕΙΟ ΕΝΑΛΛΑΓΗΣ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Ένα παιχνίδι με έλλειψη μνήμης μπορεί να γράψει μέρος της στον χώρο αποθήκευσης της κονσόλας: έως 8 GiB την ημέρα, κάτι που φθείρει τη μνήμη flash. Όταν είναι ανενεργό, ένα παιχνίδι που μένει χωρίς μνήμη τερματίζεται."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Δοκιμή από άλλη πηγή."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Άγνωστος χρόνος που απομένει"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Καρτέλες"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Άγνωστη ταχύτητα"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Επανάληψη από άλλη πηγή"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Επανάληψη"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Συνέχεια"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Αναδιάταξη"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Σε παύση"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Παύση, συνέχεια και αναδιάταξη των παιχνιδιών που κατεβαίνουν"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Παύση"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Δεν υπάρχει τίποτα ακόμα."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Ολοκληρώθηκαν"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Απέτυχαν"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Η λήψη συνεχίστηκε."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Η λήψη τέθηκε σε παύση."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Η λήψη μετακινήθηκε πάνω."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Η λήψη μετακινήθηκε κάτω."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Δεν ήταν δυνατή η αλλαγή της λήψης. Δοκιμάστε ξανά."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Προστέθηκε στις λήψεις. Οι λήψεις δείχνουν την ουρά."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Ενεργά"

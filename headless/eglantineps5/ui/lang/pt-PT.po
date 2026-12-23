@@ -2417,3 +2417,87 @@ msgstr "FICHEIRO DE PAGINAÇÃO"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Um jogo com pouca memória pode escrever parte dela no armazenamento da consola: até 8 GiB por dia, o que desgasta a memória flash. Desligado, um jogo que fique sem memória termina."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "A tentar a partir de outra fonte."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Tempo restante desconhecido"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Separadores"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Velocidade desconhecida"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Tentar a partir de outra fonte"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Tentar novamente"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Retomar"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Reordenar"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Em pausa"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pausar, retomar e ordenar os jogos a transferir"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pausar"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Ainda não há nada aqui."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Concluídos"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Com falhas"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Transferência retomada."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Transferência em pausa."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Transferência subiu."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Transferência desceu."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Não foi possível alterar a transferência. Tente novamente."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Adicionado às transferências. Transferências mostra a fila."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Ativos"

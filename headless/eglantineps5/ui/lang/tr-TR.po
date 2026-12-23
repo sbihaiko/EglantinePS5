@@ -2417,3 +2417,87 @@ msgstr "TAKAS DOSYASI"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Belleği yetmeyen bir oyun bir kısmını konsolun depolama alanına yazabilir: günde en fazla 8 GiB, bu da flash belleği yıpratır. Kapalıyken belleği tükenen oyun sona erer."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Başka bir kaynaktan deneniyor."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Kalan süre bilinmiyor"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Sekmeler"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Hız bilinmiyor"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Başka bir kaynaktan yeniden dene"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Yeniden dene"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Devam et"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Yeniden sırala"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Duraklatıldı"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "İndirilen oyunları duraklat, devam ettir ve sırala"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Duraklat"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Henüz burada bir şey yok."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Tamamlananlar"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Başarısız"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "İndirme devam ediyor."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "İndirme duraklatıldı."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "İndirme yukarı taşındı."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "İndirme aşağı taşındı."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "İndirme değiştirilemedi. Lütfen yeniden deneyin."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "İndirmelere eklendi. İndirmeler sırayı gösterir."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Etkin"

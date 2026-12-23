@@ -2417,3 +2417,87 @@ msgstr "WISSELBESTAND"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Een spel met te weinig geheugen kan een deel ervan naar de opslag van de console schrijven: tot 8 GiB per dag, wat het flashgeheugen slijt. Uit: een spel dat geen geheugen meer heeft, stopt."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Probeert een andere bron."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Resterende tijd onbekend"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Tabbladen"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Snelheid onbekend"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Opnieuw proberen via een andere bron"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Opnieuw proberen"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Hervatten"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Opnieuw ordenen"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Gepauzeerd"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pauzeer, hervat en orden de games die downloaden"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pauzeren"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Hier staat nog niets."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Voltooid"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Mislukt"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Download hervat."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Download gepauzeerd."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Download omhoog verplaatst."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Download omlaag verplaatst."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "De download kon niet worden gewijzigd. Probeer het opnieuw."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Toegevoegd aan de downloads. Downloads toont de wachtrij."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Actief"

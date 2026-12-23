@@ -2417,3 +2417,87 @@ msgstr "FILE DI SWAP"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Un gioco a corto di memoria può scriverne una parte nell'archiviazione della console: fino a 8 GiB al giorno, che usurano la memoria flash. Se disattivato, un gioco che esaurisce la memoria si chiude."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Tentativo da un'altra fonte."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Tempo rimanente sconosciuto"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Schede"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Velocità sconosciuta"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Riprova da un'altra fonte"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Riprova"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Riprendi"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Riordina"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "In pausa"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Metti in pausa, riprendi e ordina i giochi in download"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pausa"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Non c'è ancora nulla."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Completati"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Non riusciti"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Download ripreso."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Download in pausa."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Download spostato in su."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Download spostato in giù."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Impossibile modificare il download. Riprova."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Aggiunto ai download. Download mostra la coda."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Attivi"

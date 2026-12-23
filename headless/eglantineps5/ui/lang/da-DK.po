@@ -2417,3 +2417,87 @@ msgstr "SWAPFIL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Et spil, der mangler hukommelse, kan skrive noget af den til konsollens lager: op til 8 GiB om dagen, hvilket slider på flashhukommelsen. Slået fra slutter et spil, der løber tør for hukommelse."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Forsøger fra en anden kilde."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Resterende tid ukendt"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Faner"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Hastighed ukendt"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Prøv igen fra en anden kilde"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Prøv igen"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Genoptag"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Omarranger"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Sat på pause"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Sæt på pause, genoptag og sortér de spil, der downloades"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pause"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Intet her endnu."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Færdige"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Mislykkede"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Download genoptaget."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Download sat på pause."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Download flyttet op."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Download flyttet ned."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Downloaden kunne ikke ændres. Prøv igen."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Tilføjet til downloads. Downloads viser køen."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Aktive"

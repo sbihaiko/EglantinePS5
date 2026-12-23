@@ -2417,3 +2417,87 @@ msgstr "ملف التبديل"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "قد تكتب لعبة تنقصها الذاكرة جزءًا منها على وحدة تخزين الجهاز: حتى 8 GiB يوميًا، مما يُبلي ذاكرة الفلاش. عند الإيقاف، تنتهي اللعبة التي تنفد ذاكرتها."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "جارٍ المحاولة من مصدر آخر."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "الوقت المتبقي غير معروف"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "علامات التبويب"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "السرعة غير معروفة"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "أعد المحاولة من مصدر آخر"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "أعد المحاولة"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "استئناف"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "إعادة الترتيب"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "متوقف مؤقتًا"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "أوقف مؤقتًا واستأنف وأعد ترتيب الألعاب التي يجري تنزيلها"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "إيقاف مؤقت"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "لا شيء هنا بعد."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "مكتملة"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "فشلت"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "تم استئناف التنزيل."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "تم إيقاف التنزيل مؤقتًا."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "نُقل التنزيل لأعلى."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "نُقل التنزيل لأسفل."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "تعذّر تغيير التنزيل. حاول مرة أخرى."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "أُضيف إلى التنزيلات. تعرض التنزيلات الطابور."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "نشطة"

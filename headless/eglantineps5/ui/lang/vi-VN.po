@@ -2417,3 +2417,87 @@ msgstr "TỆP HOÁN ĐỔI"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Trò chơi thiếu bộ nhớ có thể ghi một phần vào bộ nhớ lưu trữ của máy: tối đa 8 GiB mỗi ngày, làm hao mòn bộ nhớ flash. Khi tắt, trò chơi hết bộ nhớ sẽ kết thúc."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Đang thử từ nguồn khác."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Thời gian còn lại chưa rõ"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Thẻ"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Tốc độ chưa rõ"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Thử lại từ nguồn khác"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Thử lại"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Tiếp tục"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Sắp xếp lại"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Đã tạm dừng"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Tạm dừng, tiếp tục và sắp xếp các trò chơi đang tải"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Tạm dừng"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Chưa có gì ở đây."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Đã xong"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Thất bại"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Đã tiếp tục tải."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Đã tạm dừng tải."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Đã chuyển tải lên trên."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Đã chuyển tải xuống dưới."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Không thể đổi bản tải. Vui lòng thử lại."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Đã thêm vào danh sách tải. Tải xuống hiển thị hàng đợi."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Đang hoạt động"

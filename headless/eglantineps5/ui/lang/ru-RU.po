@@ -2417,3 +2417,87 @@ msgstr "ФАЙЛ ПОДКАЧКИ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Игра, которой не хватает памяти, может записать её часть в хранилище консоли: до 8 ГиБ в день, что изнашивает флеш-память. Если выключено, игра, которой не хватит памяти, завершится."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Пробуем из другого источника."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Оставшееся время неизвестно"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Вкладки"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Скорость неизвестна"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Повторить из другого источника"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Повторить"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Продолжить"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Изменить порядок"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Приостановлено"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Приостанавливайте, продолжайте и упорядочивайте загружаемые игры"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Пауза"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Пока здесь пусто."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Готово"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Ошибка"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Загрузка продолжена."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Загрузка приостановлена."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Загрузка перемещена вверх."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Загрузка перемещена вниз."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Не удалось изменить загрузку. Попробуйте ещё раз."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Добавлено в загрузки. Загрузки показывает очередь."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Активные"

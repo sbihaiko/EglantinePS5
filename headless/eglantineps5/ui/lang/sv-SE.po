@@ -2417,3 +2417,87 @@ msgstr "VÄXLINGSFIL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Ett spel som har ont om minne kan skriva en del av det till konsolens lagring: upp till 8 GiB per dag, vilket sliter på flashminnet. Av: Ett spel som får slut på minne avslutas."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Försöker från en annan källa."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Återstående tid okänd"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Flikar"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Hastighet okänd"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Försök igen från en annan källa"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Försök igen"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Återuppta"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Ordna om"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Pausad"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pausa, återuppta och ordna spelen som laddas ner"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pausa"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Inget här ännu."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Klara"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Misslyckade"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Nedladdningen återupptogs."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Nedladdningen pausades."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Nedladdningen flyttades upp."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Nedladdningen flyttades ned."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Nedladdningen kunde inte ändras. Försök igen."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Tillagd i nedladdningarna. Nedladdningar visar kön."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Aktiva"

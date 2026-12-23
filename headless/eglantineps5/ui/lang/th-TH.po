@@ -2417,3 +2417,87 @@ msgstr "ไฟล์สลับ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "เกมที่หน่วยความจำไม่พออาจเขียนบางส่วนลงที่เก็บข้อมูลของเครื่อง: สูงสุด 8 GiB ต่อวัน ซึ่งทำให้หน่วยความจำแฟลชสึกหรอ เมื่อปิด เกมที่หน่วยความจำหมดจะสิ้นสุดลง"
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "กำลังลองจากแหล่งอื่น"
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "ไม่ทราบเวลาที่เหลือ"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "แท็บ"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "ไม่ทราบความเร็ว"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "ลองใหม่จากแหล่งอื่น"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "ลองใหม่"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "ต่อ"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "จัดลำดับใหม่"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "หยุดชั่วคราว"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "หยุดชั่วคราว ต่อ และจัดลำดับเกมที่กำลังดาวน์โหลด"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "หยุดชั่วคราว"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "ยังไม่มีอะไรที่นี่"
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "เสร็จแล้ว"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "ล้มเหลว"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "ดาวน์โหลดต่อแล้ว"
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "หยุดดาวน์โหลดชั่วคราวแล้ว"
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "ย้ายการดาวน์โหลดขึ้นแล้ว"
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "ย้ายการดาวน์โหลดลงแล้ว"
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "ไม่สามารถเปลี่ยนการดาวน์โหลดได้ โปรดลองอีกครั้ง"
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "เพิ่มลงในการดาวน์โหลดแล้ว ดาวน์โหลดแสดงคิว"
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "กำลังทำงาน"

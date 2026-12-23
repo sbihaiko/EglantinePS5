@@ -2417,3 +2417,87 @@ msgstr "交換檔案"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "記憶體不足的遊戲可將部分記憶體寫入主機儲存空間：每天最多 8 GiB，會磨損快閃記憶體。關閉後，記憶體耗盡的遊戲會結束。"
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "正在從其他來源嘗試。"
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "剩餘時間未知"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "分頁"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "速度未知"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "從其他來源重試"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "重試"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "繼續"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "重新排序"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "已暫停"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "暫停、繼續並排序正在下載的遊戲"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "暫停"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "這裡還沒有內容。"
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "已完成"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "失敗"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "已繼續下載。"
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "已暫停下載。"
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "已將下載上移。"
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "已將下載下移。"
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "無法變更下載。請再試一次。"
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "已加入下載。「下載」中顯示佇列。"
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "進行中"

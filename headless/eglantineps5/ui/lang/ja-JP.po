@@ -2417,3 +2417,87 @@ msgstr "スワップファイル"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "メモリが不足したゲームは、その一部を本体のストレージに書き込むことがあります（1日最大8 GiB、フラッシュメモリが消耗します）。オフにすると、メモリが足りなくなったゲームは終了します。"
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "別のソースから試しています。"
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "残り時間は不明です"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "タブ"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "速度は不明です"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "別のソースから再試行"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "再試行"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "再開"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "並べ替え"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "一時停止中"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "ダウンロード中のゲームを一時停止・再開・並べ替え"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "一時停止"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "まだ何もありません。"
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "完了"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "失敗"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "ダウンロードを再開しました。"
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "ダウンロードを一時停止しました。"
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "ダウンロードを上へ移動しました。"
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "ダウンロードを下へ移動しました。"
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "ダウンロードを変更できませんでした。もう一度お試しください。"
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "ダウンロードに追加しました。ダウンロードでキューを表示します。"
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "実行中"

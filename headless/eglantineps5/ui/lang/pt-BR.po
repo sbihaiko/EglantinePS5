@@ -2429,3 +2429,87 @@ msgstr "ARQUIVO DE TROCA"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Um jogo com pouca memória pode gravar parte dela no armazenamento do console: até 8 GiB por dia, o que desgasta a memória flash. Desligado, um jogo que ficar sem memória é encerrado."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Tentando em outra fonte."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Tempo restante desconhecido"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Abas"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Velocidade desconhecida"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Tentar em outra fonte"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Tentar de novo"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Continuar"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Reordenar"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Pausado"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pause, continue e ordene os jogos que baixam"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pausar"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Nada aqui ainda."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Concluídos"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Com falha"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Download retomado."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Download pausado."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Download subiu."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Download desceu."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Não foi possível alterar o download. Tente de novo."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Adicionado aos downloads. Downloads mostra a fila."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Ativos"

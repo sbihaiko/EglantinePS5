@@ -2417,3 +2417,87 @@ msgstr "VEKSELFIL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Et spill som mangler minne, kan skrive noe av det til konsollens lagring: opptil 8 GiB om dagen, noe som sliter på flashminnet. Av: Et spill som går tom for minne, avsluttes."
+
+#: pe/ui/remote.cpp
+msgid "Trying from another source."
+msgstr "Prøver fra en annen kilde."
+
+#: pe/ui/remote.cpp
+msgid "Time left not known"
+msgstr "Gjenstående tid ukjent"
+
+#: pe/ui/remote.cpp
+msgid "Tabs"
+msgstr "Faner"
+
+#: pe/ui/remote.cpp
+msgid "Speed not known"
+msgstr "Hastighet ukjent"
+
+#: pe/ui/remote.cpp
+msgid "Retry from another source"
+msgstr "Prøv igjen fra en annen kilde"
+
+#: pe/ui/remote.cpp
+msgid "Retry"
+msgstr "Prøv igjen"
+
+#: pe/ui/remote.cpp
+msgid "Resume"
+msgstr "Fortsett"
+
+#: pe/ui/remote.cpp
+msgid "Reorder"
+msgstr "Ordne på nytt"
+
+#: pe/ui/remote.cpp
+msgid "Paused"
+msgstr "Pauset"
+
+#: pe/ui/remote.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pause, fortsett og ordne spillene som lastes ned"
+
+#: pe/ui/remote.cpp
+msgid "Pause"
+msgstr "Pause"
+
+#: pe/ui/remote.cpp
+msgid "Nothing here yet."
+msgstr "Ingenting her ennå."
+
+#: pe/ui/remote.cpp
+msgid "Finished"
+msgstr "Fullført"
+
+#: pe/ui/remote.cpp
+msgid "Failed"
+msgstr "Mislyktes"
+
+#: pe/ui/remote.cpp
+msgid "Download resumed."
+msgstr "Nedlastingen fortsatte."
+
+#: pe/ui/remote.cpp
+msgid "Download paused."
+msgstr "Nedlastingen er pauset."
+
+#: pe/ui/remote.cpp
+msgid "Download moved up."
+msgstr "Nedlastingen flyttet opp."
+
+#: pe/ui/remote.cpp
+msgid "Download moved down."
+msgstr "Nedlastingen flyttet ned."
+
+#: pe/ui/remote.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Kunne ikke endre nedlastingen. Prøv igjen."
+
+#: pe/ui/remote.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Lagt til nedlastingene. Nedlastinger viser køen."
+
+#: pe/ui/remote.cpp
+msgid "Active"
+msgstr "Aktive"
