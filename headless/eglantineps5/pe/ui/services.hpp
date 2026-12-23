@@ -73,6 +73,7 @@ struct Game
     std::string file;   // its name in the games folder
     std::string cover;  // image path; empty without cover art
     std::uint64_t title_id = 0;
+    std::string title_hex;     // the title ID as 16 capital hex digits; empty when unknown
     std::string addons;        // "Update 1.2.0, 2 DLC"; empty without either
     std::string addons_short;  // the same where there is little room: "v1.2.0, 2 DLC"
     std::string language;      // the language the game will use
@@ -764,6 +765,12 @@ class Services
     }
     // The system keyboard for one field of the add or edit screen. Nothing when it was cancelled.
     virtual std::optional<std::string> edit_source_field(const std::string &, const std::string &, bool, bool,
+                                                         const std::atomic<bool> &)
+    {
+        return std::nullopt;
+    }
+    // The system keyboard for the Store's search: its title, and the text in use. Nothing when it was cancelled.
+    virtual std::optional<std::string> edit_store_search(const std::string &, const std::string &,
                                                          const std::atomic<bool> &)
     {
         return std::nullopt;

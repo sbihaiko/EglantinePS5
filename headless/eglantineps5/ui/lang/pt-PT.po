@@ -2417,3 +2417,55 @@ msgstr "FICHEIRO DE PAGINAÇÃO"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Um jogo com pouca memória pode escrever parte dela no armazenamento da consola: até 8 GiB por dia, o que desgasta a memória flash. Desligado, um jogo que fique sem memória termina."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Qualquer"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Disponível"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Formato: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Tipo: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Ainda não há nenhuma fonte de transferência configurada."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Nenhum título corresponde. Altere a pesquisa ou um filtro."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Pesquisar"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Pesquisar por nome ou ID do título"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Pesquisa: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Definições > Transferências"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Fonte: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Estado: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Atualização"

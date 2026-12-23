@@ -63,6 +63,8 @@ Launcher::~Launcher()
     if (nfs_edit_.valid()) nfs_edit_.wait();
     source_keyboard_stop_ = true;
     if (source_keyboard_.valid()) source_keyboard_.wait();
+    store_search_stop_ = true;
+    if (store_search_.valid()) store_search_.wait();
     prepare_stop_ = true;
     if (prepare_.valid()) prepare_.wait();
     // The game list may still be reading; it uses the services this launcher was given.
@@ -298,6 +300,7 @@ void Launcher::update(float dt)
     finish_scan(false);
     poll_sources(dt);
     update_source_form();
+    update_store_search();
     poll_save_sync(dt);
     poll_pairing(dt);
     refresh_sync_setup(dt);

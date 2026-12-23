@@ -2417,3 +2417,55 @@ msgstr "交换文件"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "内存不足的游戏可将部分内存写入主机存储：每天最多 8 GiB，会磨损闪存。关闭后，内存耗尽的游戏会结束。"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "全部"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "可用"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "格式：{0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "类型：{0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "尚未设置下载源。"
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "没有匹配的标题。请更改搜索或筛选条件。"
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "搜索"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "按名称或标题 ID 搜索"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "搜索：{0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "设置 > 下载"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "来源：{0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "状态：{0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "更新"

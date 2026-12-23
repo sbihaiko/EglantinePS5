@@ -20,4 +20,36 @@ namespace pe::ui
     return enabled;
 }
 
+// EDEN_STORE_SEARCH=1: Triangle asks for a search on the system keyboard; the grid keeps the titles that
+// match it by a part of the name or of the title ID (pe/ui/store_filter.hpp).
+[[nodiscard]] inline bool store_search() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_SEARCH");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+// EDEN_STORE_FILTERS=1: the Store shows the filter chips (source, format, kind, state) above the grid.
+[[nodiscard]] inline bool store_filters() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_FILTERS");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+// EDEN_STORE_EMPTY=1: the Store says when no source is set up (with a link to Settings > Downloads) and
+// when no title matches the search and the filters.
+[[nodiscard]] inline bool store_empty() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_EMPTY");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
 } // namespace pe::ui

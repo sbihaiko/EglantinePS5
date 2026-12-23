@@ -105,6 +105,8 @@ public:
     bool move_source(int index, int delta) override;
     std::optional<std::string> edit_source_field(const std::string& title, const std::string& initial, bool secret,
                                                  bool numeric, const std::atomic<bool>& stop) override;
+    std::optional<std::string> edit_store_search(const std::string& title, const std::string& initial,
+                                                 const std::atomic<bool>& stop) override;
     bool start_source_test(int index) override;
     pe::ui::SourceTest source_test() override;
 

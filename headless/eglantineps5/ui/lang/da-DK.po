@@ -2417,3 +2417,55 @@ msgstr "SWAPFIL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Et spil, der mangler hukommelse, kan skrive noget af den til konsollens lager: op til 8 GiB om dagen, hvilket slider på flashhukommelsen. Slået fra slutter et spil, der løber tør for hukommelse."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Alle"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Tilgængelig"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Format: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Type: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Der er endnu ikke sat nogen downloadkilde op."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Ingen titel passer. Ændr søgningen eller et filter."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Søg"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Søg efter navn eller titel-ID"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Søgning: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Indstillinger > Downloads"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Kilde: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Status: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Opdatering"

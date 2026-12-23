@@ -2417,3 +2417,55 @@ msgstr "ФАЙЛ ПІДКАЧКИ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Гра, якій бракує пам'яті, може записати її частину до сховища консолі: до 8 ГіБ на день, що зношує флеш-пам'ять. Якщо вимкнено, гра, якій забракне пам'яті, завершиться."
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Усі"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Доступно"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Формат: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Вид: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Джерело завантажень ще не налаштовано."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Жодна назва не відповідає. Змініть пошук або фільтр."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Пошук"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Пошук за назвою або ID"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Пошук: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Налаштування > Завантаження"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Джерело: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Стан: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Оновлення"
