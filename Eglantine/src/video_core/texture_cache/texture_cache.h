@@ -134,6 +134,8 @@ TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManag
     // go to the log at the normal level, without the rest of the debug lines.
     const char* const validate_arm = std::getenv("EDEN_NX2_DMA_VALIDATE_ARM");
     dma_validate_before_arm = validate_arm != nullptr && validate_arm[0] == '1';
+    const char* const block_layout = std::getenv("EDEN_NX2_DMA_BLOCK_LAYOUT");
+    dma_block_layout = block_layout != nullptr && block_layout[0] == '1';
 
     debug_stats = std::getenv("EDEN_NX2_TC_LOG") != nullptr &&
                   (std::getenv("EDEN_NX2_TC_SHAPES") != nullptr ||
@@ -4633,7 +4635,7 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
         // Don't accelerate 3D images.
         return NULL_IMAGE_ID;
     }
-    if (dma_validate_before_arm) {
+    if (dma_validate_before_arm || dma_block_layout) {
         const auto base = image.TryFindBase(operand.address);
         if (!base) {
             return NULL_IMAGE_ID;
@@ -4642,10 +4644,12 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
         if (!IsDmaBlockLayoutCompatible(image.info, level, operand)) {
             return NULL_IMAGE_ID;
         }
-        const Extent3D level_size = MipSize(image.info.size, level);
-        if (!IsDmaImageCopyValid(image.info.format, level_size, operand, copy_info,
-                                 buffer_operand)) {
-            return NULL_IMAGE_ID;
+        if (dma_validate_before_arm) {
+            const Extent3D level_size = MipSize(image.info.size, level);
+            if (!IsDmaImageCopyValid(image.info.format, level_size, operand, copy_info,
+                                     buffer_operand)) {
+                return NULL_IMAGE_ID;
+            }
         }
     }
     if (VideoCore::PortSwitches::DmaDepthStencilReject() && !is_upload) {
