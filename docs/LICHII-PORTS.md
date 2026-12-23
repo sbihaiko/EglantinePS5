@@ -122,3 +122,15 @@ Ports Lichii commit e485163bb3 (zortos293/Lichii nx2, PR 3595) into the MemoryMa
   continue the previous run, so aliased mappings do not merge.
 - Off, every function takes the per-page path it took before the port.
 - No speed claim. Issue #267 decides keep or drop from the #262 baseline.
+
+## DMA image copies must match the GOB block layout (spec #291, upstream e485163bb3)
+
+`TextureCache::DmaImageId` rejects an image copy whose block layout differs from the effective layout
+of the cached image at its mip level, mips included. A rejected copy returns the null image and does
+not arm `dma_downloaded`. The check is `IsDmaBlockLayoutCompatible` in `texture_cache/util.cpp`.
+
+- Switch: `EDEN_NX2_DMA_BLOCK_LAYOUT=1` turns the check on. It is off by default and read once, when
+  the texture cache starts.
+- With `EDEN_NX2_DMA_VALIDATE_ARM=1` set, the same check runs as part of the validation in the
+  section above, so a copy fails under either switch.
+- No speed gain is claimed. The keep or drop decision belongs to #267, on the baseline from #262.
