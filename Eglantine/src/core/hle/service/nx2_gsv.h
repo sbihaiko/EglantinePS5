@@ -841,7 +841,8 @@ private:
             if (const auto region = m_sparse_regions.find(first); region != m_sparse_regions.end()) {
                 const auto& pages = region->second.tile_pages;
                 const auto mapped = static_cast<u64>(std::count(pages.begin(), pages.end(), true));
-                if (WorldRetire() && region->second.gpu_only && mapped != 0) {
+                if (VideoCore::PortSwitches::WorldRetire() && region->second.gpu_only &&
+                    mapped != 0) {
                     Nvidia::Devices::Nx2GpuMemoryRegistry::Get().MapSparseTile(
                         first, 0, region->second.size, true);
                 }
@@ -1328,7 +1329,8 @@ private:
     u64 m_tile_bytes{}; ///< Sparse region pages a tile maps right now
 
     bool IsWorldMapStaging(const SparseRegion& region, const SparseMapRequest& request) const {
-        if (!WorldRetire() || !region.gpu_only || request.memory_handle == 0 || request.no_write ||
+        if (!VideoCore::PortSwitches::WorldRetire() || !region.gpu_only ||
+            request.memory_handle == 0 || request.no_write ||
             !request.cacheable || request.kind == request.fallback_kind ||
             request.size != region.size || request.size % Tegra::Nx2SparseTileSize != 0 ||
             region.blocks.size() != 1 || region.blocks.front() != BlockEmpty) {
@@ -1361,7 +1363,8 @@ private:
                 region = &it->second;
             }
         }
-        const bool publish = WorldRetire() && region && region->gpu_only && region->tiles;
+        const bool publish = VideoCore::PortSwitches::WorldRetire() && region && region->gpu_only &&
+                             region->tiles;
         if (const auto gpu_only = GpuOnlyRegionOf(gpu_address, size);
             gpu_only && !publish && (!region || !IsWorldMapStaging(*region, request))) {
             ApplyGpuOnlyRequest(*gpu_only, request);
