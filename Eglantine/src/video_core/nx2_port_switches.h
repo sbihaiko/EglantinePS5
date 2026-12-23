@@ -368,6 +368,9 @@ inline std::atomic<bool> g_fast_draw_macro_hle{false};
 inline std::atomic<bool> g_front_macro_dispatch{false};
 /// EDEN_NX2_PORT_DMA_IDENTITY_REMAP: identity-remap DMA image copies use their element bytes per pixel.
 inline std::atomic<bool> g_dma_identity_remap{false};
+/// EDEN_NX2_PORT_DMA_PARTIAL_FLUSH: a partial pitch-to-block DMA copy flushes its destination
+/// before the swizzle, and the pitch write span scales by the base bytes per pixel.
+inline std::atomic<bool> g_dma_partial_flush{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
