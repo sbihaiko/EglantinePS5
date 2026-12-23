@@ -688,9 +688,13 @@ runs unchanged. On, steps 1 to 5 run unchanged, then the start runs `watch` inst
 
 A crash after the first good apply leaves the counter at `0`, so the next boot starts again.
 
-The watch hashes the running ELF from the first installed copy that opens: `tile-filter.elf` under
-`ps5_autoloader/` on `/mnt/usb0`, `/mnt/usb1` or `/mnt/usb2`. When no copy opens, it hashes the path in
-`argv[0]`. Host check only: a bare `argv[0]` with no directory still starts when an installed copy opens.
+The watch hashes the running ELF from the first installed copy that opens, in this order:
+
+1. `tile-filter.elf` under `ps5_autoloader/` on `/mnt/usb0` to `/mnt/usb7`, in port order (`usb0`, `usb1`
+   up to `usb7`). The console may mount a drive on any of these ports (issue #299).
+2. `/data/homebrew/PPSA98515/tile-filter.elf`, the app folder copy.
+
+When no copy opens, it hashes the path in `argv[0]`. Host check only: a bare `argv[0]` with no directory still starts when an installed copy opens.
 Not yet checked on the console: the autoloader passes `argv[0]` as a bare name. The console has not
 confirmed this.
 

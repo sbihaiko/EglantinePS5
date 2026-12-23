@@ -15,13 +15,13 @@
 
 namespace Eden::TileFilter {
 
-// The copies the console autoloader runs from, one per USB port the console may mount.
+// The copies the console autoloader runs from, one per USB port the console may mount, then the app folder copy.
 inline std::vector<std::string> InstalledElfCandidates() {
-    return {
-        "/mnt/usb0/ps5_autoloader/tile-filter.elf",
-        "/mnt/usb1/ps5_autoloader/tile-filter.elf",
-        "/mnt/usb2/ps5_autoloader/tile-filter.elf",
-    };
+    std::vector<std::string> candidates;
+    for (int port = 0; port <= 7; ++port)
+        candidates.push_back("/mnt/usb" + std::to_string(port) + "/ps5_autoloader/tile-filter.elf");
+    candidates.push_back("/data/homebrew/PPSA98515/tile-filter.elf");
+    return candidates;
 }
 
 // The autoloader may pass argv[0] as a bare name that does not open from the working directory. The

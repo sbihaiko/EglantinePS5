@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -535,10 +536,24 @@ void CheckWatchStartOneGateLine() {
     ResetDirectory();
 }
 
+// Issue #299: the watch start finds its installed ELF on any USB port, and the app folder copy comes last.
+void CheckInstalledElfCandidates() {
+    const std::vector<std::string> candidates = TF::InstalledElfCandidates();
+    Expect(candidates.size() == 9, "installed elf: eight USB ports and the app folder copy are candidates");
+    for (std::size_t port = 0; port < 8; ++port) {
+        const std::string path = "/mnt/usb" + std::to_string(port) + "/ps5_autoloader/tile-filter.elf";
+        Expect(port < candidates.size() && candidates[port] == path,
+               "installed elf: every USB port from usb0 to usb7 is a candidate in port order");
+    }
+    Expect(!candidates.empty() && candidates.back() == "/data/homebrew/PPSA98515/tile-filter.elf",
+           "installed elf: the app folder copy is the last candidate");
+}
+
 void CheckWatchStartChecks() {
     CheckWatchStartElfPath();
     CheckWatchStartRefusals();
     CheckWatchStartOneGateLine();
+    CheckInstalledElfCandidates();
 }
 
 } // namespace
