@@ -1303,12 +1303,19 @@ def main() -> int:
     assert "kFetchMode" in main_cpp and "RunFetchMode(" in main_cpp
     # Issue #249: the endpoint switch is read next to the sheet id and gid, once per fetch
     # path, and refused when it holds any value other than gviz.
-    for start, end in (("int RunSyncMode", "int RunAutoloadMode"), ("int RunFetchMode", "int main(")):
-        body = main_cpp[main_cpp.index(start) : main_cpp.index(end)]
-        assert body.count("ReadSheetEndpointSwitch(") == 1, f"{start} must read the endpoint switch once"
-        assert body.index("ReadSheetEndpointSwitch(") < body.index("SheetPs5Config("), start
-    assert main_cpp.count("std::getenv(Eden::TileFilter::kSheetEndpointSwitch)") == 1
-    assert "ParseSheetEndpoint(" in main_cpp
+    # Issue #298: the watch start parses the endpoint switch in CheckWatchStart, before its refusal line.
+    sync_body = main_cpp[main_cpp.index("int RunSyncMode") : main_cpp.index("int RunAutoloadMode")]
+    assert sync_body.count("CheckWatchStart(") == 1, "int RunSyncMode must run CheckWatchStart once"
+    assert sync_body.index("CheckWatchStart(") < sync_body.index("SheetPs5Config("), "int RunSyncMode"
+    fetch_body = main_cpp[main_cpp.index("int RunFetchMode") : main_cpp.index("int main(")]
+    assert fetch_body.count("ReadSheetEndpointSwitch(") == 1, "int RunFetchMode must read the endpoint switch once"
+    assert fetch_body.index("ReadSheetEndpointSwitch(") < fetch_body.index("SheetPs5Config("), "int RunFetchMode"
+    assert main_cpp.count("std::getenv(Eden::TileFilter::kSheetEndpointSwitch)") == 2
+    watch_start = (ROOT / "headless/tile_filter/watch_start.h").read_text()
+    check_body = watch_start[watch_start.index("inline WatchStart CheckWatchStart") :]
+    assert check_body.count("ParseSheetEndpoint(") == 1, "CheckWatchStart must parse the endpoint switch once"
+    assert check_body.index("ParseSheetEndpoint(") < check_body.index("ReadSheetConfig("), "CheckWatchStart"
+    assert "ParseSheetEndpoint(" in watch_start
     for rel in ("docs/TILE_FILTER_FETCH.md", "docs/TILE-FILTER.md"):
         text = (ROOT / rel).read_text()
         for needle in ("EDEN_TILE_FILTER_SHEET_ENDPOINT", "gviz/tq?tqx=out:csv"):
