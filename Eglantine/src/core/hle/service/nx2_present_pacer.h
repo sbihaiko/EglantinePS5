@@ -28,39 +28,6 @@ namespace Service {
     return (std::max)(vblank_interval, limited_interval);
 }
 
-inline constexpr std::uint64_t Nx2DisplayCapability120Hz = 1ULL << 1;
-
-/**
- * Returns the display refresh rate the guest sees: 120 Hz when the display has the 120 Hz
- * capability and no limit below 120 Hz applies, otherwise 60 Hz.
- *
- * @param capability_120hz        The display's 120 Hz capability bit is set.
- * @param online_locked           The session runs at the online frame rate.
- * @param fps_limit               Frames per second the game is held to, or 0 for none.
- * @param host_frame_rate_cap     Host frame rate cap, or 0 for none.
- * @param configured_vsync_hz     Rate of the vsync event the game starts frames on.
- * @return 120 or 60.
- */
-[[nodiscard]] constexpr std::uint32_t Nx2DisplayRefreshRateHz(bool capability_120hz,
-                                                              bool online_locked,
-                                                              std::uint32_t fps_limit,
-                                                              std::uint32_t host_frame_rate_cap,
-                                                              std::uint32_t configured_vsync_hz) {
-    if (!capability_120hz || online_locked) {
-        return 60;
-    }
-    if (configured_vsync_hz != 60 && configured_vsync_hz < 120) {
-        return 60;
-    }
-    if (fps_limit != 0 && fps_limit < 120) {
-        return 60;
-    }
-    if (host_frame_rate_cap != 0 && host_frame_rate_cap < 120) {
-        return 60;
-    }
-    return 120;
-}
-
 /**
  * Returns the frame rate presents are held to when nothing else paces them: an unlocked game with
  * neither the speed limit nor an FPS limit, which otherwise presents as fast as the host allows.
