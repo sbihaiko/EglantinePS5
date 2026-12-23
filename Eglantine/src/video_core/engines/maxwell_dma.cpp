@@ -44,6 +44,46 @@ u32 IdentityRemapBytes(const MaxwellDMA::RemapConst& remap) {
 }
 } // namespace
 
+std::optional<DMA::RemapKind> MaxwellDMA::RotationOf(const RemapConst& remap) noexcept {
+    if (remap.num_src_components_minus_one.Value() != 3 ||
+        remap.num_dst_components_minus_one.Value() != 3 ||
+        remap.component_size_minus_one.Value() != 0) {
+        return std::nullopt;
+    }
+    const auto is = [&remap](u32 i, RemapConst::Swizzle source) {
+        return remap.GetComponent(i) == source;
+    };
+    using S = RemapConst::Swizzle;
+    if (is(0, S::SRC_W) && is(1, S::SRC_X) && is(2, S::SRC_Y) && is(3, S::SRC_Z)) {
+        return DMA::RemapKind::RotateRight1;
+    }
+    if (is(0, S::SRC_Y) && is(1, S::SRC_Z) && is(2, S::SRC_W) && is(3, S::SRC_X)) {
+        return DMA::RemapKind::RotateLeft1;
+    }
+    return std::nullopt;
+}
+
+void MaxwellDMA::ApplyRotationRows(std::span<u8> dst, u32 width_pixels, u32 height, u32 pitch,
+                                   DMA::RemapKind kind) noexcept {
+    const u64 row_bytes = u64{width_pixels} * sizeof(u32);
+    if (kind == DMA::RemapKind::Identity || width_pixels == 0 || pitch < row_bytes) {
+        return;
+    }
+    for (u32 y = 0; y < height; ++y) {
+        const u64 row_offset = u64{y} * pitch;
+        if (row_offset + row_bytes > dst.size()) {
+            break;
+        }
+        u8* row = dst.data() + row_offset;
+        for (u32 x = 0; x < width_pixels; ++x) {
+            u32 word{};
+            std::memcpy(&word, row + u64{x} * sizeof(u32), sizeof(u32));
+            word = kind == DMA::RemapKind::RotateRight1 ? std::rotl(word, 8) : std::rotr(word, 8);
+            std::memcpy(row + u64{x} * sizeof(u32), &word, sizeof(u32));
+        }
+    }
+}
+
 MaxwellDMA::MaxwellDMA(MemoryManager& memory_manager_)
     : memory_manager{memory_manager_}
 {
@@ -91,8 +131,11 @@ MaxwellDMA::LaunchWrites MaxwellDMA::WritesOfLaunch(std::span<const u32, Registe
                                     : (remap.num_dst_components_minus_one + 1) *
                                           (remap.component_size_minus_one + 1);
     const u32 identity_bytes = remapping ? IdentityRemapBytes(remap) : 0;
-    const u64 element_bytes =
+    u64 element_bytes =
         VideoCore::PortSwitches::DmaIdentityRemap() && identity_bytes != 0 ? identity_bytes : 1U;
+    if (remapping && VideoCore::PortSwitches::DmaByteRotate() && RotationOf(remap)) {
+        element_bytes = 4U;
+    }
     if (launch.multi_line_enable) {
         const bool src_pitch = launch.src_memory_layout == LaunchDMA::MemoryLayout::PITCH;
         const bool dst_pitch = launch.dst_memory_layout == LaunchDMA::MemoryLayout::PITCH;
@@ -287,13 +330,21 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
 
     const bool is_remapping = regs.launch_dma.remap_enable != 0;
     const u32 identity_bytes = is_remapping ? IdentityRemapBytes(regs.remap_const) : 1U;
-    const u32 accelerated_bpp =
+    const std::optional<DMA::RemapKind> rotation =
+        is_remapping && VideoCore::PortSwitches::DmaByteRotate()
+            ? RotationOf(regs.remap_const)
+            : std::nullopt;
+    u32 accelerated_bpp =
         VideoCore::PortSwitches::DmaIdentityRemap() && identity_bytes != 0 ? identity_bytes : 1U;
+    if (rotation) {
+        accelerated_bpp = 4U;
+    }
     DMA::ImageOperand src_operand;
     src_operand.bytes_per_pixel = accelerated_bpp;
     src_operand.params = regs.src_params;
     src_operand.address = regs.offset_in;
     src_operand.identity_remap = identity_bytes != 0;
+    src_operand.remap = rotation.value_or(DMA::RemapKind::Identity);
 
     DMA::BufferOperand dst_operand;
     dst_operand.pitch = static_cast<u32>(std::abs(regs.pitch_out));
@@ -353,6 +404,10 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     UnswizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
                      x_offset, src_params.origin.y, x_elements, regs.line_count, block_height,
                      block_depth, dst_operand.pitch, src_native);
+    if (rotation) {
+        ApplyRotationRows(tmp_write_buffer, x_elements, regs.line_count, dst_operand.pitch,
+                          *rotation);
+    }
 }
 
 bool MaxwellDMA::NativeTilingAt(GPUVAddr address, size_t size) {

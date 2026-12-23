@@ -4633,7 +4633,7 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
         // Don't accelerate 3D images.
         return NULL_IMAGE_ID;
     }
-    if (dma_validate_before_arm) {
+    if (dma_validate_before_arm || operand.remap != Tegra::DMA::RemapKind::Identity) {
         const auto base = image.TryFindBase(operand.address);
         if (!base) {
             return NULL_IMAGE_ID;
@@ -4657,7 +4657,8 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
     if (!base) {
         return NULL_IMAGE_ID;
     }
-    if (VideoCore::PortSwitches::DmaIdentityRemap() && operand.bytes_per_pixel > 1) {
+    if (VideoCore::PortSwitches::DmaIdentityRemap() && operand.bytes_per_pixel > 1 &&
+        operand.remap == Tegra::DMA::RemapKind::Identity) {
         if (VideoCore::Surface::BytesPerBlock(image.info.format) != operand.bytes_per_pixel ||
             VideoCore::Surface::GetFormatType(image.info.format) ==
                 VideoCore::Surface::SurfaceType::DepthStencil) {
@@ -4782,9 +4783,11 @@ std::pair<typename TextureCache<P>::Image*, BufferImageCopy> TextureCache<P>::Dm
     const BufferImageCopy copy{
         .buffer_offset = 0,
         .buffer_size = buffer_size,
-        .buffer_row_length = VideoCore::PortSwitches::DmaIdentityRemap()
-                                 ? buffer_operand.pitch / bpp
-                                 : convert(buffer_operand.pitch),
+        .buffer_row_length =
+            VideoCore::PortSwitches::DmaIdentityRemap() ||
+                    image_operand.remap != Tegra::DMA::RemapKind::Identity
+                ? buffer_operand.pitch / bpp
+                : convert(buffer_operand.pitch),
         .buffer_image_height = buffer_operand.height,
         .image_subresource =
             {
@@ -4813,7 +4816,8 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
                                               typename TextureCache<P>::BufferType buffer,
                                               size_t buffer_offset,
                                               std::span<const VideoCommon::BufferImageCopy> copies,
-                                              GPUVAddr address, size_t size) {
+                                              GPUVAddr address, size_t size,
+                                              std::optional<bool> stencil_low_override) {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         BufferDownload new_buffer_download{address, size};
         if constexpr (requires { image->CanPackDepthStencil(); }) {
@@ -4843,7 +4847,14 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
             buffer_offset,
             download_map.offset,
         };
-        image->DownloadMemory(buffers, buffer_offsets, copies);
+        if constexpr (requires {
+                          image->DownloadMemory(buffers, buffer_offsets, copies,
+                                                stencil_low_override);
+                      }) {
+            image->DownloadMemory(buffers, buffer_offsets, copies, stencil_low_override);
+        } else {
+            image->DownloadMemory(buffers, buffer_offsets, copies);
+        }
     } else {
         image->DownloadMemory(buffer, buffer_offset, copies);
     }

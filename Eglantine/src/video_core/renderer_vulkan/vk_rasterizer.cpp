@@ -7698,6 +7698,16 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                                 image_id, IS_IMAGE_UPLOAD);
     };
     const bool pack_checked = !IS_IMAGE_UPLOAD && DepthStencilGpuPack::Enabled();
+    const bool rotated = image_operand.remap != Tegra::DMA::RemapKind::Identity;
+    if (rotated && !pack_checked) {
+        return false;
+    }
+    std::optional<bool> stencil_low_override;
+    if (image_operand.remap == Tegra::DMA::RemapKind::RotateRight1) {
+        stencil_low_override = true;
+    } else if (image_operand.remap == Tegra::DMA::RemapKind::RotateLeft1) {
+        stencil_low_override = false;
+    }
     std::pair<Image*, VideoCommon::BufferImageCopy> download;
     if (pack_checked) {
         if (size == 0 || size > (std::numeric_limits<u32>::max)()) {
@@ -7705,10 +7715,15 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         }
         download = prepare_image();
         const auto& [image, copy] = download;
+        if (rotated && !image->CanPackDepthStencil()) {
+            return false;
+        }
         if (image->CanPackDepthStencil()) {
             const u64 bpp = image_operand.bytes_per_pixel;
+            const u64 pitch_bytes =
+                rotated ? u64{buffer_operand.pitch} : bpp * buffer_operand.pitch;
             const auto level = static_cast<u32>(copy.image_subresource.base_level);
-            if (!IsD24S8DmaLayout(bpp * copy_info.length_x, bpp * buffer_operand.pitch,
+            if (!IsD24S8DmaLayout(bpp * copy_info.length_x, pitch_bytes,
                                   bpp * image_operand.params.origin.x.Value()) ||
                 buffer_operand.address % 4 != 0 || image->OutOfMemory() ||
                 level >= image->HostMipLevels() ||
@@ -7743,7 +7758,8 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
             return false;
         }
         texture_cache.DownloadImageIntoBuffer(image, buffer->Handle(), offset, copy_span,
-                                              buffer_operand.address, buffer_size);
+                                              buffer_operand.address, buffer_size,
+                                              stencil_low_override);
     }
     return true;
 }

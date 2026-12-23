@@ -2698,6 +2698,14 @@ bool IsDmaImageCopyValid(VideoCore::Surface::PixelFormat format, Extent3D level_
         VideoCore::Surface::DefaultBlockHeight(format) > 1) {
         return false;
     }
+    if (image_operand.remap == Tegra::DMA::RemapKind::RotateRight1 &&
+        format != VideoCore::Surface::PixelFormat::D24_UNORM_S8_UINT) {
+        return false;
+    }
+    if (image_operand.remap == Tegra::DMA::RemapKind::RotateLeft1 &&
+        format != VideoCore::Surface::PixelFormat::S8_UINT_D24_UNORM) {
+        return false;
+    }
     const u64 origin_x_bytes = operand_bpp * image_operand.params.origin.x.Value();
     const u64 width_bytes = operand_bpp * copy_info.length_x;
     const u64 buffer_size = u64{buffer_operand.pitch} * buffer_operand.height;
