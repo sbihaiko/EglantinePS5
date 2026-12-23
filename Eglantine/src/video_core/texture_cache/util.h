@@ -14,6 +14,7 @@
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
 
+#include "video_core/engines/maxwell_dma.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/types.h"
@@ -274,5 +275,13 @@ void DeduceBlitImages(ImageInfo& dst_info, ImageInfo& src_info, const ImageBase*
                       const ImageBase* src);
 
 [[nodiscard]] u32 MapSizeBytes(const ImageBase& image);
+
+[[nodiscard]] bool IsDmaBlockLayoutCompatible(const ImageInfo& existing, u32 level,
+                                              const Tegra::DMA::ImageOperand& operand) noexcept;
+
+[[nodiscard]] bool IsDmaImageCopyValid(VideoCore::Surface::PixelFormat format, Extent3D level_size,
+                                       const Tegra::DMA::ImageOperand& image_operand,
+                                       const Tegra::DMA::ImageCopy& copy_info,
+                                       const Tegra::DMA::BufferOperand& buffer_operand) noexcept;
 
 } // namespace VideoCommon

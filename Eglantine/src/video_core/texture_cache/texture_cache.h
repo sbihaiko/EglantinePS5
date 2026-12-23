@@ -110,6 +110,9 @@ TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManag
     : runtime{runtime_}, device_memory{device_memory_} {
     // EDEN_NX2_TC_SHAPES=1 (with EDEN_NX2_TC_LOG): the shapes of the images made in each 600 frames
     // go to the log at the normal level, without the rest of the debug lines.
+    const char* const validate_arm = std::getenv("EDEN_NX2_DMA_VALIDATE_ARM");
+    dma_validate_before_arm = validate_arm != nullptr && validate_arm[0] == '1';
+
     debug_stats = std::getenv("EDEN_NX2_TC_LOG") != nullptr &&
                   (std::getenv("EDEN_NX2_TC_SHAPES") != nullptr ||
                    Common::Log::IsLevelEnabled(Common::Log::Class::HW_GPU, Common::Log::Level::Debug));
@@ -4589,7 +4592,10 @@ void TextureCache<P>::PopAsyncFlushes() {
 }
 
 template <class P>
-ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload) {
+ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
+                                    const Tegra::DMA::ImageCopy& copy_info,
+                                    const Tegra::DMA::BufferOperand& buffer_operand,
+                                    bool is_upload) {
     const ImageInfo dst_info(operand);
     const ImageId dst_id = FindDMAImage(dst_info, operand.address);
     if (!dst_id) {
@@ -4603,6 +4609,21 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, boo
     if (image.info.type == ImageType::e3D) {
         // Don't accelerate 3D images.
         return NULL_IMAGE_ID;
+    }
+    if (dma_validate_before_arm) {
+        const auto base = image.TryFindBase(operand.address);
+        if (!base) {
+            return NULL_IMAGE_ID;
+        }
+        const u32 level = static_cast<u32>(base->level);
+        if (!IsDmaBlockLayoutCompatible(image.info, level, operand)) {
+            return NULL_IMAGE_ID;
+        }
+        const Extent3D level_size = MipSize(image.info.size, level);
+        if (!IsDmaImageCopyValid(image.info.format, level_size, operand, copy_info,
+                                 buffer_operand)) {
+            return NULL_IMAGE_ID;
+        }
     }
     if (!is_upload && !image.info.dma_downloaded) {
         // Force a full sync.
