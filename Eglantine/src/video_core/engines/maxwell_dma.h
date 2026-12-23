@@ -68,6 +68,7 @@ struct ImageOperand {
     u32 bytes_per_pixel;
     Parameters params;
     GPUVAddr address;
+    bool identity_remap{true}; // false: the launch remaps components to another layout
 };
 
 struct BufferOperand {

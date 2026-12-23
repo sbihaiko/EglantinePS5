@@ -366,6 +366,8 @@ inline std::atomic<bool> g_fast_draw_macro_hle{false};
 /// loop, and the JIT macro run calls ExecuteRaw with the fast emit. Off, every batch goes through
 /// the per-word DmaPusher call and the FrontRunMacro signature, as before.
 inline std::atomic<bool> g_front_macro_dispatch{false};
+/// EDEN_NX2_PORT_DMA_IDENTITY_REMAP: identity-remap DMA image copies use their element bytes per pixel.
+inline std::atomic<bool> g_dma_identity_remap{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -511,6 +513,7 @@ inline void ReadSwitch() {
                                  std::memory_order_relaxed);
     g_gpu_changed.store(Parse("EDEN_NX2_PORT_GPU_CHANGED"), std::memory_order_relaxed);
     g_cur_del.store(Parse("EDEN_NX2_PORT_CUR_DEL"), std::memory_order_relaxed);
+    g_dma_identity_remap.store(Parse("EDEN_NX2_PORT_DMA_IDENTITY_REMAP"), std::memory_order_relaxed);
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
 }
@@ -1107,6 +1110,11 @@ inline void ReadSwitch() {
 /// two-read update runs when the back cache is on.
 [[nodiscard]] inline bool CurDel() noexcept {
     return g_cur_del.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DMA_IDENTITY_REMAP: identity-remap DMA image copies use their element bytes per pixel.
+[[nodiscard]] inline bool DmaIdentityRemap() noexcept {
+    return g_dma_identity_remap.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

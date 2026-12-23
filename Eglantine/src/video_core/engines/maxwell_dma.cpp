@@ -26,6 +26,24 @@ namespace Tegra::Engines {
 
 using namespace Texture;
 
+namespace {
+// The element bytes of an identity remap (destination component i reads source component i),
+// or 0 when the remap is not an identity or its element is not a power of two up to 16 bytes.
+u32 IdentityRemapBytes(const MaxwellDMA::RemapConst& remap) {
+    const u32 num_dst = remap.num_dst_components_minus_one.Value() + 1;
+    if (remap.num_src_components_minus_one.Value() != remap.num_dst_components_minus_one.Value()) {
+        return 0;
+    }
+    for (u32 i = 0; i < num_dst; ++i) {
+        if (remap.GetComponent(i) != static_cast<MaxwellDMA::RemapConst::Swizzle>(i)) {
+            return 0;
+        }
+    }
+    const u32 bytes = num_dst * (remap.component_size_minus_one.Value() + 1);
+    return std::has_single_bit(bytes) && bytes <= 16 ? bytes : 0;
+}
+} // namespace
+
 MaxwellDMA::MaxwellDMA(MemoryManager& memory_manager_)
     : memory_manager{memory_manager_}
 {
@@ -72,6 +90,9 @@ MaxwellDMA::LaunchWrites MaxwellDMA::WritesOfLaunch(std::span<const u32, Registe
     const u32 base_bpp = !remapping ? 1U
                                     : (remap.num_dst_components_minus_one + 1) *
                                           (remap.component_size_minus_one + 1);
+    const u32 identity_bytes = remapping ? IdentityRemapBytes(remap) : 0;
+    const u64 element_bytes =
+        VideoCore::PortSwitches::DmaIdentityRemap() && identity_bytes != 0 ? identity_bytes : 1U;
     if (launch.multi_line_enable) {
         const bool src_pitch = launch.src_memory_layout == LaunchDMA::MemoryLayout::PITCH;
         const bool dst_pitch = launch.dst_memory_layout == LaunchDMA::MemoryLayout::PITCH;
@@ -90,7 +111,7 @@ MaxwellDMA::LaunchWrites MaxwellDMA::WritesOfLaunch(std::span<const u32, Registe
         } else if (!src_pitch) {
             // Lines the pitch apart (CopyBlockLinearToPitch, or the cache's ImageToBuffer).
             const u64 pitch = static_cast<u64>(std::abs(s64{pitch_out}));
-            writes.destination = {out, (std::max)(pitch, u64{length}) * lines};
+            writes.destination = {out, (std::max)(pitch, u64{length} * element_bytes) * lines};
         } else if (lines != 0 && length != 0) {
             // Lines from the first to the last, whichever way the pitch goes.
             const s64 last = s64{lines - 1} * pitch_out;
@@ -264,11 +285,15 @@ void MaxwellDMA::Launch() {
 void MaxwellDMA::CopyBlockLinearToPitch() {
    
 
-    u32 bytes_per_pixel = 1;
+    const bool is_remapping = regs.launch_dma.remap_enable != 0;
+    const u32 identity_bytes = is_remapping ? IdentityRemapBytes(regs.remap_const) : 1U;
+    const u32 accelerated_bpp =
+        VideoCore::PortSwitches::DmaIdentityRemap() && identity_bytes != 0 ? identity_bytes : 1U;
     DMA::ImageOperand src_operand;
-    src_operand.bytes_per_pixel = bytes_per_pixel;
+    src_operand.bytes_per_pixel = accelerated_bpp;
     src_operand.params = regs.src_params;
     src_operand.address = regs.offset_in;
+    src_operand.identity_remap = identity_bytes != 0;
 
     DMA::BufferOperand dst_operand;
     dst_operand.pitch = static_cast<u32>(std::abs(regs.pitch_out));
@@ -290,8 +315,6 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     // Deswizzle the input and copy it over.
     const DMA::Parameters& src_params = regs.src_params;
 
-    const bool is_remapping = regs.launch_dma.remap_enable != 0;
-
     const u32 num_remap_components = regs.remap_const.num_dst_components_minus_one + 1;
     const u32 remap_components_size = regs.remap_const.component_size_minus_one + 1;
 
@@ -310,7 +333,7 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
         x_offset >>= bpp_shift;
     }
 
-    bytes_per_pixel = base_bpp << bpp_shift;
+    const u32 bytes_per_pixel = base_bpp << bpp_shift;
     const u32 height = src_params.height;
     const u32 depth = src_params.depth;
     const u32 block_height = src_params.block_size.height;
@@ -352,9 +375,12 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
     const u32 num_remap_components = regs.remap_const.num_dst_components_minus_one + 1;
     const u32 remap_components_size = regs.remap_const.component_size_minus_one + 1;
 
-    u32 bytes_per_pixel = 1;
+    const u32 identity_bytes = is_remapping ? IdentityRemapBytes(regs.remap_const) : 1U;
+    const u32 accelerated_bpp =
+        VideoCore::PortSwitches::DmaIdentityRemap() && identity_bytes != 0 ? identity_bytes : 1U;
     DMA::ImageOperand dst_operand;
-    dst_operand.bytes_per_pixel = bytes_per_pixel;
+    dst_operand.bytes_per_pixel = accelerated_bpp;
+    dst_operand.identity_remap = identity_bytes != 0;
     dst_operand.params = regs.dst_params;
     dst_operand.address = regs.offset_out;
     DMA::BufferOperand src_operand;
@@ -387,7 +413,7 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
         x_offset >>= bpp_shift;
     }
 
-    bytes_per_pixel = base_bpp << bpp_shift;
+    const u32 bytes_per_pixel = base_bpp << bpp_shift;
     const u32 height = dst_params.height;
     const u32 depth = dst_params.depth;
     const u32 block_height = dst_params.block_size.height;

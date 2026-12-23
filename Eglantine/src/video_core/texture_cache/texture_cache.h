@@ -4589,7 +4589,8 @@ void TextureCache<P>::PopAsyncFlushes() {
 }
 
 template <class P>
-ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload) {
+ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
+                                    const Tegra::DMA::ImageCopy& copy_info, bool is_upload) {
     const ImageInfo dst_info(operand);
     const ImageId dst_id = FindDMAImage(dst_info, operand.address);
     if (!dst_id) {
@@ -4612,6 +4613,18 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, boo
     const auto base = image.TryFindBase(operand.address);
     if (!base) {
         return NULL_IMAGE_ID;
+    }
+    if (VideoCore::PortSwitches::DmaIdentityRemap() && operand.bytes_per_pixel > 1) {
+        if (VideoCore::Surface::BytesPerBlock(image.info.format) != operand.bytes_per_pixel ||
+            VideoCore::Surface::GetFormatType(image.info.format) ==
+                VideoCore::Surface::SurfaceType::DepthStencil) {
+            return NULL_IMAGE_ID;
+        }
+        const Extent3D mip = MipSize(image.info.size, base->level);
+        if (operand.params.origin.x.Value() + copy_info.length_x > mip.width ||
+            operand.params.origin.y.Value() + copy_info.length_y > mip.height) {
+            return NULL_IMAGE_ID;
+        }
     }
     return dst_id;
 }
@@ -4726,7 +4739,7 @@ std::pair<typename TextureCache<P>::Image*, BufferImageCopy> TextureCache<P>::Dm
     const BufferImageCopy copy{
         .buffer_offset = 0,
         .buffer_size = buffer_size,
-        .buffer_row_length = convert(buffer_operand.pitch),
+        .buffer_row_length = buffer_operand.pitch / bpp,
         .buffer_image_height = buffer_operand.height,
         .image_subresource =
             {
