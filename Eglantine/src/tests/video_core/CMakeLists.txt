@@ -49,6 +49,7 @@ add_executable(video_core_tests
     maxwell_atom_inc.cpp
     maxwell_bitfield.cpp
     maxwell_dma_identity_remap.cpp
+    maxwell_dma_partial_flush.cpp
     maxwell_half_fmz.cpp
     memory_manager_span.cpp
     memory_read_traps.cpp
