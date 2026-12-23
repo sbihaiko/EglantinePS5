@@ -122,3 +122,21 @@ Ports Lichii commit e485163bb3 (zortos293/Lichii nx2, PR 3595) into the MemoryMa
   continue the previous run, so aliased mappings do not merge.
 - Off, every function takes the per-page path it took before the port.
 - No speed claim. Issue #267 decides keep or drop from the #262 baseline.
+
+## DMA depth-stencil downloads rejected before arming (spec #292, upstream e485163bb3)
+
+`TextureCache::DmaImageId` returns null before it arms `dma_downloaded` when a download meets
+either condition:
+
+- The image is a depth-stencil image, or the operand is not an identity remap, and the image
+  cannot pack its depth-stencil data. `CanPackDepthStencil()` returns false for a multisampled
+  image and for a format other than D24S8 or S8D24.
+
+The check runs on Vulkan images only. The OpenGL image has no `CanPackDepthStencil()`, so this
+switch changes nothing there. Uploads are not checked.
+
+- Switch: `EDEN_NX2_PORT_DMA_DEPTH_STENCIL_REJECT=1` turns it on. It is off by default and read
+  once, when the GPU starts.
+- With the switch off, the flag arms first, as before.
+- The port leaves out the upstream changes to `AccelerateDMA::DmaBufferImageCopy`.
+- No speed gain is claimed. The keep or drop decision belongs to #267, on the baseline from #262.
