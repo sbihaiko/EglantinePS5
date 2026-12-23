@@ -366,6 +366,8 @@ inline std::atomic<bool> g_fast_draw_macro_hle{false};
 /// loop, and the JIT macro run calls ExecuteRaw with the fast emit. Off, every batch goes through
 /// the per-word DmaPusher call and the FrontRunMacro signature, as before.
 inline std::atomic<bool> g_front_macro_dispatch{false};
+/// EDEN_NX2_PORT_DMA_IDENTITY_REMAP: identity-remap DMA image copies use their element bytes per pixel.
+inline std::atomic<bool> g_dma_identity_remap{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
