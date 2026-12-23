@@ -382,6 +382,8 @@ inline std::atomic<bool> g_dma_partial_flush{false};
 inline std::atomic<bool> g_dma_depth_stencil_reject{false};
 /// EDEN_NX2_PORT_DMA_ROW_PADDING: async DMA buffer downloads keep the guest row padding.
 inline std::atomic<bool> g_dma_row_padding{false};
+/// EDEN_NX2_PORT_WORLD_RETIRE: a GPU-only sparse region publishes dirty tiles before teardown.
+inline std::atomic<bool> g_world_retire{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -532,6 +534,7 @@ inline void ReadSwitch() {
     g_dma_depth_stencil_reject.store(Parse("EDEN_NX2_PORT_DMA_DEPTH_STENCIL_REJECT"),
                                      std::memory_order_relaxed);
     g_dma_row_padding.store(Parse("EDEN_NX2_PORT_DMA_ROW_PADDING"), std::memory_order_relaxed);
+    g_world_retire.store(Parse("EDEN_NX2_PORT_WORLD_RETIRE"), std::memory_order_relaxed);
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
     g_mem_runs.store(Parse("EDEN_NX2_PORT_MEM_RUNS"), std::memory_order_relaxed);
@@ -1153,6 +1156,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_DMA_ROW_PADDING: async DMA buffer downloads keep the guest row padding.
 [[nodiscard]] inline bool DmaRowPadding() noexcept {
     return g_dma_row_padding.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_WORLD_RETIRE: a GPU-only sparse region publishes its dirty tiles before teardown.
+[[nodiscard]] inline bool WorldRetire() noexcept {
+    return g_world_retire.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.
