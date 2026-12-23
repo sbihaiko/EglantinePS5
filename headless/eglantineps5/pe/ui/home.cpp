@@ -27,6 +27,14 @@ constexpr float kNavWidth = 136.0f;
 constexpr float kButtonWidth = 272.0f;
 constexpr float kButtonWidest = 390.0f;
 constexpr float kViewAllWidth = 304.0f;
+// The header tabs' focus ids in their order: Library, Store (EDEN_STORE_TAB), Settings, About.
+constexpr int kNavIds[] = {1, 10, 2, 3};
+constexpr int kNavPlainIds[] = {1, 2, 3};
+
+bool header_focus(int focus)
+{
+    return (focus >= 1 && focus <= 3) || focus == 10;
+}
 
 Rect tile_rect(int index)
 {
@@ -72,11 +80,11 @@ void Launcher::press_home(Key key)
     case Key::up:
         if (focus == 0 || focus == 4)
             focus = ready ? 1 : 2;
-        else if (focus >= 5)
+        else if (focus >= 5 && focus <= 9)
             focus = 0;
         break;
     case Key::down:
-        if (focus >= 1 && focus <= 3)
+        if (header_focus(focus))
         {
             if (ready)
                 focus = 0;
@@ -90,11 +98,17 @@ void Launcher::press_home(Key key)
     case Key::right:
     {
         const int delta = key == Key::right ? 1 : -1;
-        if (focus >= 1 && focus <= 3)
+        if (header_focus(focus))
         {
-            focus = 1 + (focus - 1 + delta + 3) % 3;
+            const bool store_on = store_tab();
+            const int *ids = store_on ? kNavIds : kNavPlainIds;
+            const int count = store_on ? 4 : 3;
+            int slot = 0;
+            while (ids[slot] != focus)
+                ++slot;
+            focus = ids[(slot + delta + count) % count];
             if (focus == 1 && !ready)
-                focus = delta > 0 ? 2 : 3;
+                focus = delta > 0 ? ids[1] : ids[count - 1];
         }
         else if (focus == 0 || focus == 4)
         {
@@ -134,6 +148,11 @@ void Launcher::press_home(Key key)
         else if (focus == 3)
         {
             open(Screen::about, true);
+        }
+        else if (focus == 10)
+        {
+            open(Screen::store, true);
+            enter_store();
         }
         else if (focus == 4 && continue_ready)
         {
@@ -256,19 +275,24 @@ void Launcher::draw_home(Canvas &c)
     if (profiles_.size() > 1 && !playing_.empty())
         text_shrink(c, "/  " + playing_, brand_right + 16.0f, baseline(120.0f, 28.0f, th().size_small),
                     th().size_small, th().accent_pale, 300.0f);
-    static constexpr const char *kNav[] = {TR("Library"), TR("Settings"), TR("About")};
-    Rect nav[3];
+    static constexpr const char *kNavPlain[] = {TR("Library"), TR("Settings"), TR("About")};
+    static constexpr const char *kNavStore[] = {TR("Library"), TR("Store"), TR("Settings"), TR("About")};
+    const bool store_on = store_tab();
+    const char *const *kNav = store_on ? kNavStore : kNavPlain;
+    const int *nav_ids = store_on ? kNavIds : kNavPlainIds;
+    const int nav_count = store_on ? 4 : 3;
+    Rect nav[4];
     float nav_right = kNavRight;
-    for (int i = 2; i >= 0; --i)
+    for (int i = nav_count - 1; i >= 0; --i)
     {
         const float width = std::max(kNavWidth, measure(tr(kNav[i]), th().size_text) + 48.0f);
         nav[i] = {nav_right - width, 80.0f, width, 64.0f};
         nav_right -= width + 8.0f;
     }
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < nav_count; ++i)
     {
         const Rect r = nav[i];
-        const float f = focus(1 + i);
+        const float f = focus(nav_ids[i]);
         list.push_opacity(i == 0 && !ready ? 0.4f : 1.0f);
         plate(c, nav_plate(), r, f);
         text(c, tr(kNav[i]), r.x + r.w * 0.5f, baseline(r.y, 60.0f, th().size_text), th().size_text,

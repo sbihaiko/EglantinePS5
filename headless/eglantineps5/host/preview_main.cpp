@@ -158,6 +158,16 @@ void pictures(Stage &s)
     s.wait(0.6f);
     s.shoot("04-home-settings-focus");
 
+    // Store: the header tab between Library and Settings, and its grid.
+    s.restart();
+    s.wait(1.0f);
+    s.press({Key::up, Key::right, Key::cross});
+    s.wait(0.6f);
+    s.shoot("S0-store");
+    s.press({Key::right, Key::right, Key::down});
+    s.wait(0.6f);
+    s.shoot("S1-store-focus");
+
     // Library.
     s.restart();
     s.wait(1.0f);
@@ -1190,6 +1200,8 @@ int main(int argc, char **argv)
     // Performance screens have the eight rows the screenshots document. Read once, before the
     // launcher's first screen.
     setenv("EDEN_NX2_PORT_PERF_COMMON", "1", 1);
+    // The preview draws the Store tab (EDEN_STORE_TAB, pe/ui/store.cpp) with the sample sources.
+    setenv("EDEN_STORE_TAB", "1", 1);
 
     if (!open_context())
     {

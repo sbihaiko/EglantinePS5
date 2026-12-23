@@ -754,6 +754,10 @@ msgstr "补帧目标帧率"
 msgid "Frame gen type"
 msgstr "补帧方式"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "已安装"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "跳过游戏抗锯齿"
@@ -1897,6 +1901,10 @@ msgstr "状态"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "停止背景飘动和画面滑动，加载画面也同样适用。"
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "商店"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

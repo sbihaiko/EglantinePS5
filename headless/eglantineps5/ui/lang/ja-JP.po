@@ -754,6 +754,10 @@ msgstr "フレーム生成の目標"
 msgid "Frame gen type"
 msgstr "フレーム生成の方式"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "インストール済み"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "ゲームのアンチエイリアスを省略"
@@ -1897,6 +1901,10 @@ msgstr "状態"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "背景の動きと画面のスライドを止めます。ロード画面にも適用されます。"
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "ストア"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

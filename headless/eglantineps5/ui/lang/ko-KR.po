@@ -754,6 +754,10 @@ msgstr "프레임 생성 목표"
 msgid "Frame gen type"
 msgstr "프레임 생성 방식"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "설치됨"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "게임 안티에일리어싱 건너뛰기"
@@ -1897,6 +1901,10 @@ msgstr "상태"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "배경의 움직임과 화면 슬라이드를 멈춥니다. 로딩 화면에도 적용됩니다."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "스토어"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

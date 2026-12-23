@@ -754,6 +754,10 @@ msgstr "Ціль генерації кадрів"
 msgid "Frame gen type"
 msgstr "Тип генерації кадрів"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Встановлено"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Пропускати згладжування гри"
@@ -1897,6 +1901,10 @@ msgstr "СТАН"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Вимикає рух фону та ковзання екранів — тут і на екрані завантаження."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Магазин"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

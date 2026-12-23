@@ -754,6 +754,10 @@ msgstr "Mål for billedgenerering"
 msgid "Frame gen type"
 msgstr "Type billedgenerering"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Installeret"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Spring spillets kantudjævning over"
@@ -1897,6 +1901,10 @@ msgstr "STATUS"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Baggrunden står stille, og skærmene glider ikke, her og på indlæsningsskærmen."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Butik"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

@@ -754,6 +754,10 @@ msgstr "Obiettivo generazione fotogrammi"
 msgid "Frame gen type"
 msgstr "Tipo di generazione fotogrammi"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Installato"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Salta l'antialiasing del gioco"
@@ -1897,6 +1901,10 @@ msgstr "STATO"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Ferma il movimento dello sfondo e lo scorrimento delle schermate, qui e nella schermata di caricamento."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Store"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

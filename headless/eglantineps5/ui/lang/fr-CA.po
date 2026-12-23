@@ -754,6 +754,10 @@ msgstr "Cible de génération d'images"
 msgid "Frame gen type"
 msgstr "Type de génération d'images"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Installé"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Ignorer l'anticrénelage du jeu"
@@ -1897,6 +1901,10 @@ msgstr "ÉTAT"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Arrête le mouvement de l'arrière-plan et le glissement des écrans, ici et sur l'écran de chargement."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Boutique"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

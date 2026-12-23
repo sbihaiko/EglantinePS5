@@ -754,6 +754,10 @@ msgstr "Cíl generování snímků"
 msgid "Frame gen type"
 msgstr "Typ generování snímků"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Nainstalováno"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Přeskočit vyhlazování hry"
@@ -1897,6 +1901,10 @@ msgstr "STAV"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Zastaví pohyb pozadí a posouvání obrazovek, tady i na načítací obrazovce."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Obchod"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

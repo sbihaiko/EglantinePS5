@@ -754,6 +754,10 @@ msgstr "Meta de geração de quadros"
 msgid "Frame gen type"
 msgstr "Tipo de geração de quadros"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Instalado"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Pular o anti-aliasing do jogo"
@@ -1909,6 +1913,10 @@ msgstr "ESTADO"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Para o movimento do fundo e o deslizar das telas, aqui e na tela de carregamento."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Loja"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"
