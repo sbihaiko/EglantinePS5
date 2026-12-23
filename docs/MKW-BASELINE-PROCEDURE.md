@@ -12,6 +12,11 @@ for it yet. The owner runs the sessions; the numbers go in one comment on #261.
 - Log filter: `EDEN_LOG_FILTER=*:Warning Render.Vulkan:Info`, as `tools/mkw-bench-console.py` sets it.
 - Enable the new capture for every session: `EDEN_FRAME_HIST=1` as a line of the game's `env.txt`
   (as `docs/MKW-BENCHMARK.md` describes for variants). Default is off.
+- Cache states. A cold session clears the shader and pipeline caches before launch. A warm session
+  keeps them. [owner names the cache folders on the console.]
+- Swap store. Neither state clears it. A session starts with the store that earlier sessions left.
+  Open owner decision: does a cold session also clear the swap store? Until the owner decides, the
+  cold and warm runs differ in shader and pipeline caches only.
 
 ## Telemetry
 
@@ -24,7 +29,7 @@ Each number comes from one line. Fields are read as printed; no field is renamed
 | Share of frames above 50 ms | `EDEN_FRAME_HIST`, `over50=` and `frames=` | Sum `over50`, divide by sum `frames`, over the same windows | New capture (this change) |
 | Peak memory (guest) | `EDEN_MEMORY` (stderr.log), `the guest's memory holds N MiB` | Maximum N over the run; written every 10 s | Source exists |
 | Peak memory (device) | `MKW_GC` (eden_log.txt), `usage=N` in bytes, divided by 2^20 | Maximum over the run | Not emitted by this tree; the bench tool reads it. Owner confirms the line appears |
-| Peak swap | `EDEN_SWAP now` (log files), `store=NMiB` | Maximum N over the run | Source exists |
+| Peak swap | `EDEN_SWAP now` (log files), `store=NMiB` | Maximum N over the run. `store=` is the size of the swap store's slots, which include slots from earlier sessions; it is not the guest memory packed out (`out=`) | Source exists |
 | Shader-build stall time | `Runtime pipelines in the last 10 s:` (log files), `N built, X ms on the GPU thread` (`ReportRuntimePipeline`, `vk_pipeline_cache.cpp`) | Sum of X over the run, intro included | Source exists; logged every 10 s |
 
 `EDEN_FRAME_HIST` fields:
@@ -55,6 +60,8 @@ this change does not add.
    `docs/MKW-BENCHMARK.md`).
 6. After each session, copy `heap.log`, `stderr.log` and `eden_log.txt` into one folder for that
    session. Run the summary tool on the folders (see below). Enter its values in the results table.
+7. Run the transition and soak sessions in a separate tool invocation. Their values stay out of the
+   noise band.
 
 The summary tool reads the copied logs and prints the metrics and the noise band as JSON:
 
@@ -112,3 +119,7 @@ Fill one row per session. Leave a cell empty when the source is a gap.
 
 Noise band (warm runs only): mean FPS [ ] to [ ]; p99 [ ] to [ ]; share > 50 ms [ ] to [ ];
 peak guest memory [ ] to [ ]; peak swap [ ] to [ ].
+
+Post one comment on #261 with the results table, the noise band line, and the transition and soak
+rows. Name each gap, such as the device memory, in the comment. The shader-build stall counts only
+the 10 s lines the run printed, so its last part is not counted. Name that limit in the comment.
