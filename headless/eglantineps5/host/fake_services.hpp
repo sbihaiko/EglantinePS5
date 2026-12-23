@@ -355,6 +355,8 @@ class FakeServices final : public ui::Services
     }
     bool download(const ui::Game &game, int source, bool first) override;
     bool cancel_download(const std::string &key) override;
+    bool pause_download(const std::string &key) override;
+    bool resume_download(const std::string &key) override;
     std::vector<ui::Download> downloads() override;
     // The queue as it is, without moving it on (for the preview to look at).
     const std::vector<ui::Download> &downloads_now() const
@@ -453,6 +455,8 @@ class FakeServices final : public ui::Services
     std::vector<ui::Download> queue_;
     // Where a download that goes on was (verifying reads up to there first), by its key.
     std::vector<std::pair<std::string, std::uint64_t>> going_on_;
+    // EDEN_PREVIEW_PAUSE=1: a waiting download can be paused, for the preview's Paused row.
+    bool pause_enabled_ = false;
     std::uint64_t generation_ = 1;
     std::vector<ui::Game> games_;
     std::vector<std::uint64_t> handheld_;

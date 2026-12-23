@@ -5,16 +5,24 @@
 #include "fake_services.hpp"
 
 #include "pe/core/strings.hpp"
+#include "pe/ui/downloads_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace pe::host
 {
 
 namespace
 {
+
+bool preview_pause_switch()
+{
+    const char *const value = std::getenv("EDEN_PREVIEW_PAUSE");
+    return value != nullptr && value[0] == '1';
+}
 
 struct Sample
 {
@@ -145,6 +153,7 @@ constexpr int kLanguageRegions[] = {1, 2, 2, 1, 2, 2, 2, 1, 2, 1, 2, 2, 2, 0, 5,
 
 FakeServices::FakeServices(const std::string &covers_directory)
 {
+    pause_enabled_ = preview_pause_switch();
     int index = 0;
     for (const Sample &sample : kSamples)
     {
@@ -707,12 +716,32 @@ bool FakeServices::cancel_download(const std::string &key)
     return true;
 }
 
+bool FakeServices::pause_download(const std::string &key)
+{
+    if (!pause_enabled_)
+        return false;
+    const auto at = std::find_if(queue_.begin(), queue_.end(), [&](const ui::Download &d) { return d.key == key; });
+    if (at == queue_.end() || at->state != ui::DownloadState::queued || at->paused)
+        return false;
+    at->paused = true;
+    return true;
+}
+
+bool FakeServices::resume_download(const std::string &key)
+{
+    const auto at = std::find_if(queue_.begin(), queue_.end(), [&](const ui::Download &d) { return d.key == key; });
+    if (at == queue_.end() || !at->paused)
+        return false;
+    at->paused = false;
+    return true;
+}
+
 std::vector<ui::Download> FakeServices::downloads()
 {
     // One step of the first game that can move: 2.5% of it.
     for (ui::Download &download : queue_)
     {
-        if (download.state == ui::DownloadState::failed)
+        if (!ui::downloads_rules::CanStep(download.paused, download.state == ui::DownloadState::failed))
             continue;
         // One that goes on: what it had is read first, for the check of its contents, a step of 10%
         // a look, up to where it was (verifying), then it downloads from there.
