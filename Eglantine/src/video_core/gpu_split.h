@@ -815,7 +815,16 @@ public:
     }
     /// The back's direct guest writes, by path, as CheckRenderRead names them.
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
+    /// True when StampWrite performs work on the current thread.
+    [[nodiscard]] bool StampsWrites() const noexcept {
+        return on_back_thread && render_unlend;
+    }
+    /// StampWrite calls on this thread, read by the write pre-pass test.
+    [[nodiscard]] static u64 StampWriteCalls() noexcept {
+        return stamp_write_calls;
+    }
     void StampWrite(DAddr device_addr, u64 size, Writer writer) {
+        ++stamp_write_calls;
         if (!VideoCore::PortSwitches::Phase13()) {
             if (Guarding()) [[unlikely]] {
                 Stamp(device_addr, size, writer);
@@ -1927,6 +1936,7 @@ private:
 
     static GpuSplit instance;
     static inline thread_local bool on_back_thread{};
+    static inline thread_local u64 stamp_write_calls{};
     static inline thread_local bool on_gpu_thread{};
     static inline thread_local bool on_render_thread{};
     /// On GPURender while it runs a call the back lent it.
