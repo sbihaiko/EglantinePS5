@@ -105,6 +105,14 @@ msgstr "Säädä tärkeimmät asetukset poistumatta kirjastostasi."
 msgid "All credit for the Eglantine emulator goes to its developers and contributors."
 msgstr "Kaikki kunnia Eglantine-emulaattorista kuuluu sen kehittäjille ja avustajille."
 
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "On jo latauksissa."
+
+#: pe/ui/store.cpp
+msgid "Already on the console."
+msgstr "On jo konsolilla."
+
 #: settings_store.h
 msgid "AMD FSR"
 msgstr "AMD FSR"
@@ -438,6 +446,10 @@ msgstr "Oletuskansio"
 #: pe/ui/browse.cpp
 msgid "Default folder saved. Reopen EglantinePS5 to use it."
 msgstr "Oletuskansio tallennettu. Avaa EglantinePS5 uudelleen, niin se otetaan käyttöön."
+
+#: pe/ui/store.cpp
+msgid "Default source: {0}"
+msgstr "Oletuslähde: {0}"
 
 #: pe/ui/library.cpp
 msgid "Delete"
@@ -2147,6 +2159,10 @@ msgstr "Päivitys valmis"
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Update {0}"
 msgstr "Päivitys {0}"
+
+#: pe/ui/store.cpp
+msgid "UPDATES AND DLC"
+msgstr "PÄIVITYKSET JA DLC"
 
 #: pe/ui/browse.cpp
 msgid "UPDATES, DLC"

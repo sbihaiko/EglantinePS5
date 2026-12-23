@@ -52,4 +52,25 @@ namespace pe::ui
     return enabled;
 }
 
+// EDEN_STORE_TITLE=1: Cross on a Store tile opens the title page (pe/ui/store.cpp).
+[[nodiscard]] inline bool store_title() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_TITLE");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+// EDEN_STORE_DOWNLOAD=1: Cross on the title page queues the title from its first source in Settings
+// order, with no dialog (pe/ui/store.cpp).
+[[nodiscard]] inline bool store_download() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_DOWNLOAD");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
 } // namespace pe::ui
