@@ -363,6 +363,9 @@ inline std::atomic<bool> g_fast_draw_macro_hle{false};
 /// EDEN_NX2_PORT_MEM_RUNS=1: MemoryManager reads, writes, flushes, dirty checks and invalidations
 /// walk contiguous device runs and call the rasterizer once per run. Off, once per mapped page.
 inline std::atomic<bool> g_mem_runs{false};
+/// EDEN_NX2_PORT_WRITE_PREPASS_SKIP=1: an unsafe write skips its finish-read, stamp and prepare
+/// pre-pass when neither download tracking nor write stamping applies.
+inline std::atomic<bool> g_write_prepass_skip{false};
 /// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH=1: the DMA pusher hands an increasing, non-increasing,
 /// inline or increase-once macro command batch to the 3D front macro engine directly, the front
 /// macro run reads the argument span without copying it, an increasing batch takes the fast state
@@ -520,6 +523,8 @@ inline void ReadSwitch() {
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
     g_mem_runs.store(Parse("EDEN_NX2_PORT_MEM_RUNS"), std::memory_order_relaxed);
+    g_write_prepass_skip.store(Parse("EDEN_NX2_PORT_WRITE_PREPASS_SKIP"),
+                               std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -1160,6 +1165,11 @@ inline void ReadSwitch() {
 /// flushes.
 [[nodiscard]] inline bool MemRuns() noexcept {
     return g_mem_runs.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_WRITE_PREPASS_SKIP=1: an unsafe write skips its pre-pass when nothing tracks it.
+[[nodiscard]] inline bool WritePrepassSkip() noexcept {
+    return g_write_prepass_skip.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCore::PortSwitches

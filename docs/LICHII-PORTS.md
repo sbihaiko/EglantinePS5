@@ -122,3 +122,17 @@ Ports Lichii commit e485163bb3 (zortos293/Lichii nx2, PR 3595) into the MemoryMa
   continue the previous run, so aliased mappings do not merge.
 - Off, every function takes the per-page path it took before the port.
 - No speed claim. Issue #267 decides keep or drop from the #262 baseline.
+
+## Unsafe write pre-pass skip (#282, SPEC 261)
+
+Ports the write pre-pass gate of Lichii commit e485163bb3 (zortos293/Lichii nx2, PR 3595) into
+MemoryManager::WriteBlockImpl, with GpuSplit::StampsWrites.
+
+- **EDEN_NX2_PORT_WRITE_PREPASS_SKIP=1** (off by default). An unsafe write runs its finish-read,
+  stamp and prepare pre-pass only when download tracking applies (a read download is pending) or
+  when GpuSplit::StampsWrites is true on the back thread. Otherwise the write skips the pre-pass.
+- Off, the pre-pass runs for every unsafe write, as before.
+- The gate leaves out no effect. With no pending read download, FinishReadsBefore returns at once.
+  StampWrite returns at once when StampsWrites is false, because the back thread is not running
+  with an unlent render.
+- No speed claim. Issue #267 decides keep or drop from the #262 baseline.
