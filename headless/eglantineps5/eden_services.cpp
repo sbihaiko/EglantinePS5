@@ -322,6 +322,14 @@ bool WriteCover(const std::string& encoded, const std::string& path) {
     return eden_write_cover_tga(reinterpret_cast<const unsigned char*>(encoded.data()), encoded.size(), path.c_str()) != 0;
 }
 
+// An update or DLC of the title that the updates folder does not have yet.
+bool UpdateOffered(const Eden::Remote::Title& title) {
+    for (const Eden::Remote::Game& game : title.games)
+        for (const Eden::Remote::Part& part : game.parts)
+            if (part.update && !IsFile(Eden::AssetsPath("updates/" + part.name))) return true;
+    return false;
+}
+
 int CountInstalledGames() {
     std::error_code error;
     const auto entries = Eden::ReadNativeDirectory(Eden::AssetsPath("roms"), error);
@@ -1181,6 +1189,7 @@ std::vector<pe::ui::Game> EdenServices::games() {
                 })) {
                 game.sources = sources_of(titles[i]);
                 game.key = titles[i].key;
+                game.update_offered = UpdateOffered(titles[i]);
                 local[i] = true;
                 break;
             }

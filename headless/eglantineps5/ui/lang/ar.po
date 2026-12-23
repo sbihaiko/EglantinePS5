@@ -754,6 +754,10 @@ msgstr "هدف توليد الإطارات"
 msgid "Frame gen type"
 msgstr "نوع توليد الإطارات"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "مثبّت"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "تخطي تنعيم الحواف في اللعبة"
@@ -1897,6 +1901,10 @@ msgstr "الحالة"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "يوقف انجراف الخلفية وانزلاق الشاشات، هنا وفي شاشة التحميل."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "المتجر"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

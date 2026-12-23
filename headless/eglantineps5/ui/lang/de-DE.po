@@ -754,6 +754,10 @@ msgstr "Ziel der Bildgenerierung"
 msgid "Frame gen type"
 msgstr "Art der Bildgenerierung"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Installiert"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Kantenglättung des Spiels überspringen"
@@ -1897,6 +1901,10 @@ msgstr "STATUS"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Der Hintergrund steht still und Bildschirme gleiten nicht mehr, hier und auf dem Ladebildschirm."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Store"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

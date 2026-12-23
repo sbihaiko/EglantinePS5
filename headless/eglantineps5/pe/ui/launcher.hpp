@@ -8,6 +8,8 @@
 #include "pe/ui/downloads_rules.hpp"
 #include "pe/ui/performance_switches.hpp"
 #include "pe/ui/qr_code.hpp"
+#include "pe/ui/store_switch.hpp"
+#include "pe/ui/store_titles.hpp"
 #include "pe/ui/widgets.hpp"
 
 #include <array>
@@ -66,6 +68,7 @@ class Launcher
     {
         home,
         library,
+        store,
         settings,
         files,
         language,
@@ -175,6 +178,10 @@ class Launcher
     void enter_library();
     void press_library(Key key);
     void draw_library(Canvas &c);
+    // The Store tab (store.cpp), behind EDEN_STORE_TAB.
+    void enter_store();
+    void press_store(Key key);
+    void draw_store(Canvas &c);
     void refresh_selected_game();
     void press_game(Key key);
     void draw_game(Canvas &c, float open);
@@ -404,7 +411,7 @@ class Launcher
     tween::Timer launch_;
     bool done_ = false;
 
-    // home: 0 continue, 1-3 header, 4 game details, 5-8 recent, 9 view all
+    // home: 0 continue, 1-3 header, 4 game details, 5-8 recent, 9 view all, 10 the Store tab
     Home home_;
     // The controllers connected now (bit 0 is player 1), and how lit each one's icon is.
     unsigned controllers_ = 0;
@@ -412,7 +419,10 @@ class Launcher
     std::array<tween::Spring, 4> controller_lit_{};
     std::array<float, 4> controller_pop_{}; // 1 when a controller appears, then decays
     int home_focus_ = 0;
-    std::array<tween::Spring, 10> home_springs_{};
+    std::array<tween::Spring, 11> home_springs_{};
+    // store: its titles as the sources have them, and the tile with the focus
+    std::vector<store::Title> store_titles_;
+    int store_focus_ = 0;
     float intro_ = 0.0f;
     bool first_start_ = true;
 

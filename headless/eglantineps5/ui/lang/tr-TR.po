@@ -754,6 +754,10 @@ msgstr "Kare üretimi hedefi"
 msgid "Frame gen type"
 msgstr "Kare üretimi türü"
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr "Yüklü"
+
 #: pe/ui/settings.cpp
 msgid "Skip game anti-aliasing"
 msgstr "Oyunun kenar yumuşatmasını atla"
@@ -1897,6 +1901,10 @@ msgstr "DURUM"
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
 msgstr "Burada ve yükleme ekranında arka planın süzülmesini ve ekranların kaymasını durdurur."
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
+msgstr "Mağaza"
 
 #: pe/ui/browse.cpp
 msgid "Supply your own files"

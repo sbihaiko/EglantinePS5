@@ -88,6 +88,8 @@ struct Game
     std::vector<std::string> sources;
     // Which game it is on the sources (the same on all of them; Download::key); empty without.
     std::string key;
+    // An update or DLC of the game is on the sources and not in the updates folder (Store labels).
+    bool update_offered = false;
     // Not on the console yet: on its sources only. Its file is the name it gets in roms/.
     bool remote = false;
     // Has a home screen tile (Services::home_shortcut), read when the list is taken and after

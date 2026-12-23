@@ -1033,6 +1033,10 @@ msgstr ""
 msgid "Incompatible"
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Installed"
+msgstr ""
+
 #: pe/ui/save_sync.cpp
 msgid "It goes to the server."
 msgstr ""
@@ -2229,6 +2233,10 @@ msgstr ""
 
 #: pe/ui/settings.cpp
 msgid "Stops the background drifting and the screens sliding, here and on the loading screen."
+msgstr ""
+
+#: pe/ui/home.cpp, pe/ui/store.cpp
+msgid "Store"
 msgstr ""
 
 #: pe/ui/browse.cpp
