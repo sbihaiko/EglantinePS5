@@ -139,4 +139,15 @@ switch changes nothing there. Uploads are not checked.
   once, when the GPU starts.
 - With the switch off, the flag arms first, as before.
 - The port leaves out the upstream changes to `AccelerateDMA::DmaBufferImageCopy`.
+
+## DMA image copies must match the GOB block layout (spec #291, upstream e485163bb3)
+
+`TextureCache::DmaImageId` rejects an image copy whose block layout differs from the effective layout
+of the cached image at its mip level, mips included. A rejected copy returns the null image and does
+not arm `dma_downloaded`. The check is `IsDmaBlockLayoutCompatible` in `texture_cache/util.cpp`.
+
+- Switch: `EDEN_NX2_DMA_BLOCK_LAYOUT=1` turns the check on. It is off by default and read once, when
+  the texture cache starts.
+- With `EDEN_NX2_DMA_VALIDATE_ARM=1` set, the same check runs as part of the validation in the
+  section above, so a copy fails under either switch.
 - No speed gain is claimed. The keep or drop decision belongs to #267, on the baseline from #262.
