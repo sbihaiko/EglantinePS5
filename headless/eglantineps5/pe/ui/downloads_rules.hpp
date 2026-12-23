@@ -63,6 +63,13 @@ inline int MoveTarget(const std::vector<bool> &waiting, int index, int delta)
     return -1;
 }
 
+// With the queue-only Library on, a game that is only on a download source leaves the Library
+// unless it is in the queue.
+inline bool LibraryKeeps(bool queue_only, bool remote, bool queued)
+{
+    return !queue_only || !remote || queued;
+}
+
 // Retry from another source needs a source other than the failed one.
 inline bool HasOtherSource(const std::vector<std::string> &sources, const std::string &failed)
 {

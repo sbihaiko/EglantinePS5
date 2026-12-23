@@ -61,6 +61,11 @@ int main()
     check(!rules::HasOtherSource({"Home"}, "Home"), "one source alone has no other source");
     check(!rules::HasOtherSource({}, "Home"), "no sources have no other source");
 
+    check(rules::LibraryKeeps(false, true, false), "with the switch off, a game only on a source stays in the Library");
+    check(!rules::LibraryKeeps(true, true, false), "with the switch on, a game only on a source leaves the Library");
+    check(rules::LibraryKeeps(true, true, true), "with the switch on, a queued game stays in the Library");
+    check(rules::LibraryKeeps(true, false, false), "with the switch on, a game on the console stays in the Library");
+
     if (failures == 0)
         std::printf("launcher downloads rules: all checks passed\n");
     else
