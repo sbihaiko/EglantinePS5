@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <latch>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -2646,6 +2648,69 @@ u32 MapSizeBytes(const ImageBase& image) {
     } else {
         return image.unswizzled_size_bytes;
     }
+}
+
+bool IsDmaBlockLayoutCompatible(const ImageInfo& existing, u32 level,
+                                const Tegra::DMA::ImageOperand& operand) noexcept {
+    if (existing.type != ImageType::e2D || operand.params.depth != 1 ||
+        operand.params.block_size.width.Value() != 0 ||
+        operand.params.block_size.depth.Value() != 0 ||
+        VideoCore::Surface::DefaultBlockWidth(existing.format) > 1 ||
+        VideoCore::Surface::DefaultBlockHeight(existing.format) > 1) {
+        return false;
+    }
+    const u32 bpp = VideoCore::Surface::BytesPerBlock(existing.format);
+    if (bpp == 0 || operand.bytes_per_pixel == 0) {
+        return false;
+    }
+    if (!std::has_single_bit(bpp) && existing.tile_width_spacing != 0) {
+        return false;
+    }
+    const Extent3D level_size = MipSize(existing.size, level);
+    const u64 existing_gobs_x =
+        std::has_single_bit(bpp)
+            ? u64{NumGobs(MakeLevelInfo(existing), level).width}
+            : Common::DivCeilLog2(u64{level_size.width} * bpp, GOB_SIZE_X_SHIFT);
+    const u64 operand_width_bytes = u64{operand.params.width} * operand.bytes_per_pixel;
+    if (operand_width_bytes == 0 || operand_width_bytes > (std::numeric_limits<u32>::max)()) {
+        return false;
+    }
+    const u64 operand_gobs_x = Common::DivCeilLog2(operand_width_bytes, GOB_SIZE_X_SHIFT);
+    if (existing_gobs_x != operand_gobs_x) {
+        return false;
+    }
+    const Extent3D existing_block = MipBlockSize(existing, level);
+    return existing_block.width == operand.params.block_size.width.Value() &&
+           existing_block.height == operand.params.block_size.height.Value() &&
+           existing_block.depth == operand.params.block_size.depth.Value();
+}
+
+bool IsDmaImageCopyValid(VideoCore::Surface::PixelFormat format, Extent3D level_size,
+                         const Tegra::DMA::ImageOperand& image_operand,
+                         const Tegra::DMA::ImageCopy& copy_info,
+                         const Tegra::DMA::BufferOperand& buffer_operand) noexcept {
+    const u64 bpp = VideoCore::Surface::BytesPerBlock(format);
+    const u64 operand_bpp = image_operand.bytes_per_pixel;
+    if (bpp == 0 || operand_bpp == 0) {
+        return false;
+    }
+    if (VideoCore::Surface::DefaultBlockWidth(format) > 1 ||
+        VideoCore::Surface::DefaultBlockHeight(format) > 1) {
+        return false;
+    }
+    const u64 origin_x_bytes = operand_bpp * image_operand.params.origin.x.Value();
+    const u64 width_bytes = operand_bpp * copy_info.length_x;
+    const u64 buffer_size = u64{buffer_operand.pitch} * buffer_operand.height;
+    if (width_bytes == 0 || copy_info.length_y == 0 || buffer_size == 0 ||
+        buffer_size > (std::numeric_limits<u32>::max)() || origin_x_bytes % bpp != 0 ||
+        width_bytes % bpp != 0 || buffer_operand.pitch % bpp != 0 ||
+        buffer_operand.pitch < width_bytes || copy_info.length_y > buffer_operand.height) {
+        return false;
+    }
+    const u64 right = origin_x_bytes / bpp + width_bytes / bpp;
+    const u64 bottom = u64{image_operand.params.origin.y.Value()} + copy_info.length_y;
+    return right <= level_size.width && bottom <= level_size.height &&
+           bottom <= image_operand.params.height;
 }
 
 static_assert(CalculateLevelSize(LevelInfo{{1920, 1080, 1}, {0, 2, 0}, {1, 1}, 2, 0, 1}, 0) ==
