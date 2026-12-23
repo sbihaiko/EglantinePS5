@@ -22,10 +22,10 @@ Each number comes from one line. Fields are read as printed; no field is renamed
 | Mean FPS | `EDEN_VULKAN_FRAME` (stdout), `frames=` and `seconds=` | Sum `frames`, divide by sum `seconds`, over windows after the intro | Source exists |
 | 99th-percentile frame time | `EDEN_FRAME_HIST` (stdout), `p99_ms=` | Median of the `p99_ms` values of the windows after the intro | New capture (this change) |
 | Share of frames above 50 ms | `EDEN_FRAME_HIST`, `over50=` and `frames=` | Sum `over50`, divide by sum `frames`, over the same windows | New capture (this change) |
-| Peak memory (guest) | `EDEN_MEMORY` (stderr), `the guest's memory holds N MiB` | Maximum N over the run; written every 10 s | Source exists |
-| Peak memory (device) | none in this tree | Not measured | Gap |
-| Peak swap | `EDEN_SWAP` (stdout), `store=NMiB` | Maximum N over the run | Source exists |
-| Shader-build stall time | none in this tree (`EDEN_PIPELINE_FIRST_USE` counts first uses; it carries no time) | Not measured | Gap |
+| Peak memory (guest) | `EDEN_MEMORY` (stderr.log), `the guest's memory holds N MiB` | Maximum N over the run; written every 10 s | Source exists |
+| Peak memory (device) | `MKW_GC` (eden_log.txt), `usage=N` in bytes, divided by 2^20 | Maximum over the run | Not emitted by this tree; the bench tool reads it. Owner confirms the line appears |
+| Peak swap | `EDEN_SWAP now` (log files), `store=NMiB` | Maximum N over the run | Source exists |
+| Shader-build stall time | `Runtime pipelines in the last 10 s:` (log files), `N built, X ms on the GPU thread` (`ReportRuntimePipeline`, `vk_pipeline_cache.cpp`) | Sum of X over the run, intro included | Source exists; logged every 10 s |
 
 `EDEN_FRAME_HIST` fields:
 
@@ -53,18 +53,30 @@ this change does not add.
 5. In each session, start the measurement after the intro, at the 800th presented frame, as
    `tools/mkw-bench-console.py` does. Measure for 240 seconds (assumption, as in
    `docs/MKW-BENCHMARK.md`).
-6. After each session, copy `heap.log` and `stderr.log`. Read the metrics from them with the table
-   above. Enter them in the results table.
+6. After each session, copy `heap.log`, `stderr.log` and `eden_log.txt` into one folder for that
+   session. Run the summary tool on the folders (see below). Enter its values in the results table.
+
+The summary tool reads the copied logs and prints the metrics and the noise band as JSON:
+
+    python3 tools/summarize-mkw-baseline.py --skip-windows 1 \
+      --run warm:RUNS/run-1 --run cold:RUNS/run-2 --run warm:RUNS/run-3 ...
+
+`--skip-windows 1` drops the first frame window of each run. The owner checks, in the first
+session, that this window ends before the measurement starts (step 5). Set the count again if it
+does not. A metric with no source line prints as `null`. Leave that cell empty in the results table.
+The shader-build stall sums the whole run, intro included, because its lines carry no frame count.
 
 ## Noise band
 
-Use the warm sessions only. The order above gives three of them. For each metric:
+Use the warm sessions only. The order above gives three of them. The tool prints the band per
+cache state. For each metric:
 
 1. Take the values of the warm sessions.
 2. The band runs from the lowest to the highest value.
 3. A later build counts as a change only when its value sits outside the band.
 
-The band is provisional. Three samples give a wide band. More warm sessions narrow it.
+The band is provisional. Three samples give a wide band. More warm sessions narrow it. The cold
+band is printed apart, for information only.
 
 ## Transition run
 

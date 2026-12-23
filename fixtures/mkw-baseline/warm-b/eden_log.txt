@@ -1,0 +1,2 @@
+Runtime pipelines in the last 10 s: 4 built, 100.0 ms on the GPU thread (40.0 ms of it graphics SPIR-V), 0.0 ms graphics SPIR-V on workers, 0.0 ms of draws held for unbuilt pipelines, 100.0 ms on the GPU thread waiting for 0.0 ms of graphics stage translation on workers, 0.0 ms compute SPIR-V on workers; by class: 4 new (100.0 ms)
+MKW_GC frame=900 usage=1073741824 expected=0 critical=0

@@ -1,0 +1,8 @@
+EDEN_VULKAN_FRAME frames=300 seconds=5.000000 fps=60.000 worst_ms=20.000 total=800 not_shown=0 clock_hz=60.0
+EDEN_FRAME_HIST frames=300 over50=0 p50_ms=16.667 p99_ms=20.000 max_ms=20.000
+EDEN_VULKAN_FRAME frames=300 seconds=5.000000 fps=60.000 worst_ms=25.000 total=1100 not_shown=0 clock_hz=60.0
+EDEN_FRAME_HIST frames=300 over50=0 p50_ms=16.667 p99_ms=25.000 max_ms=25.000
+EDEN_VULKAN_FRAME frames=300 seconds=5.000000 fps=60.000 worst_ms=25.000 total=1400 not_shown=0 clock_hz=60.0
+EDEN_FRAME_HIST frames=300 over50=0 p50_ms=16.667 p99_ms=25.000 max_ms=25.000
+EDEN_VULKAN_FRAME frames=300 seconds=5.000000 fps=60.000 worst_ms=25.000 total=1700 not_shown=0 clock_hz=60.0
+EDEN_FRAME_HIST frames=300 over50=0 p50_ms=16.667 p99_ms=25.000 max_ms=25.000

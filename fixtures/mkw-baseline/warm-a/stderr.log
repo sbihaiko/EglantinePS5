@@ -1,0 +1,5 @@
+EDEN_MEMORY pool largest free block 1024 MiB, short=0; the guest's memory holds 3900 MiB (the kernel maps 4000 MiB)
+EDEN_SWAP now on=1 (ok) store=5500MiB out=900MiB written=5500MiB found=2387MiB
+EDEN_MEMORY pool largest free block 900 MiB, short=0; the guest's memory holds 4100 MiB (the kernel maps 4200 MiB)
+EDEN_SWAP now on=1 (ok) store=6000MiB out=900MiB written=6000MiB found=2387MiB
+EDEN_MEMORY pool largest free block 950 MiB, short=0; the guest's memory holds 4050 MiB (the kernel maps 4150 MiB)
