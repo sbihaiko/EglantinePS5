@@ -90,6 +90,9 @@ struct Game
     std::string key;
     // An update or DLC of the game is on the sources and not in the updates folder (Store labels).
     bool update_offered = false;
+    // The bytes of its game files on the sources, and the updates and DLC they offer (Store title page).
+    std::uint64_t source_bytes = 0;
+    int source_updates = 0;
     // Not on the console yet: on its sources only. Its file is the name it gets in roms/.
     bool remote = false;
     // Has a home screen tile (Services::home_shortcut), read when the list is taken and after
