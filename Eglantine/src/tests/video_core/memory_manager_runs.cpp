@@ -20,6 +20,7 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_port_switches.h"
 #include "video_core/rasterizer_interface.h"
@@ -604,5 +605,57 @@ TEST_CASE("MemoryManager coalesces contiguous device runs across Flush, Invalida
         VideoCore::PortSwitches::ReadSwitch();
         REQUIRE(VideoCore::PortSwitches::MemRuns());
         RunCoalescingScenario(true);
+    }
+}
+
+TEST_CASE("An unsafe write makes no StampWrite call when nothing tracks its range",
+          "[memory_manager]") {
+    const std::optional<std::string> previous = [] {
+        const char* const value = std::getenv("EDEN_NX2_PORT_WRITE_PREPASS_SKIP");
+        return value != nullptr ? std::optional<std::string>{value} : std::nullopt;
+    }();
+    SCOPE_EXIT {
+        if (previous) {
+            setenv("EDEN_NX2_PORT_WRITE_PREPASS_SKIP", previous->c_str(), 1);
+        } else {
+            unsetenv("EDEN_NX2_PORT_WRITE_PREPASS_SKIP");
+        }
+        VideoCore::PortSwitches::ReadSwitch();
+    };
+
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    constexpr u64 big_page_bits = 16;
+    constexpr u64 small_page = 0x1000;
+    constexpr size_t size = 2 * small_page;
+    constexpr DAddr dev_base = 0x1000'0000;
+    constexpr GPUVAddr va = 0x2000'0000;
+    Tegra::MemoryManager memory{system, device_memory, 40, 1ULL << 34, big_page_bits};
+    memory.BindRasterizer(&rasterizer);
+    device_memory.KeepWrites(dev_base, size);
+    memory.Map(va, dev_base, size, Tegra::PTEKind::PITCH, false);
+    const std::vector<u8> bytes(size, 0x6A);
+
+    SECTION("With the switch off, the unsafe write still stamps the mapped pages") {
+        unsetenv("EDEN_NX2_PORT_WRITE_PREPASS_SKIP");
+        VideoCore::PortSwitches::ReadSwitch();
+        REQUIRE_FALSE(VideoCore::PortSwitches::WritePrepassSkip());
+        const u64 before = VideoCommon::GpuSplit::StampWriteCalls();
+        memory.WriteBlockUnsafe(va, bytes.data(), size);
+        REQUIRE(VideoCommon::GpuSplit::StampWriteCalls() > before);
+    }
+    SECTION("With the switch on, the unsafe write makes no StampWrite call and still lands") {
+        setenv("EDEN_NX2_PORT_WRITE_PREPASS_SKIP", "1", 1);
+        VideoCore::PortSwitches::ReadSwitch();
+        REQUIRE(VideoCore::PortSwitches::WritePrepassSkip());
+        const u64 before = VideoCommon::GpuSplit::StampWriteCalls();
+        memory.WriteBlockUnsafe(va, bytes.data(), size);
+        REQUIRE(VideoCommon::GpuSplit::StampWriteCalls() == before);
+        u8 landed = 0;
+        REQUIRE(device_memory.ReadKept(dev_base + small_page, &landed, sizeof(landed)));
+        REQUIRE(landed == 0x6A);
     }
 }

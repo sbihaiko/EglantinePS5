@@ -140,3 +140,17 @@ switch changes nothing there. Uploads are not checked.
 - With the switch off, the flag arms first, as before.
 - The port leaves out the upstream changes to `AccelerateDMA::DmaBufferImageCopy`.
 - No speed gain is claimed. The keep or drop decision belongs to #267, on the baseline from #262.
+
+## Unsafe write pre-pass skip (#282, SPEC 261)
+
+Ports the write pre-pass gate of Lichii commit e485163bb3 (zortos293/Lichii nx2, PR 3595) into
+MemoryManager::WriteBlockImpl, with GpuSplit::StampsWrites.
+
+- **EDEN_NX2_PORT_WRITE_PREPASS_SKIP=1** (off by default). An unsafe write runs its finish-read,
+  stamp and prepare pre-pass only when download tracking applies (a read download is pending) or
+  when GpuSplit::StampsWrites is true on the back thread. Otherwise the write skips the pre-pass.
+- Off, the pre-pass runs for every unsafe write, as before.
+- The gate leaves out no effect. With no pending read download, FinishReadsBefore returns at once.
+  StampWrite returns at once when StampsWrites is false, because the back thread is not running
+  with an unlent render.
+- No speed claim. Issue #267 decides keep or drop from the #262 baseline.
