@@ -2417,3 +2417,111 @@ msgstr "ODKLÁDACÍ SOUBOR"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Hra, které dochází paměť, může její část zapsat na úložiště konzole: až 8 GiB denně, což opotřebovává paměť flash. Když je vypnuto, hra, které dojde paměť, skončí."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Aktivní"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Přidáno do stahování. Stahování ukazuje frontu."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Stahování se nepodařilo změnit. Zkuste to znovu."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Stahování posunuto níže."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Stahování posunuto výše."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Stahování pozastaveno."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Stahování pokračuje."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Selhalo"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Dokončeno"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Zatím tu nic není."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Pozastavit"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pozastavit, pokračovat a řadit hry, které se stahují"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Pozastaveno"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Změnit pořadí"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Pokračovat"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Zkusit znovu z jiného zdroje"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Zkusit znovu"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Rychlost není známa"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Karty"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Zbývající čas není znám"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Zkouším jiný zdroj."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Velikost"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Neznámé"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Zdroje"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Výchozí zdroj"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Aktualizace a DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Už je ve stahování."

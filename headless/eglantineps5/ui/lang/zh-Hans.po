@@ -2417,3 +2417,111 @@ msgstr "交换文件"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "内存不足的游戏可将部分内存写入主机存储：每天最多 8 GiB，会磨损闪存。关闭后，内存耗尽的游戏会结束。"
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "进行中"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "已添加到下载。下载页会显示队列。"
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "无法更改下载。请重试。"
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "下载已下移。"
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "下载已上移。"
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "下载已暂停。"
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "下载已继续。"
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "失败"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "已完成"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "这里还没有内容。"
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "暂停"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "暂停、继续并排列正在下载的游戏"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "已暂停"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "调整顺序"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "继续"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "从其他来源重试"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "重试"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "速度未知"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "标签"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "剩余时间未知"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "正在从其他来源尝试。"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "大小"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "未知"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "来源"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "默认来源"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "更新和 DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "已在下载中。"

@@ -2417,3 +2417,111 @@ msgstr "FILE SWAP"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Game yang kekurangan memori dapat menulis sebagiannya ke penyimpanan konsol: hingga 8 GiB per hari, yang mengausi memori flash. Jika mati, game yang kehabisan memori akan berakhir."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Aktif"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Ditambahkan ke unduhan. Unduhan menampilkan antrean."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Unduhan tidak dapat diubah. Coba lagi."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Unduhan dipindahkan ke bawah."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Unduhan dipindahkan ke atas."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Unduhan dijeda."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Unduhan dilanjutkan."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Gagal"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Selesai"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Belum ada apa-apa di sini."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Jeda"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Jeda, lanjutkan, dan atur urutan game yang sedang diunduh"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Dijeda"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Atur ulang"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Lanjutkan"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Coba lagi dari sumber lain"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Coba lagi"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Kecepatan tidak diketahui"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Tab"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Sisa waktu tidak diketahui"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Mencoba dari sumber lain."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Ukuran"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Tidak diketahui"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Sumber"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Sumber default"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Pembaruan dan DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Sudah ada di unduhan."

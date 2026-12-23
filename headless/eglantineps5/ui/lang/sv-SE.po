@@ -2417,3 +2417,111 @@ msgstr "VÄXLINGSFIL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Ett spel som har ont om minne kan skriva en del av det till konsolens lagring: upp till 8 GiB per dag, vilket sliter på flashminnet. Av: Ett spel som får slut på minne avslutas."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Aktiva"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Tillagd i nedladdningarna. Nedladdningar visar kön."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Nedladdningen kunde inte ändras. Försök igen."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Nedladdningen flyttades neråt."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Nedladdningen flyttades uppåt."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Nedladdningen pausades."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Nedladdningen återupptogs."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Misslyckade"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Klara"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Inget här ännu."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Pausa"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pausa, återuppta och ordna de spel som laddas ned"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Pausad"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Ordna om"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Återuppta"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Försök igen från en annan källa"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Försök igen"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Hastigheten är okänd"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Flikar"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Återstående tid är okänd"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Försöker från en annan källa."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Storlek"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Okänd"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Källor"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Standardkälla"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Uppdateringar och DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Finns redan i nedladdningarna."

@@ -2417,3 +2417,111 @@ msgstr "LAPOZÓFÁJL"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Egy kevés memóriával futó játék annak egy részét a konzol tárhelyére írhatja: naponta legfeljebb 8 GiB-ot, ami koptatja a flash-tárat. Kikapcsolva a memóriából kifogyó játék leáll."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Aktív"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Hozzáadva a letöltésekhez. A Letöltések mutatja a sort."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "A letöltést nem sikerült módosítani. Próbáld újra."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "A letöltés lejjebb került."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "A letöltés feljebb került."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "A letöltés szünetel."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "A letöltés folytatódik."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Sikertelen"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Befejezett"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Még nincs itt semmi."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Szünet"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Szüneteltetés, folytatás és a letöltés alatt álló játékok sorrendje"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Szüneteltetve"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Sorrend módosítása"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Folytatás"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Újrapróbálás másik forrásból"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Újrapróbálás"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "A sebesség nem ismert"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Lapok"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "A hátralévő idő nem ismert"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Próbálkozás másik forrásból."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Méret"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Ismeretlen"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Források"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Alapértelmezett forrás"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Frissítések és DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Már a letöltések között van."

@@ -2417,3 +2417,111 @@ msgstr "TAKAS DOSYASI"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Belleği yetmeyen bir oyun bir kısmını konsolun depolama alanına yazabilir: günde en fazla 8 GiB, bu da flash belleği yıpratır. Kapalıyken belleği tükenen oyun sona erer."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Etkin"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "İndirmelere eklendi. İndirmeler sırayı gösterir."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "İndirme değiştirilemedi. Lütfen yeniden deneyin."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "İndirme aşağı taşındı."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "İndirme yukarı taşındı."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "İndirme duraklatıldı."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "İndirme devam ediyor."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Başarısız"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Tamamlanan"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Henüz burada bir şey yok."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Duraklat"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "İndirilen oyunları duraklat, devam ettir ve sırala"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Duraklatıldı"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Sırayı değiştir"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Devam et"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Başka bir kaynaktan yeniden dene"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Yeniden dene"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Hız bilinmiyor"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Sekmeler"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Kalan süre bilinmiyor"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Başka bir kaynaktan deneniyor."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Boyut"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Bilinmiyor"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Kaynaklar"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Varsayılan kaynak"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Güncellemeler ve DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Zaten indirmelerde."

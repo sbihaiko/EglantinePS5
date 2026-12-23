@@ -2509,3 +2509,111 @@ msgstr "ARCHIVO DE INTERCAMBIO"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Un juego con poca memoria puede escribir parte de ella en el almacenamiento de la consola: hasta 8 GiB al día, lo que desgasta la memoria flash. Desactivado, un juego que se queda sin memoria se cierra."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Activas"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Añadido a las descargas. Descargas muestra la cola."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "No se pudo cambiar la descarga. Inténtalo de nuevo."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Descarga movida hacia abajo."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Descarga movida hacia arriba."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Descarga en pausa."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Descarga reanudada."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Fallidas"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Terminadas"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Todavía no hay nada aquí."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Pausar"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pausa, reanuda y ordena los juegos que se descargan"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "En pausa"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Reordenar"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Reanudar"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Reintentar desde otra fuente"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Reintentar"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Velocidad desconocida"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Pestañas"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Tiempo restante desconocido"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Intentando desde otra fuente."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Tamaño"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Desconocido"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Fuentes"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Fuente predeterminada"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Actualizaciones y DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Ya está en las descargas."

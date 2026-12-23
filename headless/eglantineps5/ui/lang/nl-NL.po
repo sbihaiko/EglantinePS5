@@ -2417,3 +2417,111 @@ msgstr "WISSELBESTAND"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Een spel met te weinig geheugen kan een deel ervan naar de opslag van de console schrijven: tot 8 GiB per dag, wat het flashgeheugen slijt. Uit: een spel dat geen geheugen meer heeft, stopt."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Actief"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Toegevoegd aan de downloads. Downloads toont de wachtrij."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "De download kon niet worden gewijzigd. Probeer het opnieuw."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Download naar beneden verplaatst."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Download naar boven verplaatst."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Download gepauzeerd."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Download hervat."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Mislukt"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Voltooid"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Hier is nog niets."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Pauzeren"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Pauzeren, hervatten en de games in download ordenen"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Gepauzeerd"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Opnieuw ordenen"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Hervatten"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Opnieuw proberen via een andere bron"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Opnieuw proberen"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Snelheid onbekend"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Tabbladen"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Resterende tijd onbekend"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Proberen via een andere bron."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Grootte"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Onbekend"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Bronnen"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Standaardbron"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Updates en DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Staat al in de downloads."

@@ -2417,3 +2417,111 @@ msgstr "ملف التبديل"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "قد تكتب لعبة تنقصها الذاكرة جزءًا منها على وحدة تخزين الجهاز: حتى 8 GiB يوميًا، مما يُبلي ذاكرة الفلاش. عند الإيقاف، تنتهي اللعبة التي تنفد ذاكرتها."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "نشط"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "أُضيف إلى التنزيلات. تعرض التنزيلات قائمة الانتظار."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "تعذّر تغيير التنزيل. حاول مرة أخرى."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "نُقل التنزيل إلى أسفل."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "نُقل التنزيل إلى أعلى."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "أُوقف التنزيل مؤقتًا."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "استُؤنف التنزيل."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "فشل"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "مكتمل"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "لا شيء هنا بعد."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "إيقاف مؤقت"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "أوقف مؤقتًا وتابع ورتّب الألعاب التي يجري تنزيلها"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "متوقف مؤقتًا"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "إعادة ترتيب"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "متابعة"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "أعد المحاولة من مصدر آخر"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "إعادة المحاولة"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "السرعة غير معروفة"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "علامات التبويب"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "الوقت المتبقي غير معروف"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "جارٍ المحاولة من مصدر آخر."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "الحجم"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "غير معروف"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "المصادر"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "المصدر الافتراضي"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "التحديثات والمحتوى الإضافي"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "موجود بالفعل في التنزيلات."

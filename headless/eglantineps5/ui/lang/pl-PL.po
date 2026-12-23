@@ -2417,3 +2417,111 @@ msgstr "PLIK WYMIANY"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "Gra, której brakuje pamięci, może zapisać jej część w pamięci masowej konsoli: do 8 GiB dziennie, co zużywa pamięć flash. Po wyłączeniu gra, której zabraknie pamięci, zostaje zakończona."
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "Aktywne"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "Dodano do pobierania. Pobieranie pokazuje kolejkę."
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "Nie udało się zmienić pobierania. Spróbuj ponownie."
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "Przesunięto pobieranie w dół."
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "Przesunięto pobieranie w górę."
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "Wstrzymano pobieranie."
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "Wznowiono pobieranie."
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "Nieudane"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "Ukończone"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "Nic tu jeszcze nie ma."
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "Wstrzymaj"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "Wstrzymaj, wznów i ustaw kolejność pobieranych gier"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "Wstrzymano"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "Zmień kolejność"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "Wznów"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "Ponów z innego źródła"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "Ponów"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "Nieznana prędkość"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "Karty"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "Nieznany pozostały czas"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "Próba z innego źródła."
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "Rozmiar"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "Nieznane"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "Źródła"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "Domyślne źródło"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "Aktualizacje i DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Jest już w pobieraniu."

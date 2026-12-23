@@ -2417,3 +2417,111 @@ msgstr "ไฟล์สลับ"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "เกมที่หน่วยความจำไม่พออาจเขียนบางส่วนลงที่เก็บข้อมูลของเครื่อง: สูงสุด 8 GiB ต่อวัน ซึ่งทำให้หน่วยความจำแฟลชสึกหรอ เมื่อปิด เกมที่หน่วยความจำหมดจะสิ้นสุดลง"
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "กำลังทำงาน"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "เพิ่มลงในดาวน์โหลดแล้ว ดาวน์โหลดแสดงคิว"
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "ไม่สามารถเปลี่ยนการดาวน์โหลดได้ โปรดลองอีกครั้ง"
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "ย้ายการดาวน์โหลดลงแล้ว"
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "ย้ายการดาวน์โหลดขึ้นแล้ว"
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "หยุดการดาวน์โหลดชั่วคราวแล้ว"
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "ดำเนินการดาวน์โหลดต่อแล้ว"
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "ล้มเหลว"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "เสร็จแล้ว"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "ยังไม่มีรายการ"
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "หยุดชั่วคราว"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "หยุดชั่วคราว ดำเนินการต่อ และจัดลำดับเกมที่กำลังดาวน์โหลด"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "หยุดชั่วคราว"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "จัดลำดับใหม่"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "ดำเนินการต่อ"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "ลองใหม่จากแหล่งอื่น"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "ลองใหม่"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "ไม่ทราบความเร็ว"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "แท็บ"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "ไม่ทราบเวลาที่เหลือ"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "กำลังลองจากแหล่งอื่น"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "ขนาด"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "ไม่ทราบ"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "แหล่งที่มา"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "แหล่งเริ่มต้น"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "การอัปเดตและ DLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "อยู่ในดาวน์โหลดแล้ว"

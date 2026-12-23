@@ -2417,3 +2417,111 @@ msgstr "スワップファイル"
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "A game short of memory may write some of it to the console's storage: up to 8 GiB a day, which wears the flash. Off, a game that runs out of memory ends."
 msgstr "メモリが不足したゲームは、その一部を本体のストレージに書き込むことがあります（1日最大8 GiB、フラッシュメモリが消耗します）。オフにすると、メモリが足りなくなったゲームは終了します。"
+
+#: pe/ui/store.cpp
+msgid "Active"
+msgstr "進行中"
+
+#: pe/ui/store.cpp
+msgid "Added to the downloads. Downloads shows the queue."
+msgstr "ダウンロードに追加しました。ダウンロードで待機列を表示します。"
+
+#: pe/ui/store.cpp
+msgid "Could not change the download. Please try again."
+msgstr "ダウンロードを変更できませんでした。もう一度お試しください。"
+
+#: pe/ui/store.cpp
+msgid "Download moved down."
+msgstr "ダウンロードを下に移動しました。"
+
+#: pe/ui/store.cpp
+msgid "Download moved up."
+msgstr "ダウンロードを上に移動しました。"
+
+#: pe/ui/store.cpp
+msgid "Download paused."
+msgstr "ダウンロードを一時停止しました。"
+
+#: pe/ui/store.cpp
+msgid "Download resumed."
+msgstr "ダウンロードを再開しました。"
+
+#: pe/ui/store.cpp
+msgid "Failed"
+msgstr "失敗"
+
+#: pe/ui/store.cpp
+msgid "Finished"
+msgstr "完了"
+
+#: pe/ui/store.cpp
+msgid "Nothing here yet."
+msgstr "まだ何もありません。"
+
+#: pe/ui/store.cpp
+msgid "Pause"
+msgstr "一時停止"
+
+#: pe/ui/store.cpp
+msgid "Pause, resume and order the games that download"
+msgstr "ダウンロード中のゲームを一時停止、再開、並べ替え"
+
+#: pe/ui/store.cpp
+msgid "Paused"
+msgstr "一時停止中"
+
+#: pe/ui/store.cpp
+msgid "Reorder"
+msgstr "並べ替え"
+
+#: pe/ui/store.cpp
+msgid "Resume"
+msgstr "再開"
+
+#: pe/ui/store.cpp
+msgid "Retry from another source"
+msgstr "別のソースから再試行"
+
+#: pe/ui/store.cpp
+msgid "Retry"
+msgstr "再試行"
+
+#: pe/ui/store.cpp
+msgid "Speed not known"
+msgstr "速度不明"
+
+#: pe/ui/store.cpp
+msgid "Tabs"
+msgstr "タブ"
+
+#: pe/ui/store.cpp
+msgid "Time left not known"
+msgstr "残り時間不明"
+
+#: pe/ui/store.cpp
+msgid "Trying from another source."
+msgstr "別のソースから試行中。"
+
+#: pe/ui/store.cpp
+msgid "Size"
+msgstr "サイズ"
+
+#: pe/ui/store.cpp
+msgid "Not known"
+msgstr "不明"
+
+#: pe/ui/store.cpp
+msgid "Sources"
+msgstr "ソース"
+
+#: pe/ui/store.cpp
+msgid "Default source"
+msgstr "既定のソース"
+
+#: pe/ui/store.cpp
+msgid "Updates and DLC"
+msgstr "アップデートとDLC"
+
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "すでにダウンロードに入っています。"
