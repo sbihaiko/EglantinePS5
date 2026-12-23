@@ -360,6 +360,9 @@ inline std::atomic<bool> g_cur_del{false};
 /// EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE=1: suppress outer Break(Reason::Method) for known HLE
 /// macro start offsets that don't change fast-draw-relevant state.
 inline std::atomic<bool> g_fast_draw_macro_hle{false};
+/// EDEN_NX2_PORT_MEM_RUNS=1: MemoryManager reads, writes, flushes, dirty checks and invalidations
+/// walk contiguous device runs and call the rasterizer once per run. Off, once per mapped page.
+inline std::atomic<bool> g_mem_runs{false};
 /// EDEN_NX2_PORT_FRONT_MACRO_DISPATCH=1: the DMA pusher hands an increasing, non-increasing,
 /// inline or increase-once macro command batch to the 3D front macro engine directly, the front
 /// macro run reads the argument span without copying it, an increasing batch takes the fast state
@@ -513,6 +516,7 @@ inline void ReadSwitch() {
     g_cur_del.store(Parse("EDEN_NX2_PORT_CUR_DEL"), std::memory_order_relaxed);
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
+    g_mem_runs.store(Parse("EDEN_NX2_PORT_MEM_RUNS"), std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool Phase9() noexcept {
@@ -1142,6 +1146,12 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_QUERY_SPAN=1: the rasterizer query sync targets travel as a span.
 [[nodiscard]] inline bool QuerySpan() noexcept {
     return g_query_span.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_MEM_RUNS=1: MemoryManager walks contiguous device runs for reads, writes and
+/// flushes.
+[[nodiscard]] inline bool MemRuns() noexcept {
+    return g_mem_runs.load(std::memory_order_relaxed);
 }
 
 } // namespace VideoCore::PortSwitches
