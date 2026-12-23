@@ -66,6 +66,11 @@ int main()
     check(rules::LibraryKeeps(true, true, true), "with the switch on, a queued game stays in the Library");
     check(rules::LibraryKeeps(true, false, false), "with the switch on, a game on the console stays in the Library");
 
+    check(rules::QueuedRowOpensDownloads(true, true, true), "with the switch on, Triangle on a queued row opens Downloads");
+    check(!rules::QueuedRowOpensDownloads(false, true, true), "with the switch off, Triangle on a queued row does nothing new");
+    check(!rules::QueuedRowOpensDownloads(true, false, true), "with the switch on, Triangle on a row not queued does nothing new");
+    check(!rules::QueuedRowOpensDownloads(true, true, false), "without the Downloads screen, Triangle does not open it");
+
     if (failures == 0)
         std::printf("launcher downloads rules: all checks passed\n");
     else

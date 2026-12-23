@@ -70,6 +70,12 @@ inline bool LibraryKeeps(bool queue_only, bool remote, bool queued)
     return !queue_only || !remote || queued;
 }
 
+// With the queue-only Library on, Triangle on a queued row opens the Downloads screen.
+inline bool QueuedRowOpensDownloads(bool queue_only, bool queued, bool downloads_screen)
+{
+    return queue_only && queued && downloads_screen;
+}
+
 // Retry from another source needs a source other than the failed one.
 inline bool HasOtherSource(const std::vector<std::string> &sources, const std::string &failed)
 {

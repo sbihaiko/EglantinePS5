@@ -443,7 +443,8 @@ void Launcher::press_library(Key key)
             return;
         if (game->remote)
         {
-            if (library_queue_only() && download_of(game->key) != nullptr && services_.downloads_screen())
+            if (downloads_rules::QueuedRowOpensDownloads(library_queue_only(), download_of(game->key) != nullptr,
+                                                         services_.downloads_screen()))
             {
                 open_downloads();
                 return;
@@ -731,7 +732,8 @@ void Launcher::draw_library(Canvas &c)
                                            {Pad::circle, TR("Back")},
                                            {Pad::updown, TR("Browse games")},
                                            {Pad::square, TR("Cancel download")}};
-        if (download != nullptr && library_queue_only() && services_.downloads_screen())
+        if (downloads_rules::QueuedRowOpensDownloads(library_queue_only(), download != nullptr,
+                                                     services_.downloads_screen()))
         {
             static constexpr Hint kQueuedScreen[] = {{Pad::cross, TR("Play when downloaded")},
                                                      {Pad::circle, TR("Back")},
