@@ -75,6 +75,7 @@ class Launcher
         language,
         about,
         downloads,
+        title,
     };
     enum class Modal : std::uint8_t
     {
@@ -183,6 +184,9 @@ class Launcher
     void enter_store();
     void press_store(Key key);
     void draw_store(Canvas &c);
+    // The title page of the selected Store title (EDEN_STORE_TITLE_PAGE).
+    void press_title(Key key);
+    void draw_title(Canvas &c);
     void refresh_selected_game();
     void press_game(Key key);
     void draw_game(Canvas &c, float open);

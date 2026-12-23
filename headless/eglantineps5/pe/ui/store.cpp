@@ -30,8 +30,34 @@ std::vector<store::SourceGame> SourceCopies(const std::vector<Game> &games)
     std::vector<store::SourceGame> copies;
     for (const Game &game : games)
         for (const std::string &source : game.sources)
-            copies.push_back({game.key, game.name, game.cover, source, !game.remote, game.update_offered});
+            copies.push_back({game.key, game.name, game.cover, source, !game.remote, game.update_offered,
+                              game.source_bytes, game.source_updates});
     return copies;
+}
+
+// The game with a title's key: the one a Download of the title queues.
+const Game *GameOf(const std::vector<Game> &games, const std::string &key)
+{
+    for (const Game &game : games)
+        if (!key.empty() && game.key == key)
+            return &game;
+    return nullptr;
+}
+
+std::vector<std::string> SettingsOrder(const std::vector<SourceInfo> &sources)
+{
+    std::vector<std::string> names;
+    for (const SourceInfo &source : sources)
+        names.push_back(source.name);
+    return names;
+}
+
+std::string Joined(const std::vector<std::string> &items)
+{
+    std::string joined;
+    for (const std::string &item : items)
+        joined += (joined.empty() ? "" : ", ") + item;
+    return joined;
 }
 
 } // namespace
@@ -68,13 +94,64 @@ void Launcher::press_store(Key key)
         open(Screen::home, false);
         return;
     case Key::cross:
-        cue(Cue::error);
+        if (!store_title_page() || store_titles_.empty())
+        {
+            cue(Cue::error);
+            return;
+        }
+        open(Screen::title, true);
         return;
     default:
         return;
     }
     if (store_focus_ != before)
         cue(Cue::focus);
+}
+
+void Launcher::press_title(Key key)
+{
+    const store::Title &title = store_titles_[static_cast<std::size_t>(store_focus_)];
+    switch (key)
+    {
+    case Key::circle:
+        open(Screen::store, false);
+        return;
+    case Key::cross:
+    {
+        const Game *game = GameOf(games_, title.key);
+        const bool installed = title.label != store::Label::none;
+        if (game == nullptr || store::TitleAction(installed) != store::Action::download)
+        {
+            cue(Cue::error);
+            return;
+        }
+        if (download_of(game->key) != nullptr)
+        {
+            say(tr("Already in the downloads."));
+            cue(Cue::error);
+            return;
+        }
+        if (!store_one_press())
+        {
+            if (game->sources.size() > 1)
+                choose_source(*game, false);
+            else
+                download_from(*game, 0, false);
+            return;
+        }
+        const std::string source = store::DefaultSource(game->sources, SettingsOrder(sources_.list));
+        const auto at = std::find(game->sources.begin(), game->sources.end(), source);
+        if (at == game->sources.end())
+        {
+            cue(Cue::error);
+            return;
+        }
+        download_from(*game, static_cast<int>(at - game->sources.begin()), false);
+        return;
+    }
+    default:
+        return;
+    }
 }
 
 void Launcher::draw_store(Canvas &c)
@@ -105,6 +182,40 @@ void Launcher::draw_store(Canvas &c)
         else if (title.label == store::Label::update_available)
             text(c, tr("Update available"), x + kTile * 0.5f, baseline(y + kTile + 44.0f, 30.0f, th().size_small),
                  th().size_small, th().warning, Align::center);
+    }
+}
+
+void Launcher::draw_title(Canvas &c)
+{
+    const store::Title &title = store_titles_[static_cast<std::size_t>(store_focus_)];
+    const bool installed = title.label != store::Label::none;
+    draw_frame(c, title.name.c_str(), tr("Store"));
+    cover(c, title.cover, {180.0f, 240.0f, 360.0f, 360.0f}, 14.0f);
+
+    constexpr float kValues = 600.0f;
+    const auto row = [&](float top, const char *label, const std::string &value, Color color)
+    {
+        text(c, label, kValues, baseline(top, 30.0f, th().size_small), th().size_small, th().meta);
+        text_shrink(c, value, kValues + 260.0f, baseline(top, 36.0f, th().size_text), th().size_text, color, 1000.0f);
+    };
+    row(260.0f, tr("Size"), title.size > 0 ? downloads_rules::BytesLabel(title.size) : tr("Not known"), th().value);
+    row(320.0f, tr("Sources"), Joined(title.sources), th().value);
+    const std::string default_source = store::DefaultSource(title.sources, SettingsOrder(sources_.list));
+    row(380.0f, tr("Default source"), default_source.empty() ? std::string{tr("Not known")} : default_source,
+        th().accent_pale);
+    row(440.0f, tr("Updates and DLC"), std::to_string(title.updates), th().value);
+    if (installed)
+        text(c, tr("Installed"), kValues, baseline(500.0f, 36.0f, th().size_text), th().size_text, th().accent);
+
+    if (installed)
+    {
+        static constexpr Hint kInstalled[] = {{Pad::circle, TR("Back")}};
+        draw_footer(c, kInstalled, 1);
+    }
+    else
+    {
+        static constexpr Hint kNotInstalled[] = {{Pad::cross, TR("Download")}, {Pad::circle, TR("Back")}};
+        draw_footer(c, kNotInstalled, 2);
     }
 }
 

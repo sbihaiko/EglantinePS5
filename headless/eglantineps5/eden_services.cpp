@@ -330,6 +330,30 @@ bool UpdateOffered(const Eden::Remote::Title& title) {
     return false;
 }
 
+// The bytes of a title's game files, from its first copy that has files; its updates and DLC are not counted.
+std::uint64_t SourceBytes(const Eden::Remote::Title& title) {
+    for (const Eden::Remote::Game& game : title.games) {
+        if (game.parts.empty()) continue;
+        std::uint64_t bytes = 0;
+        for (const Eden::Remote::Part& part : game.parts)
+            if (!part.update) bytes += part.size;
+        return bytes;
+    }
+    return 0;
+}
+
+// The updates and DLC the copy of a title that offers the most has.
+int SourceUpdates(const Eden::Remote::Title& title) {
+    int updates = 0;
+    for (const Eden::Remote::Game& game : title.games) {
+        int count = 0;
+        for (const Eden::Remote::Part& part : game.parts)
+            if (part.update) ++count;
+        updates = std::max(updates, count);
+    }
+    return updates;
+}
+
 int CountInstalledGames() {
     std::error_code error;
     const auto entries = Eden::ReadNativeDirectory(Eden::AssetsPath("roms"), error);
@@ -1190,6 +1214,8 @@ std::vector<pe::ui::Game> EdenServices::games() {
                 game.sources = sources_of(titles[i]);
                 game.key = titles[i].key;
                 game.update_offered = UpdateOffered(titles[i]);
+                game.source_bytes = SourceBytes(titles[i]);
+                game.source_updates = SourceUpdates(titles[i]);
                 local[i] = true;
                 break;
             }
@@ -1210,6 +1236,8 @@ std::vector<pe::ui::Game> EdenServices::games() {
             if (game.cover.empty()) game.cover = other.cover;
         game.sources = sources_of(titles[i]);
         game.key = titles[i].key;
+        game.source_bytes = SourceBytes(titles[i]);
+        game.source_updates = SourceUpdates(titles[i]);
         game.remote = true;
         games.push_back(std::move(game));
     }

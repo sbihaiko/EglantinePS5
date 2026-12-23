@@ -186,11 +186,14 @@ FakeServices::FakeServices(const std::string &covers_directory)
             game.sources = {"Home", "Office"};
             game.key = "name:" + game.file;
             game.update_offered = true;
+            game.source_bytes = 3ull << 30;
+            game.source_updates = 2;
         }
         else if (index == 1)
         {
             game.sources = {"Office"};
             game.key = "name:" + game.file;
+            game.source_bytes = 900ull << 20;
         }
         games_.push_back(game);
         ++index;
