@@ -323,6 +323,13 @@ bool WriteCover(const std::string& encoded, const std::string& path) {
 }
 
 // An update or DLC of the title that the updates folder does not have yet.
+std::string TitleHex(std::uint64_t title_id) {
+    if (title_id == 0) return {};
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(title_id));
+    return text;
+}
+
 bool UpdateOffered(const Eden::Remote::Title& title) {
     for (const Eden::Remote::Game& game : title.games)
         for (const Eden::Remote::Part& part : game.parts)
@@ -1150,6 +1157,7 @@ std::vector<pe::ui::Game> EdenServices::games() {
             const std::string staged = cover + ".new";
             // A folder has no control data to read (no title, no cover): it keeps its folder's name.
             game.title_id = eden_game_title_id(path.c_str());
+            game.title_hex = TitleHex(game.title_id);
             const auto prefs = Eden::PreferencesFor(game.title_id);
             const int metadata = IsFolderGame(file) ? 0 : eden_extract_game_metadata(path.c_str(), Eden::AssetsPath("keys").c_str(),
                                                             staged.c_str(), title, sizeof(title));
@@ -1204,6 +1212,7 @@ std::vector<pe::ui::Game> EdenServices::games() {
         std::transform(game.format.begin(), game.format.end(), game.format.begin(),
                        [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
         game.size = entry.size > 0 ? SizeLabel(static_cast<double>(entry.size)) : std::string{"-"};
+        game.title_hex = entry.title_id;
         game.file = entry.file;
         // The first source's cover, or another one's when it has none.
         for (const Eden::Remote::Game& other : titles[i].games)
@@ -2320,6 +2329,21 @@ std::optional<std::string> EdenServices::edit_source_field(const std::string& ti
     request.max_length = 400;
     request.numbers = numeric;
     request.password = secret;
+    const auto answer = Eden::AskSystemKeyboard(request, stop);
+    if (answer.outcome == Eden::TextOutcome::unavailable)
+        throw std::runtime_error("The system keyboard is unavailable");
+    if (answer.outcome != Eden::TextOutcome::accepted) return std::nullopt;
+    return Common::UTF16ToUTF8(answer.text);
+}
+
+std::optional<std::string> EdenServices::edit_store_search(const std::string& title, const std::string& initial,
+                                                           const std::atomic<bool>& stop) {
+    Eden::TextRequest request;
+    request.title = Common::UTF8ToUTF16(title);
+    request.initial = Common::UTF8ToUTF16(initial);
+    request.max_length = 64;
+    request.numbers = false;
+    request.password = false;
     const auto answer = Eden::AskSystemKeyboard(request, stop);
     if (answer.outcome == Eden::TextOutcome::unavailable)
         throw std::runtime_error("The system keyboard is unavailable");

@@ -162,6 +162,10 @@ msgstr ""
 msgid "Another source is named {0}."
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr ""
+
 #. The button mapping has not been changed.
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "As usual"
@@ -198,6 +202,10 @@ msgstr ""
 
 #: pe/ui/game_options.cpp
 msgid "Automatic"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Available"
 msgstr ""
 
 #. Button hint: go back one screen.
@@ -854,6 +862,10 @@ msgstr ""
 msgid "FORMAT"
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr ""
+
 #: pe/ui/game_options.cpp, pe/ui/settings.cpp
 msgid "FPS overlay"
 msgstr ""
@@ -1109,6 +1121,10 @@ msgstr ""
 
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Keys or firmware missing: {0} Unencrypted games (.nup files, extracted game folders) start without them. For .nsp and .xci games, open Settings, Game files to choose the folder that holds your keys, firmware and roms folders (or add the files to {1}), then reopen EglantinePS5."
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
 msgstr ""
 
 #: eden_services.cpp
@@ -1381,6 +1397,10 @@ msgstr ""
 msgid "No cover art"
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr ""
+
 #: pe/ui/remote.cpp
 msgid "No download source is set up. Save a file named {0} that lists your sources, as this one does with a RomM server, then open this menu again. Downloads need an FTP server running on the console, on port {1}."
 msgstr ""
@@ -1433,6 +1453,10 @@ msgstr ""
 
 #: pe/ui/remote.cpp
 msgid "No source types are installed."
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
 msgstr ""
 
 #: pe/ui/pairing.cpp
@@ -2058,6 +2082,18 @@ msgstr ""
 msgid "Scroll"
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr ""
+
 #. Button hint: choose the highlighted item (not the Select button).
 #: pe/ui/game_options.cpp, pe/ui/home.cpp, pe/ui/library.cpp, pe/ui/multiplayer.cpp, pe/ui/pairing.cpp, pe/ui/remote.cpp, pe/ui/save_sync.cpp, pe/ui/settings.cpp, pe/ui/update.cpp
 msgid "Select"
@@ -2091,6 +2127,10 @@ msgstr ""
 
 #: pe/ui/home.cpp, pe/ui/settings.cpp
 msgid "Settings"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
 msgstr ""
 
 #. Label: whether keys and firmware are in place.
@@ -2188,6 +2228,10 @@ msgstr ""
 msgid "Source saved."
 msgstr ""
 
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr ""
+
 #: pe/ui/library.cpp, pe/ui/settings.cpp
 msgid "SOURCES"
 msgstr ""
@@ -2229,6 +2273,10 @@ msgstr ""
 
 #: pe/ui/library.cpp
 msgid "STATE"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
 msgstr ""
 
 #: pe/ui/settings.cpp
@@ -2350,7 +2398,7 @@ msgstr ""
 msgid "The highlight and accent color of the theme in use."
 msgstr ""
 
-#: pe/ui/game_options.cpp, pe/ui/multiplayer.cpp, pe/ui/remote.cpp, pe/ui/settings.cpp
+#: pe/ui/game_options.cpp, pe/ui/multiplayer.cpp, pe/ui/remote.cpp, pe/ui/settings.cpp, pe/ui/store.cpp
 msgid "The keyboard could not be opened."
 msgstr ""
 
@@ -2533,6 +2581,10 @@ msgstr ""
 #. Short tag on the 'Parent folder' row.
 #: pe/ui/browse.cpp
 msgid "UP"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Update"
 msgstr ""
 
 #. Notification title: a newer release of this app is listed (not a game update).

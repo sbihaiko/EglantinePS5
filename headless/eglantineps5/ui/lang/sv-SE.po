@@ -2501,3 +2501,55 @@ msgstr "Tillagd i nedladdningarna. Nedladdningar visar kön."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktiva"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Alla"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Tillgänglig"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Format: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Typ: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Ingen nedladdningskälla är inställd än."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Ingen titel matchar. Ändra sökningen eller ett filter."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Sök"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Sök på namn eller titel-ID"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Sökning: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Inställningar > Nedladdningar"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Källa: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Status: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Uppdatering"

@@ -2501,3 +2501,55 @@ msgstr "Προστέθηκε στις λήψεις. Οι λήψεις δείχν
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Ενεργά"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Όλα"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Διαθέσιμο"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Μορφή: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Είδος: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Δεν έχει ρυθμιστεί ακόμη καμία πηγή λήψης."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Κανένας τίτλος δεν ταιριάζει. Αλλάξτε την αναζήτηση ή ένα φίλτρο."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Αναζήτηση"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Αναζήτηση με όνομα ή ID τίτλου"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Αναζήτηση: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Ρυθμίσεις > Λήψεις"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Πηγή: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Κατάσταση: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Ενημέρωση"

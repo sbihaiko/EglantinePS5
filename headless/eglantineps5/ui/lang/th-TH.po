@@ -2501,3 +2501,55 @@ msgstr "เพิ่มลงในการดาวน์โหลดแล้
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "กำลังทำงาน"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "ทั้งหมด"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "ใช้ได้"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "รูปแบบ: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "ประเภท: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "ยังไม่ได้ตั้งค่าแหล่งดาวน์โหลด"
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "ไม่มีชื่อเรื่องที่ตรงกัน เปลี่ยนการค้นหาหรือตัวกรอง"
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "ค้นหา"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "ค้นหาด้วยชื่อหรือรหัสเกม"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "ค้นหา: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "การตั้งค่า > ดาวน์โหลด"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "แหล่งที่มา: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "สถานะ: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "อัปเดต"

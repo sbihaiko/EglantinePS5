@@ -2501,3 +2501,55 @@ msgstr "Добавлено в загрузки. Загрузки показыв�
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Активные"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Все"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Доступно"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Формат: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Вид: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Источник загрузок пока не настроен."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Ни одно название не подходит. Измените поиск или фильтр."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Поиск"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Поиск по названию или ID"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Поиск: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Настройки > Загрузки"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Источник: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Состояние: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Обновление"

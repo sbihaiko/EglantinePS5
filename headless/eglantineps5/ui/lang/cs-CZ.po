@@ -2501,3 +2501,55 @@ msgstr "Přidáno ke stahování. Stahování zobrazuje frontu."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktivní"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Libovolné"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Dostupné"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Formát: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Druh: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Zdroj stahování zatím není nastaven."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Žádný titul neodpovídá. Změňte hledání nebo filtr."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Hledat"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Hledat podle názvu nebo ID titulu"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Hledání: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Nastavení > Stahování"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Zdroj: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Stav: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Aktualizace"

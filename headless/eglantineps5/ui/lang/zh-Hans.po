@@ -2501,3 +2501,55 @@ msgstr "已添加到下载。“下载”中显示队列。"
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "进行中"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "全部"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "可用"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "格式：{0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "类型：{0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "尚未设置下载源。"
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "没有匹配的标题。请更改搜索或筛选条件。"
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "搜索"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "按名称或标题 ID 搜索"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "搜索：{0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "设置 > 下载"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "来源：{0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "状态：{0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "更新"

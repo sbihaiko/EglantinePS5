@@ -1,10 +1,16 @@
-// EglantinePS5 - The Store tab: one grid of the titles of the download sources, with their covers.
+// EglantinePS5 - The Store tab: one grid of the titles of the download sources, with their covers,
+// and the search and the filters that narrow it.
 // Copyright (C) 2026 BlackBearReloaded
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "pe/ui/launcher.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <exception>
+#include <future>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +29,45 @@ constexpr float kGap = 24.0f;
 constexpr float kLeft = 180.0f;
 constexpr float kTop = 240.0f;
 constexpr float kPitch = kTile + 92.0f;
+constexpr float kChipTop = 168.0f;
+constexpr float kChipHeight = 52.0f;
+constexpr float kChipWidth = 280.0f;
+constexpr float kChipGap = 14.0f;
+
+// The Store's filter chips in the order they show; a chip is on with its switch (store_switch.hpp).
+enum Chip : int
+{
+    chip_search,
+    chip_source,
+    chip_format,
+    chip_kind,
+    chip_state,
+    chip_count,
+};
+
+bool ChipOn(int chip)
+{
+    return chip == chip_search ? store_search() : store_filters();
+}
+
+// The next chip that is on, from `from` in the direction of step; from itself when there is none.
+int StepChip(int from, int step)
+{
+    for (int chip = from + step; chip >= 0 && chip < chip_count; chip += step)
+        if (ChipOn(chip))
+            return chip;
+    return from;
+}
+
+// The value after current in values; the first one after the last, and the first one when current is not there.
+template <typename T>
+T NextOf(const std::vector<T> &values, const T &current)
+{
+    const auto at = std::find(values.begin(), values.end(), current);
+    if (at == values.end() || std::next(at) == values.end())
+        return values.front();
+    return *std::next(at);
+}
 
 // One copy of each game for each source that has it, for the store's merge.
 std::vector<store::SourceGame> SourceCopies(const std::vector<Game> &games)
@@ -30,7 +75,8 @@ std::vector<store::SourceGame> SourceCopies(const std::vector<Game> &games)
     std::vector<store::SourceGame> copies;
     for (const Game &game : games)
         for (const std::string &source : game.sources)
-            copies.push_back({game.key, game.name, game.cover, source, !game.remote, game.update_offered});
+            copies.push_back({game.key, game.name, game.cover, source, !game.remote, game.update_offered,
+                              game.title_hex, game.format});
     return copies;
 }
 
@@ -39,12 +85,27 @@ std::vector<store::SourceGame> SourceCopies(const std::vector<Game> &games)
 void Launcher::enter_store()
 {
     store_titles_ = store::Merge(SourceCopies(games_));
+    sources_ = services_.sources();
+    store_no_source_ = sources_.list.empty();
+    const std::vector<std::string> names = store::SourceNames(store_titles_);
+    if (std::find(names.begin(), names.end(), store_query_.source) == names.end())
+        store_query_.source.clear();
+    store_chip_ = -1;
     store_focus_ = 0;
+    refresh_store_shown();
+}
+
+void Launcher::refresh_store_shown()
+{
+    store_shown_ = store::Visible(store_titles_, store_query_);
+    store_focus_ = std::min(store_focus_, std::max(0, static_cast<int>(store_shown_.size()) - 1));
 }
 
 void Launcher::press_store(Key key)
 {
-    const int count = static_cast<int>(store_titles_.size());
+    if (store_chip_ >= 0)
+        return press_store_chip(key);
+    const int count = static_cast<int>(store_shown_.size());
     const int before = store_focus_;
     switch (key)
     {
@@ -59,16 +120,35 @@ void Launcher::press_store(Key key)
     case Key::up:
         if (store_focus_ - kColumns >= 0)
             store_focus_ -= kColumns;
+        else if (StepChip(-1, 1) >= 0)
+        {
+            store_chip_ = StepChip(-1, 1);
+            cue(Cue::focus);
+            return;
+        }
         break;
     case Key::down:
         if (store_focus_ + kColumns < count)
             store_focus_ += kColumns;
         break;
     case Key::circle:
+        store_search_stop_ = true;
         open(Screen::home, false);
         return;
     case Key::cross:
+        if (store_empty() && store_no_source_)
+        {
+            open(Screen::settings, true);
+            prefs_ = services_.preferences();
+            section_.snap(1.0f);
+            open_sources();
+            return;
+        }
         cue(Cue::error);
+        return;
+    case Key::triangle:
+        if (store_search())
+            open_store_search();
         return;
     default:
         return;
@@ -77,24 +157,197 @@ void Launcher::press_store(Key key)
         cue(Cue::focus);
 }
 
+void Launcher::press_store_chip(Key key)
+{
+    const int before = store_chip_;
+    switch (key)
+    {
+    case Key::left:
+        store_chip_ = StepChip(store_chip_, -1);
+        break;
+    case Key::right:
+        store_chip_ = StepChip(store_chip_, 1);
+        break;
+    case Key::down:
+        store_chip_ = -1;
+        break;
+    case Key::circle:
+        store_search_stop_ = true;
+        store_chip_ = -1;
+        open(Screen::home, false);
+        return;
+    case Key::cross:
+        activate_store_chip();
+        return;
+    default:
+        return;
+    }
+    if (store_chip_ != before)
+        cue(Cue::focus);
+}
+
+void Launcher::activate_store_chip()
+{
+    switch (store_chip_)
+    {
+    case chip_search:
+        open_store_search();
+        return;
+    case chip_source:
+    {
+        std::vector<std::string> values = store::SourceNames(store_titles_);
+        values.insert(values.begin(), std::string{});
+        store_query_.source = NextOf(values, store_query_.source);
+        break;
+    }
+    case chip_format:
+    {
+        const std::vector<std::string> values = {std::string{}, "NSP", "XCI"};
+        store_query_.format = NextOf(values, store_query_.format);
+        break;
+    }
+    case chip_kind:
+        store_query_.updates_only = !store_query_.updates_only;
+        break;
+    case chip_state:
+    {
+        const std::vector<store::StateFilter> values = {
+            store::StateFilter::any, store::StateFilter::available, store::StateFilter::installed,
+            store::StateFilter::update_available};
+        store_query_.state = NextOf(values, store_query_.state);
+        break;
+    }
+    default:
+        return;
+    }
+    refresh_store_shown();
+    cue(Cue::select);
+}
+
+void Launcher::open_store_search()
+{
+    if (store_search_.valid() && store_search_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+        return;
+    const std::string title = tr("Search by name or title ID");
+    const std::string initial = store_query_.text;
+    store_search_stop_ = false;
+    try
+    {
+        store_search_ = std::async(std::launch::async, [this, title, initial]
+                                   { return services_.edit_store_search(title, initial, store_search_stop_); });
+    }
+    catch (const std::exception &)
+    {
+        say(tr("The keyboard could not be opened."), true);
+        cue(Cue::error);
+    }
+}
+
+void Launcher::update_store_search()
+{
+    if (!store_search_.valid() || store_search_.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+        return;
+    std::optional<std::string> answer;
+    try
+    {
+        answer = store_search_.get();
+    }
+    catch (const std::exception &)
+    {
+        say(tr("The keyboard could not be opened."), true);
+        cue(Cue::error);
+        return;
+    }
+    if (!answer || store_search_stop_ || screen_ != Screen::store)
+        return;
+    store_query_.text = *answer;
+    refresh_store_shown();
+}
+
+std::string Launcher::store_chip_label(int chip) const
+{
+    switch (chip)
+    {
+    case chip_search:
+        return store_query_.text.empty() ? std::string{tr("Search")}
+                                         : fill(tr("Search: {0}"), {store_query_.text});
+    case chip_source:
+        return fill(tr("Source: {0}"), {store_query_.source.empty() ? std::string{tr("Any")} : store_query_.source});
+    case chip_format:
+        return fill(tr("Format: {0}"), {store_query_.format.empty() ? std::string{tr("Any")} : store_query_.format});
+    case chip_kind:
+        return fill(tr("Kind: {0}"), {store_query_.updates_only ? std::string{tr("Update")} : std::string{tr("Any")}});
+    case chip_state:
+        switch (store_query_.state)
+        {
+        case store::StateFilter::available:
+            return fill(tr("State: {0}"), {tr("Available")});
+        case store::StateFilter::installed:
+            return fill(tr("State: {0}"), {tr("Installed")});
+        case store::StateFilter::update_available:
+            return fill(tr("State: {0}"), {tr("Update available")});
+        case store::StateFilter::any:
+            break;
+        }
+        return fill(tr("State: {0}"), {tr("Any")});
+    default:
+        return {};
+    }
+}
+
+void Launcher::draw_store_chips(Canvas &c)
+{
+    gfx::DrawList &list = c.list;
+    float x = kLeft;
+    for (int chip = 0; chip < chip_count; ++chip)
+    {
+        if (!ChipOn(chip))
+            continue;
+        const bool focused = store_chip_ == chip;
+        list.rounded_rect({x, kChipTop, kChipWidth, kChipHeight}, 14.0f,
+                          focused ? th().accent_pale : th().row);
+        text_shrink(c, store_chip_label(chip), x + kChipWidth * 0.5f,
+                    baseline(kChipTop + 12.0f, 30.0f, th().size_small), th().size_small,
+                    focused ? th().on_accent : th().text, kChipWidth - 24.0f, Align::center);
+        x += kChipWidth + kChipGap;
+    }
+}
+
 void Launcher::draw_store(Canvas &c)
 {
     gfx::DrawList &list = c.list;
     draw_frame(c, tr("Store"), tr("Select a game to begin"));
+    if (store_search() || store_filters())
+        draw_store_chips(c);
+
+    if (store_empty() && store_no_source_)
+    {
+        text(c, tr("No download source is set up yet."), 960.0f, baseline(440.0f, 30.0f, th().size_text),
+             th().size_text, th().body, Align::center);
+        text(c, tr("Settings > Downloads"), 960.0f, baseline(496.0f, 30.0f, th().size_text), th().size_text,
+             th().accent, Align::center);
+        return;
+    }
+    if (store_empty() && store_shown_.empty())
+    {
+        text(c, tr("No title matches. Change the search or a filter."), 960.0f,
+             baseline(440.0f, 30.0f, th().size_text), th().size_text, th().body, Align::center);
+        return;
+    }
 
     // The rows that hold the focused tile stay on the screen.
     const int focus_row = store_focus_ / kColumns;
     const int first_row = std::max(0, focus_row - (kRows - 1));
-    for (int i = 0; i < static_cast<int>(store_titles_.size()); ++i)
+    for (int i = 0; i < static_cast<int>(store_shown_.size()); ++i)
     {
         const int row = i / kColumns - first_row;
         if (row < 0 || row >= kRows)
             continue;
-        const store::Title &title = store_titles_[static_cast<std::size_t>(i)];
+        const store::Title &title = store_titles_[store_shown_[static_cast<std::size_t>(i)]];
         const float x = kLeft + static_cast<float>(i % kColumns) * (kTile + kGap);
         const float y = kTop + static_cast<float>(row) * kPitch;
         const Rect art{x, y, kTile, kTile};
-        if (i == store_focus_)
+        if (store_chip_ < 0 && i == store_focus_)
             list.rounded_rect({x - 6.0f, y - 6.0f, kTile + 12.0f, kTile + 12.0f}, 18.0f, th().accent);
         cover(c, title.cover, art, 14.0f);
         text_shrink(c, title.name, x + kTile * 0.5f, baseline(y + kTile + 8.0f, 36.0f, th().size_small),

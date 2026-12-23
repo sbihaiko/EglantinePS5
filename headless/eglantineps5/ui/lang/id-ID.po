@@ -2501,3 +2501,55 @@ msgstr "Ditambahkan ke unduhan. Unduhan menampilkan antrean."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Aktif"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Semua"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Tersedia"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Format: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Jenis: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Belum ada sumber unduhan yang diatur."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Tidak ada judul yang cocok. Ubah pencarian atau filter."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Cari"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Cari dengan nama atau ID judul"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Pencarian: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Pengaturan > Unduhan"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Sumber: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Status: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Pembaruan"

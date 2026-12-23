@@ -2593,3 +2593,55 @@ msgstr "Añadido a las descargas. Descargas muestra la cola."
 #: pe/ui/remote.cpp
 msgid "Active"
 msgstr "Activos"
+
+#: pe/ui/store.cpp
+msgid "Any"
+msgstr "Cualquiera"
+
+#: pe/ui/store.cpp
+msgid "Available"
+msgstr "Disponible"
+
+#: pe/ui/store.cpp
+msgid "Format: {0}"
+msgstr "Formato: {0}"
+
+#: pe/ui/store.cpp
+msgid "Kind: {0}"
+msgstr "Tipo: {0}"
+
+#: pe/ui/store.cpp
+msgid "No download source is set up yet."
+msgstr "Todavía no hay ninguna fuente de descarga configurada."
+
+#: pe/ui/store.cpp
+msgid "No title matches. Change the search or a filter."
+msgstr "Ningún título coincide. Cambia la búsqueda o un filtro."
+
+#: pe/ui/store.cpp
+msgid "Search"
+msgstr "Buscar"
+
+#: pe/ui/store.cpp
+msgid "Search by name or title ID"
+msgstr "Buscar por nombre o ID de título"
+
+#: pe/ui/store.cpp
+msgid "Search: {0}"
+msgstr "Búsqueda: {0}"
+
+#: pe/ui/store.cpp
+msgid "Settings > Downloads"
+msgstr "Configuración > Descargas"
+
+#: pe/ui/store.cpp
+msgid "Source: {0}"
+msgstr "Fuente: {0}"
+
+#: pe/ui/store.cpp
+msgid "State: {0}"
+msgstr "Estado: {0}"
+
+#: pe/ui/store.cpp
+msgid "Update"
+msgstr "Actualización"
