@@ -105,6 +105,14 @@ msgstr "Passe das Wichtigste an, ohne deine Bibliothek zu verlassen."
 msgid "All credit for the Eglantine emulator goes to its developers and contributors."
 msgstr "Alle Anerkennung für den Eglantine-Emulator gebührt seinen Entwicklern und Mitwirkenden."
 
+#: pe/ui/store.cpp
+msgid "Already in the downloads."
+msgstr "Ist bereits in den Downloads."
+
+#: pe/ui/store.cpp
+msgid "Already on the console."
+msgstr "Ist bereits auf der Konsole."
+
 #: settings_store.h
 msgid "AMD FSR"
 msgstr "AMD FSR"
@@ -438,6 +446,10 @@ msgstr "Standardordner"
 #: pe/ui/browse.cpp
 msgid "Default folder saved. Reopen EglantinePS5 to use it."
 msgstr "Standardordner gespeichert. Starte EglantinePS5 neu, um ihn zu verwenden."
+
+#: pe/ui/store.cpp
+msgid "Default source: {0}"
+msgstr "Standardquelle: {0}"
 
 #: pe/ui/library.cpp
 msgid "Delete"
@@ -2147,6 +2159,10 @@ msgstr "Update bereit"
 #: eden_services.cpp, host/fake_services.cpp
 msgid "Update {0}"
 msgstr "Update {0}"
+
+#: pe/ui/store.cpp
+msgid "UPDATES AND DLC"
+msgstr "UPDATES UND DLC"
 
 #: pe/ui/browse.cpp
 msgid "UPDATES, DLC"

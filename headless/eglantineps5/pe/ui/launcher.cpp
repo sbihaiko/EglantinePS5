@@ -287,6 +287,8 @@ void Launcher::press(Key key)
         return;
     case Screen::downloads:
         return press_downloads(key);
+    case Screen::store_title:
+        return press_store_title(key);
     }
 }
 
@@ -455,6 +457,8 @@ void Launcher::draw_screen(Canvas &c, Screen screen)
         return draw_about(c);
     case Screen::downloads:
         return draw_downloads(c);
+    case Screen::store_title:
+        return draw_store_title(c);
     }
 }
 
