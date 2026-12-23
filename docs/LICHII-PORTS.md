@@ -99,3 +99,14 @@ Bananza Ingot Isle gate, FPS per run:
   replay, because its switch was not read.
 - `EDEN_NX2_FAST_DRAW_VERIFY=1` sends every draw down the full path, so it disables both features;
   verify them with their own variables only.
+
+## Device run coalescing (#281, SPEC 261)
+
+Ports Lichii commit e485163bb3 (zortos293/Lichii nx2, PR 3595) into the MemoryManager.
+
+- **EDEN_NX2_PORT_MEM_RUNS=1** (off by default). Reads, writes, flushes, dirty checks and
+  invalidations walk contiguous device runs. The rasterizer gets one call per run instead of one call
+  per mapped page. A run ends at an unmapped or reserved page, and at a device address that does not
+  continue the previous run, so aliased mappings do not merge.
+- Off, every function takes the per-page path it took before the port.
+- No speed claim. Issue #267 decides keep or drop from the #262 baseline.
