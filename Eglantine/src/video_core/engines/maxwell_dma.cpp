@@ -50,14 +50,13 @@ std::optional<DMA::RemapKind> MaxwellDMA::RotationOf(const RemapConst& remap) no
         remap.component_size_minus_one.Value() != 0) {
         return std::nullopt;
     }
-    const auto is = [&remap](u32 i, RemapConst::Swizzle source) {
-        return remap.GetComponent(i) == source;
-    };
     using S = RemapConst::Swizzle;
-    if (is(0, S::SRC_W) && is(1, S::SRC_X) && is(2, S::SRC_Y) && is(3, S::SRC_Z)) {
+    const std::array<S, 4> dst{remap.dst_x.Value(), remap.dst_y.Value(), remap.dst_z.Value(),
+                               remap.dst_w.Value()};
+    if (dst == std::array<S, 4>{S::SRC_W, S::SRC_X, S::SRC_Y, S::SRC_Z}) {
         return DMA::RemapKind::RotateRight1;
     }
-    if (is(0, S::SRC_Y) && is(1, S::SRC_Z) && is(2, S::SRC_W) && is(3, S::SRC_X)) {
+    if (dst == std::array<S, 4>{S::SRC_Y, S::SRC_Z, S::SRC_W, S::SRC_X}) {
         return DMA::RemapKind::RotateLeft1;
     }
     return std::nullopt;
