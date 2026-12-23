@@ -98,6 +98,28 @@ inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
     return VideoCore::AstcLayerUploadBytesFor(env, Settings::CurrentProgramIsSwitch2());
 }
 
+/// (EglantinePS5) EDEN_UPLOAD_CHUNK_MIB=<MiB> (unset or 0: off), from 4 to 32: an image whose
+/// upload is larger than this goes in chunks of this much guest memory, not only one of 64 MiB
+/// or more in chunks of 32 MiB. On the console a staging buffer is one block of the pool the
+/// guest's memory shares, and a chunk no larger than a stream buffer region needs none. Returns
+/// the value in bytes, read once.
+[[nodiscard]] inline u64 UploadChunkSwitchBytes() {
+    static const u64 bytes = [] {
+        const char* const value = std::getenv("EDEN_UPLOAD_CHUNK_MIB");
+        const u64 mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
+        return mib == 0 ? 0ULL : (std::min<u64>)((std::max<u64>)(mib, 4), 32) << 20;
+    }();
+    return bytes;
+}
+
+/// (EglantinePS5) EDEN_SPARSE_LAYER_ROWS=1: a bound SparseLayers layer of 64 MiB or more uploads in
+/// rows of at most the EDEN_UPLOAD_CHUNK_MIB size, not in one staging buffer. Read once at
+/// construction of the cache.
+[[nodiscard]] inline bool SparseLayerRowsSwitch() {
+    const char* const value = std::getenv("EDEN_SPARSE_LAYER_ROWS");
+    return value != nullptr && value[0] == '1';
+}
+
 using Tegra::Texture::TICEntry;
 using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::GetFormatType;
@@ -113,6 +135,7 @@ TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManag
     debug_stats = std::getenv("EDEN_NX2_TC_LOG") != nullptr &&
                   (std::getenv("EDEN_NX2_TC_SHAPES") != nullptr ||
                    Common::Log::IsLevelEnabled(Common::Log::Class::HW_GPU, Common::Log::Level::Debug));
+    sparse_layer_rows = SparseLayerRowsSwitch();
 
     // Configure null sampler
     TSCEntry sampler_descriptor{};
@@ -5304,31 +5327,29 @@ template <class P>
 bool TextureCache<P>::UploadInChunks(Image& image) {
     // A whole upload of a very large image needs a staging buffer of its full size (rounded up to
     // a power of two: 1 GiB for 600 MiB of data), which can fail when memory is tight.
-    // (EglantinePS5) EDEN_UPLOAD_CHUNK_MIB=<MiB> (unset or 0: off), from 4 to 32: an image whose
-    // upload is larger than this goes in chunks of this much guest memory, not only one of 64 MiB
-    // or more in chunks of 32 MiB. On the console a staging buffer is one block of the pool the
-    // guest's memory shares, and a chunk no larger than a stream buffer region needs none. The
-    // images are the same ones (the exclusions below stay), uploaded by the same row plan.
-    static const u64 switch_chunk_size = []() -> u64 {
-        const char* const value = std::getenv("EDEN_UPLOAD_CHUNK_MIB");
-        const u64 mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
-        return mib == 0 ? 0ULL : (std::min<u64>)((std::max<u64>)(mib, 4), 32) << 20;
-    }();
+    // The images are the same ones with EDEN_UPLOAD_CHUNK_MIB (the exclusions below stay).
+    const u64 switch_chunk_size = UploadChunkSwitchBytes();
     const u64 min_size = switch_chunk_size != 0 ? switch_chunk_size + 1 : 64_MiB;
-    const u64 chunk_size = switch_chunk_size != 0 ? switch_chunk_size : 32_MiB;
     constexpr ImageFlagBits excluded = ImageFlagBits::Sparse | ImageFlagBits::Converted |
                                        ImageFlagBits::AcceleratedUpload | ImageFlagBits::Unbacked |
                                        ImageFlagBits::TrimmedLevels;
     if (True(image.flags & excluded) || image.info.type != ImageType::e2D ||
-        MapSizeBytes(image) < min_size) {
+        MapSizeBytes(image) < min_size || !UploadRows(image, 0, image.guest_size_bytes)) {
         return false;
     }
-    for (u64 offset = 0; offset < image.guest_size_bytes; offset += chunk_size) {
-        const std::array range{
-            std::pair<u64, u64>{offset, std::min<u64>(offset + chunk_size, image.guest_size_bytes)}};
+    runtime.InsertUploadMemoryBarrier();
+    return true;
+}
+
+template <class P>
+bool TextureCache<P>::UploadRows(Image& image, u64 begin, u64 end) {
+    const u64 switch_chunk_size = UploadChunkSwitchBytes();
+    const u64 chunk_size = switch_chunk_size != 0 ? switch_chunk_size : 32_MiB;
+    for (u64 offset = begin; offset < end; offset += chunk_size) {
+        const std::array range{std::pair<u64, u64>{offset, std::min<u64>(offset + chunk_size, end)}};
         const auto plan = PlanUnswizzleImageRows(image.gpu_addr, image.info, range);
         if (!plan.layout_valid) {
-            if (offset == 0) {
+            if (offset == begin) {
                 return false; // layout not handled: one staging buffer after all
             }
             continue;
@@ -5348,7 +5369,6 @@ bool TextureCache<P>::UploadInChunks(Image& image) {
         ExecuteUnswizzlePlan(*gpu_memory, plan, staging.mapped_span);
         image.UploadMemory(staging, plan.copies);
     }
-    runtime.InsertUploadMemoryBarrier();
     return true;
 }
 
@@ -5645,6 +5665,21 @@ void TextureCache<P>::UploadLayers(Image& image, std::span<const u32> layers) {
                 host_info.resources.levels -= static_cast<s32>(first_level);
             }
             const size_t layer_size = CalculateUnswizzledSizeBytes(host_info);
+            // Refresh sparse layers insert the upload barrier after this call.
+            if (sparse_layer_rows && layers.size() == 1 && layer_size >= 64_MiB && !compact &&
+                True(image.flags & ImageFlagBits::SparseLayers) &&
+                False(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::Converted |
+                                     ImageFlagBits::TrimmedLevels)) &&
+                upload_stride == CalculateLayerStride(image.info)) {
+                const u64 begin = u64{layers.front()} * upload_stride;
+                runtime.TransitionImageLayout(image);
+                if (UploadRows(image, begin, begin + upload_stride)) {
+                    ++images_uploaded;
+                    uploaded_bytes += upload_stride;
+                    ++layer_uploads;
+                    return;
+                }
+            }
             auto staging = runtime.UploadStagingBuffer(layer_size * layers.size());
             std::vector<BufferImageCopy> copies;
             for (size_t i = 0; i < layers.size(); ++i) {

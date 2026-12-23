@@ -124,6 +124,7 @@ struct TestRuntime {
             // As staging that could not be had.
             throw std::bad_alloc{};
         }
+        staging_requests.push_back(size);
         staging.resize(size);
         return {staging};
     }
@@ -201,6 +202,11 @@ struct TestRuntime {
         FAIL("Unexpected image conversion");
     }
     std::vector<u8> staging;
+    /// The size of every staging buffer requested, in order.
+    std::vector<size_t> staging_requests;
+    /// Sees the staging buffer and copies of every CPU upload, when set.
+    std::function<void(std::span<const u8>, std::span<const VideoCommon::BufferImageCopy>)>
+        inspect_upload;
     u64 current_tick{1};
     u64 completed_tick{};
     u64 freed_staging_tick{};
@@ -249,6 +255,9 @@ struct TestImage : VideoCommon::ImageBase {
         }
         if (runtime == nullptr || !runtime->allow_cpu_uploads) {
             FAIL("Unexpected CPU decode upload");
+        }
+        if (runtime->inspect_upload) {
+            runtime->inspect_upload(map.mapped_span, copies);
         }
         runtime->uploaded_bytes.assign(map.mapped_span.begin(), map.mapped_span.end());
         if (True(flags & VideoCommon::ImageFlagBits::SparseTiles)) {
@@ -391,6 +400,16 @@ VideoCommon::ImageInfo MakeInfo() {
 namespace VideoCommon {
 
 struct TextureCacheTestAccess {
+    template <class C>
+    static void SetSparseLayerRows(C& cache, bool on) {
+        cache.sparse_layer_rows = on;
+    }
+
+    template <class C, class I>
+    static void UploadLayer(C& cache, I& image, u32 layer) {
+        cache.UploadLayers(image, std::array{layer});
+    }
+
     template <class C>
     static constexpr auto FirstRecycledCase() {
         return C::RecycledCase::StaleSkip;
@@ -981,6 +1000,84 @@ TEST_CASE("A plain texture array uploads only the layers that are dirty",
     CHECK_FALSE(uploads_by_layer(image));
     image.guest_size_bytes = 64 * 1024 * 1024;
     CHECK(uploads_by_layer(image));
+}
+
+TEST_CASE("A large bound BC6H layer uploads in bounded rows without changing its mip chain",
+          "[video_core][texture_cache][sparse_layer_rows]") {
+    using VideoCommon::ImageFlagBits;
+    constexpr size_t max_staging = 32U << 20;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    constexpr u32 layer = 0;
+    auto info = MakeInfo();
+    info.format = VideoCore::Surface::PixelFormat::BC6H_UFLOAT;
+    info.size = {8192, 8192, 1};
+    info.block = {0, 3, 0};
+    info.tile_width_spacing = 4;
+    info.is_sparse = true;
+    info.native_tiling = true;
+    info.resources = {12, 1};
+    info.layer_stride = CalculateLayerStride(info);
+    const u64 stride = info.layer_stride;
+    REQUIRE(stride == 0x5560000);
+    Fixture f{stride, stride};
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    for (u64 i = 0; i + sizeof(u32) <= stride; i += sizeof(u32)) {
+        const u32 word = static_cast<u32>(i / sizeof(u32)) * 0x9e3779b9U;
+        std::memcpy(f.bytes + i, &word, sizeof(word));
+    }
+    const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+    auto& image = Access::Image(cache, id);
+    image.flags |= ImageFlagBits::SparseLayers;
+
+    std::vector<u8> reference;
+    f.runtime.inspect_upload = [&](std::span<const u8> bytes, auto copies) {
+        reference.assign(bytes.begin(), bytes.end());
+        REQUIRE(copies.size() == info.resources.levels);
+    };
+    Access::UploadLayer(cache, image, layer);
+    REQUIRE(reference.size() == 89478480);
+    REQUIRE(f.runtime.staging_requests == std::vector<size_t>{reference.size()});
+
+    Access::SetSparseLayerRows(cache, true);
+    f.runtime.staging_requests.clear();
+    size_t consumed = 0;
+    s32 level = 0;
+    u32 y = 0;
+    f.runtime.inspect_upload = [&](std::span<const u8> bytes, auto copies) {
+        REQUIRE(bytes.size() <= max_staging);
+        for (const auto& copy : copies) {
+            REQUIRE(copy.image_subresource.base_layer == static_cast<s32>(layer));
+            REQUIRE(copy.image_subresource.num_layers == 1);
+            REQUIRE(copy.image_subresource.base_level == level);
+            REQUIRE(level < static_cast<s32>(info.resources.levels));
+            const u32 width = info.size.width >> level;
+            const u32 height = info.size.height >> level;
+            REQUIRE(copy.image_offset.x == 0);
+            REQUIRE(copy.image_offset.y == static_cast<s32>(y));
+            REQUIRE(copy.image_extent.width == width);
+            const size_t row_bytes = (width / 4) * 16;
+            for (u32 row = 0; row < copy.image_extent.height / 4; ++row) {
+                const size_t offset = copy.buffer_offset + row * (copy.buffer_row_length / 4) * 16;
+                REQUIRE(offset + row_bytes <= bytes.size());
+                REQUIRE(consumed + row_bytes <= reference.size());
+                REQUIRE(std::memcmp(bytes.data() + offset, reference.data() + consumed,
+                                    row_bytes) == 0);
+                consumed += row_bytes;
+            }
+            y += copy.image_extent.height;
+            if (y == height) {
+                y = 0;
+                ++level;
+            }
+        }
+    };
+    Access::UploadLayer(cache, image, layer);
+    REQUIRE_FALSE(f.runtime.staging_requests.empty());
+    CHECK(*std::ranges::max_element(f.runtime.staging_requests) <= max_staging);
+    CHECK(level == static_cast<s32>(info.resources.levels));
+    CHECK(consumed == reference.size());
 }
 
 TEST_CASE("Async image downloads and the delete tick both hold the image alive",

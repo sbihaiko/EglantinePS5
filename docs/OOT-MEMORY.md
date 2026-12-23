@@ -244,6 +244,16 @@ measured on the console yet. None changes what is drawn: the same bytes reach th
   to staging buffers, so the memory saved can come back there. The volume streamed per frame is
   not measured.
 
+`EDEN_SPARSE_LAYER_ROWS=1` (default off; any other value is off). It is read once when the texture
+cache is built. A bound sparse layer of 64 MiB or more, uploaded alone by `TextureCache::UploadLayers`,
+goes through `TextureCache::UploadRows` in bounded rows of 32 MiB of guest memory, or in chunks of
+the `EDEN_UPLOAD_CHUNK_MIB` value when that switch is set. Each row run ends in its own staging
+upload, and the refresh site (`RefreshSparseLayers`) still inserts the one upload barrier after the
+layer. The mip chain and the bytes that reach the image do not change. The eligible layers are
+those of a sparse-layers image that is not sparse, converted or trimmed, and whose layout the row
+plan accepts. Other layers keep the single-buffer path. Not measured on the console; no speed gain is
+claimed. The keep-or-drop decision waits for the baseline of #262, in #267.
+
 Four more switches (2026-12-08, round 2). Each is off by default. None is compiled or run on the
 console yet; no gain is measured.
 

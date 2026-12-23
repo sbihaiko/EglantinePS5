@@ -336,6 +336,10 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     /// Splits large 2D image uploads into smaller chunks, avoiding multi-hundred MiB staging buffers.
     bool UploadInChunks(Image& image);
 
+    /// Uploads the guest bytes [begin, end) of the image in rows, one staging buffer per chunk. False
+    /// when the layout of the first chunk is not handled, before any staging buffer is requested.
+    bool UploadRows(Image& image, u64 begin, u64 end);
+
     /// Large layered images whose refresh can upload only the layers written since the last one.
     [[nodiscard]] static bool UploadsByLayer(const ImageBase& image) noexcept;
 
@@ -1300,6 +1304,8 @@ private:
     Common::ScratchBuffer<u8> swizzle_data_buffer;
     Common::ScratchBuffer<u8> unswizzle_data_buffer;
     u64 host_oom_retry_frame{};
+    /// EDEN_SPARSE_LAYER_ROWS, read at construction: a large bound sparse layer uploads in rows.
+    bool sparse_layer_rows{};
     u64 host_oom_failures{};
     std::chrono::steady_clock::time_point host_oom_log_time{};
     /// What the last CPU upload spent touching, reading and untiling guest memory, for
