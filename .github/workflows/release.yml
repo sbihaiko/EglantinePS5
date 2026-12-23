@@ -159,7 +159,6 @@ jobs:
           python3 -B tools/check-ps5-sysmix-ready.py
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-sheet-fetch.py
-          python3 -B tools/check-igdb-facts.py
 
       # A pull request's artifact is named by its number and its own commit (github.sha is a
       # temporary merge commit there); the version in param.json stays the release's.
@@ -447,10 +446,9 @@ jobs:
       # The scanner-off switch, the refusal fit with its spare blocks (#145), the fault handler's
       # last-resort reclaim (#197), the PS5 sysmix readiness switch (#172), the Switch 2 mesh
       # fallback default (#178), the SMB share catalog (#180), the tile filter HTTPS CSV fetch
-      # (#204) and the loading scene texture render check (#218), and the AudioOut window counters
-      # (#244): standalone host checks of the pure headers, the service switches, the shaders, the
-      # Mac share script and the example catalog, so they run before the build.
-      - name: Check the scanner-off switch, the refusal fit, the fault reclaim, PS5 sysmix readiness, the mesh fallback, the tile filter fetch, the loading texture, the SMB share and the AudioOut window
+      # (#204) and the AudioOut window counters (#244): standalone host checks of the pure headers,
+      # the service switches, the Mac share script and the example catalog, so they run before the build.
+      - name: Check the scanner-off switch, the refusal fit, the fault reclaim, PS5 sysmix readiness, the mesh fallback, the tile filter fetch, the SMB share and the AudioOut window
         run: |
           python3 -B tools/check-scanner-off.py
           python3 -B tools/check-refusal-fit.py
@@ -459,12 +457,8 @@ jobs:
           python3 -B tools/check-audio-window.py
           python3 -B tools/check-switch2-mesh-fallback.py
           python3 -B tools/check-sheet-fetch.py
-          python3 -B tools/check-igdb-facts.py
-          python3 -B tools/check-loading-texture.py
-          python3 -B tools/check-loading-card.py
           python3 -B tools/check-smb-share.py
           python3 -B tools/test_start_samba_share.py
-          python3 -B tools/test_igdb_fetch.py
           python3 -B tools/test_tile_filter_inspect.py
 
       # The same source tree `make test` builds (tools/build-headless-host.sh): the emulator
@@ -528,7 +522,7 @@ jobs:
           "$RUNNER_TEMP/build-host/bin/video_core_tests"
 
       - name: Run the tools Python tests
-        run: python3 -m unittest tools/test_deps_seed.py tools/test_tile_filter_inspect.py tools/test_fetch_tzdb.py tools/test_igdb_fetch.py tools/test_primary_user_probe_payload.py tools/test_tile_filter_autoload.py
+        run: python3 -m unittest tools/test_deps_seed.py tools/test_tile_filter_inspect.py tools/test_fetch_tzdb.py tools/test_primary_user_probe_payload.py tools/test_tile_filter_autoload.py
 
       # The posted map half of issue #61 exists only with the two switches GpuSplit::MaybeStart
       # reads once at start (nx2_map_consume.cpp); the case skips without them. Run its tag again

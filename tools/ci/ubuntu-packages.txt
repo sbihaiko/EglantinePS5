@@ -23,5 +23,3 @@ llvm-21-dev libclang-21-dev libclang-cpp21-dev libclc-21 libclc-21-dev libllvmsp
 spirv-tools-dev spirv-headers libexpat1-dev zlib1g-dev
 # X11 and Wayland headers: Eden's vulkan_common/vulkan.h enables both Vulkan platforms on Linux
 libx11-dev libwayland-dev
-# Offscreen OpenGL (Mesa surfaceless EGL) for the loading scene render harness (tools/loading-harness.sh)
-libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri

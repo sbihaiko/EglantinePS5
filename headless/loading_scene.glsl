@@ -1,30 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The screen shown while a game loads: a progress bar and the steps of the start, drawn in this
-// shader, over the per-game card texture when the backend binds one (has_backdrop). Shared by
-// both graphics backends, which add their own #version line, loading_text.glsl before this file,
-// and a main().
+// The screen shown while a game loads: a progress bar and the steps of the start, drawn entirely
+// in this shader (no textures). Shared by both graphics backends, which add their own #version
+// line, loading_text.glsl before this file, and a main().
 //
-//   vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
-//                      sampler2D backdrop, bool has_backdrop, float fade_in, float settle)
+//   vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24])
 //
 // pixel has its origin at the bottom left; seconds counts from the start of loading. With 1000
-// added to it nothing on the screen moves (Settings > Accessibility, reduced motion). fade_in is
-// the seconds the screen takes to arrive from black; settle lifts the backdrop card by that many
-// pixels at the start and lets it settle to rest (loading_fade.h, EDEN_LOADING_FADE).
+// added to it nothing on the screen moves (Settings > Accessibility, reduced motion).
 // state comes from hud.h (Loading::State): the step the start is at (1 to 4, 0 before the first),
 // the progress in thousandths, the shaders built and their total, and the seconds the step has
-// lasted. state[5] is 1 for the one-line status (EDEN_LOADING_STATUS): the active step on a line
-// with "ETAPA n DE 4", and the bar with its glow and its figures below it. With has_backdrop the
-// scene samples backdrop behind the progress drawing; without it the shader draws its own backdrop.
+// lasted.
 
 const vec3 kLime = vec3(0.89, 0.23, 0.38);  // the rose's petal-tip pink
 const vec3 kGreen = vec3(0.48, 0.12, 0.24); // deep rose
 const int kLineBrand = 0; // then the four steps: kLine[step]
 const int kLineLoading = 5;
 const int kLineSeconds = 6;
-const int kLineStatus = 7; // then the one-line status's four steps: kLineStatus + step - 1
-const int kLineEtapa = 11;
-const int kLineDe = 12;
 // The inks of the lettering; from kInkLime on they are lime, before it white.
 const int kInkBrand = 0, kInkDone = 1, kInkNow = 2, kInkLater = 3, kInkWord = 4, kInkFigure = 5, kInkLime = 6,
           kInkLimeDim = 7;
@@ -137,10 +128,7 @@ float pill(vec2 pixel, vec2 from, vec2 to, float radius)
     return clamp(radius - length(pixel - vec2(along, a.y)) + 0.5, 0.0, 1.0);
 }
 
-// backdrop holds the per-game card when has_backdrop is true (its row 0 is the top of the
-// picture); otherwise the shader draws its own backdrop.
-vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
-                   sampler2D backdrop, bool has_backdrop, float fade_in, float settle)
+vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24])
 {
     bool calm = seconds >= 1000.0;
     if (calm)
@@ -152,50 +140,17 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
     float right = size.x - 120.0 * unit;
     vec2 uv = pixel / size;
     Pick pick = Pick(-1, 0, vec2(0.0), 1.0);
-    bool one_line = state[5] != 0u;
 
-    // ---- the backdrop: the card when one is bound, else near black, a little lighter towards
-    // the top, lit faintly from the bar ----
-    vec3 color;
-    if (has_backdrop)
-        color = texture(backdrop, vec2(uv.x, 1.0 - uv.y + settle / size.y)).rgb;
-    else
-    {
-        color = mix(vec3(0.012, 0.015, 0.020), vec3(0.030, 0.038, 0.050), smoothstep(0.0, 1.0, uv.y));
-        vec2 glow_from = (pixel - vec2(mix(left, right, progress), 168.0 * unit)) / (size.y * vec2(1.6, 0.9));
-        color += kLime * 0.030 * exp(-dot(glow_from, glow_from) * 6.0);
-        color *= 1.0 - 0.35 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.0, 1.15)));
-    }
+    // ---- the backdrop: near black, a little lighter towards the top, lit faintly from the bar ----
+    vec3 color = mix(vec3(0.012, 0.015, 0.020), vec3(0.030, 0.038, 0.050), smoothstep(0.0, 1.0, uv.y));
+    vec2 glow_from = (pixel - vec2(mix(left, right, progress), 168.0 * unit)) / (size.y * vec2(1.6, 0.9));
+    color += kLime * 0.030 * exp(-dot(glow_from, glow_from) * 6.0);
+    color *= 1.0 - 0.35 * smoothstep(0.45, 1.05, length((uv - 0.5) * vec2(1.0, 1.15)));
 
     // ---- the name, top left ----
     pick_line(pick, kLineBrand, kInkBrand, pixel, vec2(left, size.y - 132.0 * unit), 15.0 * unit, 0.34);
 
-    // ---- the one-line status: a ring, the active step and "ETAPA n DE 4" ----
-    if (one_line)
-    {
-        int current_step = max(step, 1);
-        float row = 262.0 * unit;
-        float step_cap = 22.0 * unit;
-        float etapa_cap = 17.0 * unit;
-        vec2 centre = vec2(left + 11.0 * unit, row + 11.0 * unit);
-        float away = length(pixel - centre);
-        float ring = clamp(1.6 * unit - abs(away - 10.0 * unit) + 0.5, 0.0, 1.0);
-        float dot_cover = clamp(5.0 * unit - away + 0.5, 0.0, 1.0);
-        float breath = calm ? 1.0 : 0.82 + 0.18 * sin(seconds * 3.2);
-        color = mix(color, kLime, max(ring, dot_cover * breath));
-        float step_at = left + 50.0 * unit;
-        pick_line(pick, kLineStatus + current_step - 1, kInkNow, pixel, vec2(step_at, row), step_cap, 0.16);
-        float etapa_at = step_at + line_width(kLineStatus + current_step - 1, step_cap, 0.16) + 30.0 * unit;
-        pick_line(pick, kLineEtapa, kInkWord, pixel, vec2(etapa_at, row), etapa_cap, 0.16);
-        float number_at = etapa_at + line_width(kLineEtapa, etapa_cap, 0.16) + 10.0 * unit;
-        pick_glyph(pick, kDigit + current_step, kInkWord, pixel, vec2(number_at, row), etapa_cap, 0.16);
-        float de_at = number_at + pen_step(kDigit + current_step, etapa_cap, 0.16) + 10.0 * unit;
-        pick_line(pick, kLineDe, kInkWord, pixel, vec2(de_at, row), etapa_cap, 0.16);
-        float total_at = de_at + line_width(kLineDe, etapa_cap, 0.16) + 10.0 * unit;
-        pick_glyph(pick, kDigit + 4, kInkWord, pixel, vec2(total_at, row), etapa_cap, 0.16);
-    }
     // ---- the steps, one under the other ----
-    if (!one_line)
     for (int i = 1; i <= 4; ++i)
     {
         float y = (486.0 - float(i - 1) * 58.0) * unit;
@@ -225,57 +180,35 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
     // ---- above the bar: the word on the left, the figure on the right ----
     float baseline = 196.0 * unit;
     float small = 15.0 * unit;
-    if (one_line)
+    pick_line(pick, kLineLoading, kInkWord, pixel, vec2(left, baseline), small, 0.34);
+    float percent_step = pen_step(kPercent, 34.0 * unit, 0.04);
+    if (pixel.y > baseline - 14.0 * unit && pixel.y < baseline + 48.0 * unit)
+        pick_glyph(pick, kPercent, kInkFigure, pixel, vec2(right - percent_step, baseline), 34.0 * unit, 0.04);
+    pick_number(pick, uint(progress * 100.0 + 0.001), kInkFigure, pixel, vec2(right - percent_step, baseline),
+                34.0 * unit, 0.04);
+    // Beside the word: the shaders built of their total, or the seconds a slow step has lasted.
+    float detail_at = left + line_width(kLineLoading, small, 0.34) + 26.0 * unit;
+    if (step == 3 && state[3] > 0u)
     {
-        float figure = 31.0 * unit;
-        float detail_cap = 17.0 * unit;
-        float percent_at = right - pen_step(kPercent, figure, 0.04);
-        if (pixel.y > baseline - 14.0 * unit && pixel.y < baseline + 40.0 * unit)
-            pick_glyph(pick, kPercent, kInkFigure, pixel, vec2(percent_at, baseline), figure, 0.04);
-        pick_number(pick, uint(progress * 100.0 + 0.001), kInkFigure, pixel, vec2(percent_at, baseline), figure, 0.04);
-        if (step == 3 && state[3] > 0u)
-        {
-            float total_at = percent_at - 28.0 * unit;
-            float slash_at = total_at - number_width(state[3], detail_cap, 0.10) - 8.0 * unit -
-                             pen_step(kSlash, detail_cap, 0.0);
-            pick_number(pick, state[3], kInkLimeDim, pixel, vec2(total_at, baseline), detail_cap, 0.10);
-            pick_glyph(pick, kSlash, kInkLimeDim, pixel, vec2(slash_at, baseline), detail_cap, 0.0);
-            pick_number(pick, state[2], kInkLime, pixel, vec2(slash_at - 8.0 * unit, baseline), detail_cap, 0.10);
-        }
+        float built_to = detail_at + number_width(state[2], small, 0.10);
+        float slash_at = built_to + 7.0 * unit;
+        float total_to = slash_at + pen_step(kSlash, small, 0.0) + 7.0 * unit + number_width(state[3], small, 0.10);
+        pick_number(pick, state[2], kInkLime, pixel, vec2(built_to, baseline), small, 0.10);
+        if (pixel.y > baseline - 0.4 * small && pixel.y < baseline + 1.4 * small)
+            pick_glyph(pick, kSlash, kInkLimeDim, pixel, vec2(slash_at, baseline), small, 0.0);
+        pick_number(pick, state[3], kInkLimeDim, pixel, vec2(total_to, baseline), small, 0.10);
     }
-    else
+    else if (state[4] >= 20u)
     {
-        pick_line(pick, kLineLoading, kInkWord, pixel, vec2(left, baseline), small, 0.34);
-        float percent_step = pen_step(kPercent, 34.0 * unit, 0.04);
-        if (pixel.y > baseline - 14.0 * unit && pixel.y < baseline + 48.0 * unit)
-            pick_glyph(pick, kPercent, kInkFigure, pixel, vec2(right - percent_step, baseline), 34.0 * unit, 0.04);
-        pick_number(pick, uint(progress * 100.0 + 0.001), kInkFigure, pixel, vec2(right - percent_step, baseline),
-                    34.0 * unit, 0.04);
-        // Beside the word: the shaders built of their total, or the seconds a slow step has lasted.
-        float detail_at = left + line_width(kLineLoading, small, 0.34) + 26.0 * unit;
-        if (step == 3 && state[3] > 0u)
-        {
-            float built_to = detail_at + number_width(state[2], small, 0.10);
-            float slash_at = built_to + 7.0 * unit;
-            float total_to = slash_at + pen_step(kSlash, small, 0.0) + 7.0 * unit + number_width(state[3], small, 0.10);
-            pick_number(pick, state[2], kInkLime, pixel, vec2(built_to, baseline), small, 0.10);
-            if (pixel.y > baseline - 0.4 * small && pixel.y < baseline + 1.4 * small)
-                pick_glyph(pick, kSlash, kInkLimeDim, pixel, vec2(slash_at, baseline), small, 0.0);
-            pick_number(pick, state[3], kInkLimeDim, pixel, vec2(total_to, baseline), small, 0.10);
-        }
-        else if (state[4] >= 20u)
-        {
-            float number_to = detail_at + number_width(state[4], small, 0.10);
-            pick_number(pick, state[4], kInkLime, pixel, vec2(number_to, baseline), small, 0.10);
-            pick_line(pick, kLineSeconds, kInkLime, pixel, vec2(number_to + 6.0 * unit, baseline), small, 0.0);
-        }
+        float number_to = detail_at + number_width(state[4], small, 0.10);
+        pick_number(pick, state[4], kInkLime, pixel, vec2(number_to, baseline), small, 0.10);
+        pick_line(pick, kLineSeconds, kInkLime, pixel, vec2(number_to + 6.0 * unit, baseline), small, 0.0);
     }
 
     // ---- the bar ----
-    float bar_top = (one_line ? 162.0 : 158.0) * unit;
     vec2 bar_from = vec2(left, 150.0 * unit);
-    vec2 bar_to = vec2(right, bar_top);
-    float radius = 0.5 * (bar_top - bar_from.y);
+    vec2 bar_to = vec2(right, 158.0 * unit);
+    float radius = 4.0 * unit;
     color = mix(color, vec3(1.0), 0.10 * pill(pixel, bar_from, bar_to, radius));
     float filled_to = mix(left + 2.0 * radius, right, progress);
     float fill = pill(pixel, bar_from, vec2(filled_to, bar_to.y), radius);
@@ -289,9 +222,9 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
     }
     color = mix(color, fill_color, fill);
     // The glow of the filled part, strongest at its end.
-    float under = exp(-abs(pixel.y - 0.5 * (bar_from.y + bar_top)) / ((one_line ? 14.0 : 9.0) * unit)) *
+    float under = exp(-abs(pixel.y - 154.0 * unit) / (9.0 * unit)) *
                   smoothstep(left - 20.0 * unit, left, pixel.x) * (1.0 - smoothstep(filled_to, filled_to + 26.0 * unit, pixel.x));
-    color += kLime * (one_line ? 0.22 : 0.10) * under * (0.35 + 0.65 * along) * (1.0 - fill);
+    color += kLime * 0.10 * under * (0.35 + 0.65 * along) * (1.0 - fill);
 
     // ---- the lettering: the one place the glyph table is read ----
     if (pick.glyph >= 0 && pick.st.x > -1.0 && pick.st.y > -1.0 && pick.st.x < float(kGlyphWidth) &&
@@ -311,7 +244,7 @@ vec3 loading_scene(vec2 pixel, vec2 size, float seconds, uint state[24],
     }
 
     // Arrive out of the dark; a little noise keeps the gradients from banding.
-    color *= smoothstep(0.0, fade_in, seconds);
+    color *= smoothstep(0.0, 0.5, seconds);
     color += (hash21(pixel + fract(seconds) * 61.0) - 0.5) / 255.0 * 1.4;
     return clamp(color, 0.0, 1.0);
 }

@@ -17,7 +17,6 @@
 #include "extracted_game.h"
 #include "env_file.h"
 #include "forwarder_tile.h"
-#include "igdb_facts.h"
 #include "library_overrides.h"
 #include "pe/core/strings.hpp"
 #include "radio_input.h"
@@ -589,18 +588,6 @@ std::optional<std::int64_t> EdenServices::ask_seed(std::int64_t current, const s
         throw std::runtime_error("The system keyboard is unavailable");
     if (answer.outcome != Eden::TextOutcome::accepted) return std::nullopt;
     return Eden::RngSeedFromText(Common::UTF16ToUTF8(answer.text));
-}
-
-bool EdenServices::game_facts(const std::string& cover, pe::ui::GameFacts* facts) {
-    if (!Eden::Igdb::Enabled() || cover.empty()) return false;
-    Eden::Igdb::Facts parsed;
-    if (!Eden::Igdb::ReadFacts(cover, &parsed)) return false;
-    facts->year = parsed.year > 0 ? std::to_string(parsed.year) : std::string();
-    facts->developer = parsed.developer;
-    facts->publisher = parsed.publisher;
-    for (const std::string& platform : parsed.platforms)
-        facts->platforms += (facts->platforms.empty() ? "" : ", ") + platform;
-    return true;
 }
 
 bool EdenServices::game_needs_prepare(const std::string& file) {

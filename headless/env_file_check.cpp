@@ -145,10 +145,8 @@ int main() {
     // A switch the app reads once per process cannot change for one game.
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_MEM_TRACE"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_ENV_NOTICE"));
-    assert(Eden::GameEnv::ReadOnceAtStart("EDEN_LOADING_TEXTURE"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_PS5_MIC"));
     assert(Eden::GameEnv::ReadOnceAtStart("EDEN_PS5_SYSMIX_READY"));
-    assert(Eden::GameEnv::ReadOnceAtStart("EDEN_STARTUP_FRAME_TRACE"));
     assert(!Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_TC_KEEP_GPU_DEPTH"));
     assert(!Eden::GameEnv::ReadOnceAtStart("EDEN_NX2_TC_GPU_DROP_WRITEBACK"));
     // A game's entries replace the env.txt values for its launch. When the launch ends, a switch

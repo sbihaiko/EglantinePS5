@@ -294,15 +294,6 @@ struct Recent
     std::string cover;
 };
 
-// A game's facts from the IGDB cache. A field the cache does not hold stays empty.
-struct GameFacts
-{
-    std::string year;
-    std::string developer;
-    std::string publisher;
-    std::string platforms;
-};
-
 // The home screen's content.
 struct Home
 {
@@ -843,8 +834,6 @@ class Services
                               std::atomic<unsigned>& /*expected*/)
     { return true; }
     virtual bool can_launch_game() { return true; }
-    // The facts cached next to a game's cover. Reads the cache only, never the network.
-    virtual bool game_facts(const std::string& /*cover*/, GameFacts* /*facts*/) { return false; }
 
     // ---- images ----
     virtual bool load_image(const std::string &path, gfx::Image *image) = 0;

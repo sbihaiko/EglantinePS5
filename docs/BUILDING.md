@@ -146,19 +146,6 @@ What the PS5's home screen shows for the app is in `sce_sys/`, as it goes into t
 
 **Nix shell.** With the [Nix](https://nixos.org/download/) package manager, `shell.nix` provides all of these tools (LLVM 18 and 21, Meson, CMake, Ninja and the rest): `nix-shell shell.nix --run "make"`.
 
-The offline loading scene harness (`tools/loading-harness.sh`) renders `headless/loading_scene.glsl`
-at 1920x1080 to a PNG on the host, with no console:
-
-```bash
-bash tools/loading-harness.sh --state 2,450,0,0,0 --seconds 6 --out .scratch/renders/loading.png
-bash tools/loading-harness.sh --state 2,450,0,0,0 --seconds 6 --texture card.png --out .scratch/renders/loading-textured.png
-```
-
-`--state` takes the loading state's five words (step, progress thousandths, built, total, elapsed).
-The harness uses OpenGL through CGL on macOS and Mesa's surfaceless EGL on Linux
-(`libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri`). `tools/check-loading-texture.py` runs it in
-`make test` and the host-tests job.
-
 RADV's host tools (`mesa_clc`, `vtn_bindgen2`) are built against the host's LLVM 21: its
 development files, Clang 21 libraries, libclc and the SPIR-V LLVM translator. The Payload SDK's
 `prospero-*` wrappers (the RADV build and the final link) use `$LLVM_CONFIG`, else the newest of

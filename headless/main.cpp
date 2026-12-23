@@ -58,7 +58,6 @@ extern "C" void eden_swap_session(int allowed) __attribute__((weak));
 #include "diagnostics.h"
 #include "hud.h"
 #include "display_refresh.h"
-#include "startup_frame_trace.h"
 #include "log_flusher.h"
 #include "heap_recover.h"
 #include "../src/heap_cap.h"
@@ -418,10 +417,6 @@ __attribute__((constructor(101))) static void EarlyEnvironment() {
 
 
 int main(int argc, char** argv) {
-#ifdef PS5_NATIVE
-    // The origin of EDEN_STARTUP_FRAME_TRACE's elapsed time (startup_frame_trace.h; issue #225).
-    Eden::StartupFrameTrace::MarkProcessStart(Eden::StartupFrameTrace::NowNanos());
-#endif
     try {
 #ifdef EDEN_PS5_RADV
         // Compute shaders reach RADV as NIR where translatable (nir_handoff.h; EDEN_NX2_NIR=0: SPIR-V).
@@ -789,12 +784,6 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s\n", line.c_str());
             }
         }
-#ifdef PS5_NATIVE
-        // EDEN_STARTUP_FRAME_TRACE logs the first presented frame with the time since process
-        // entry (startup_frame_trace.h; issue #225). Read once here, after env.txt, so env.txt
-        // applies it; unset or "0" leaves it off.
-        Eden::StartupFrameTrace::ReadSwitch();
-#endif
         // EDEN_AUTOSTART_GAME is read once here, after the env.txt files above applied, and its one
         // line goes to the log for every session, also one that never opens the home screen.
         const Eden::Autostart::Decision autostart = Eden::Autostart::Start(Eden::Report);

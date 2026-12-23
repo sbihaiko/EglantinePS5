@@ -133,7 +133,6 @@ public:
     bool prepare_game(const std::string&, const std::atomic<bool>&, std::atomic<unsigned>&, std::atomic<unsigned>&,
                       std::atomic<unsigned>&) override;
     bool can_launch_game() override;
-    bool game_facts(const std::string&, pe::ui::GameFacts*) override;
 private:
     Eden::Multiplayer::RoomClient& rooms_;
     int user_ = -1; // the PS5 user in front when the menu opened (negative: unknown)

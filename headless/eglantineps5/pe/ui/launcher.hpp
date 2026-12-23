@@ -390,7 +390,6 @@ class Launcher
     std::string selected_game_;
     std::string launch_title_;
     std::string launch_cover_;
-    GameFacts launch_facts_;
     tween::Timer launch_;
     bool done_ = false;
 

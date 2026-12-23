@@ -22,14 +22,12 @@ ROOT = Path(__file__).resolve().parents[2]
 FONT = ROOT / "third_party/fonts/Montserrat-Medium.ttf"
 OUTPUT = ROOT / "headless/loading_text.glsl"
 
-# The lines the screen shows, in the order the shader names them (loading_scene.glsl). The last six
-# are the one-line status (EDEN_LOADING_STATUS): four steps, then the words of "etapa n de 4".
+# The lines the screen shows, in the order the shader names them (loading_scene.glsl).
 LINES = ["EGLANTINEPS5", "READING THE GAME", "STARTING GRAPHICS", "BUILDING SHADERS", "STARTING THE GAME",
-         "LOADING", "S", "PREPARANDO O JOGO", "CARREGANDO O JOGO", "PREPARANDO GRÁFICOS", "INICIANDO",
-         "ETAPA", "DE"]
+         "LOADING", "S"]
 # Only the glyphs the lines use, then the digits and signs of the figures.
 GLYPHS = "".join(sorted(set("".join(LINES)) - {" "})) + "0123456789%/"
-WIDTH, HEIGHT = 24, 22    # texels of one glyph's field; the accent of Á needs the two extra rows
+WIDTH, HEIGHT = 24, 20    # texels of one glyph's field
 CAP, BASE, LEFT = 12, 4, 3
 SPREAD = 2.0              # texels of distance stored each side of the outline
 SCALE = 8                 # a glyph is drawn this much larger, then measured

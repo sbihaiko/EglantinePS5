@@ -435,12 +435,6 @@ else()
     # The Google Sheet visibility matrix contract (#206): CSV parser and whole-document validator.
     add_executable(eden-visibility-matrix-check "${EDEN_PORT_DIR}/visibility_matrix_check.cpp")
     target_compile_options(eden-visibility-matrix-check PRIVATE -UNDEBUG)
-    # The startup frame trace (startup_frame_trace.h; issue #225), written with assert().
-    add_executable(eden-startup-frame-trace-check "${EDEN_PORT_DIR}/startup_frame_trace_check.cpp")
-    target_compile_options(eden-startup-frame-trace-check PRIVATE -UNDEBUG)
-    # The loading fades' timing (loading_fade.h; issue #224), written with assert().
-    add_executable(eden-loading-fade-check "${EDEN_PORT_DIR}/loading_fade_check.cpp")
-    target_compile_options(eden-loading-fade-check PRIVATE -UNDEBUG)
     # The game-to-tile resolver and protection policy of the visibility plan (#207).
     add_executable(eden-visibility-plan-check "${EDEN_PORT_DIR}/visibility_plan_check.cpp")
     target_compile_options(eden-visibility-plan-check PRIVATE -UNDEBUG)

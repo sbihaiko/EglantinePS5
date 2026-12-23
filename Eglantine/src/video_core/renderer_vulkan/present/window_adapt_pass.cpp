@@ -3,11 +3,8 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <array>
-#include <vector>
 #include "core/frontend/framebuffer_layout.h"
 #include "hud.h"
-#include "loading_texture.h"
 #include "vulkan_hud_shaders.h"
 #include "video_core/framebuffer_config.h"
 #include "video_core/host_shaders/vulkan_present_vert_spv.h"
@@ -35,8 +32,7 @@ WindowAdaptPass::WindowAdaptPass(const Device& device, VkFormat frame_format, vk
 
 WindowAdaptPass::~WindowAdaptPass() = default;
 
-void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, Scheduler& scheduler,
-                           MemoryAllocator& memory_allocator, size_t image_index,
+void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, Scheduler& scheduler, size_t image_index,
                            std::list<Layer>& layers,
                            std::span<const Tegra::FramebufferConfig> configs,
                            const Layout::FramebufferLayout& layout,
@@ -75,13 +71,9 @@ void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, S
 
     const auto hud = draw_hud ? Eden::GetVulkanHud() : Eden::HudSnapshot{};
     if (hud.width && !hud_pipeline) {
-        hud_descriptor_set_layout = CreateWrappedDescriptorSetLayout(device,
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER}, VK_SHADER_STAGE_FRAGMENT_BIT);
         const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(hud)};
         hud_layout = device.GetLogical().CreatePipelineLayout(VkPipelineLayoutCreateInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .setLayoutCount = 1,
-            .pSetLayouts = hud_descriptor_set_layout.address(),
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &range,
         });
@@ -89,58 +81,9 @@ void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, S
         auto fragment = BuildShader(device, EDEN_HUD_FRAG_SPV);
         hud_pipeline = CreateWrappedCoverageBlendingPipeline(
             device, render_pass, hud_layout, std::tie(vertex, fragment));
-
-        hud_descriptor_pool = CreateWrappedDescriptorPool(device, 1, 1);
-        const VkDescriptorSetLayout hud_set_layout{*hud_descriptor_set_layout};
-        hud_descriptor_set = CreateWrappedDescriptorSets(
-            hud_descriptor_pool, vk::Span<VkDescriptorSetLayout>{hud_set_layout});
-        loading_sampler = CreateWrappedSampler(device, VK_FILTER_LINEAR);
-        hud_dummy_image =
-            CreateWrappedImage(memory_allocator, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM);
-        hud_dummy_image_view =
-            CreateWrappedImageView(device, hud_dummy_image, VK_FORMAT_R8G8B8A8_UNORM);
-        const std::array<u8, 4> dummy_pixel{0, 0, 0, 255};
-        UploadImage(device, memory_allocator, scheduler, hud_dummy_image, {1, 1},
-                    VK_FORMAT_R8G8B8A8_UNORM, dummy_pixel);
-        UpdateHudDescriptorSet(device, *hud_dummy_image_view);
     }
-
-    // The loading scene's per-game card (loading_texture.h): upload it when its serial changes
-    // and bind it through the HUD descriptor set, or put the dummy back when none applies.
-    bool has_loading_texture = false;
-    if (hud.loading && Eden::LoadingTexture::Enabled()) {
-        const auto card = Eden::LoadingTexture::Current();
-        if (card && card->rgba.size() == Eden::LoadingTexture::kPixelBytes) {
-            if (!loading_image) {
-                loading_image = CreateWrappedImage(
-                    memory_allocator,
-                    {Eden::LoadingTexture::kWidth, Eden::LoadingTexture::kHeight},
-                    VK_FORMAT_R8G8B8A8_UNORM);
-                loading_image_view = CreateWrappedImageView(
-                    device, loading_image, VK_FORMAT_R8G8B8A8_UNORM);
-            }
-            if (loading_serial != card->serial) {
-                UploadImage(device, memory_allocator, scheduler, loading_image,
-                            {Eden::LoadingTexture::kWidth, Eden::LoadingTexture::kHeight},
-                            VK_FORMAT_R8G8B8A8_UNORM, card->rgba);
-                UpdateHudDescriptorSet(device, *loading_image_view);
-                loading_serial = card->serial;
-                hud_texture_bound = true;
-            }
-            has_loading_texture = hud_texture_bound;
-        }
-    }
-    if (!has_loading_texture && hud_texture_bound) {
-        scheduler.Finish();
-        UpdateHudDescriptorSet(device, *hud_dummy_image_view);
-        loading_serial = 0;
-        hud_texture_bound = false;
-    }
-
     const VkPipeline hud_graphics_pipeline = *hud_pipeline;
     const VkPipelineLayout hud_pipeline_layout = *hud_layout;
-    VkDescriptorSet hud_set = VK_NULL_HANDLE;
-    if (hud.width) hud_set = hud_descriptor_set[0];
 
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const f32 bg_red = Settings::values.bg_red.GetValue() / 255.0f;
@@ -190,11 +133,9 @@ void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, S
             cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, hud_graphics_pipeline);
             auto constants = hud;
             if (hud.loading) {
-                // The loading scene fills the picture: tell it how large that is, and whether
-                // the backdrop card is bound.
+                // The loading scene fills the picture: tell it how large that is.
                 constants.x = render_area.width;
                 constants.y = render_area.height;
-                constants.glyphs[24] = has_loading_texture ? 1u : 0u;
             } else {
                 // Where the text starts in this picture, and the rows its cells are laid out for.
                 constants.x = hud_place.text_x;
@@ -202,7 +143,6 @@ void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, S
                 constants.width = hud_place.cell_rows;
             }
             cmdbuf.PushConstants(hud_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, constants);
-            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, hud_pipeline_layout, 0, hud_set, {});
             cmdbuf.Draw(4, 1, 0, 0);
         }
 
@@ -247,14 +187,6 @@ void WindowAdaptPass::CreateVertexShader(const Device& device) {
 
 void WindowAdaptPass::CreateRenderPass(const Device& device, VkFormat frame_format) {
     render_pass = CreateWrappedRenderPass(device, frame_format, VK_IMAGE_LAYOUT_UNDEFINED);
-}
-
-void WindowAdaptPass::UpdateHudDescriptorSet(const Device& device, VkImageView view) {
-    std::vector<VkDescriptorImageInfo> images;
-    images.reserve(1);
-    const VkWriteDescriptorSet write =
-        CreateWriteDescriptorSet(images, *loading_sampler, view, hud_descriptor_set[0], 0);
-    device.GetLogical().UpdateDescriptorSets(std::array{write}, {});
 }
 
 void WindowAdaptPass::CreatePipelines(const Device& device) {
