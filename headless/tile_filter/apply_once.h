@@ -27,6 +27,8 @@ struct ApplyOptions {
     // EDEN_VISIBILITY_PROTECTED_FOLLOW (issue #255): the protected app follows the matrix behind the
     // all-users guard.
     bool protected_follow = false;
+    // EDEN_VISIBILITY_SKIP_ROW_COUNT (issue #301): a title with no row or two rows is skipped, not a conflict.
+    bool skip_row_count = false;
 };
 
 // Each command prints its TILE_FILTER lines and appends them to the apply log. Each returns 0 on success.

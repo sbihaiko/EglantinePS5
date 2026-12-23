@@ -61,6 +61,7 @@ The output is `build/tile-filter/tile-filter.elf`.
 | `EDEN_VISIBILITY_OWNERSHIP` | yes | unset (off) | unset, empty or `0`: `apply-once`, `sync`, `watch` and `autoload` only hide, and no command reads or writes the ownership ledger; any other value: the batch reads and writes `apply-owned.txt`, and a matrix may show again a row that the filter hid (issue #251) |
 | `EDEN_VISIBILITY_UNLISTED_HIDDEN` | yes | unset (off) | unset or empty: no user; a comma-separated list of console user IDs of 9 or 10 digits, padded as in #245: for each listed user, `inspect`, `apply-once`, `sync`, `watch` and `autoload` hide every game tile that no sheet row maps (issue #256). A listed user needs `EDEN_VISIBILITY_NATIVE` and `EDEN_VISIBILITY_OWNERSHIP` on. Any other value refuses the run with exit 1 |
 | `EDEN_VISIBILITY_PROTECTED_FOLLOW` | yes | unset (off) | unset, empty or `0`: the plan keeps the protected app visible and the batch skips it; any other value: in `apply-once`, `sync`, `watch` and `autoload`, a protected app mapped to a matrix game follows the matrix behind the all-users guard (issue #255); the single-tile `write` still refuses it |
+| `EDEN_VISIBILITY_SKIP_ROW_COUNT` | yes | unset (off) | unset, empty or `0`: a title with no row or with two rows in `app.db` is a `row_count` conflict and refuses the whole batch; any other value: `apply-once`, `sync`, `watch` and `autoload` skip that title, log one `TILE_FILTER apply skipped=<title ID> reason=<no_row or multiple_rows>` line per title and reason, and apply the other rows; a batch that changes or confirms no row ends `no_row_applied`, which is not a good apply (issue #301) |
 | `EDEN_VISIBILITY_AUTOLOAD` | yes | unset (off) | unset, empty or `0`: `autoload` does nothing and exits `0`; any other value, with `EDEN_VISIBILITY_APPLY` on: `autoload` runs apply-once behind the start gate (issue #216) |
 | `EDEN_VISIBILITY_AUTOLOAD_WATCH` | yes | unset (off) | unset, empty or `0`: `autoload` runs one apply-once and exits; any other value: after the start gate admits the start, `autoload` runs `watch` with the switches of `env.txt`, and the counter resets on the first good apply (issue #252); the other modes do not read it |
 | `EDEN_VISIBILITY_AUTOLOAD_RETRIES` | yes | `3` | whole number from `1` to `10`: the number of failed starts in a row after which `autoload` stops starting; unset or empty is `3`; any other value refuses the run with exit 2 |
@@ -320,7 +321,7 @@ The adapter reads these switches once at start. All of them are off by default.
 3. It plans each managed user's rows. The protected app and unknown rows stay untouched.
 4. It stops while the sentinel file exists.
 5. It takes the write lock with a bounded timeout of 3 seconds.
-6. It observes every planned row. A conflict stops the batch before any write.
+6. It observes every planned row. A conflict stops the batch before any write. With `EDEN_VISIBILITY_SKIP_ROW_COUNT` on, a title with no row or with two rows is skipped instead, and the other rows apply.
 7. It makes no snapshot and writes nothing when the matrix already holds.
 8. It takes a snapshot, then writes the recovery record `eglantineps5-tile-filter-batch 1`.
 9. It runs one transaction. It revalidates the rows, changes each row by its old value, then commits.

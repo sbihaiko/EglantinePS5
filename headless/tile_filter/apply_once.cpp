@@ -77,6 +77,7 @@ const char* ResultName(VA::Result result) {
     case VA::Result::journal_mode_changed: return "journal_mode_changed";
     case VA::Result::database_replaced: return "database_replaced";
     case VA::Result::ledger_failed: return "ledger_failed";
+    case VA::Result::no_row_applied: return "no_row_applied";
     }
     return "unknown";
 }
@@ -314,7 +315,7 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     const VA::OnceReport report =
         VA::ApplyOnce(store, csv, cached.ok ? &cached.matrix : nullptr, mapping, users,
                       options.database_path, options.operation, true, gate, options.unlisted_users,
-                      options.protected_follow);
+                      options.protected_follow, options.skip_row_count);
     if (report.error != VisibilityMatrix::Error::none) {
         lines.push_back(std::string("TILE_FILTER apply result=rejected error=") +
                         VisibilityMatrix::ErrorName(report.error));
@@ -333,6 +334,8 @@ int ApplyExport(const ApplyOptions& options, const std::string* csv_text,
     for (const VA::ConflictRow& row : report.batch.conflicts)
         lines.push_back("TILE_FILTER apply conflict=" + row.suffix + "|" + row.title_id + "|" +
                         VA::ConflictName(row.conflict));
+    for (const VA::SkippedRow& row : report.batch.skipped)
+        lines.push_back("TILE_FILTER apply skipped=" + row.title_id + " reason=" + row.reason);
     Report(options, lines);
     return report.batch.result == VA::Result::ok ? 0 : 1;
 }

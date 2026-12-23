@@ -58,9 +58,20 @@ struct ConflictRow {
     Conflict conflict = Conflict::row_count;
 };
 
+// Issue #301: a title whose row count is not one, skipped with the skip switch on. reason is no_row or
+// multiple_rows.
+struct SkippedRow {
+    std::string suffix;
+    std::string title_id;
+    std::string reason;
+};
+
 struct PlanResult {
     std::vector<Change> changes;
     std::vector<ConflictRow> conflicts;
+    std::vector<SkippedRow> skipped;
+    // Rows that were checked and need no change.
+    std::size_t unchanged = 0;
 };
 
 enum class Result {
@@ -83,6 +94,8 @@ enum class Result {
     database_replaced,
     // Issue #251: the rows committed, but the ownership ledger write failed.
     ledger_failed,
+    // Issue #301: with the skip on, no planned row was changed or confirmed, so the batch is not a good apply.
+    no_row_applied,
 };
 
 // The ownership ledger (issue #251): the "<suffix>|<title_id>" rows that a committed batch of this
@@ -305,9 +318,10 @@ inline void RecordOwned(OwnedRows& rows, const std::vector<Change>& changes, boo
     }
 }
 
-// With allow_protected (issue #255), a row of the protected app is planned like any other row.
+// With allow_protected (issue #255), a row of the protected app is planned like any other row. With
+// skip_row_count (issue #301), a title with no row or with two rows is skipped and does not refuse the batch.
 inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::vector<Observed>& observed,
-                              bool allow_protected = false) {
+                              bool allow_protected = false, bool skip_row_count = false) {
     PlanResult plan;
     for (std::size_t i = 0; i < desired.size(); ++i) {
         const Desired& want = desired[i];
@@ -321,18 +335,26 @@ inline PlanResult PlanChanges(const std::vector<Desired>& desired, const std::ve
             continue;
         }
         if (seen.rows != 1) {
-            plan.conflicts.push_back({want.suffix, want.title_id, Conflict::row_count});
+            if (skip_row_count)
+                plan.skipped.push_back({want.suffix, want.title_id, seen.rows == 0 ? "no_row" : "multiple_rows"});
+            else
+                plan.conflicts.push_back({want.suffix, want.title_id, Conflict::row_count});
             continue;
         }
         if (!detail::IsBinary(seen.visible)) {
             plan.conflicts.push_back({want.suffix, want.title_id, Conflict::invalid_value});
             continue;
         }
-        if (want.visible == seen.visible) continue;
+        if (want.visible == seen.visible) {
+            ++plan.unchanged;
+            continue;
+        }
         if (want.visible == VW::kHidden)
             plan.changes.push_back({target.suffix, target.title_id, seen.visible, VW::kHidden});
         else if (seen.owned)
             plan.changes.push_back({target.suffix, target.title_id, VW::kHidden, VW::kVisible});
+        else
+            ++plan.unchanged;
     }
     return plan;
 }
@@ -378,6 +400,8 @@ struct BatchReport {
     bool noop = false;
     std::vector<Change> changes;
     std::vector<ConflictRow> conflicts;
+    // Issue #301: each skipped title once per reason.
+    std::vector<SkippedRow> skipped;
     // Issue #255: the protected apps whose hide rows the all-users guard dropped.
     std::vector<std::string> protected_refused;
 };
@@ -484,10 +508,23 @@ inline bool GuardProtected(Store& store, const std::vector<std::string>& users,
 
 } // namespace detail
 
+inline std::vector<SkippedRow> UniqueSkips(const std::vector<SkippedRow>& skipped) {
+    std::vector<SkippedRow> unique;
+    for (const SkippedRow& row : skipped) {
+        const bool listed = std::any_of(unique.begin(), unique.end(), [&row](const SkippedRow& known) {
+            return known.title_id == row.title_id && known.reason == row.reason;
+        });
+        if (!listed) unique.push_back(row);
+    }
+    return unique;
+}
+
 // With protected_follow on (EDEN_VISIBILITY_PROTECTED_FOLLOW, issue #255), the batch accepts the protected
-// app behind the all-users guard. users lists every console user of the plan.
+// app behind the all-users guard. users lists every console user of the plan. With skip_row_count on
+// (issue #301), the batch writes only the rows that have one row, and it is no good apply when it changes
+// or confirms none of them.
 inline BatchReport ApplyBatch(Store& store, const BatchInput& input, bool protected_follow = false,
-                              const std::vector<std::string>& users = {}) {
+                              const std::vector<std::string>& users = {}, bool skip_row_count = false) {
     BatchReport report;
     report.operation = input.operation;
     if (store.SentinelPresent()) {
@@ -510,16 +547,27 @@ inline BatchReport ApplyBatch(Store& store, const BatchInput& input, bool protec
         report.result = Result::observe_failed;
         return report;
     }
-    const PlanResult plan = PlanChanges(desired, observed, protected_follow);
+    const PlanResult plan = PlanChanges(desired, observed, protected_follow, skip_row_count);
+    report.skipped = UniqueSkips(plan.skipped);
     if (!plan.conflicts.empty()) {
         report.result = Result::conflict;
         report.conflicts = plan.conflicts;
+        return report;
+    }
+    if (skip_row_count && plan.changes.empty() && plan.unchanged == 0) {
+        report.result = Result::no_row_applied;
         return report;
     }
     if (plan.changes.empty()) {
         report.result = Result::ok;
         report.noop = true;
         return report;
+    }
+    if (skip_row_count) {
+        std::vector<Observed> checked;
+        for (const Observed& row : observed)
+            if (row.rows == 1) checked.push_back(row);
+        observed = std::move(checked);
     }
     std::string mode_before;
     if (!store.JournalMode(mode_before)) {
@@ -676,7 +724,7 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
                             const std::vector<std::string>& console_users, const std::string& database,
                             const std::string& operation, bool enabled, Gate* gate = nullptr,
                             const std::vector<std::string>& unlisted_users = {},
-                            bool protected_follow = false) {
+                            bool protected_follow = false, bool skip_row_count = false) {
     OnceReport report;
     if (!enabled) {
         report.batch.result = Result::disabled;
@@ -715,7 +763,8 @@ inline OnceReport ApplyOnce(Store& store, std::string_view csv, const Visibility
     if (gate != nullptr) desired = gate->Admit(desired);
     std::vector<std::string> users;
     for (const VisibilityPlan::UserPlan& plan : plans) users.push_back(plan.user_id);
-    report.batch = ApplyBatch(store, BatchInput{database, operation, desired}, protected_follow, users);
+    report.batch =
+        ApplyBatch(store, BatchInput{database, operation, desired}, protected_follow, users, skip_row_count);
     if (gate != nullptr) gate->Record(report.batch);
     return report;
 }

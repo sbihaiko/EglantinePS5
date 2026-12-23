@@ -64,6 +64,9 @@ inline constexpr const char* kApplySnapshotPrefix = "apply-snapshot-";
 // and a later matrix may show such a row again.
 inline constexpr const char* kOwnershipSwitch = "EDEN_VISIBILITY_OWNERSHIP";
 inline constexpr const char* kApplyOwnedFile = "apply-owned.txt";
+// EDEN_VISIBILITY_SKIP_ROW_COUNT (issue #301) is read once at start. Off, a title with no row or with two
+// rows refuses the whole batch; on, that title is skipped and the other rows apply.
+inline constexpr const char* kSkipRowCountSwitch = "EDEN_VISIBILITY_SKIP_ROW_COUNT";
 // EDEN_TILE_FILTER=sync (issue #240) fetches the sheet export once with the fetch switches above, then
 // runs apply-once on the fetched or the cached matrix. It runs only when EDEN_VISIBILITY_APPLY is 1.
 inline constexpr const char* kSyncMode = "sync";

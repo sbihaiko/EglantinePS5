@@ -94,6 +94,8 @@ Eden::TileFilter::ApplyOptions ApplyOptionsFromEnv()
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kOwnershipSwitch));
     options.protected_follow =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityPlan::kProtectedFollowSwitch));
+    options.skip_row_count =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kSkipRowCountSwitch));
     return options;
 }
 
