@@ -6,6 +6,7 @@
 
 #include "pe/audio/sounds.hpp"
 #include "pe/ui/downloads_rules.hpp"
+#include "pe/ui/library_switch.hpp"
 #include "pe/ui/performance_switches.hpp"
 #include "pe/ui/qr_code.hpp"
 #include "pe/ui/store_switch.hpp"

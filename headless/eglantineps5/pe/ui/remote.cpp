@@ -126,6 +126,8 @@ std::string Launcher::remote_state(const Game &game, Color *color) const
     {
     case DownloadState::queued:
         *color = th().accent_pale;
+        if (library_queue_only() && download->paused)
+            return tr("Paused");
         return tr("Queued");
     case DownloadState::downloading:
         *color = th().accent_pale;
@@ -237,6 +239,8 @@ void Launcher::download_from(const Game &game, int source, bool play)
         return;
     }
     downloads_ = services_.downloads();
+    // A title that enters the queue joins the queue-only Library at its next read.
+    rescan_ = rescan_ || library_queue_only();
     if (!play)
     {
         say(services_.downloads_screen() ? tr("Added to the downloads. Downloads shows the queue.") :

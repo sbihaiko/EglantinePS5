@@ -631,7 +631,7 @@ msgstr ""
 msgid "Downloading {0}"
 msgstr ""
 
-#: pe/ui/home.cpp, pe/ui/remote.cpp, pe/ui/settings.cpp
+#: pe/ui/home.cpp, pe/ui/library.cpp, pe/ui/remote.cpp, pe/ui/settings.cpp
 msgid "Downloads"
 msgstr ""
 
@@ -2067,7 +2067,7 @@ msgstr ""
 msgid "Select a game"
 msgstr ""
 
-#: pe/ui/library.cpp
+#: pe/ui/library.cpp, pe/ui/store.cpp
 msgid "Select a game to begin"
 msgstr ""
 
@@ -2536,7 +2536,7 @@ msgid "UP"
 msgstr ""
 
 #. Notification title: a newer release of this app is listed (not a game update).
-#: pe/ui/launcher.cpp, pe/ui/update.cpp
+#: pe/ui/launcher.cpp, pe/ui/store.cpp, pe/ui/update.cpp
 msgid "Update available"
 msgstr ""
 

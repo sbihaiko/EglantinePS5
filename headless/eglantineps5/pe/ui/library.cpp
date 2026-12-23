@@ -128,6 +128,13 @@ void Launcher::finish_scan(bool wait)
 
 void Launcher::apply_games(std::vector<Game> games)
 {
+    games.erase(std::remove_if(games.begin(), games.end(),
+                               [this](const Game &game)
+                               {
+                                   return !downloads_rules::LibraryKeeps(library_queue_only(), game.remote,
+                                                                         download_of(game.key) != nullptr);
+                               }),
+                games.end());
     // The same games in the same order (the usual case) keep the list where it is; otherwise
     // the selection follows its game.
     bool same = games_loaded_ && games.size() == games_.size();
@@ -232,9 +239,12 @@ bool Launcher::drop_missing_games()
     const std::string selected =
         library_.selected < static_cast<int>(games_.size()) ? games_[static_cast<std::size_t>(library_.selected)].file :
                                                               std::string{};
-    // A game on download sources has no file yet: it leaves when their lists do not have it.
+    // A game on download sources has no file yet: it leaves when their lists do not have it, or
+    // when the queue-only Library has it no longer in the queue.
     const auto gone = std::remove_if(games_.begin(), games_.end(), [this](const Game &game)
-                                     { return !game.remote && !services_.game_exists(game.file); });
+                                     { return (!game.remote && !services_.game_exists(game.file)) ||
+                                              !downloads_rules::LibraryKeeps(library_queue_only(), game.remote,
+                                                                             download_of(game.key) != nullptr); });
     if (gone == games_.end())
         return false;
     games_.erase(gone, games_.end());
@@ -433,6 +443,11 @@ void Launcher::press_library(Key key)
             return;
         if (game->remote)
         {
+            if (library_queue_only() && download_of(game->key) != nullptr && services_.downloads_screen())
+            {
+                open_downloads();
+                return;
+            }
             say(tr("Download the game to change its settings."), true);
             cue(Cue::error);
             return;
@@ -716,6 +731,16 @@ void Launcher::draw_library(Canvas &c)
                                            {Pad::circle, TR("Back")},
                                            {Pad::updown, TR("Browse games")},
                                            {Pad::square, TR("Cancel download")}};
+        if (download != nullptr && library_queue_only() && services_.downloads_screen())
+        {
+            static constexpr Hint kQueuedScreen[] = {{Pad::cross, TR("Play when downloaded")},
+                                                     {Pad::circle, TR("Back")},
+                                                     {Pad::updown, TR("Browse games")},
+                                                     {Pad::square, TR("Cancel download")},
+                                                     {Pad::triangle, TR("Downloads")}};
+            draw_footer(c, kQueuedScreen, 5);
+            return;
+        }
         draw_footer(c, download != nullptr ? kQueued : kRemote, 4);
         return;
     }
