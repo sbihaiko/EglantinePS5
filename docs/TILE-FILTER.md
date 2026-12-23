@@ -681,22 +681,34 @@ runs unchanged. On, steps 1 to 5 run unchanged, then the start runs `watch` inst
 3. The first apply of the watch that exits `0`, a sync step or a reconcile tick, resets the counter to
    `0`. A later apply does not write the counter again.
 4. A watch that ends before a good apply keeps the counter, so the retry bound still stops a failing
-   start. A `watch` that refuses its switches, for example with `EDEN_TILE_FILTER_FETCH` off, ends with
-   no apply and counts as a failed start.
+   start. A `watch` that refuses its switches ends with no apply, counts as a failed start, and logs a
+   refusal line (see below). With `EDEN_TILE_FILTER_FETCH` off, the watch exits `0` and does nothing.
 5. The sentinel `apply-disabled` prevents the start, and it stops a running watch within about one
    second, as in `watch` mode. When the watch ends, the start appends the result line.
 
 A crash after the first good apply leaves the counter at `0`, so the next boot starts again.
 
-Assumption, not yet checked on the console: the autoloader passes the ELF path as `argv[0]`. `watch`
-hashes the running ELF through `argv[0]`. Without a readable path, the watch exits `1` before any fetch,
-and the start counts as failed.
+The watch hashes the running ELF from the first installed copy that opens: `tile-filter.elf` under
+`ps5_autoloader/` on `/mnt/usb0`, `/mnt/usb1` or `/mnt/usb2`. When no copy opens, it hashes the path in
+`argv[0]`. Host check only: a bare `argv[0]` with no directory still starts when an installed copy opens.
+Not yet checked on the console: the autoloader passes `argv[0]` as a bare name. The console has not
+confirmed this.
 
 The counter and the log `autoload.log` sit in the output directory beside `apply-disabled`. The log has
 one `TILE_FILTER autoload gate=<gate> failed_starts=<n> retries=<n>` line per start. A start that runs
 adds one `TILE_FILTER autoload result=<ok|failed> exit=<code> counter=<reset|reset_failed|kept>` line.
 The gates are `start`, `off`, `sentinel`, `retries_exhausted`, `counter_unreadable` and
 `counter_write_failed`.
+
+With `EDEN_VISIBILITY_AUTOLOAD_WATCH` on, every exit `1` or `2` of the watch start names its reason in
+one line, `TILE_FILTER autoload refused reason=<name>`. The names are `elf_unhashable`, `endpoint_invalid`,
+`unlisted_invalid`, `unlisted_needs_native_ownership`, `cache_unset`, `catalog_unreadable`,
+`retries_invalid`, `watch_failed` (an exit `1` or `2` with no named reason), and the gate names above.
+Each name is written before the start returns.
+
+Not yet checked on the console: `autoload.log` showed two `gate=start` lines per boot in the owner's
+report on #298. The start writes one gate line per process, so a second line means a second launcher
+run. The launcher that starts it is not in this repository.
 
 After a stop at the bound, the payload does not start again at the next boot. To start again, fix the
 cause, then delete `/data/eglantineps5/tile-filter/autoload-attempts.txt` over FTP. A raised

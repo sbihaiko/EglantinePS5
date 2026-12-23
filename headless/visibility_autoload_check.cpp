@@ -5,6 +5,7 @@
 // Issue #252 adds the watch start: the counter resets on the first good apply of the watch.
 #include "tile_filter/autoload.h"
 #include "tile_filter/switch.h"
+#include "tile_filter/watch_start.h"
 #include "visibility_autoload.h"
 
 #include <sys/stat.h>
@@ -266,6 +267,7 @@ void CheckFileAdapter() {
 
 // The watch start (issue #252). run gets the callback of the first good apply.
 using GoodApply = std::function<void()>;
+using Refuse = std::function<void(const std::string&)>;
 
 void CheckWatchSwitch() {
     Expect(std::string(VL::kWatchSwitch) == "EDEN_VISIBILITY_AUTOLOAD_WATCH",
@@ -332,7 +334,7 @@ void CheckWatchFileAdapter() {
     ResetDirectory();
     int ran = 0;
     Expect(TF::RunAutoloadWatch(kDirectory, true, 2,
-                                [&ran](const GoodApply& on_good_apply) {
+                                [&ran](const GoodApply& on_good_apply, const Refuse&) {
                                     ++ran;
                                     on_good_apply();
                                     return 0;
@@ -352,11 +354,11 @@ void CheckWatchFileAdapter() {
 
     ResetDirectory();
     for (int start = 0; start < 2; ++start)
-        TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&) {
+        TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&, const Refuse&) {
             ++ran;
             return 1;
         });
-    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&) {
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&, const Refuse&) {
                ++ran;
                return 0;
            }) == 1 &&
@@ -367,7 +369,7 @@ void CheckWatchFileAdapter() {
 
     ResetDirectory();
     TF::WriteDurable(kDirectory + "/" + TF::kApplySentinelFile, "disabled\n");
-    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&) {
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [&ran](const GoodApply&, const Refuse&) {
                ++ran;
                return 0;
            }) == 0 &&
@@ -381,6 +383,162 @@ void CheckWatchFileAdapter() {
     Expect(ReadFile(kDirectory + "/" + TF::kAutoloadLogFile).find("mode=") == std::string::npos,
            "file apply-once: the apply-once start logs no mode line");
     ResetDirectory();
+}
+
+// Issue #298: every return of 1 or 2 in the watch start names its reason in autoload.log.
+void CheckWatchRefusalLines() {
+    ResetDirectory();
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 2, [](const GoodApply&, const Refuse&) { return 1; }) == 1,
+           "refusal: a watch start that returns 1 exits 1");
+    const std::string log = ReadFile(kDirectory + "/" + TF::kAutoloadLogFile);
+    Expect(log.find("TILE_FILTER autoload refused reason=watch_failed\n") != std::string::npos,
+           "refusal: an exit 1 with no named reason is logged as watch_failed");
+    Expect(log.find("TILE_FILTER autoload refused reason=watch_failed\n"
+                    "TILE_FILTER autoload result=failed exit=1 counter=kept\n") != std::string::npos,
+           "refusal: the refused line comes before the result line");
+
+    ResetDirectory();
+    TF::RunAutoloadWatch(kDirectory, true, 1, [](const GoodApply&, const Refuse&) { return 1; });
+    int ran = 0;
+    Expect(TF::RunAutoloadWatch(kDirectory, true, 1, [&ran](const GoodApply&, const Refuse&) {
+               ++ran;
+               return 0;
+           }) == 1 && ran == 0,
+           "refusal: the retry bound stops the watch start with exit 1");
+    Expect(ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+               .find("TILE_FILTER autoload refused reason=retries_exhausted\n") != std::string::npos,
+           "refusal: the retry bound is logged as retries_exhausted");
+    ResetDirectory();
+}
+
+// Issue #298: the watch start hashes the installed ELF even when argv[0] is a bare name that does not
+// open, and each refusal of the start names its reason in autoload.log.
+TF::WatchStartInputs ValidStartInputs() {
+    TF::WatchStartInputs in;
+    in.argv0 = "tile-filter.elf";
+    in.installed_elfs = {kDirectory + "/installed.elf"};
+    in.fetch_switch = "1";
+    in.cache_switch = "autoload-check/cache.csv";
+    in.catalog_switch = "autoload-check/catalog.txt";
+    return in;
+}
+
+void PrepareStartFiles() {
+    ResetDirectory();
+    TF::WriteDurable(kDirectory + "/installed.elf", "tile-filter autoload test\n");
+    TF::WriteDurable(kDirectory + "/catalog.txt", "");
+    TF::WriteDurable(kDirectory + "/cache.csv", "");
+}
+
+int StartWatch(const TF::WatchStartInputs& in) {
+    return TF::RunAutoloadWatch(kDirectory, true, 3, [&in](const GoodApply&, const Refuse& refuse) {
+        const TF::WatchStart start = TF::CheckWatchStart(in);
+        if (start.refusal != nullptr) {
+            refuse(start.refusal);
+            return start.exit_code;
+        }
+        return 0;
+    });
+}
+
+void CheckWatchStartElfPath() {
+    PrepareStartFiles();
+    const TF::WatchStart bare = TF::CheckWatchStart(ValidStartInputs());
+    Expect(bare.refusal == nullptr, "elf path: a bare argv0 that does not open still starts");
+    Expect(bare.elf_sha256 == "57047e4a46d095c9f82269281f1d79705daf3976d8454d0fa49f30168fac7959",
+           "elf path: the start hashes the installed ELF, not argv0");
+
+    TF::WatchStartInputs missing_argv = ValidStartInputs();
+    missing_argv.argv0 = "/nonexistent/autoload-check/tile-filter.elf";
+    const TF::WatchStart nonexistent = TF::CheckWatchStart(missing_argv);
+    Expect(nonexistent.refusal == nullptr &&
+               nonexistent.elf_sha256 == "57047e4a46d095c9f82269281f1d79705daf3976d8454d0fa49f30168fac7959",
+           "elf path: a nonexistent argv0 path still hashes the installed ELF");
+
+    TF::WatchStartInputs fallback = ValidStartInputs();
+    fallback.installed_elfs = {kDirectory + "/absent.elf"};
+    fallback.argv0 = kDirectory + "/installed.elf";
+    const TF::WatchStart from_argv = TF::CheckWatchStart(fallback);
+    Expect(from_argv.refusal == nullptr &&
+               from_argv.elf_sha256 == "57047e4a46d095c9f82269281f1d79705daf3976d8454d0fa49f30168fac7959",
+           "elf path: argv0 hashes the ELF when no installed copy opens");
+    ResetDirectory();
+}
+
+void CheckWatchStartRefusals() {
+    PrepareStartFiles();
+    TF::WatchStartInputs no_elf = ValidStartInputs();
+    no_elf.argv0 = "tile-filter.elf";
+    no_elf.installed_elfs = {kDirectory + "/absent.elf"};
+    Expect(StartWatch(no_elf) == 1 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+                   .find("TILE_FILTER autoload refused reason=elf_unhashable\n") != std::string::npos,
+           "refusal: an ELF that cannot be hashed exits 1 with elf_unhashable");
+
+    PrepareStartFiles();
+    TF::WatchStartInputs endpoint = ValidStartInputs();
+    endpoint.endpoint_switch = "bogus";
+    Expect(StartWatch(endpoint) == 2 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+                   .find("TILE_FILTER autoload refused reason=endpoint_invalid\n") != std::string::npos,
+           "refusal: an invalid endpoint switch exits 2 with endpoint_invalid");
+
+    PrepareStartFiles();
+    TF::WatchStartInputs unlisted = ValidStartInputs();
+    unlisted.unlisted_switch = "27847793";
+    Expect(StartWatch(unlisted) == 1 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+                   .find("TILE_FILTER autoload refused reason=unlisted_invalid\n") != std::string::npos,
+           "refusal: an invalid unlisted-users switch exits 1 with unlisted_invalid");
+
+    PrepareStartFiles();
+    TF::WatchStartInputs unlisted_needs = ValidStartInputs();
+    unlisted_needs.unlisted_switch = "278477937";
+    Expect(StartWatch(unlisted_needs) == 1 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+                   .find("TILE_FILTER autoload refused reason=unlisted_needs_native_ownership\n") !=
+                   std::string::npos,
+           "refusal: unlisted users without native and ownership exit 1 with a named reason");
+
+    PrepareStartFiles();
+    TF::WatchStartInputs cache = ValidStartInputs();
+    cache.cache_switch = nullptr;
+    Expect(StartWatch(cache) == 1 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+                   .find("TILE_FILTER autoload refused reason=cache_unset\n") != std::string::npos,
+           "refusal: an unset cache switch exits 1 with cache_unset");
+
+    PrepareStartFiles();
+    TF::WatchStartInputs catalog = ValidStartInputs();
+    catalog.catalog_switch = "autoload-check/absent-catalog.txt";
+    Expect(StartWatch(catalog) == 1 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile)
+                   .find("TILE_FILTER autoload refused reason=catalog_unreadable\n") != std::string::npos,
+           "refusal: an unreadable catalog exits 1 with catalog_unreadable");
+
+    PrepareStartFiles();
+    Expect(StartWatch(ValidStartInputs()) == 0 &&
+               ReadFile(kDirectory + "/" + TF::kAutoloadLogFile).find("refused") == std::string::npos,
+           "refusal: a valid start logs no refusal line");
+    ResetDirectory();
+}
+
+void CheckWatchStartOneGateLine() {
+    PrepareStartFiles();
+    StartWatch(ValidStartInputs());
+    const std::string log = ReadFile(kDirectory + "/" + TF::kAutoloadLogFile);
+    std::size_t gates = 0;
+    for (std::size_t at = log.find("gate=start"); at != std::string::npos;
+         at = log.find("gate=start", at + 1))
+        ++gates;
+    Expect(gates == 1, "one start writes one gate=start line");
+    ResetDirectory();
+}
+
+void CheckWatchStartChecks() {
+    CheckWatchStartElfPath();
+    CheckWatchStartRefusals();
+    CheckWatchStartOneGateLine();
 }
 
 } // namespace
@@ -399,6 +557,8 @@ int main() {
     CheckWatchSwitch();
     CheckWatchGate();
     CheckWatchFileAdapter();
+    CheckWatchRefusalLines();
+    CheckWatchStartChecks();
     if (failures != 0) {
         std::printf("%d check(s) failed\n", failures);
         return EXIT_FAILURE;

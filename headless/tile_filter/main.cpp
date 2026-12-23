@@ -14,6 +14,7 @@
 #include "switch.h"
 #include "sync_once.h"
 #include "watch_loop.h"
+#include "watch_start.h"
 #include "../visibility_poll.h"
 #include <sys/stat.h>
 #include <cstdio>
@@ -201,8 +202,10 @@ bool ReadSheetEndpointSwitch(const char* mode, Eden::TileFilter::SheetEndpoint& 
 }
 
 // sync runs one step and exits. watch (issue #241) repeats the step until the sentinel file exists.
-// The autoload watch start (issue #252) passes on_good_apply, which the watch calls after each good apply.
-int RunSyncMode(const char* elf_path, bool watch, const std::function<void()>& on_good_apply = {})
+// The autoload watch start (issue #252) passes on_good_apply, which the watch calls after each good apply,
+// and refuse, which logs the reason of a refused start (issue #298).
+int RunSyncMode(const char* argv0, bool watch, const std::function<void()>& on_good_apply = {},
+                const std::function<void(const std::string&)>& refuse = {})
 {
     const char* const name = watch ? Eden::TileFilter::kWatchMode : Eden::TileFilter::kSyncMode;
     // Read once at start, before any work.
@@ -213,37 +216,37 @@ int RunSyncMode(const char* elf_path, bool watch, const std::function<void()>& o
                      Eden::TileFilter::kApplySwitch);
         return 0;
     }
-    std::string elf_sha256;
-    if (!Eden::TileFilter::ElfHashFile(elf_path, elf_sha256)) {
-        std::fprintf(stderr, "tile-filter: cannot hash the running ELF at %s\n", elf_path);
-        return 1;
+    Eden::TileFilter::WatchStartInputs inputs;
+    inputs.argv0 = argv0;
+    inputs.installed_elfs = Eden::TileFilter::InstalledElfCandidates();
+    inputs.fetch_switch = std::getenv(Eden::TileFilter::kFetchSwitch);
+    inputs.endpoint_switch = std::getenv(Eden::TileFilter::kSheetEndpointSwitch);
+    inputs.unlisted_switch = std::getenv(Eden::VisibilityPlan::kUnlistedSwitch);
+    inputs.native = Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
+    inputs.ownership =
+        Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kOwnershipSwitch));
+    inputs.cache_switch = std::getenv(Eden::TileFilter::kCacheSwitch);
+    inputs.catalog_switch = std::getenv(Eden::TileFilter::kCatalogSwitch);
+    const Eden::TileFilter::WatchStart start = Eden::TileFilter::CheckWatchStart(inputs);
+    if (start.refusal != nullptr) {
+        std::fprintf(stderr, "tile-filter: %s refused: %s\n", name, start.refusal);
+        if (refuse)
+            refuse(start.refusal);
+        return start.exit_code;
     }
-    const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);
-    const char* const gid = std::getenv(Eden::TileFilter::kGidSwitch);
-    Eden::TileFilter::SheetEndpoint endpoint = Eden::TileFilter::SheetEndpoint::Export;
-    if (!ReadSheetEndpointSwitch(name, endpoint))
-        return 2;
-    const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
-        endpoint, sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", elf_sha256);
-    if (!config.fetch_enabled) {
+    if (start.fetch_off) {
         std::fprintf(stderr, "tile-filter: %s is off (set %s=1 to fetch)\n", name,
                      Eden::TileFilter::kFetchSwitch);
         return 0;
     }
+    const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);
+    const char* const gid = std::getenv(Eden::TileFilter::kGidSwitch);
+    const Eden::TileFilter::SheetConfig config = Eden::TileFilter::SheetPs5Config(
+        start.endpoint, sheet_id != nullptr ? sheet_id : "", gid != nullptr ? gid : "", start.elf_sha256);
+    const Eden::VisibilityScan::Catalog& catalog = start.catalog;
     Eden::TileFilter::SyncContext context;
     context.options = ApplyOptionsFromEnv();
-    if (!ReadUnlistedSwitch(name, context.options.unlisted_users))
-        return 1;
-    if (context.options.cache_path.empty()) {
-        std::fprintf(stderr, "tile-filter: %s refused: %s is unset\n", name,
-                     Eden::TileFilter::kCacheSwitch);
-        return 1;
-    }
-    Eden::VisibilityScan::Catalog catalog;
-    if (!Eden::TileFilter::LoadCatalog(std::getenv(Eden::TileFilter::kCatalogSwitch), catalog)) {
-        std::fprintf(stderr, "tile-filter: %s refused: catalog unreadable\n", name);
-        return 1;
-    }
+    context.options.unlisted_users = start.unlisted_users;
     mkdir(context.options.output_dir.c_str(), 0777);
     const bool natives =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kNativeSwitch));
@@ -273,7 +276,7 @@ int RunSyncMode(const char* elf_path, bool watch, const std::function<void()>& o
 
 // The start path of the console autoloader (issue #216): apply-once behind the autoload gate. With
 // EDEN_VISIBILITY_AUTOLOAD_WATCH on (issue #252), the start runs watch mode behind the same gate.
-int RunAutoloadMode(const char* elf_path)
+int RunAutoloadMode(const char* argv0)
 {
     // Read once at start.
     const bool watch =
@@ -281,36 +284,41 @@ int RunAutoloadMode(const char* elf_path)
     const bool enabled =
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::VisibilityAutoload::kSwitch)) &&
         Eden::VisibilityScan::SwitchEnabled(std::getenv(Eden::TileFilter::kApplySwitch));
-    int retries = 0;
-    if (!Eden::VisibilityAutoload::ParseRetries(
-            std::getenv(Eden::VisibilityAutoload::kRetriesSwitch), retries)) {
-        std::fprintf(stderr, "tile-filter: %s must be a whole number from 1 to %d\n",
-                     Eden::VisibilityAutoload::kRetriesSwitch, Eden::VisibilityAutoload::kMaxRetries);
-        return 2;
-    }
-    if (!enabled)
-        std::fprintf(stderr, "tile-filter: autoload is off (set %s=1 and %s=1)\n",
-                     Eden::VisibilityAutoload::kSwitch, Eden::TileFilter::kApplySwitch);
     const char* const output = std::getenv(Eden::TileFilter::kOutputSwitch);
     const std::string output_dir = (output != nullptr && output[0] != '\0')
                                        ? output
                                        : Eden::TileFilter::kDefaultOutputDir;
     mkdir(output_dir.c_str(), 0777);
+    int retries = 0;
+    if (!Eden::VisibilityAutoload::ParseRetries(
+            std::getenv(Eden::VisibilityAutoload::kRetriesSwitch), retries)) {
+        std::fprintf(stderr, "tile-filter: %s must be a whole number from 1 to %d\n",
+                     Eden::VisibilityAutoload::kRetriesSwitch, Eden::VisibilityAutoload::kMaxRetries);
+        if (watch)
+            Eden::TileFilter::AutoloadReport(output_dir,
+                                             {Eden::TileFilter::AutoloadRefusedLine("retries_invalid")});
+        return 2;
+    }
+    if (!enabled)
+        std::fprintf(stderr, "tile-filter: autoload is off (set %s=1 and %s=1)\n",
+                     Eden::VisibilityAutoload::kSwitch, Eden::TileFilter::kApplySwitch);
     if (watch)
         return Eden::TileFilter::RunAutoloadWatch(
-            output_dir, enabled, retries, [elf_path](const std::function<void()>& on_good_apply) {
-                return RunSyncMode(elf_path, true, on_good_apply);
+            output_dir, enabled, retries,
+            [argv0](const std::function<void()>& on_good_apply,
+                    const std::function<void(const std::string&)>& refuse) {
+                return RunSyncMode(argv0, true, on_good_apply, refuse);
             });
     return Eden::TileFilter::RunAutoload(output_dir, enabled, retries, []() {
         return RunApplyMode(Eden::TileFilter::kApplyOnceMode);
     });
 }
 
-int RunFetchMode(const char* elf_path)
+int RunFetchMode(const char* argv0)
 {
     std::string elf_sha256;
-    if (!Eden::TileFilter::ElfHashFile(elf_path, elf_sha256)) {
-        std::fprintf(stderr, "tile-filter: cannot hash the running ELF at %s\n", elf_path);
+    if (!Eden::TileFilter::HashRunningElf(argv0, Eden::TileFilter::InstalledElfCandidates(), elf_sha256)) {
+        std::fprintf(stderr, "tile-filter: cannot hash the running ELF at %s\n", argv0);
         return 1;
     }
     const char* const sheet_id = std::getenv(Eden::TileFilter::kSheetIdSwitch);

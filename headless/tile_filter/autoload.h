@@ -64,6 +64,10 @@ inline std::string AutoloadGateLine(const VisibilityAutoload::Decision& decision
            " retries=" + std::to_string(decision.retries);
 }
 
+inline std::string AutoloadRefusedLine(const std::string& reason) {
+    return "TILE_FILTER autoload refused reason=" + reason;
+}
+
 // One autoload start. The off gate and the sentinel exit 0, since they are deliberate. A stop at the
 // bound and a counter fault exit 1. A start that runs exits with the run's code.
 template <typename Run>
@@ -89,25 +93,37 @@ int RunAutoload(const std::string& output_dir, bool enabled, int retries, Run&& 
 
 // One autoload start that enters watch mode (issue #252). The gate and its exit codes are those of
 // RunAutoload. After the gate line, the start appends one line that names the mode. run receives the
-// callback of the first good apply, which resets the counter; the result line follows when the watch
-// ends. A watch that ends with no good apply keeps the counter.
+// callback of the first good apply, which resets the counter, and a refuse callback that logs the reason
+// of a refusal before run returns (issue #298). A refused gate and an exit 1 or 2 with no named reason
+// log the reason too. The result line follows when the watch ends. A watch that ends with no good apply
+// keeps the counter.
 template <typename Run>
 int RunAutoloadWatch(const std::string& output_dir, bool enabled, int retries, Run&& run) {
     namespace VL = VisibilityAutoload;
     AutoloadFileStore store(output_dir);
     const VL::Decision decision = VL::Begin(store, enabled, retries);
     AutoloadReport(output_dir, {AutoloadGateLine(decision)});
-    if (decision.gate != VL::Gate::start)
-        return (decision.gate == VL::Gate::off || decision.gate == VL::Gate::sentinel) ? 0 : 1;
+    if (decision.gate != VL::Gate::start) {
+        if (decision.gate == VL::Gate::off || decision.gate == VL::Gate::sentinel) return 0;
+        AutoloadReport(output_dir, {AutoloadRefusedLine(VL::GateName(decision.gate))});
+        return 1;
+    }
     AutoloadReport(output_dir, {"TILE_FILTER autoload mode=watch"});
     bool attempted = false;
     bool reset = false;
+    bool refused = false;
     const std::function<void()> on_good_apply = [&store, &attempted, &reset]() {
         if (attempted) return;
         attempted = true;
         reset = VL::Finish(store, true);
     };
-    const int exit_code = run(on_good_apply);
+    const std::function<void(const std::string&)> refuse = [&output_dir, &refused](const std::string& reason) {
+        refused = true;
+        AutoloadReport(output_dir, {AutoloadRefusedLine(reason)});
+    };
+    const int exit_code = run(on_good_apply, refuse);
+    if ((exit_code == 1 || exit_code == 2) && !refused)
+        AutoloadReport(output_dir, {AutoloadRefusedLine("watch_failed")});
     AutoloadReport(output_dir,
                    {std::string("TILE_FILTER autoload result=") + (exit_code == 0 ? "ok" : "failed") +
                     " exit=" + std::to_string(exit_code) + " counter=" +
