@@ -48,6 +48,7 @@ add_executable(video_core_tests
     lower_fp16_to_fp32.cpp
     maxwell_atom_inc.cpp
     maxwell_bitfield.cpp
+    maxwell_dma_byte_rotate.cpp
     maxwell_dma_identity_remap.cpp
     maxwell_half_fmz.cpp
     memory_manager_span.cpp
