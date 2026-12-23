@@ -13,7 +13,7 @@ using Tegra::Engines::MaxwellDMA;
 
 namespace {
 constexpr std::size_t LaunchDma = 0x300 / sizeof(u32);
-constexpr std::size_t OffsetOut = 0x408 / sizeof(u32);
+constexpr std::size_t OffsetOutLower = 0x40C / sizeof(u32);
 constexpr std::size_t PitchOut = 0x414 / sizeof(u32);
 constexpr std::size_t LineLengthIn = 0x418 / sizeof(u32);
 constexpr std::size_t LineCount = 0x41C / sizeof(u32);
@@ -24,7 +24,7 @@ TEST_CASE("MaxwellDMA identity remap extracts element bytes per pixel safely",
           "[video_core][maxwell_dma]") {
     std::array<u32, MaxwellDMA::RegisterCount> regs{};
     regs[LaunchDma] = (1U << 8) | (1U << 9) | (1U << 10);
-    regs[OffsetOut] = 0x1000;
+    regs[OffsetOutLower] = 0x1000;
     regs[PitchOut] = 16;
     regs[LineLengthIn] = 16;
     regs[LineCount] = 2;
