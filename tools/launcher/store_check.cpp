@@ -64,6 +64,32 @@ int main()
         expect(quiet.label == Label::none, "Quiet Harbour has no label");
     }
 
+    const std::vector<SourceGame> sized = {
+        {"title:0100000000010000", "Lighthouse Keeper", "", "Home", false, false, 0, 1},
+        {"title:0100000000010000", "Lighthouse Keeper", "", "Office", false, false, 4096, 2},
+    };
+    const std::vector<Title> sized_titles = pe::ui::store::Merge(sized);
+    expect(sized_titles.size() == 1, "two copies of one title make one title");
+    if (sized_titles.size() == 1)
+    {
+        expect(sized_titles[0].size == 4096, "the size is the first copy's size that is known");
+        expect(sized_titles[0].updates == 2, "the updates are the most any copy offers");
+    }
+
+    using pe::ui::store::Action;
+    expect(pe::ui::store::DefaultSource({"Home", "Office"}, {"Office", "Home"}) == "Office",
+           "the default source is the first source of Settings that has the title");
+    expect(pe::ui::store::DefaultSource({"Office"}, {"Home", "Office"}) == "Office",
+           "a title on one source defaults to that source");
+    expect(pe::ui::store::DefaultSource({"Cloud"}, {"Home", "Office"}).empty(),
+           "no default source when no source of Settings has the title");
+    expect(pe::ui::store::DefaultSource({}, {"Home"}).empty(), "no default source for a title with no source");
+
+    expect(pe::ui::store::TitleAction(false) == Action::download,
+           "a title that is not Installed downloads from the Store");
+    expect(pe::ui::store::TitleAction(true) == Action::none,
+           "an Installed title starts nothing from the Store");
+
     std::printf("%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }
