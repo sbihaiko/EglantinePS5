@@ -80,9 +80,12 @@ TEST_CASE("Kept descriptor bytes detect in-place edits across page boundaries",
     CHECK_FALSE(table.MatchesSnapshot(memory, snapshot));
 }
 
+struct TestBufferType {};
+
 struct TestAsyncBuffer {
     std::span<u8> mapped_span;
     size_t offset{};
+    TestBufferType buffer{};
 };
 
 struct TestImage;
@@ -107,8 +110,8 @@ struct TestRuntime {
             ++reserved_downloads;
             return {download_buffers.emplace_back(size)};
         }
-        staging.resize(size);
-        return {staging};
+        staging.assign(download_staging_offset + size, download_staging_fill);
+        return {staging, download_staging_offset};
     }
     void FreeDeferredStagingBuffer(TestAsyncBuffer&) {
         if (separate_downloads || reader_downloads) {
@@ -203,6 +206,8 @@ struct TestRuntime {
         FAIL("Unexpected image conversion");
     }
     std::vector<u8> staging;
+    u8 download_staging_fill{};
+    size_t download_staging_offset{};
     /// The size of every staging buffer requested, in order.
     std::vector<size_t> staging_requests;
     /// Sees the staging buffer and copies of every CPU upload, when set.
@@ -247,6 +252,26 @@ struct TestImage : VideoCommon::ImageBase {
         auto dest = map.mapped_span.subspan(map.offset);
         REQUIRE(dest.size() >= gpu_bytes.size());
         std::ranges::copy(gpu_bytes, dest.begin());
+    }
+    void DownloadMemory(std::span<TestBufferType> buffers, std::span<size_t> offsets,
+                        std::span<const VideoCommon::BufferImageCopy> copies) {
+        REQUIRE(buffers.size() == 2);
+        REQUIRE(offsets.size() == 2);
+        const size_t bpp = VideoCore::Surface::BytesPerBlock(info.format);
+        REQUIRE(bpp != 0);
+        for (const auto& copy : copies) {
+            const size_t row_bytes = size_t{copy.image_extent.width} * bpp;
+            const size_t row_pitch = size_t{copy.buffer_row_length} * bpp;
+            for (u32 y = 0; y < copy.image_extent.height; ++y) {
+                const size_t src_off = static_cast<size_t>(y) * row_bytes;
+                const size_t dst_off =
+                    offsets[1] + copy.buffer_offset + static_cast<size_t>(y) * row_pitch;
+                REQUIRE(src_off + row_bytes <= gpu_bytes.size());
+                REQUIRE(dst_off + row_bytes <= runtime->staging.size());
+                std::memcpy(runtime->staging.data() + dst_off, gpu_bytes.data() + src_off,
+                            row_bytes);
+            }
+        }
     }
     void UploadMemory(const TestAsyncBuffer& map,
                       std::span<const VideoCommon::BufferImageCopy> copies) {
@@ -356,7 +381,6 @@ struct TestFramebuffer {
         FAIL("Unexpected framebuffer");
     }
 };
-struct TestBufferType {};
 
 struct Policy {
     using Runtime = TestRuntime;
@@ -1147,6 +1171,88 @@ TEST_CASE("Async image downloads and the delete tick both hold the image alive",
         cache.PopAsyncFlushes();
         CHECK(f.bytes[0] == 0xA5);
         CHECK(lifetime.expired());
+    }
+}
+
+TEST_CASE("DownloadImageIntoBuffer preserves guest row padding",
+          "[video_core][texture_cache][dma_row_padding]") {
+    struct SwitchReset {
+        ~SwitchReset() {
+            VideoCore::PortSwitches::g_dma_row_padding.store(false, std::memory_order_relaxed);
+        }
+    } switch_reset;
+    VideoCore::PortSwitches::g_dma_row_padding.store(true, std::memory_order_relaxed);
+
+    struct OffsetCase {
+        size_t copy_offset;
+        size_t staging_offset;
+    };
+    constexpr u32 width_texels = 5;
+    constexpr u32 row_length_texels = 8;
+    constexpr u32 copy_rows = 3;
+    constexpr u32 buffer_rows = 4;
+    constexpr size_t bpp = 4;
+    constexpr size_t row_bytes = width_texels * bpp;
+    constexpr size_t row_pitch = row_length_texels * bpp;
+    constexpr size_t guest_off = 0x8000;
+    constexpr u8 guest_sentinel = 0x5A;
+    constexpr u8 staging_garbage = 0xEE;
+    const std::array cases{OffsetCase{0, 0}, OffsetCase{16, 32}};
+
+    for (const auto& tc : cases) {
+        Fixture f;
+        auto info = MakeInfo();
+        info.type = VideoCommon::ImageType::e2D;
+        info.format = VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM;
+        info.size = {64, 64, 1};
+        info.block = {0, 0, 0};
+        info.resources = {1, 1};
+        info.native_tiling = false;
+        const auto id = Access::Insert(*f.cache, info, 0x100000, 0x10000);
+        REQUIRE(id != VideoCommon::NULL_IMAGE_ID);
+
+        std::vector<u8> gpu_pixels(row_bytes * copy_rows);
+        for (size_t i = 0; i < gpu_pixels.size(); ++i) {
+            gpu_pixels[i] = static_cast<u8>(0x20 + (i % 0x70));
+        }
+        Access::WriteGpu(*f.cache, id, gpu_pixels);
+
+        const size_t buffer_size = tc.copy_offset + row_pitch * buffer_rows;
+        REQUIRE(guest_off + buffer_size <= 0x10000);
+        std::memset(f.bytes + guest_off, guest_sentinel, buffer_size);
+        f.runtime.download_staging_fill = staging_garbage;
+        f.runtime.download_staging_offset = tc.staging_offset;
+
+        VideoCommon::BufferImageCopy copy{};
+        copy.buffer_offset = tc.copy_offset;
+        copy.buffer_size = buffer_size - tc.copy_offset;
+        copy.buffer_row_length = row_length_texels;
+        copy.buffer_image_height = buffer_rows;
+        copy.image_subresource = {.base_level = 0, .base_layer = 0, .num_layers = 1};
+        copy.image_offset = {0, 0, 0};
+        copy.image_extent = {width_texels, copy_rows, 1};
+        const std::array copies{copy};
+
+        f.cache->DownloadImageIntoBuffer(&Access::Image(*f.cache, id), TestBufferType{}, 0,
+                                         copies, 0x108000, buffer_size);
+        f.cache->CommitAsyncFlushes();
+        f.cache->PopAsyncFlushes();
+
+        for (size_t i = 0; i < tc.copy_offset; ++i) {
+            CHECK(f.bytes[guest_off + i] == guest_sentinel);
+        }
+        for (size_t y = 0; y < copy_rows; ++y) {
+            const size_t row_base = guest_off + tc.copy_offset + y * row_pitch;
+            for (size_t x = 0; x < row_bytes; ++x) {
+                CHECK(f.bytes[row_base + x] == gpu_pixels[y * row_bytes + x]);
+            }
+            for (size_t x = row_bytes; x < row_pitch; ++x) {
+                CHECK(f.bytes[row_base + x] == guest_sentinel);
+            }
+        }
+        for (size_t i = tc.copy_offset + copy_rows * row_pitch; i < buffer_size; ++i) {
+            CHECK(f.bytes[guest_off + i] == guest_sentinel);
+        }
     }
 }
 
