@@ -52,6 +52,10 @@ int main()
     check(rules::MoveTarget(waiting, 3, 1) == -1, "the last waiting item cannot move down");
     check(rules::MoveTarget(waiting, 1, -1) == -1, "an item that is not waiting cannot move");
 
+    check(rules::CanStep(false, false), "a waiting item moves in the queue");
+    check(!rules::CanStep(true, false), "a paused item does not move in the queue");
+    check(!rules::CanStep(false, true), "a failed item does not move in the queue");
+
     check(rules::BytesLabel(3ull << 30) == "3.0 GB", "a size of 3 GB reads 3.0 GB");
     check(rules::BytesLabel(5ull << 20) == "5.0 MB", "a size of 5 MB reads 5.0 MB");
     check(rules::RateLabel(2ull << 20) == "2.0 MB/s", "a speed of 2 MB a second reads 2.0 MB/s");

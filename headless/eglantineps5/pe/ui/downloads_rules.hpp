@@ -63,6 +63,12 @@ inline int MoveTarget(const std::vector<bool> &waiting, int index, int delta)
     return -1;
 }
 
+// The queue starts a waiting item only when the player has not paused it and it has not failed.
+inline bool CanStep(bool paused, bool failed)
+{
+    return !paused && !failed;
+}
+
 // With the queue-only Library on, a game that is only on a download source leaves the Library
 // unless it is in the queue.
 inline bool LibraryKeeps(bool queue_only, bool remote, bool queued)
