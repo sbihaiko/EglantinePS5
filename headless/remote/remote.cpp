@@ -1528,9 +1528,10 @@ bool Enqueue(const QueueItem& item, std::string* error) {
     if (QueueSpaceCheckEnabled() && need > 0) {
         std::uint64_t space = 0;
         if (FreeSpace(s.paths.roms, &space)) {
-            const std::uint64_t required = QueueNeed(s) + need + kSpare;
-            if (space < required)
-                return fail("Not enough free space: " + Size(space) + " free, " + Size(required - space) + " missing");
+            const auto verdict = pe::ui::space_rules::Judge(space, QueueNeed(s), need, kSpare);
+            if (!verdict.accept)
+                return fail("Not enough free space: " + Size(verdict.free_now) + " free, " + Size(verdict.missing) +
+                            " missing");
         }
     }
     Entry entry;
@@ -1560,6 +1561,27 @@ bool Enqueue(const std::string& source, const std::string& id, bool first) {
     item.first = first;
     item.pick = QueuePickedFilesEnabled() ? Pick::game : Pick::everything;
     return Enqueue(item, nullptr);
+}
+
+bool SpaceFor(const std::string& source, const std::string& id, pe::ui::space_rules::Verdict* verdict) {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    const Game* game = FindGame(s, source, id);
+    if (game == nullptr) return false;
+    const bool queued = std::any_of(s.queue.begin(), s.queue.end(), [&](const Entry& entry) {
+        return entry.source == source && entry.id == id && entry.state != State::failed;
+    });
+    if (queued) return false;
+    Entry candidate;
+    candidate.pick = QueuePickedFilesEnabled() ? Pick::game : Pick::everything;
+    const std::vector<Part> parts = SelectedParts(*game, candidate);
+    const std::uint64_t full = SelectedSize(parts);
+    const std::uint64_t present = PresentParts(s.paths, *game, parts);
+    const std::uint64_t need = full > present ? full - present : 0;
+    std::uint64_t space = 0;
+    if (!FreeSpace(s.paths.roms, &space)) return false;
+    *verdict = pe::ui::space_rules::Judge(space, QueueNeed(s), need, kSpare);
+    return true;
 }
 
 bool Pause(const std::string& source, const std::string& id) {

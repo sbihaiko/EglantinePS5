@@ -10,6 +10,7 @@
 #include "pe/ui/library_switch.hpp"
 #include "pe/ui/performance_switches.hpp"
 #include "pe/ui/qr_code.hpp"
+#include "pe/ui/space_rules.hpp"
 #include "pe/ui/store_filter.hpp"
 #include "pe/ui/store_switch.hpp"
 #include "pe/ui/store_title.hpp"
@@ -97,6 +98,7 @@ class Launcher
         update,       // a newer release of the app: install it or not (update.cpp)
         download,     // a game from a download source, started once it is downloaded (remote.cpp)
         source,       // which source a game is downloaded from, when several have it (remote.cpp)
+        space,        // the free space before a game enters the queue, and whether it fits (remote.cpp)
         sources,      // Settings > Downloads: the download sources and the queue (remote.cpp)
         source_add,   // Settings > Downloads: the list of source types to add (remote.cpp)
         source_form,  // Settings > Downloads: the fields of a source being added or edited (remote.cpp)
@@ -280,6 +282,9 @@ class Launcher
     void queue_remote(const Game &game);
     void choose_source(const Game &game, bool play);
     void download_from(const Game &game, int source, bool play);
+    void enqueue_from(const Game &game, int source, bool play);
+    void press_space(Key key);
+    void draw_space(Canvas &c, float open);
     // The queue rows Settings > Downloads shows: none when the queue lives on the Downloads screen.
     std::size_t source_queue_size() const;
     // The Downloads screen: its tabs, the queue rows of the current tab, and the queue as read again.
@@ -529,6 +534,10 @@ class Launcher
     bool lists_asked_ = false;             // the player asked for the game lists: the menu says when they are in
     float sources_wait_ = 0.0f;
     bool rescan_ = false;                  // the list is read again once the current reading is in
+    space_rules::Verdict space_verdict_;   // the space check the Space check screen shows
+    Game space_game_;                      // the game it checks, and the source and play it was asked with
+    int space_source_ = 0;
+    bool space_play_ = false;
     Game download_game_;                   // the game the download dialog shows (and then starts)
     std::string download_file_;            // its file once there (as its source names it)
     bool download_open_ = false;

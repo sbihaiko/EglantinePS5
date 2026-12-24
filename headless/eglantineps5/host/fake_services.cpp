@@ -736,6 +736,15 @@ bool FakeServices::resume_download(const std::string &key)
     return true;
 }
 
+bool FakeServices::space_for(const ui::Game &game, int source, ui::space_rules::Verdict *verdict)
+{
+    const auto found = std::find_if(remote_.begin(), remote_.end(), [&](const ui::Game &g) { return g.key == game.key; });
+    if (found == remote_.end() || source < 0 || source >= static_cast<int>(found->sources.size()))
+        return false;
+    *verdict = ui::space_rules::Judge(64ull << 30, 0, 0, 256ull << 20);
+    return true;
+}
+
 std::vector<ui::Download> FakeServices::downloads()
 {
     // One step of the first game that can move: 2.5% of it.

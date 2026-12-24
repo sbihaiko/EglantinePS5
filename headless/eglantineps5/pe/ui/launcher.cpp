@@ -249,6 +249,8 @@ void Launcher::press(Key key)
         return press_update(key);
     if (modal_ == Modal::download)
         return press_download(key);
+    if (modal_ == Modal::space)
+        return press_space(key);
     if (modal_ == Modal::source)
         return press_choice(key);
     if (modal_ == Modal::sources)
@@ -578,6 +580,8 @@ void Launcher::draw(gfx::DrawList &list)
             draw_update(c, opened);
         else if (modal_shown_ == Modal::download)
             draw_download(c, opened);
+        else if (modal_shown_ == Modal::space)
+            draw_space(c, opened);
         else if (modal_shown_ == Modal::preparing)
             draw_prepare(c, opened);
         else if (modal_shown_ == Modal::source)

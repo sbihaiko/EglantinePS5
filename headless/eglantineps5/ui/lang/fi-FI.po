@@ -2577,3 +2577,23 @@ msgstr "Latauksen asetukset"
 #: pe/ui/remote.cpp
 msgid "Default source"
 msgstr "Oletuslähde"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Tilan tarkistus"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Vapaa tila nyt: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Vapaa tila jonon jälkeen: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Tilaa ei ole tarpeeksi tälle pelille."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Puuttuva tila: {0}"

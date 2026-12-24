@@ -2577,3 +2577,23 @@ msgstr "Tùy chọn tải xuống"
 #: pe/ui/remote.cpp
 msgid "Default source"
 msgstr "Nguồn mặc định"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Kiểm tra dung lượng"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Dung lượng trống hiện tại: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Dung lượng trống sau hàng đợi: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Không đủ dung lượng trống cho trò chơi này."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Dung lượng còn thiếu: {0}"

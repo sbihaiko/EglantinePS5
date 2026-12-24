@@ -2577,3 +2577,23 @@ msgstr "Opzioni di download"
 #: pe/ui/remote.cpp
 msgid "Default source"
 msgstr "Origine predefinita"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Controllo dello spazio"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Spazio libero ora: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Spazio libero dopo la coda: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Non c'è abbastanza spazio libero per questo gioco."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Spazio mancante: {0}"

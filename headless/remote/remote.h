@@ -27,6 +27,7 @@
 // state.
 #pragma once
 
+#include "../eglantineps5/pe/ui/space_rules.hpp"
 #include "remote/source.h"
 
 #include <cstddef>
@@ -188,6 +189,9 @@ struct FinishedItem {
 // whose download failed is tried again. False when the source has no such game, or when the same
 // game (SameGame) is already queued from another source.
 bool Enqueue(const std::string& source, const std::string& id, bool first);
+// The space check of a game Enqueue(source, id) would add. False when the game is not found, is
+// already queued, or the free space is not known; then no check applies.
+bool SpaceFor(const std::string& source, const std::string& id, pe::ui::space_rules::Verdict* verdict);
 // Puts an item, with its picked files, in the queue; error says why it was refused.
 bool Enqueue(const QueueItem& item, std::string* error = nullptr);
 // Pauses an item (it keeps its partial file) or resumes it from there.

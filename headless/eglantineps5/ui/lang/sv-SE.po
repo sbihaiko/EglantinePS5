@@ -2577,3 +2577,23 @@ msgstr "Nedladdningsalternativ"
 #: pe/ui/remote.cpp
 msgid "Default source"
 msgstr "Standardkälla"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Utrymmeskontroll"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Ledigt utrymme nu: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Ledigt utrymme efter kön: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Det finns inte tillräckligt med ledigt utrymme för detta spel."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Saknat utrymme: {0}"

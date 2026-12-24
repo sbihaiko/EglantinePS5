@@ -2577,3 +2577,23 @@ msgstr "İndirme seçenekleri"
 #: pe/ui/remote.cpp
 msgid "Default source"
 msgstr "Varsayılan kaynak"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Alan denetimi"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Şimdi boş alan: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Kuyruktan sonra boş alan: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Bu oyun için yeterli boş alan yok."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Eksik alan: {0}"
