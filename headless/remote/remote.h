@@ -28,6 +28,7 @@
 #pragma once
 
 #include "remote/source.h"
+#include "remote/space_check.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -190,6 +191,9 @@ struct FinishedItem {
 bool Enqueue(const std::string& source, const std::string& id, bool first);
 // Puts an item, with its picked files, in the queue; error says why it was refused.
 bool Enqueue(const QueueItem& item, std::string* error = nullptr);
+// The space check of a game as a queue item from one source; false when the source has no such
+// game or the free space cannot be read.
+bool SpaceFor(const std::string& source, const std::string& id, space::Figures* figures);
 // Pauses an item (it keeps its partial file) or resumes it from there.
 bool Pause(const std::string& source, const std::string& id);
 bool Resume(const std::string& source, const std::string& id);

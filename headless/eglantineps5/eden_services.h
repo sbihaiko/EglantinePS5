@@ -87,6 +87,7 @@ public:
     pe::ui::Sources sources() override;
     void refresh_sources() override;
     bool download(const pe::ui::Game& game, int source, bool first) override;
+    bool space_for(const pe::ui::Game& game, int source, pe::ui::Space& space) override;
     bool cancel_download(const std::string& file) override;
     std::vector<pe::ui::Download> downloads() override;
     bool downloads_screen() override;

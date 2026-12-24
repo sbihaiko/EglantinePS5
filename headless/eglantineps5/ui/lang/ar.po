@@ -786,6 +786,14 @@ msgstr "توليد الإطارات"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "يحتاج توليد الإطارات إلى Lossless.dll من Lossless Scaling في مجلد lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "المساحة الحرة بعد الطابور: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "المساحة الحرة الآن: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "الفرنسية"
@@ -1126,6 +1134,10 @@ msgstr "أصوات القائمة"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "الملف keys/prod.keys مفقود أو فارغ في {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "الناقص: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1258,6 +1270,10 @@ msgstr "لا شيء"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "غير متصل بعد"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "المساحة غير كافية: {0} حرة، ينقص {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"
