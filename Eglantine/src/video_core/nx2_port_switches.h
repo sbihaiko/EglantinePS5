@@ -386,6 +386,8 @@ inline std::atomic<bool> g_dma_row_padding{false};
 inline std::atomic<bool> g_world_retire{false};
 /// EDEN_NX2_PORT_DMA_BYTE_ROTATE: D24S8 and S8D24 byte-rotate DMA downloads run on the GPU.
 inline std::atomic<bool> g_dma_byte_rotate{false};
+/// EDEN_NX2_PORT_DMA_CPU_ROTATE: the CPU fallback rotates only the rows a copy writes.
+inline std::atomic<bool> g_dma_cpu_rotate{false};
 
 [[nodiscard]] inline bool Parse(const char* name) noexcept {
     const char* const value = std::getenv(name);
@@ -538,6 +540,7 @@ inline void ReadSwitch() {
     g_dma_row_padding.store(Parse("EDEN_NX2_PORT_DMA_ROW_PADDING"), std::memory_order_relaxed);
     g_world_retire.store(Parse("EDEN_NX2_PORT_WORLD_RETIRE"), std::memory_order_relaxed);
     g_dma_byte_rotate.store(Parse("EDEN_NX2_PORT_DMA_BYTE_ROTATE"), std::memory_order_relaxed);
+    g_dma_cpu_rotate.store(Parse("EDEN_NX2_PORT_DMA_CPU_ROTATE"), std::memory_order_relaxed);
     g_fast_draw_macro_hle.store(Parse("EDEN_NX2_PORT_FAST_DRAW_MACRO_HLE"),
                                 std::memory_order_relaxed);
     g_mem_runs.store(Parse("EDEN_NX2_PORT_MEM_RUNS"), std::memory_order_relaxed);
@@ -1169,6 +1172,11 @@ inline void ReadSwitch() {
 /// EDEN_NX2_PORT_DMA_BYTE_ROTATE: D24S8 and S8D24 byte-rotate DMA downloads run on the GPU.
 [[nodiscard]] inline bool DmaByteRotate() noexcept {
     return g_dma_byte_rotate.load(std::memory_order_relaxed);
+}
+
+/// EDEN_NX2_PORT_DMA_CPU_ROTATE: the CPU fallback rotates only the rows a copy writes.
+[[nodiscard]] inline bool DmaCpuRotate() noexcept {
+    return g_dma_cpu_rotate.load(std::memory_order_relaxed);
 }
 
 /// EDEN_NX2_PORT_PERF_COMMON=1: the performance-common paths, read from the environment once.

@@ -297,6 +297,9 @@ public:
     static void ApplyRotationRows(std::span<u8> dst, u32 width_pixels, u32 height, u32 pitch,
                                   DMA::RemapKind kind) noexcept;
 
+    /// The rows of a copy from `origin_y` of a `height`-row source that `line_count` lines cover.
+    [[nodiscard]] static u32 CpuRotatedRows(u32 line_count, u32 height, u32 origin_y) noexcept;
+
     explicit MaxwellDMA(MemoryManager& memory_manager_);
     ~MaxwellDMA() override;
 

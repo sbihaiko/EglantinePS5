@@ -83,6 +83,11 @@ void MaxwellDMA::ApplyRotationRows(std::span<u8> dst, u32 width_pixels, u32 heig
     }
 }
 
+u32 MaxwellDMA::CpuRotatedRows(u32 line_count, u32 height, u32 origin_y) noexcept {
+    const u32 rows_below_origin = origin_y < height ? height - origin_y : 0;
+    return (std::min)(line_count, rows_below_origin);
+}
+
 MaxwellDMA::MaxwellDMA(MemoryManager& memory_manager_)
     : memory_manager{memory_manager_}
 {
@@ -406,8 +411,10 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
                      x_offset, src_params.origin.y, x_elements, regs.line_count, block_height,
                      block_depth, dst_operand.pitch, src_native);
     if (rotation) {
-        ApplyRotationRows(tmp_write_buffer, x_elements, regs.line_count, dst_operand.pitch,
-                          *rotation);
+        const u32 rotated_rows = VideoCore::PortSwitches::DmaCpuRotate()
+                                     ? CpuRotatedRows(regs.line_count, height, src_params.origin.y)
+                                     : regs.line_count;
+        ApplyRotationRows(tmp_write_buffer, x_elements, rotated_rows, dst_operand.pitch, *rotation);
     }
 }
 
