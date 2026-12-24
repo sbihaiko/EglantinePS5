@@ -735,6 +735,9 @@ It never connects to the console.
   `EDEN_TILE_FILTER_SHEET_ID` and `EDEN_TILE_FILTER_GID` that the file does not set.
 - `disable` removes the payload line and writes `EDEN_VISIBILITY_AUTOLOAD=0`. `EDEN_VISIBILITY_APPLY`
   stays as it is.
+- Both commands remove `EDEN_VISIBILITY_MEASURE`, `EDEN_VISIBILITY_MEASURE_CASE`,
+  `EDEN_VISIBILITY_MEASURE_DELAY_S` and `EDEN_VISIBILITY_MEASURE_DETACH` from `env.txt`, so the console
+  does not start a measurement.
 - `--check` writes nothing and exits `1` when a file would change. A second `enable` changes nothing.
 
 Assumption, not yet checked on the console: the autoloader takes a payload name relative to its own
