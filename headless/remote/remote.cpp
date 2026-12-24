@@ -9,6 +9,7 @@
 #include "ftp.h"
 #include "http_catalog/http_adapter.h"
 #include "lua/lua_adapter.h"
+#include "space_check.h"
 #include "stream_check.h"
 #include "switches.h"
 
@@ -1106,6 +1107,16 @@ std::uint64_t QueueNeed(const Shared& s) {
     return total;
 }
 
+// The space check of an item the queue would take; false when the free space cannot be read.
+bool QueueSpace(const Shared& s, const Game& game, const std::vector<Part>& parts, space::Figures* figures) {
+    std::uint64_t free_bytes = 0;
+    if (!FreeSpace(s.paths.roms, &free_bytes)) return false;
+    const std::uint64_t full = SelectedSize(parts);
+    const std::uint64_t present = PresentParts(s.paths, game, parts);
+    *figures = space::Compute(free_bytes, QueueNeed(s), full > present ? full - present : 0, kSpare);
+    return true;
+}
+
 bool HasPickedFile(const Entry& entry, const Game& game) {
     if (entry.pick != Pick::file) return true;
     return std::any_of(game.parts.begin(), game.parts.end(), [&](const Part& part) { return part.name == entry.pick_file; });
@@ -1525,14 +1536,9 @@ bool Enqueue(const QueueItem& item, std::string* error) {
     const std::uint64_t full = SelectedSize(parts);
     const std::uint64_t present = PresentParts(s.paths, targetGame, parts);
     const std::uint64_t need = full > present ? full - present : 0;
-    if (QueueSpaceCheckEnabled() && need > 0) {
-        std::uint64_t space = 0;
-        if (FreeSpace(s.paths.roms, &space)) {
-            const std::uint64_t required = QueueNeed(s) + need + kSpare;
-            if (space < required)
-                return fail("Not enough free space: " + Size(space) + " free, " + Size(required - space) + " missing");
-        }
-    }
+    space::Figures figures;
+    if (QueueSpaceCheckEnabled() && need > 0 && QueueSpace(s, targetGame, parts, &figures) && !figures.fits)
+        return fail("Not enough free space: " + Size(figures.free_now) + " free, " + Size(figures.missing) + " missing");
     Entry entry;
     entry.serial = ++s.serials;
     entry.source = source;
@@ -1560,6 +1566,16 @@ bool Enqueue(const std::string& source, const std::string& id, bool first) {
     item.first = first;
     item.pick = QueuePickedFilesEnabled() ? Pick::game : Pick::everything;
     return Enqueue(item, nullptr);
+}
+
+bool SpaceFor(const std::string& source, const std::string& id, space::Figures* figures) {
+    Shared& s = State_();
+    const std::lock_guard lock(s.lock);
+    const Game* game = FindGame(s, source, id);
+    if (game == nullptr) return false;
+    Entry candidate;
+    candidate.pick = QueuePickedFilesEnabled() ? Pick::game : Pick::everything;
+    return QueueSpace(s, *game, SelectedParts(*game, candidate), figures);
 }
 
 bool Pause(const std::string& source, const std::string& id) {
