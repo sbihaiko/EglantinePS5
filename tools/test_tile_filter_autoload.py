@@ -123,6 +123,23 @@ class ToolTest(unittest.TestCase):
         self.assertIn("EDEN_VISIBILITY_AUTOLOAD=0\n", env)
         self.assertIn("EDEN_VISIBILITY_APPLY=1\n", env)
 
+    def test_enable_and_disable_remove_measurement_switches(self):
+        measured = ENV + ("EDEN_VISIBILITY_MEASURE=1\n"
+                          "EDEN_VISIBILITY_MEASURE_CASE=shadowmountplus-registration\n"
+                          "EDEN_VISIBILITY_MEASURE_DELAY_S=30\n"
+                          "EDEN_VISIBILITY_MEASURE_DETACH=1\n")
+        self.put(self.autoload, AUTOLOAD)
+        self.put(self.env, measured)
+        self.run_tool("enable")
+        env = self.get(self.env)
+        for name in ("EDEN_VISIBILITY_MEASURE", "EDEN_VISIBILITY_MEASURE_CASE",
+                     "EDEN_VISIBILITY_MEASURE_DELAY_S", "EDEN_VISIBILITY_MEASURE_DETACH"):
+            self.assertNotIn(name, env)
+        self.assertIn("EDEN_VISIBILITY_CATALOG=/data/eglantineps5/catalog.txt\n", env)
+        self.put(self.env, measured)
+        self.run_tool("disable")
+        env = self.get(self.env)
+        self.assertNotIn("EDEN_VISIBILITY_MEASURE", env)
 
     def test_enable_watch_writes_switch_once(self):
         self.put(self.autoload, AUTOLOAD)
