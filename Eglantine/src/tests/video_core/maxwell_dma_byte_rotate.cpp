@@ -121,3 +121,35 @@ TEST_CASE("MaxwellDMA byte rotation is off unless EDEN_NX2_PORT_DMA_BYTE_ROTATE 
 
     VideoCore::PortSwitches::g_dma_byte_rotate.store(false, std::memory_order_relaxed);
 }
+
+TEST_CASE("MaxwellDMA CPU fallback rotates D24S8/S8D24 rows and preserves padding",
+          "[video_core][maxwell_dma]") {
+    // Two 4-byte pixels per row and a 16-byte pitch: 8 bytes of padding end each row.
+    constexpr u32 width_pixels = 2;
+    constexpr u32 pitch = 16;
+    constexpr u32 height = 3;
+    constexpr u32 padding_word = 0xCCCCCCCCU;
+    std::vector<u32> dst(pitch * height / sizeof(u32), padding_word);
+    for (u32 y = 0; y < height; ++y) {
+        dst[y * 4 + 0] = 0xAB123456U;
+        dst[y * 4 + 1] = 0xCD654321U;
+    }
+
+    // A 3-line copy from origin_y 1 of a 3-row source writes 2 rows, which start at row 0.
+    CHECK(MaxwellDMA::CpuRotatedRows(3, height, 1) == 2);
+    CHECK(MaxwellDMA::CpuRotatedRows(2, height, 0) == 2);
+    CHECK(MaxwellDMA::CpuRotatedRows(4, height, 3) == 0);
+    CHECK(MaxwellDMA::CpuRotatedRows(4, height, 5) == 0);
+
+    MaxwellDMA::ApplyRotationRows(AsBytes(dst), width_pixels, 2, pitch, RemapKind::RotateRight1);
+    CHECK(dst[0] == 0x123456ABU);
+    CHECK(dst[1] == 0x654321CDU);
+    CHECK(dst[4] == 0x123456ABU);
+    CHECK(dst[5] == 0x654321CDU);
+    CHECK(dst[8] == 0xAB123456U);
+    CHECK(dst[9] == 0xCD654321U);
+    for (u32 y = 0; y < height; ++y) {
+        CHECK(dst[y * 4 + 2] == padding_word);
+        CHECK(dst[y * 4 + 3] == padding_word);
+    }
+}
