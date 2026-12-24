@@ -354,6 +354,7 @@ class FakeServices final : public ui::Services
         ++generation_;
     }
     bool download(const ui::Game &game, int source, bool first) override;
+    bool download_all(const ui::Game &game, int source, bool first) override;
     bool cancel_download(const std::string &key) override;
     bool pause_download(const std::string &key) override;
     bool resume_download(const std::string &key) override;

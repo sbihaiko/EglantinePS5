@@ -198,7 +198,7 @@ class Launcher
     void open_store_title();
     const Game *store_game(const std::string &key) const;
     void press_store_title(Key key);
-    void download_store_title();
+    void download_store_title(store::Request request);
     void draw_store_title(Canvas &c);
     void refresh_selected_game();
     void press_game(Key key);
@@ -276,7 +276,7 @@ class Launcher
     void play_remote(const Game &game);
     void queue_remote(const Game &game);
     void choose_source(const Game &game, bool play);
-    void download_from(const Game &game, int source, bool play);
+    void download_from(const Game &game, int source, bool play, bool everything = false);
     // The queue rows Settings > Downloads shows: none when the queue lives on the Downloads screen.
     std::size_t source_queue_size() const;
     // The Downloads screen: its tabs, the queue rows of the current tab, and the queue as read again.

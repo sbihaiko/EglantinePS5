@@ -398,14 +398,22 @@ void Launcher::press_store_title(Key key)
         return;
     case Key::cross:
         if (store_download())
-            download_store_title();
+            download_store_title(store::RequestOf(store::Action::download));
+        return;
+    case Key::triangle:
+        if (store_play())
+            download_store_title(store::RequestOf(store::Action::download_and_play));
+        return;
+    case Key::options:
+        if (store_everything())
+            download_store_title(store::RequestOf(store::Action::get_everything));
         return;
     default:
         return;
     }
 }
 
-void Launcher::download_store_title()
+void Launcher::download_store_title(store::Request request)
 {
     const Game *game = store_game(store_title_key_);
     if (game == nullptr)
@@ -429,7 +437,7 @@ void Launcher::download_store_title()
         cue(Cue::error);
         return;
     }
-    download_from(*game, source, false);
+    download_from(*game, source, request.first, request.everything);
 }
 
 void Launcher::draw_store_title(Canvas &c)
@@ -460,12 +468,16 @@ void Launcher::draw_store_title(Canvas &c)
     fact(tr("SOURCES"), names, 420.0f);
     fact(tr("UPDATES AND DLC"), game->addons.empty() ? std::string{tr("None")} : game->addons, 540.0f);
 
-    static constexpr Hint kHints[] = {{Pad::cross, TR("Download")}, {Pad::circle, TR("Back")}};
-    static constexpr Hint kBack[] = {{Pad::circle, TR("Back")}};
+    Hint hints[4];
+    int count = 0;
     if (store_download())
-        draw_footer(c, kHints, 2);
-    else
-        draw_footer(c, kBack, 1);
+        hints[count++] = {Pad::cross, TR("Download")};
+    if (store_play())
+        hints[count++] = {Pad::triangle, TR("Download and play")};
+    if (store_everything())
+        hints[count++] = {Pad::options, TR("Get everything")};
+    hints[count++] = {Pad::circle, TR("Back")};
+    draw_footer(c, hints, count);
 }
 
 } // namespace pe::ui

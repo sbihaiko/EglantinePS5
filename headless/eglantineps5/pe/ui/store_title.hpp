@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,26 @@ inline int DefaultSourceIndex(const std::vector<std::string> &settings_order,
 inline bool LaunchAllowed(bool installed)
 {
     return installed;
+}
+
+enum class Action : std::uint8_t
+{
+    download,
+    download_and_play,
+    get_everything,
+};
+
+// What a title page's action asks of the queue: first puts the title ahead of the waiting items
+// (and opens the download dialog); everything queues each update and DLC with the game file.
+struct Request
+{
+    bool first = false;
+    bool everything = false;
+};
+
+inline Request RequestOf(Action action)
+{
+    return {action == Action::download_and_play, action == Action::get_everything};
 }
 
 } // namespace pe::ui::store
