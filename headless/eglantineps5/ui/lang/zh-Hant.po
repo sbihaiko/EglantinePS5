@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "補幀方式"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "全部取得"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "已安裝"
 

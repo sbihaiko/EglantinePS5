@@ -230,9 +230,10 @@ void Launcher::poll_sources(float dt)
     }
 }
 
-void Launcher::download_from(const Game &game, int source, bool play)
+void Launcher::download_from(const Game &game, int source, bool play, bool everything)
 {
-    if (!services_.download(game, source, play))
+    const bool queued = everything ? services_.download_all(game, source, play) : services_.download(game, source, play);
+    if (!queued)
     {
         say(tr("The source no longer has this game."), true);
         cue(Cue::error);

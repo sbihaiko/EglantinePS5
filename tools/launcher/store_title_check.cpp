@@ -46,6 +46,18 @@ int main()
     expect(!LaunchAllowed(false), "a title that is not installed does not start from the Store");
     expect(LaunchAllowed(true), "an installed title starts from the Store");
 
+    using pe::ui::store::Action;
+    using pe::ui::store::RequestOf;
+
+    const auto download = RequestOf(Action::download);
+    expect(!download.first && !download.everything,
+           "Download queues the game file last, and opens no dialog");
+    const auto play = RequestOf(Action::download_and_play);
+    expect(play.first && !play.everything, "Download and play queues the title first");
+    const auto everything = RequestOf(Action::get_everything);
+    expect(!everything.first && everything.everything,
+           "Get everything queues the game file, each update and each DLC last");
+
     std::printf("%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

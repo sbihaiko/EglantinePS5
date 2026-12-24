@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "Type bildegenerering"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "Hent alt"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "Installert"
 
