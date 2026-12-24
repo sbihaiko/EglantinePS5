@@ -602,7 +602,7 @@ msgstr ""
 msgid "Download"
 msgstr ""
 
-#: pe/ui/library.cpp
+#: pe/ui/library.cpp, pe/ui/store.cpp
 msgid "Download and play"
 msgstr ""
 
@@ -999,6 +999,10 @@ msgstr ""
 
 #: settings_store.h
 msgid "German"
+msgstr ""
+
+#: pe/ui/store.cpp
+msgid "Get everything"
 msgstr ""
 
 #: pe/ui/browse.cpp

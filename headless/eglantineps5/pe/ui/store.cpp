@@ -403,7 +403,15 @@ void Launcher::press_store_title(Key key)
         return;
     case Key::cross:
         if (store_download())
-            download_store_title();
+            download_store_title(store::RequestOf(store::Action::download));
+        return;
+    case Key::triangle:
+        if (store_play())
+            download_store_title(store::RequestOf(store::Action::download_and_play));
+        return;
+    case Key::options:
+        if (store_everything())
+            download_store_title(store::RequestOf(store::Action::get_everything));
         return;
     case Key::square:
         if (download_options())
@@ -414,7 +422,7 @@ void Launcher::press_store_title(Key key)
     }
 }
 
-void Launcher::download_store_title()
+void Launcher::download_store_title(store::Request request)
 {
     const Game *game = store_game(store_title_key_);
     if (game == nullptr)
@@ -438,7 +446,7 @@ void Launcher::download_store_title()
         cue(Cue::error);
         return;
     }
-    download_from(*game, source, false);
+    download_from(*game, source, request.first, request.everything);
 }
 
 void Launcher::open_store_download_options()
@@ -483,20 +491,18 @@ void Launcher::draw_store_title(Canvas &c)
     fact(tr("SOURCES"), names, 420.0f);
     fact(tr("UPDATES AND DLC"), game->addons.empty() ? std::string{tr("None")} : game->addons, 540.0f);
 
-    static constexpr Hint kBoth[] = {
-        {Pad::cross, TR("Download")}, {Pad::square, TR("Download options")}, {Pad::circle, TR("Back")}};
-    static constexpr Hint kHints[] = {{Pad::cross, TR("Download")}, {Pad::circle, TR("Back")}};
-    static constexpr Hint kOptions[] = {{Pad::square, TR("Download options")}, {Pad::circle, TR("Back")}};
-    static constexpr Hint kBack[] = {{Pad::circle, TR("Back")}};
-    const bool options = download_options() && download_options_rules::Opens(game->sources.size());
-    if (store_download() && options)
-        draw_footer(c, kBoth, 3);
-    else if (store_download())
-        draw_footer(c, kHints, 2);
-    else if (options)
-        draw_footer(c, kOptions, 2);
-    else
-        draw_footer(c, kBack, 1);
+    Hint hints[6];
+    int count = 0;
+    if (store_download())
+        hints[count++] = {Pad::cross, TR("Download")};
+    if (store_play())
+        hints[count++] = {Pad::triangle, TR("Download and play")};
+    if (store_everything())
+        hints[count++] = {Pad::options, TR("Get everything")};
+    if (download_options() && download_options_rules::Opens(game->sources.size()))
+        hints[count++] = {Pad::square, TR("Download options")};
+    hints[count++] = {Pad::circle, TR("Back")};
+    draw_footer(c, hints, count);
 }
 
 } // namespace pe::ui

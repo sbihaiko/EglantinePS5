@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "Τύπος παραγωγής καρέ"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "Λήψη όλων"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "Εγκατεστημένο"
 

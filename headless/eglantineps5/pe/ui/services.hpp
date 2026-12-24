@@ -679,6 +679,11 @@ class Services
     {
         return false;
     }
+    // The same, with the game file and each of its updates and DLC (one queue item, first or last).
+    virtual bool download_all(const Game &, int, bool)
+    {
+        return false;
+    }
     // Takes a game (Game::key) out of the queue and deletes what it had downloaded.
     virtual bool cancel_download(const std::string &)
     {

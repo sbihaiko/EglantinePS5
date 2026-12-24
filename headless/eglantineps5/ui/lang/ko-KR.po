@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "프레임 생성 방식"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "모두 받기"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "설치됨"
 

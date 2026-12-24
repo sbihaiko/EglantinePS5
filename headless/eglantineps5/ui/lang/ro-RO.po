@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "Tip de generare a cadrelor"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "Obține tot"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "Instalat"
 

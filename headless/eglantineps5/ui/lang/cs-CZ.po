@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "Typ generování snímků"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "Stáhnout vše"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "Nainstalováno"
 

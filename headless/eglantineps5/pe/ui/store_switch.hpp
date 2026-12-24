@@ -84,4 +84,26 @@ namespace pe::ui
     return enabled;
 }
 
+// EDEN_STORE_PLAY=1: Triangle on the title page queues the title first and opens the download dialog,
+// which starts the game when it ends (pe/ui/store.cpp).
+[[nodiscard]] inline bool store_play() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_PLAY");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
+// EDEN_STORE_EVERYTHING=1: Options on the title page queues the game file, each update and each DLC
+// of the title from its first source in Settings order (pe/ui/store.cpp).
+[[nodiscard]] inline bool store_everything() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_EVERYTHING");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
 } // namespace pe::ui

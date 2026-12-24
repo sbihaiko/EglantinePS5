@@ -705,6 +705,11 @@ bool FakeServices::download(const ui::Game &game, int source, bool first)
     return true;
 }
 
+bool FakeServices::download_all(const ui::Game &game, int source, bool first)
+{
+    return download(game, source, first);
+}
+
 bool FakeServices::cancel_download(const std::string &key)
 {
     const auto at = std::find_if(queue_.begin(), queue_.end(), [&](const ui::Download &d) { return d.key == key; });

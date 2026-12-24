@@ -767,6 +767,10 @@ msgid "Frame gen type"
 msgstr "フレーム生成の方式"
 
 #: pe/ui/store.cpp
+msgid "Get everything"
+msgstr "すべて入手"
+
+#: pe/ui/store.cpp
 msgid "Installed"
 msgstr "インストール済み"
 
