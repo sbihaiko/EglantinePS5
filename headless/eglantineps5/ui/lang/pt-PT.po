@@ -2569,3 +2569,23 @@ msgstr "Estado: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Atualização"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Verificação de espaço"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Espaço livre agora: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Espaço livre após a fila: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Não há espaço livre suficiente para este jogo."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Espaço em falta: {0}"

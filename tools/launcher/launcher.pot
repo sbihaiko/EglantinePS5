@@ -907,6 +907,14 @@ msgstr ""
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr ""
+
 #: settings_store.h
 msgid "French"
 msgstr ""
@@ -1265,6 +1273,10 @@ msgstr ""
 
 #: eden_services.cpp, host/fake_services.cpp, host/fake_services.hpp
 msgid "Missing or empty keys/prod.keys in {0}."
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
 msgstr ""
 
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
@@ -2248,6 +2260,10 @@ msgstr ""
 msgid "SOURCES"
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr ""
+
 #: settings_store.h
 msgid "Spanish"
 msgstr ""
@@ -2466,6 +2482,10 @@ msgstr ""
 #. Settings > Accessibility row: the launcher's look (its colours). The themes' names (Eglantine, Canopy, Slate) stay as they are.
 #: pe/ui/settings.cpp
 msgid "Theme"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
 msgstr ""
 
 #: pe/ui/save_sync.cpp

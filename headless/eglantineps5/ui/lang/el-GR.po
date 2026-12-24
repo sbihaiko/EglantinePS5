@@ -2569,3 +2569,23 @@ msgstr "Κατάσταση: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Ενημέρωση"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Έλεγχος χώρου"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Ελεύθερος χώρος τώρα: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Ελεύθερος χώρος μετά την ουρά: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Δεν υπάρχει αρκετός ελεύθερος χώρος για αυτό το παιχνίδι."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Λείπει χώρος: {0}"

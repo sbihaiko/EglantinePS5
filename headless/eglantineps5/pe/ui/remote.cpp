@@ -232,6 +232,78 @@ void Launcher::poll_sources(float dt)
 
 void Launcher::download_from(const Game &game, int source, bool play)
 {
+    space_rules::Verdict verdict;
+    if (store_space_check() && services_.space_for(game, source, &verdict))
+    {
+        space_verdict_ = verdict;
+        space_game_ = game;
+        space_source_ = source;
+        space_play_ = play;
+        open_modal(Modal::space);
+        return;
+    }
+    enqueue_from(game, source, play);
+}
+
+void Launcher::press_space(Key key)
+{
+    switch (key)
+    {
+    case Key::circle:
+        close_modal();
+        return;
+    case Key::cross:
+        if (!space_verdict_.accept)
+        {
+            cue(Cue::error);
+            return;
+        }
+        close_modal();
+        enqueue_from(space_game_, space_source_, space_play_);
+        return;
+    default:
+        return;
+    }
+}
+
+void Launcher::draw_space(Canvas &c, float open)
+{
+    gfx::DrawList &list = c.list;
+    list.push_opacity(open);
+    glass(c, kPanel, 28.0f, th().panel.with_alpha(0.97f), th().accent.with_alpha(0.38f), 1.8f);
+    const float hints = kPanel.y + kPanel.h - 54.0f;
+    const auto centred = [&](std::string_view value, float top, float line, float size, Color color)
+    { text_shrink(c, value, kCenterX, baseline(top, line, size), size, color, kPanel.w - 96.0f, Align::center); };
+    const bool fits = space_verdict_.accept;
+
+    centred(tr("Space check"), 300.0f, 46.0f, th().size_heading, th().title);
+    centred(space_game_.name, 370.0f, 40.0f, th().size_text, th().value);
+    centred(fill(tr("Free space now: {0}"), {downloads_rules::BytesLabel(space_verdict_.free_now)}), 470.0f, 36.0f,
+            th().size_text, th().value);
+    centred(fill(tr("Free space after the queue: {0}"), {downloads_rules::BytesLabel(space_verdict_.free_after)}),
+            520.0f, 36.0f, th().size_text, th().value);
+    if (!fits)
+    {
+        centred(tr("There is not enough free space for this game."), 590.0f, 36.0f, th().size_text, th().warning);
+        centred(fill(tr("Missing space: {0}"), {downloads_rules::BytesLabel(space_verdict_.missing)}), 640.0f, 36.0f,
+                th().size_text, th().warning);
+    }
+
+    if (fits)
+    {
+        static constexpr Hint kFits[] = {{Pad::cross, TR("Download")}, {Pad::circle, TR("Back")}};
+        draw_hints(c, kFits, 2, kPanel.x + 52.0f, hints, th().copy, kPanel.w - 104.0f);
+    }
+    else
+    {
+        static constexpr Hint kRefused[] = {{Pad::circle, TR("Back")}};
+        draw_hints(c, kRefused, 1, kPanel.x + 52.0f, hints, th().copy, kPanel.w - 104.0f);
+    }
+    list.pop_opacity();
+}
+
+void Launcher::enqueue_from(const Game &game, int source, bool play)
+{
     if (!services_.download(game, source, play))
     {
         say(tr("The source no longer has this game."), true);

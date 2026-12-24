@@ -2569,3 +2569,23 @@ msgstr "状态：{0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "更新"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "检查空间"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "当前可用空间：{0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "排队后的可用空间：{0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "可用空间不足，无法下载此游戏。"
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "缺少的空间：{0}"

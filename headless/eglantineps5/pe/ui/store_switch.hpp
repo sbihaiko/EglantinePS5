@@ -62,6 +62,17 @@ namespace pe::ui
     return enabled;
 }
 
+// EDEN_STORE_SPACE_CHECK=1: a game enters the download queue only after the Space check screen shows
+// its free space and whether it fits (pe/ui/remote.cpp).
+[[nodiscard]] inline bool store_space_check() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_STORE_SPACE_CHECK");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
 // EDEN_STORE_DOWNLOAD=1: Cross on the title page queues the title from its first source in Settings
 // order, with no dialog (pe/ui/store.cpp).
 [[nodiscard]] inline bool store_download() noexcept

@@ -2569,3 +2569,23 @@ msgstr "상태: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "업데이트"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "공간 확인"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "지금 여유 공간: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "대기열 후 여유 공간: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "이 게임을 위한 여유 공간이 부족합니다."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "부족한 공간: {0}"

@@ -1978,6 +1978,14 @@ bool EdenServices::download(const pe::ui::Game& game, int source, bool first) {
     return false;
 }
 
+bool EdenServices::space_for(const pe::ui::Game& game, int source, pe::ui::space_rules::Verdict* verdict) {
+    for (const Eden::Remote::Title& title : Titles())
+        if (title.key == game.key && source >= 0 && source < static_cast<int>(title.games.size()))
+            return Eden::Remote::SpaceFor(title.games[static_cast<std::size_t>(source)].source,
+                                          title.games[static_cast<std::size_t>(source)].id, verdict);
+    return false;
+}
+
 bool EdenServices::cancel_download(const std::string& key) {
     if (!Eden::FilesystemAccess()) return false;
     for (const Eden::Remote::Title& title : Titles())

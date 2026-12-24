@@ -6,6 +6,7 @@
 
 #include "pe/gfx/image.hpp"
 #include "pe/ui/performance_switches.hpp"
+#include "pe/ui/space_rules.hpp"
 
 #include <array>
 #include <cstdint>
@@ -676,6 +677,12 @@ class Services
     // first (to play it as soon as it is there) or last; a failed one is tried again. False when
     // the source no longer has it.
     virtual bool download(const Game &, int, bool)
+    {
+        return false;
+    }
+    // The space check of a game from one of its sources, before it enters the queue. False when
+    // there is no check: the game is queued already, or its free space is not known.
+    virtual bool space_for(const Game &, int, space_rules::Verdict *)
     {
         return false;
     }

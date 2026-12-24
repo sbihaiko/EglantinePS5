@@ -2569,3 +2569,23 @@ msgstr "Stare: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Actualizare"
+
+#: pe/ui/remote.cpp
+msgid "Space check"
+msgstr "Verificarea spațiului"
+
+#: pe/ui/remote.cpp
+msgid "Free space now: {0}"
+msgstr "Spațiu liber acum: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free space after the queue: {0}"
+msgstr "Spațiu liber după coadă: {0}"
+
+#: pe/ui/remote.cpp
+msgid "There is not enough free space for this game."
+msgstr "Nu există suficient spațiu liber pentru acest joc."
+
+#: pe/ui/remote.cpp
+msgid "Missing space: {0}"
+msgstr "Spațiu lipsă: {0}"
