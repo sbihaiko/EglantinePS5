@@ -2569,3 +2569,11 @@ msgstr "Status: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Update"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "Download-Optionen"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "Standardquelle"

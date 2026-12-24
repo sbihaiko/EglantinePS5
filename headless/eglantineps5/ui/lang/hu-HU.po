@@ -2569,3 +2569,11 @@ msgstr "Állapot: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Frissítés"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "Letöltési beállítások"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "Alapértelmezett forrás"

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "pe/audio/sounds.hpp"
+#include "pe/ui/download_options.hpp"
 #include "pe/ui/downloads_rules.hpp"
 #include "pe/ui/library_switch.hpp"
 #include "pe/ui/performance_switches.hpp"
@@ -197,8 +198,10 @@ class Launcher
     // The title page of the Store (store.cpp), behind EDEN_STORE_TITLE and EDEN_STORE_DOWNLOAD.
     void open_store_title();
     const Game *store_game(const std::string &key) const;
+    int default_source_of(const Game &game) const;
     void press_store_title(Key key);
     void download_store_title();
+    void open_store_download_options();
     void draw_store_title(Canvas &c);
     void refresh_selected_game();
     void press_game(Key key);

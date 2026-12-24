@@ -2569,3 +2569,11 @@ msgstr "狀態：{0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "更新"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "下載選項"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "預設來源"

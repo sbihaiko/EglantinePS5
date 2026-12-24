@@ -2569,3 +2569,11 @@ msgstr "Trạng thái: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Cập nhật"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "Tùy chọn tải xuống"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "Nguồn mặc định"

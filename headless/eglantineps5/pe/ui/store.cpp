@@ -389,6 +389,11 @@ const Game *Launcher::store_game(const std::string &key) const
     return nullptr;
 }
 
+int Launcher::default_source_of(const Game &game) const
+{
+    return store::DefaultSourceIndex(SettingsOrder(sources_), game.sources);
+}
+
 void Launcher::press_store_title(Key key)
 {
     switch (key)
@@ -399,6 +404,10 @@ void Launcher::press_store_title(Key key)
     case Key::cross:
         if (store_download())
             download_store_title();
+        return;
+    case Key::square:
+        if (download_options())
+            open_store_download_options();
         return;
     default:
         return;
@@ -432,6 +441,20 @@ void Launcher::download_store_title()
     download_from(*game, source, false);
 }
 
+void Launcher::open_store_download_options()
+{
+    const Game *game = store_game(store_title_key_);
+    if (game == nullptr || !game->remote || !download_options_rules::Opens(game->sources.size()))
+        return;
+    if (download_of(game->key) != nullptr)
+    {
+        say(tr("Already in the downloads."), true);
+        cue(Cue::error);
+        return;
+    }
+    choose_source(*game, false);
+}
+
 void Launcher::draw_store_title(Canvas &c)
 {
     const Game *game = store_game(store_title_key_);
@@ -460,10 +483,18 @@ void Launcher::draw_store_title(Canvas &c)
     fact(tr("SOURCES"), names, 420.0f);
     fact(tr("UPDATES AND DLC"), game->addons.empty() ? std::string{tr("None")} : game->addons, 540.0f);
 
+    static constexpr Hint kBoth[] = {
+        {Pad::cross, TR("Download")}, {Pad::square, TR("Download options")}, {Pad::circle, TR("Back")}};
     static constexpr Hint kHints[] = {{Pad::cross, TR("Download")}, {Pad::circle, TR("Back")}};
+    static constexpr Hint kOptions[] = {{Pad::square, TR("Download options")}, {Pad::circle, TR("Back")}};
     static constexpr Hint kBack[] = {{Pad::circle, TR("Back")}};
-    if (store_download())
+    const bool options = download_options() && download_options_rules::Opens(game->sources.size());
+    if (store_download() && options)
+        draw_footer(c, kBoth, 3);
+    else if (store_download())
         draw_footer(c, kHints, 2);
+    else if (options)
+        draw_footer(c, kOptions, 2);
     else
         draw_footer(c, kBack, 1);
 }

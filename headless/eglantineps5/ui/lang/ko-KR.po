@@ -2569,3 +2569,11 @@ msgstr "상태: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "업데이트"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "다운로드 옵션"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "기본 소스"

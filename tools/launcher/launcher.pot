@@ -536,6 +536,10 @@ msgstr ""
 msgid "Default folder saved. Reopen EglantinePS5 to use it."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr ""
+
 #: pe/ui/store.cpp
 msgid "Default source: {0}"
 msgstr ""
@@ -624,6 +628,10 @@ msgstr ""
 
 #: pe/ui/remote.cpp
 msgid "Download moved up."
+msgstr ""
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
 msgstr ""
 
 #: pe/ui/remote.cpp

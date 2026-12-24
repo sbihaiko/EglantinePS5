@@ -299,7 +299,8 @@ void Launcher::choose_source(const Game &game, bool play)
     open_modal(Modal::source);
     choice_rows_.visible = kRowsShown;
     choice_rows_.pitch = kRowPitch;
-    choice_rows_.reset(static_cast<int>(game.sources.size()), 0);
+    const int start = download_options() ? download_options_rules::StartRow(default_source_of(game)) : 0;
+    choice_rows_.reset(static_cast<int>(game.sources.size()), start);
 }
 
 void Launcher::press_choice(Key key)
@@ -333,8 +334,8 @@ void Launcher::draw_choice(Canvas &c, float open)
     list.push_transform(1.0f - 0.03f * (1.0f - open) * motion(), 960.0f, 540.0f, 0.0f,
                         (1.0f - open) * 26.0f * motion());
     glass(c, kDialog, 26.0f, th().panel.with_alpha(0.97f), th().panel_edge.with_alpha(0.66f), 1.6f);
-    text_shrink(c, tr("Download from"), 592.0f, baseline(218.0f, 62.0f, th().size_display), th().size_display,
-                th().title, 736.0f);
+    text_shrink(c, download_options() ? tr("Download options") : tr("Download from"), 592.0f,
+                baseline(218.0f, 62.0f, th().size_display), th().size_display, th().title, 736.0f);
     text_fit(c, choice_game_.name, 592.0f, baseline(291.0f, 32.0f, th().size_small), th().size_small,
              th().note, 736.0f);
     text_shrink(c, tr("Several sources have this game. Which one should it come from?"), 592.0f,
@@ -351,6 +352,7 @@ void Launcher::draw_choice(Canvas &c, float open)
     }
     plate_focus(c, row_plate(),
                 {592.0f, kRowsTop + choice_rows_.cursor() - choice_rows_.scroll(), 736.0f, kRowHeight}, 1.0f);
+    const int default_row = download_options() ? default_source_of(choice_game_) : -1;
     for (int row = choice_rows_.first_row(); row <= choice_rows_.last_row(); ++row)
     {
         if (row >= static_cast<int>(choice_game_.sources.size()))
@@ -363,7 +365,12 @@ void Launcher::draw_choice(Canvas &c, float open)
         for (const SourceInfo &source : sources_.list)
             if (source.name == name)
                 address = source.address;
-        text_fit(c, name, 628.0f, baseline(top + 14.0f, 38.0f, th().size_text), th().size_text, th().value, 664.0f);
+        const bool marked = download_options_rules::IsDefault(row, default_row);
+        text_fit(c, name, 628.0f, baseline(top + 14.0f, 38.0f, th().size_text), th().size_text, th().value,
+                 marked ? 360.0f : 664.0f);
+        if (marked)
+            text(c, tr("Default source"), 1300.0f, baseline(top + 14.0f, 30.0f, th().size_small), th().size_small,
+                 th().accent, Align::right);
         text_fit(c, address, 628.0f, baseline(top + 52.0f, 28.0f, th().size_small), th().size_small, th().meta, 664.0f);
         list.pop_opacity();
     }

@@ -73,4 +73,15 @@ namespace pe::ui
     return enabled;
 }
 
+// EDEN_DOWNLOAD_OPTIONS=1: the source dialog is the Download options panel. It starts on the default
+// source and marks it, and Square on a title page opens it (pe/ui/remote.cpp, pe/ui/store.cpp).
+[[nodiscard]] inline bool download_options() noexcept
+{
+    static const bool enabled = [] {
+        const char *const value = std::getenv("EDEN_DOWNLOAD_OPTIONS");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+
 } // namespace pe::ui

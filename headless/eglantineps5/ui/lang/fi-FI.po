@@ -2569,3 +2569,11 @@ msgstr "Tila: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Päivitys"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "Latauksen asetukset"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "Oletuslähde"

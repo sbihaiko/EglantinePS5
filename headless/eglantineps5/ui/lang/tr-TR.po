@@ -2569,3 +2569,11 @@ msgstr "Durum: {0}"
 #: pe/ui/store.cpp
 msgid "Update"
 msgstr "Güncelleme"
+
+#: pe/ui/remote.cpp, pe/ui/store.cpp
+msgid "Download options"
+msgstr "İndirme seçenekleri"
+
+#: pe/ui/remote.cpp
+msgid "Default source"
+msgstr "Varsayılan kaynak"
