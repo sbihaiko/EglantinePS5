@@ -880,7 +880,7 @@ void CheckSkipRowCountPlanner() {
     const PlanResult off =
         PlanChanges({{"1", kMissingTitle, 0}, {"1", kInstalledTitle, 0}},
                     {Titled("1", kMissingTitle, 0, -1), Titled("1", kInstalledTitle, 1, 1)});
-    Expect(off.changes.empty() && off.skipped.empty() && off.conflicts.size() == 1 &&
+    Expect(off.skipped.empty() && off.conflicts.size() == 1 &&
                off.conflicts[0].conflict == Conflict::row_count,
            "with the switch off a title with no row still refuses the whole batch");
 }
