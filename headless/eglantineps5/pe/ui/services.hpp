@@ -276,6 +276,15 @@ enum class DownloadState : std::uint8_t
                // of their contents (done goes up to where it goes on)
     failed,
 };
+// The space check of one download: the free space now, the free space after the queue, and the
+// space that is missing when the download does not fit.
+struct Space
+{
+    std::uint64_t free_now = 0;
+    std::uint64_t free_after_queue = 0;
+    std::uint64_t missing = 0;
+    bool fits = true;
+};
 struct Download
 {
     std::string key;     // which game it is (Game::key)
@@ -676,6 +685,12 @@ class Services
     // first (to play it as soon as it is there) or last; a failed one is tried again. False when
     // the source no longer has it.
     virtual bool download(const Game &, int, bool)
+    {
+        return false;
+    }
+    // The space check of a download from one of a game's sources (an index into Game::sources).
+    // False when the source no longer has the game or the free space cannot be read.
+    virtual bool space_for(const Game &, int, Space &)
     {
         return false;
     }

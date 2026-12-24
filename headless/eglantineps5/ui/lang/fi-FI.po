@@ -786,6 +786,14 @@ msgstr "Kehysten luonti"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Kuvien generointi tarvitsee Lossless Scalingin Lossless.dll-tiedoston kansioon lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Vapaata tilaa jonon jälkeen: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Vapaata tilaa nyt: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Ranska"
@@ -1126,6 +1134,10 @@ msgstr "Valikkoäänet"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Tiedosto keys/prod.keys puuttuu tai on tyhjä sijainnissa {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Puuttuu: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1258,6 +1270,10 @@ msgstr "Ei ole"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Ei vielä yhdistetty"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Vapaata tilaa ei ole tarpeeksi: {0} vapaana, {1} puuttuu"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

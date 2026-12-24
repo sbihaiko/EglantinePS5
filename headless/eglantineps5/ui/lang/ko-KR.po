@@ -786,6 +786,14 @@ msgstr "프레임 생성"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "프레임 생성에는 lossless 폴더에 Lossless Scaling의 Lossless.dll이 필요합니다."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "대기열 후 여유 공간: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "현재 여유 공간: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "프랑스어"
@@ -1126,6 +1134,10 @@ msgstr "메뉴 효과음"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "{0}에 keys/prod.keys가 없거나 비어 있습니다."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "부족: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1258,6 +1270,10 @@ msgstr "없음"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "아직 연결되지 않음"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "여유 공간이 부족합니다: 여유 {0}, 부족 {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

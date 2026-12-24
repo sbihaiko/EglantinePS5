@@ -786,6 +786,14 @@ msgstr "Δημιουργία καρέ"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Η δημιουργία καρέ χρειάζεται το Lossless.dll από το Lossless Scaling στον φάκελο lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Ελεύθερος χώρος μετά την ουρά: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Ελεύθερος χώρος τώρα: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Γαλλικά"
@@ -1126,6 +1134,10 @@ msgstr "Ήχοι μενού"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Το keys/prod.keys λείπει ή είναι κενό στο {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Λείπουν: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1258,6 +1270,10 @@ msgstr "Κανένα"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Χωρίς σύνδεση ακόμη"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Δεν υπάρχει αρκετός ελεύθερος χώρος: {0} ελεύθερα, λείπουν {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"
