@@ -790,6 +790,14 @@ msgstr "Генерація кадрів"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Для генерації кадрів потрібен Lossless.dll із Lossless Scaling у папці lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Вільно після черги: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Зараз вільно: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Французька"
@@ -1130,6 +1138,10 @@ msgstr "Звуки меню"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Файл keys/prod.keys у {0} відсутній або порожній."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Бракує: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Немає"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Ще не підключено"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Недостатньо вільного місця: вільно {0}, бракує {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

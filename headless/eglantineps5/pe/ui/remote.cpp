@@ -7,9 +7,11 @@
 
 #include "pe/ui/downloads_rules.hpp"
 #include "pe/ui/launcher.hpp"
+#include "pe/ui/space_switch.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -41,6 +43,16 @@ constexpr float kPollSeconds = 0.25f;
 // How long a message stands where Settings > Downloads shows its buttons: with one source there is
 // no row to move to, which is what takes a message away in the other dialogs.
 constexpr float kMessageSeconds = 4.0f;
+
+std::string space_text(std::uint64_t bytes)
+{
+    char text[32];
+    if (bytes >= (1ull << 30))
+        std::snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(bytes) / 1073741824.0);
+    else
+        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / 1048576.0);
+    return text;
+}
 
 float share(const Download &download)
 {
@@ -232,6 +244,18 @@ void Launcher::poll_sources(float dt)
 
 void Launcher::download_from(const Game &game, int source, bool play, bool everything)
 {
+    if (space_screen())
+    {
+        Space space;
+        if (services_.space_for(game, source, space) && !space.fits)
+        {
+            say(fill(tr("Not enough free space: {0} free, {1} missing"),
+                     {space_text(space.free_now), space_text(space.missing)}),
+                true);
+            cue(Cue::error);
+            return;
+        }
+    }
     const bool queued = everything ? services_.download_all(game, source, play) : services_.download(game, source, play);
     if (!queued)
     {
@@ -302,6 +326,12 @@ void Launcher::choose_source(const Game &game, bool play)
     choice_rows_.pitch = kRowPitch;
     const int start = download_options() ? download_options_rules::StartRow(default_source_of(game)) : 0;
     choice_rows_.reset(static_cast<int>(game.sources.size()), start);
+    refresh_choice_space();
+}
+
+void Launcher::refresh_choice_space()
+{
+    choice_space_known_ = space_screen() && services_.space_for(choice_game_, choice_rows_.selected, choice_space_);
 }
 
 void Launcher::press_choice(Key key)
@@ -314,7 +344,10 @@ void Launcher::press_choice(Key key)
     case Key::up:
     case Key::down:
         if (choice_rows_.move(key == Key::down ? 1 : -1))
+        {
             cue(Cue::focus);
+            refresh_choice_space();
+        }
         return;
     case Key::cross:
     {
@@ -341,6 +374,17 @@ void Launcher::draw_choice(Canvas &c, float open)
              th().note, 736.0f);
     text_shrink(c, tr("Several sources have this game. Which one should it come from?"), 592.0f,
                 baseline(328.0f, 34.0f, th().size_small), th().size_small, th().copy, 736.0f);
+    if (choice_space_known_)
+    {
+        text_fit(c, fill(tr("Free now: {0}"), {space_text(choice_space_.free_now)}), 592.0f,
+                 baseline(776.0f, 28.0f, th().size_small), th().size_small, th().copy, 736.0f);
+        if (choice_space_.fits)
+            text_fit(c, fill(tr("Free after queue: {0}"), {space_text(choice_space_.free_after_queue)}), 592.0f,
+                     baseline(808.0f, 28.0f, th().size_small), th().size_small, th().copy, 736.0f);
+        else
+            text_fit(c, fill(tr("Missing: {0}"), {space_text(choice_space_.missing)}), 592.0f,
+                     baseline(808.0f, 28.0f, th().size_small), th().size_small, th().accent, 736.0f);
+    }
 
     list.push_clip({kWindow.x - 24.0f, kWindow.y - 6.0f, kWindow.w + 48.0f, kWindow.h + 12.0f});
     const auto row_top = [&](int row)

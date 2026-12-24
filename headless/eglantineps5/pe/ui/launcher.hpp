@@ -291,6 +291,7 @@ class Launcher
     void move_waiting_download(int delta);
     void press_choice(Key key);
     void draw_choice(Canvas &c, float open);
+    void refresh_choice_space();
     void press_download(Key key);
     void draw_download(Canvas &c, float open);
     int source_row_count() const;
@@ -535,6 +536,8 @@ class Launcher
     Game choice_game_;                     // the game the source dialog asks about
     bool choice_play_ = false;             // it is then played (else queued)
     ListView choice_rows_;
+    Space choice_space_;                   // the space check of the source the cursor is on
+    bool choice_space_known_ = false;      // false when the space cannot be read (or EDEN_SPACE_SCREEN is off)
     tween::Spring download_fraction_;
     float download_time_ = 0.0f;
     ListView source_rows_; // Settings > Downloads: the sources, the add row, then the downloads

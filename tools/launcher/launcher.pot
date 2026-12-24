@@ -915,6 +915,14 @@ msgstr ""
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr ""
+
 #: settings_store.h
 msgid "French"
 msgstr ""
@@ -1279,6 +1287,10 @@ msgstr ""
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr ""
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr ""
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1494,6 +1506,10 @@ msgstr ""
 
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
+msgstr ""
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
 msgstr ""
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp

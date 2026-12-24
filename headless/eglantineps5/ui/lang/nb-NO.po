@@ -790,6 +790,14 @@ msgstr "Bildegenerering"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Bildegenerering krever Lossless.dll fra Lossless Scaling i mappen lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Ledig plass etter køen: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Ledig plass nå: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Fransk"
@@ -1130,6 +1138,10 @@ msgstr "Menylyder"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Filen keys/prod.keys mangler eller er tom i {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Mangler: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Ingen"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Ikke tilkoblet ennå"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Ikke nok ledig plass: {0} ledig, {1} mangler"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

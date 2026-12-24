@@ -790,6 +790,14 @@ msgstr "フレーム生成"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "フレーム生成には、lossless フォルダーに Lossless Scaling の Lossless.dll が必要です。"
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "キュー後の空き容量: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "現在の空き容量: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "フランス語"
@@ -1130,6 +1138,10 @@ msgstr "メニュー音"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "{0} に keys/prod.keys がないか、空です。"
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "不足: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "なし"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "未接続"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "空き容量が足りません: 空き {0}、不足 {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

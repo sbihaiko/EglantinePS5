@@ -790,6 +790,14 @@ msgstr "การสร้างเฟรม"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "การสร้างเฟรมต้องใช้ Lossless.dll จาก Lossless Scaling ในโฟลเดอร์ lossless"
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "พื้นที่ว่างหลังเข้าคิว: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "พื้นที่ว่างตอนนี้: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "ฝรั่งเศส"
@@ -1130,6 +1138,10 @@ msgstr "เสียงเมนู"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "ไม่มี keys/prod.keys ​ใน {0} ​หรือ​ไฟล์​ว่างเปล่า"
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "ขาด: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "ไม่มี"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "ยังไม่ได้เชื่อมต่อ"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "พื้นที่ว่างไม่เพียงพอ: ว่าง {0} ขาด {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

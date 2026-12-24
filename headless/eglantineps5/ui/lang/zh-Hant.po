@@ -790,6 +790,14 @@ msgstr "幀生成"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "畫格生成需要將 Lossless Scaling 的 Lossless.dll 放在 lossless 資料夾中。"
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "加入佇列後的可用空間：{0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "目前可用空間：{0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "法文"
@@ -1130,6 +1138,10 @@ msgstr "選單音效"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "{0} 中缺少 keys/prod.keys，或該檔案是空的。"
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "缺少：{0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "無"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "尚未連線"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "可用空間不足：可用 {0}，缺少 {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

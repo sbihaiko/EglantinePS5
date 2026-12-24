@@ -790,6 +790,14 @@ msgstr "Framegeneratie"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Framegeneratie heeft Lossless.dll van Lossless Scaling nodig in de map lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Vrije ruimte na de wachtrij: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Nu vrije ruimte: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Frans"
@@ -1130,6 +1138,10 @@ msgstr "Menugeluiden"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Het bestand keys/prod.keys ontbreekt of is leeg in {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Ontbreekt: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Geen"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Nog niet verbonden"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Niet genoeg vrije ruimte: {0} vrij, {1} ontbreekt"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

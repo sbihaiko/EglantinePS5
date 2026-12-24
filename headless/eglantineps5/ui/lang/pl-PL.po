@@ -790,6 +790,14 @@ msgstr "Generowanie klatek"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Generowanie klatek wymaga pliku Lossless.dll z Lossless Scaling w folderze lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Wolne miejsce po kolejce: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Teraz wolne miejsce: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Francuski"
@@ -1130,6 +1138,10 @@ msgstr "Dźwięki menu"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Brak pliku keys/prod.keys w {0} lub plik jest pusty."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Brakuje: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Brak"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Jeszcze nie połączono"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Za mało wolnego miejsca: wolne {0}, brakuje {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

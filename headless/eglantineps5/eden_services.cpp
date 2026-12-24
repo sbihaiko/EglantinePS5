@@ -1991,6 +1991,21 @@ bool EdenServices::download_all(const pe::ui::Game& game, int source, bool first
     return false;
 }
 
+bool EdenServices::space_for(const pe::ui::Game& game, int source, pe::ui::Space& space) {
+    for (const Eden::Remote::Title& title : Titles())
+        if (title.key == game.key && source >= 0 && source < static_cast<int>(title.games.size())) {
+            const Eden::Remote::Game& chosen = title.games[static_cast<std::size_t>(source)];
+            Eden::Remote::space::Figures figures;
+            if (!Eden::Remote::SpaceFor(chosen.source, chosen.id, &figures)) return false;
+            space.free_now = figures.free_now;
+            space.free_after_queue = figures.free_after_queue;
+            space.missing = figures.missing;
+            space.fits = figures.fits;
+            return true;
+        }
+    return false;
+}
+
 bool EdenServices::cancel_download(const std::string& key) {
     if (!Eden::FilesystemAccess()) return false;
     for (const Eden::Remote::Title& title : Titles())

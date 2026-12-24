@@ -790,6 +790,14 @@ msgstr "Tạo khung hình"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Tạo khung hình cần Lossless.dll của Lossless Scaling trong thư mục lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Dung lượng trống sau hàng đợi: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Dung lượng trống hiện tại: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Tiếng Pháp"
@@ -1130,6 +1138,10 @@ msgstr "Âm thanh menu"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "keys/prod.keys bị thiếu hoặc trống trong {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Thiếu: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Không có"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Chưa kết nối"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Không đủ dung lượng trống: còn {0}, thiếu {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

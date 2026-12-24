@@ -790,6 +790,14 @@ msgstr "Generación de fotogramas"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "La generación de fotogramas necesita Lossless.dll, de Lossless Scaling, en la carpeta lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Espacio libre tras la cola: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Espacio libre ahora: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Francés"
@@ -1130,6 +1138,10 @@ msgstr "Sonidos del menú"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "Falta keys/prod.keys en {0} o está vacío."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Faltan: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Ninguno"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Aún sin conexión"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "No hay suficiente espacio libre: {0} libres, faltan {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"

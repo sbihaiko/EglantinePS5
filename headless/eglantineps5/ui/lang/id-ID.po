@@ -790,6 +790,14 @@ msgstr "Pembuatan bingkai"
 msgid "Frame generation needs Lossless.dll, from Lossless Scaling, in the lossless folder."
 msgstr "Pembuatan frame memerlukan Lossless.dll dari Lossless Scaling di folder lossless."
 
+#: pe/ui/remote.cpp
+msgid "Free after queue: {0}"
+msgstr "Ruang kosong setelah antrean: {0}"
+
+#: pe/ui/remote.cpp
+msgid "Free now: {0}"
+msgstr "Ruang kosong sekarang: {0}"
+
 #: settings_store.h
 msgid "French"
 msgstr "Prancis"
@@ -1130,6 +1138,10 @@ msgstr "Suara menu"
 msgid "Missing or empty keys/prod.keys in {0}."
 msgstr "keys/prod.keys tidak ada atau kosong di {0}."
 
+#: pe/ui/remote.cpp
+msgid "Missing: {0}"
+msgstr "Kurang: {0}"
+
 #. Label on the About screen: the folder that holds games' mods (see 'Mods').
 #: pe/ui/browse.cpp
 msgid "MODS"
@@ -1262,6 +1274,10 @@ msgstr "Tidak ada"
 #: pe/ui/remote.cpp
 msgid "Not connected yet"
 msgstr "Belum terhubung"
+
+#: pe/ui/remote.cpp
+msgid "Not enough free space: {0} free, {1} missing"
+msgstr "Ruang kosong tidak cukup: {0} kosong, kurang {1}"
 
 #: pe/ui/pairing.cpp, pe/ui/settings.cpp
 msgid "Not linked"
