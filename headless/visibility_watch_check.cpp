@@ -303,6 +303,33 @@ void CheckPollSchedule() {
            "schedule: the loop exits with a log line");
 }
 
+// A sheet edit made during an outage keeps the cached matrix until the first good fetch. The wait before
+// that fetch is the 300-second backoff cap.
+void CheckEditAfterOutage() {
+    Expect(ResetFixture(), "outage edit: fixture database is created");
+    Harness harness(false);
+    constexpr int kFailures = 11;
+    bool held_during_outage = false;
+    harness.stub.script = [&held_during_outage](int request) {
+        if (request == 1) return Answer(200, kMatrixRevision1, "\"rev-1\"");
+        if (request == 1 + kFailures) held_during_outage = Visible("2", "PPSA00002") == 1;
+        if (request <= 1 + kFailures) return NetworkLost();
+        return Answer(200, kMatrixRevision2, "\"rev-2\"");
+    };
+    harness.clock.hook = [&harness](std::int64_t) {
+        if (harness.stub.request_ms.size() >= static_cast<std::size_t>(kFailures + 2)) StopLoop();
+    };
+    TF::RunWatch(harness.context);
+
+    const std::vector<std::int64_t>& at = harness.stub.request_ms;
+    Expect(at.size() >= static_cast<std::size_t>(kFailures + 2), "outage edit: the loop reaches the good fetch");
+    if (at.size() < static_cast<std::size_t>(kFailures + 2)) return;
+    Expect(held_during_outage, "outage edit: the cached matrix keeps game-b visible for user 2 during the outage");
+    Expect(Visible("2", "PPSA00002") == 0, "outage edit: the edit hides game-b for user 2 at the good fetch");
+    Expect(at[kFailures + 1] - at[kFailures] == VP::kBackoffCapMs,
+           "outage edit: the wait before the good fetch is the 300-second cap");
+}
+
 // A new tile, an unlisted tile, a row changed by hand, the ledger hold and the persistent conflict.
 void CheckReconcile() {
     Expect(ResetFixture(), "reconcile: fixture database is created");
@@ -510,6 +537,7 @@ void CheckGoodApplyCallback() {
 int main() {
     mkdir(kDirectory.c_str(), 0777);
     CheckPollSchedule();
+    CheckEditAfterOutage();
     CheckReconcile();
     CheckRevisionEndsHold();
     CheckSentinelAtStart();
