@@ -30,6 +30,9 @@ ENABLE_SWITCHES = (
 )
 RETRIES_SWITCH = "EDEN_VISIBILITY_AUTOLOAD_RETRIES"
 WATCH_SWITCH = "EDEN_VISIBILITY_AUTOLOAD_WATCH"
+# A measurement run leaves these in env.txt; the rollout removes them so the console starts unmeasured.
+MEASURE_SWITCHES = ("EDEN_VISIBILITY_MEASURE", "EDEN_VISIBILITY_MEASURE_CASE",
+                    "EDEN_VISIBILITY_MEASURE_DELAY_S", "EDEN_VISIBILITY_MEASURE_DETACH")
 MAX_RETRIES = 10
 # apply-once needs these files. The tool reports each one that the env file does not set.
 INPUT_SWITCHES = ("EDEN_VISIBILITY_CATALOG", "EDEN_VISIBILITY_MATRIX_FILE", "EDEN_VISIBILITY_CSV")
@@ -99,6 +102,14 @@ def set_env(text, switches):
     return join_lines(lines, newline, trailing)
 
 
+def remove_env(text, names):
+    lines, newline, trailing = split_lines(text)
+    kept = [line for line in lines if env_name(line) not in names]
+    if len(kept) == len(lines):
+        return text
+    return join_lines(kept, newline, trailing)
+
+
 def env_values(text):
     lines, _, _ = split_lines(text)
     values = {}
@@ -153,6 +164,7 @@ def plan(args):
     else:
         new_autoload = remove_autoload_line(autoload_text, args.elf)
         new_env = set_env(env_text, [("EDEN_VISIBILITY_AUTOLOAD", "0")])
+    new_env = remove_env(new_env, MEASURE_SWITCHES)
     return [(args.autoload, autoload_text, new_autoload), (args.env, env_text, new_env)]
 
 
