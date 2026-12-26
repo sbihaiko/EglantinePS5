@@ -48,7 +48,7 @@ start cannot change per game; `docs/GAME-ENV-FILE.md` names the list.
 | `010065D018172000` | Moving Out 2 | test | #190 | In test (#190): four texture switches off. |
 | `01006D00241E6000` | Unrailed 2: Back on Track | party |  | Probable (#190 family): same four texture switches off, not confirmed for this title. |
 | `010075001CDAA000` | Tools Up! Ultimate Edition | party |  | Probable (#190 family): same four texture switches off, not confirmed for this title. |
-| `01007EF00011E000` | The Legend of Zelda: Breath of the Wild | memory | #173 | Probable (#173 family): memory profile, not confirmed for this title. |
+| `01007EF00011E000` | The Legend of Zelda: Breath of the Wild | confirmed | #173, #190 | Confirmed on 2026-12-26: `EDEN_NX2_CLEAR_FIXES=1` in the game file, and the per-game Performance switches `fast_gpu`, `unsafe_dma`, `skip_invalidation` and `async_shaders` off, `reactive_flushing` on, `block_list` off. |
 | `01008D400A584000` | Keep Talking and Nobody Explodes | party |  | Probable (#190 family): same four texture switches off, not confirmed for this title. |
 | `010093F00E818000` | Tools Up! | party |  | Probable (#190 family): same four texture switches off, not confirmed for this title. |
 | `010099801870E000` | Atari 50: The Anniversary Celebration | default |  | No confirmed switches; runs with `env.txt` values. |
