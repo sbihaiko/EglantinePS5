@@ -25,17 +25,28 @@ any of them runs.
 
 ## Bluetooth adapter for AnyPad
 
-AnyPad uses a TP-Link UB500 (`2357:0604`, Realtek RTL8761BU) in the main USB
-hub. AnyPad finds it by its USB id, so any port works. The DualSense and the
-DualShock 4 stay on the console's own Bluetooth chip.
+AnyPad uses a TP-Link UB500 (`2357:0604`, Realtek RTL8761BU). AnyPad finds it
+by its USB id, so any port works. The DualSense and the DualShock 4 stay on
+the console's own Bluetooth chip.
+
+**Keep the adapter away from USB 3 drives.** With the UB500 next to the USB
+drives, the Xbox controller link delivered 0 to 4 packets per second and the
+pad lost button presses. After the owner moved the dongle, the same pad
+delivered 49 to 87 reports per second. The SN30 Pro sent 66 to 68 reports per
+second in both positions. If an AnyPad pad loses input, move the dongle
+first.
 
 **Do not run AnyPad 0.9.20 or older.** Those versions read the console's own
 chip. The DualSense and the DualShock 4 then stop connecting until the console
 restarts.
 
-- **Firmware:** `rtl8761bu_fw.bin` and `rtl8761bu_config.bin` (from
-  linux-firmware, `rtl_bt`) must be in `/data/anypad/firmware/`. AnyPad loads
-  them into the adapter each time the adapter gets power.
+- **Firmware:** `rtl8761bu_fw.bin` and `rtl8761bu_config.bin` must be in
+  `/data/anypad/firmware/`. AnyPad loads them into the adapter each time the
+  adapter gets power. On 1 January 2027 the firmware is `0xddd5c761` (from the
+  Windows driver 1.9.1038.3023, BT 5.4). The older files stay in the same
+  folder: `rtl8761bu_fw.bin.dfc6d922` (linux-firmware, reported bad for Xbox)
+  and `rtl8761bu_fw.bin.09a98a6b` (the Xbox pad called AnyPad and the
+  connection did not complete in 20 s).
 - **No adapter:** AnyPad shows the reason on its page and waits for **Retry**.
 - **New version:** copy the ELF to `/mnt/usb0/ps5_autoloader/` and change its
   name in `autoload.txt`.
@@ -134,8 +145,8 @@ full value where the pad reaches it.
 
 Both files apply when the pad connects. To apply a change, restart AnyPad
 (`POST /api/stop`, then start the ELF again). The pad reconnects by itself.
-Do not switch the pad off for this: with `logout_on_pad_off=1` that signs out
-its user.
+Do not switch the pad off for this: it makes the pad leave. With
+`logout_on_pad_off=1` that also signs out its user.
 
 ## 8BitDo 64 button map
 
@@ -176,7 +187,7 @@ Stopping AnyPad or octet does not sign anybody out.
 
 | Item | Path |
 |---|---|
-| AnyPad settings | `/data/anypad/settings.txt` (`logout_on_pad_off=1`, `disconnect_on_logout`, `keep_pairs=1`) |
+| AnyPad settings | `/data/anypad/settings.txt` (`logout_on_pad_off=0` since 1 January 2027; `disconnect_on_logout`, `keep_pairs=1`) |
 | AnyPad adapter firmware | `/data/anypad/firmware/` |
 | AnyPad paired pads | `/data/anypad/pads.db` |
 | AnyPad button maps | `/data/anypad/maps/VVVV_PPPP.map` |
@@ -237,6 +248,13 @@ Realtek needs `rtl8761bu_fw.bin`) and BlueBird (RTL8761B, TP-Link UB500, or CSR
 UB500 with id `2357:0604`.
 
 ## Known problems
+
+- **AnyPad pad loses input.** The controller is connected, but buttons skip or
+  stop answering. Check that the UB500 is away from the USB 3 drives. On 1
+  January 2027 the Xbox pad sent 0 to 4 packets per second next to the drives
+  and 49 to 87 per second after the owner moved the dongle. With the adapter
+  in the old position, the pad state stayed on the last value for 3 to 5 s.
+  The link policy and the adapter firmware did not cause this problem.
 
 - **DualSense or DualShock 4 does not connect after AnyPad 0.9.20 or older
   ran.** That version read the packets of the console's own Bluetooth chip.
